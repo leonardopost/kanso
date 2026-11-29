@@ -16,7 +16,9 @@ import pytest
 from typer.testing import CliRunner
 
 from kanso.errors import Exit
+from tests.params import pairs
 
+from . import mocked
 from .conftest import BETTER, HYPOTHESIS, REVERTING, at, payload, write_hypothesis
 
 FIRST, SECOND, BOOK = "demo_fast", "demo_slow", "demo_book"
@@ -67,8 +69,12 @@ def members(runner: CliRunner, loaded: Path) -> Path:
     return loaded
 
 
-def book_file(root: Path, **changes: Any) -> Path:
-    return write_hypothesis(root, "", base={**BOOK_DOC, **changes})
+CLASSIFIED = ("construct", "objective", "constraints")
+"""The three keys classification owns."""
+
+
+def book_file(root: Path, *, base: dict[str, Any] | None = None, **changes: Any) -> Path:
+    return write_hypothesis(root, "", base={**(BOOK_DOC if base is None else base), **changes})
 
 
 def test_a_book_is_registered_carded_and_shown(runner: CliRunner, members: Path) -> None:
@@ -194,3 +200,49 @@ def test_a_member_s_whole_lineage_is_named_in_derived_from(
     assert refused.exit_code == Exit.VALIDATION
     assert "demo_child" in payload(refused)["remedy"]
     assert admitted.exit_code == Exit.OK, admitted.stdout
+
+
+def test_a_book_with_no_card_shows_none_yet(runner: CliRunner, members: Path) -> None:
+    assert at(runner, members, "hyp", "add", book_file(members)).exit_code == Exit.OK
+
+    shown = at(runner, members, "book", "show", BOOK, "--json")
+
+    assert shown.exit_code == Exit.OK, shown.stdout
+    assert (payload(shown)["best_sha"], payload(shown)["composition"]) == (None, None)
+    assert "none yet" in at(runner, members, "book", "show", BOOK).stdout
+
+
+def test_a_book_draft_is_classified_a_sleeve_book_on_its_members_objective(
+    runner: CliRunner, members: Path
+) -> None:
+    """The classifying model is offered a `sleeve_book` alone for a file that names members, and
+    its answer is held to the members' objective; the file gets no strategy stub."""
+    draft = {key: value for key, value in BOOK_DOC.items() if key not in CLASSIFIED}
+    assert at(runner, members, "hyp", "add", book_file(members, base=draft)).exit_code == Exit.OK
+    mocked.scripted(
+        members,
+        classify=[
+            {
+                "construct": {
+                    "id": "sleeve_book",
+                    "params": pairs({"weighting": "equal"}),
+                },
+                "objective": "wf_contribution_bps",
+                "objective_params": {"min_delta": 0.0, "k_se": 0.5},
+                "constraints": [
+                    {"id": "strategy_integrity", "params": pairs()},
+                    {"id": "edge_per_trade", "params": pairs({"min_bps": 0.0, "k_se": 0.0})},
+                ],
+                "rationale": "A file naming members is a book of them.",
+            }
+        ],
+    )
+
+    classified = at(runner, members, "classify", BOOK, "--json")
+
+    assert classified.exit_code == Exit.OK, classified.stdout
+    answer = payload(classified)
+    assert answer["construct"]["id"] == "sleeve_book"
+    assert answer["construct"]["params"] == {"weighting": "equal"}
+    assert answer["objective"]["id"] == "wf_contribution_bps"
+    assert (members / "hypotheses" / BOOK / "strategy.py").read_text(encoding="utf-8") == ""

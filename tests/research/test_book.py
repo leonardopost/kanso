@@ -10,7 +10,7 @@ that judge a book.
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import yaml
@@ -29,6 +29,8 @@ from kanso.workspace import Workspace
 from tests.certify.test_run import REQUIRED_GATES, SEARCHED, TIMING_GATE, write_plan
 from tests.research.conftest import (
     DOCUMENT,
+    FLAT,
+    READING,
     REVERTING,
     WEAK,
     classify,
@@ -121,27 +123,55 @@ def test_a_book_certifies_as_one_subject_and_composes_nothing(
     assert not ws.path("strategies", book_id).exists()
 
 
-SMALLER = REVERTING.replace(b"5_000.0", b"4_000.0")
-"""The reverting rule at a smaller notional: the same timing, a smaller and quieter book."""
+MOVED: list[dict[str, Any]] = [
+    {
+        "id": "param_plateau",
+        "stage": "cert",
+        "params": {"perturb_pct": 10.0, "keep_fraction": 0.0},
+        "rationale": "each member's own parameters moved on the certification window",
+    },
+    {
+        "id": "latency_stress",
+        "stage": "cert",
+        "params": {"mult_a": 2.0, "mult_b": 4.0, "keep_fraction": 0.0},
+        "rationale": "every member re-run at a slower route",
+    },
+]
+"""The two cert gates that run a book's members again over the certification window."""
+
+ANTICIPATING = WEAK
+QUIETER = WEAK.replace(b"5_000.0", b"4_000.0")
+"""The one-step rule, and the same at a smaller notional. Behind a 10 ms route it fills a bar
+after it decides, on the saw-tooth's trough and its peak, so a book of the two earns on both
+windows under a latency `latency_stress` can move — where the reverting rule, filled a bar late,
+buys and sells at one price."""
 
 
 def test_a_passing_book_is_certified_and_composes_nothing(ws: Workspace, store: StateStore) -> None:
     write_evidence(ws)
-    for hyp_id, source in ((FIRST, REVERTING), (SECOND, SMALLER)):
-        classify(ws, store, document(id=hyp_id), source)
+    slowed = {**DOCUMENT["costs"], "latency_ms": 10}
+    for hyp_id, source in ((FIRST, ANTICIPATING), (SECOND, QUIETER)):
+        classify(ws, store, document(id=hyp_id, costs=slowed), source)
         loop.begin(ws, store, hyp_id)
         loop.end(ws, store, hyp_id)
     book_id = classify(ws, store, BOOK_DOC)
     made = book.card(ws, store, book_id)
     weights = made.composition.weights()
     assert weights[SECOND] > weights[FIRST], "the quieter member weighs more"
-    write_plan(ws, book_id, gates=[*REQUIRED_GATES, TIMING_GATE, SEARCHED])
+    write_plan(ws, book_id, gates=[*REQUIRED_GATES, TIMING_GATE, SEARCHED, *MOVED])
 
     certified = certify(ws, store, book_id)
 
     assert certified.verdict == "pass", [
         (gate.id, gate.passed, gate.skipped) for gate in certified.gates
     ]
+    moved = {gate.id: gate for gate in certified.gates if gate.id in {g["id"] for g in MOVED}}
+    assert all(gate.skipped is None for gate in moved.values()), moved
+    assert moved["latency_stress"].evidence["n_backtests"] == 2, "every member re-run, twice"
+    assert {found["field"] for found in moved["param_plateau"].evidence["perturbations"]} == {
+        f"{FIRST}.notional",
+        f"{SECOND}.notional",
+    }
     assert certified.snapshot_id == made.composition.snapshot_id
     assert store.events(kind=BOOK_CERTIFIED)
     assert not ws.path("strategies", book_id).exists(), "a book composes no version"
@@ -419,3 +449,232 @@ def test_a_book_re_pinned_onto_other_members_keeps_its_draws_over_the_ones_it_he
     assert first in records.lineage(store, second), "its certificates at the window are looks"
     assert book.own_draws(store, first, [FIRST, SECOND]) == 2, "the card made before the re-pin"
     assert book.own_draws(store, first, ["demo_third", "demo_fourth"]) == 1
+
+
+# --- what a book refuses, and where ---------------------------------------------
+
+
+DRAFT_MEMBER = {key: value for key, value in DOCUMENT.items() if key not in CLASSIFICATION}
+
+
+def book_file(ws: Workspace, **changes: Any) -> Any:
+    """The book's file with these keys replaced, written where `hyp validate` reads it."""
+    return write_hypothesis(ws, {**BOOK_DOC, **changes})
+
+
+def test_a_book_naming_a_member_that_is_no_sleeve_is_refused(
+    ws: Workspace, store: StateStore
+) -> None:
+    members(ws, store)
+    register(ws, store, write_hypothesis(ws, {**DRAFT_MEMBER, "id": "demo_draft"}))
+
+    with pytest.raises(ValidationError, match="demo_draft is unclassified, and a sleeve_book"):
+        validate(
+            ws,
+            book_file(ws, members=[FIRST, "demo_draft"], derived_from=[FIRST, "demo_draft"]),
+        )
+
+
+def test_a_book_scored_on_another_objective_than_its_members_is_refused(
+    ws: Workspace, store: StateStore
+) -> None:
+    members(ws, store)
+    contribution = {
+        "objective": {"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 0.5}},
+        "constraints": [
+            {"id": "strategy_integrity"},
+            {"id": "edge_per_trade", "params": {"min_bps": 0.0, "k_se": 0.0}},
+        ],
+    }
+
+    with pytest.raises(ValidationError, match="demo_fast is scored on wf_sharpe_net"):
+        validate(ws, book_file(ws, **contribution))
+
+
+def test_a_book_classified_with_no_members_is_refused(ws: Workspace, store: StateStore) -> None:
+    members(ws, store)
+    with pytest.raises(ValidationError, match="names none"):
+        validate(ws, book_file(ws, members=None))
+
+
+def test_a_book_in_a_workspace_with_no_store_names_no_registered_member(ws: Workspace) -> None:
+    """A store that does not exist yet has registered nothing, and validation never makes one."""
+    ws.path("state.db").unlink()
+    write_evidence(ws)
+
+    with pytest.raises(ValidationError, match="demo_fast is not a registered hypothesis"):
+        validate(ws, book_file(ws, derived_from=[]))
+    assert not ws.path("state.db").exists()
+
+
+def test_a_member_whose_best_kept_no_measurement_is_refused_at_the_card(
+    ws: Workspace, store: StateStore
+) -> None:
+    book_id = registered_book(ws, store)
+    store.connection.execute("UPDATE cards SET measured_sha = NULL WHERE hyp_id = ?", (SECOND,))
+
+    with pytest.raises(PreconditionError, match="kept no measurement"):
+        book.card(ws, store, book_id)
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ("objective", "was scored on wf_contribution_bps"),
+        ("host", "measured against a host or a hold"),
+    ],
+)
+def test_a_member_measured_otherwise_than_the_book_reads_it_is_refused_at_the_card(
+    ws: Workspace, store: StateStore, change: str, said: str
+) -> None:
+    """A best whose stored measurement says it was scored on another objective, or beside a
+    host, though its registered file passed validation."""
+    book_id = registered_book(ws, store)
+    (sha,) = store.connection.execute(
+        "SELECT measured_sha FROM cards WHERE hyp_id = ? AND status = 'keep'", (SECOND,)
+    ).fetchone()
+    found = records._measurement(store, sha)
+    moved = (
+        replace(found, objective=found.objective.model_copy(update={"id": "wf_contribution_bps"}))
+        if change == "objective"
+        else replace(found, host=found.run)
+    )
+    store.connection.execute(
+        "UPDATE cards SET measured_sha = ? WHERE hyp_id = ?",
+        (records.record_measurement(store, moved), SECOND),
+    )
+
+    with pytest.raises(PreconditionError, match=said):
+        book.card(ws, store, book_id)
+
+
+def test_a_sleeve_is_no_book_to_card(ws: Workspace, store: StateStore) -> None:
+    members(ws, store)
+    with pytest.raises(PreconditionError, match="is not a classified sleeve_book"):
+        book.card(ws, store, FIRST)
+
+
+def test_a_member_whose_returns_do_not_vary_has_no_inverse_volatility_to_weight_by(
+    ws: Workspace, store: StateStore
+) -> None:
+    write_evidence(ws)
+    for hyp_id, source in ((FIRST, REVERTING), (SECOND, FLAT)):
+        classify(ws, store, document(id=hyp_id), source)
+        loop.begin(ws, store, hyp_id)
+        loop.end(ws, store, hyp_id)
+    book_id = classify(ws, store, BOOK_DOC)
+
+    with pytest.raises(PreconditionError, match="demo_slow: its research returns do not vary"):
+        book.card(ws, store, book_id)
+
+
+def test_a_member_whose_bytes_this_kanso_refuses_fails_the_book_s_integrity(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A best kept under an older kanso whose rules let its bytes through is scanned again by
+    this one: the book's card fails `strategy_integrity`, naming the member, and is no keep."""
+    book_id = registered_book(ws, store)
+    kept = records.cards_of(store, SECOND)[0]
+    run = next(run for run in records.runs_of(store, SECOND))
+    refused = store.put_blob(READING)
+    records.record_card(store, run, kept.model_copy(update={"strategy_sha": refused}))
+    store.connection.execute(
+        "UPDATE hypotheses SET best_sha = ? WHERE hyp_id = ?", (refused, SECOND)
+    )
+
+    made = book.card(ws, store, book_id)
+
+    assert made.card.status == "discard"
+    (integrity,) = [gate for gate in made.card.gate_results if gate.id == "strategy_integrity"]
+    assert not integrity.passed and SECOND in integrity.evidence["members"]
+
+
+def test_a_measurement_that_cannot_be_read_stands_in(ws: Workspace, store: StateStore) -> None:
+    book_id = registered_book(ws, store)
+    made = book.card(ws, store, book_id)
+    kept = records.cards_of(store, SECOND)[0]
+    records.record_card(
+        store,
+        next(run for run in records.runs_of(store, SECOND)),
+        kept.model_copy(
+            update={
+                "strategy_sha": store.put_blob(b"# unreadable\n"),
+                "measured_sha": store.put_blob(b"not a measurement"),
+            }
+        ),
+    )
+
+    searched = {
+        search.member: search
+        for search in book.searches(store, made.composition, "wf_sharpe_net", made.run)
+    }
+
+    assert (searched[SECOND].measured, searched[SECOND].stand_ins) == (1, 1)
+
+
+def test_a_book_has_no_host_to_run() -> None:
+    from kanso.classify.constructs.sleeve_book import CONSTRUCT
+
+    with pytest.raises(PreconditionError, match="attaches to nothing"):
+        CONSTRUCT.host_run(cast(Any, None), "snapshot", lambda host: host)
+
+
+def test_a_book_whose_members_snapshot_cannot_support_a_claim_names_the_member(
+    ws: Workspace,
+) -> None:
+    """Certification reads a book's members' snapshots: the first that cannot support a claim
+    is the book's, every reason naming the member."""
+    from types import SimpleNamespace
+
+    from kanso.certify import run as cert_run
+    from kanso.data import snapshot as snapshots
+    from tests.certify.test_run import a_manifest, snapshot_id
+
+    good = snapshot_id(ws)
+    a_manifest(ws, publication="unknown")
+    snapshots.freeze(ws)
+    bad = snapshot_id(ws)
+    subject = SimpleNamespace(
+        book=True,
+        members=(
+            (SimpleNamespace(snapshot_id=good, hyp=SimpleNamespace(id=FIRST)), 0.5),
+            (SimpleNamespace(snapshot_id=bad, hyp=SimpleNamespace(id=SECOND)), 0.5),
+        ),
+    )
+
+    held, reasons = cert_run._admissibility(ws, cast(Any, subject))
+
+    assert held.snapshot_id == bad
+    assert reasons and all(reason.startswith(f"{SECOND}: ") for reason in reasons)
+
+
+def test_parity_on_a_book_none_of_whose_members_was_compared_judges_nothing() -> None:
+    from kanso.certify import run as cert_run
+    from kanso.criteria import gates as registry
+    from tests.criteria.builders import build_run, context
+
+    result = cert_run._book_parity(
+        registry()["parity_replay"],
+        context(build_run((1.0, 2.0)), params={"ts_ns": 0}),
+        [(FIRST, None), (SECOND, None)],
+    )
+
+    assert result.passed and result.skipped is not None
+    assert result.skipped.startswith("no member's two code paths were compared")
+
+
+def test_a_composition_whose_member_card_is_gone_is_refused_before_anything_runs(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A composition names each member's card by its run and its bytes; one the store no longer
+    holds — pruned, say — cannot be run again as that member's own certification would run it."""
+    book_id = registered_book(ws, store)
+    book.card(ws, store, book_id)
+    write_plan(ws, book_id, gates=[*REQUIRED_GATES, TIMING_GATE, SEARCHED])
+    store.connection.execute(
+        "UPDATE cards SET strategy_sha = ? WHERE hyp_id = ?",
+        (store.put_blob(b"# moved\n"), SECOND),
+    )
+
+    with pytest.raises(PreconditionError, match=f"{SECOND} has no card of"):
+        certify(ws, store, book_id)

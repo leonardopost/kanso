@@ -277,6 +277,9 @@ CERT_STAGE: Final = "cert"
 CERTIFIABLE: Final = frozenset({"classified", "researching", "candidate", "certified"})
 """The statuses certification starts from: a draft has no construct, and the rest are over."""
 
+SKIP_REASON: Final = 200
+"""The longest reason a skipped gate records (`kanso.schemas.GateResult.skipped`)."""
+
 BOOK_CERTIFIED: Final = "book_certified"
 """The event a passing sleeve book records in place of a composition: no stage runs a book in
 this version, so it is certified and composes no version, and nothing is offered to paper."""
@@ -1255,7 +1258,7 @@ def _book_subject(
             ),
             None,
         )
-        if member_card is None:  # pragma: no cover - a composition names a card it read
+        if member_card is None:
             raise PreconditionError(
                 f"{hyp.id}: {pinned.hyp_id} has no card of {pinned.strategy_sha[:7]} in run "
                 f"{pinned.run_id}, which the book's composition names",
@@ -1981,11 +1984,9 @@ def _book_parity(
     }
     judged = {member: found for member, found in readings.items() if found.skipped is None}
     if not judged:
-        return skipped(
-            PARITY,
-            "no member's two code paths were compared: "
-            + "; ".join(f"{member}: {found.skipped}" for member, found in readings.items()),
-        )
+        member, found = next(iter(readings.items()))
+        said = f"no member's two code paths were compared; {member}: {found.skipped}"
+        return skipped(PARITY, said if len(said) <= SKIP_REASON else said[: SKIP_REASON - 1] + "…")
     return verdict(
         PARITY,
         all(found.passed for found in judged.values()),

@@ -25,6 +25,7 @@ from kanso.criteria.book import (
     combine,
     selection_null,
     strike,
+    t_of,
 )
 from kanso.criteria.run import Adjustment, Fill, FundingPayment, Trade
 from kanso.criteria.timing import struck_in
@@ -343,3 +344,64 @@ def test_a_book_correction_that_cannot_be_struck_fails_rather_than_skips() -> No
 
     assert found.skipped is None and not found.passed
     assert "no trial on the book's grid" in found.evidence["reason"]
+
+
+def test_a_series_too_short_or_flat_has_no_t() -> None:
+    assert t_of([1.0]) == 0.0
+    assert t_of([2.0, 2.0, 2.0]) == 0.0
+    assert t_of([1.0, 2.0, 3.0, 4.0]) > 0
+
+
+def test_a_null_with_no_search_is_refused() -> None:
+    with pytest.raises(ValidationError, match="has none"):
+        selection_null(np.ones(10), [], EQUAL, pick=MEAN, own_draws=1, seed=0)
+
+
+def test_the_bootstrap_variance_leaves_out_only_lags_that_weigh_nothing() -> None:
+    """Over a soxmr-length window the weights of most lags fall below `1e-12` and are left out;
+    the variance is the same, to the float, as the sum over every lag."""
+    from kanso.criteria.book import _bootstrap_variance
+
+    rng = np.random.default_rng(23)
+    periods = 720
+    deviations = rng.normal(size=(periods, 3))
+    deviations -= deviations.mean(axis=0)
+    block = block_length(periods)
+    q = 1.0 / block
+    every = np.sum(deviations * deviations, axis=0) / periods
+    for lag in range(1, periods):
+        weight = (1 - lag / periods) * (1 - q) ** lag + (lag / periods) * (1 - q) ** (periods - lag)
+        every = every + 2 * weight * np.sum(deviations[lag:] * deviations[:-lag], axis=0) / periods
+
+    assert _bootstrap_variance(deviations, block) == pytest.approx(every / periods, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("objective", "said"),
+    [(None, "objective"), ("wf_sharpe_net", "is not a contribution")],
+)
+def test_a_book_s_correction_judges_only_the_objective_it_deflates(
+    objective: str | None, said: str
+) -> None:
+    from kanso.criteria import gates as registry
+    from tests.criteria.builders import context, make_hyp
+
+    run = build_run((1.0, -0.5, 2.0, 0.5) * 5)
+    ref = (
+        None if objective is None else {"id": objective, "params": {"min_delta": 0.0, "k_se": 1.0}}
+    )
+    hyp = make_hyp(members=["demo_one", "demo_two"]).model_copy(
+        update={"objective": None if ref is None else make_hyp(objective=ref).objective}
+    )
+
+    found = registry()["deflated_contribution"].evaluate(
+        context(
+            run,
+            hyp=hyp,
+            params={"min_probability": 0.95},
+            research_run=run,
+            selection=lambda: pytest.fail("a correction that judges nothing strikes no null"),
+        )
+    )
+
+    assert found.passed and found.skipped is not None and said in found.skipped

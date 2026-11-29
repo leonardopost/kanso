@@ -174,6 +174,9 @@ CARD_STAGE: Final = "card"
 QUOTE_TYPE: Final = "quote"
 
 STATE_DB: Final = "state.db"
+
+BOOK: Final = "sleeve_book"
+"""The construct a file that runs nothing is classified as: no venue model is resolved for it."""
 """Where the workspace's state store lives, which records what every screen read."""
 """The data requirement a spread read from quotes needs."""
 
@@ -230,7 +233,8 @@ def admit(ws: Workspace, path: Path, source: bytes | None = None) -> Admitted:
     instruments = resolve_universe(ws, hyp.universe, hyp.windows.research.start, record=False)
     # A sleeve book runs nothing, so no venue model is resolved for it: its members' were,
     # when each was registered, and each runs under its own.
-    models = {} if hyp.members is not None else venue_models(ws, hyp, instruments)
+    book = hyp.members is not None or (hyp.construct is not None and hyp.construct.id == BOOK)
+    models = {} if book else venue_models(ws, hyp, instruments)
     _check_funding(hyp, instruments)
     _check_required(ws, hyp)
     _check_sizing(ws, hyp)

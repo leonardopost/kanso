@@ -190,8 +190,8 @@ def combine(parts: Sequence[tuple[float, CardRun]]) -> CardRun:
         currency=first.currency,
         venue_model=first.venue_model,
         held=_held(parts),
-        cushion=_optional(weights, [run.cushion for run in runs], periods, "cushion"),
-        carry=_optional(weights, [run.carry for run in runs], periods, "carry"),
+        cushion=_optional(weights, [run.cushion for run in runs], periods),
+        carry=_optional(weights, [run.carry for run in runs], periods),
         funding=tuple(
             payment
             for _, _, payment in sorted(
@@ -217,14 +217,13 @@ def _summed(
 
 
 def _optional(
-    weights: Sequence[float], series: Sequence[Sequence[float]], n: int, name: str
+    weights: Sequence[float], series: Sequence[Sequence[float]], n: int
 ) -> tuple[float, ...]:
     """A series only some runs keep — a member with no `book` policy keeps no carry — summed as
-    zeros where a run keeps none, and empty where none does."""
+    zeros where a run keeps none, and empty where none does. One a run keeps is parallel to its
+    period ends, which `CardRun` holds it to, and every member's ends are one grid."""
     if not any(series):
         return ()
-    if any(values and len(values) != n for values in series):
-        raise ValidationError(f"a member's {name} is not parallel to its period ends")
     return _summed(weights, [values or (0.0,) * n for values in series], n)
 
 
