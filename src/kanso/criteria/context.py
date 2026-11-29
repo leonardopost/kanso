@@ -97,6 +97,17 @@ class TrialFolds:
     periods: int
 
 
+@dataclass(frozen=True, order=True)
+class Reading:
+    """One reading of a search by its correction: how many draws it judged (`trials` in its
+    evidence) and the level it was struck at — the `level` it recorded, or, for a reading
+    recorded before readings were priced, its plan's threshold, the level it was struck at
+    then (`kanso.certify.looks.readings`)."""
+
+    trials: int
+    level: float
+
+
 @dataclass(frozen=True)
 class TrialSeries:
     """The trials of a search as per-period atoms on one grid, as the gate's caller read them
@@ -161,6 +172,11 @@ class GateContext:
       (`TrialSeries`), or `None` where the subject's card kept none a resample could stand on
       — what a search correction resamples its null from, read off stored measurements, so it
       runs nothing;
+    * `readings` are the readings at which the search's correction judged it before — at a
+      stall's precheck or a certificate, of the hypothesis or of any it derives from
+      (`kanso.certify.looks.readings`) — which a deflation prices beside `trials`, since a
+      search read again at a larger count had another chance to pass
+      (`kanso.criteria.gates.priced`). Empty wherever no caller counted them;
     * `lane_dir` and `pinned` are the lane directory and the sha256 of each blob the run
       pinned, which is what the scope rule is checked against;
     * `datasets` are the pinned snapshot's datasets with their observed and documented
@@ -214,6 +230,7 @@ class GateContext:
     prior_trials: int = 0
     trial_folds: Callable[[int], TrialFolds | None] | None = None
     trial_series: Callable[[int], TrialSeries | None] | None = None
+    readings: Sequence[Reading] = ()
     lane_dir: Path | None = None
     pinned: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     datasets: Sequence[DatasetFacts] = ()

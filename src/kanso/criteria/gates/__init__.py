@@ -45,7 +45,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
-from math import e, fsum, inf, sqrt
+from math import e, expm1, fsum, inf, log, sqrt
 from statistics import NormalDist, median
 from typing import ClassVar, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -55,6 +55,7 @@ import numpy as np
 from kanso.criteria.context import (
     Gate,
     GateContext,
+    Reading,
     count,
     number,
     skipped,
@@ -853,16 +854,18 @@ class _DeflatedSharpe:
         expected = expected_maximum(variance(metrics) / periods_per_year(research), searched)
         if error <= 0:
             return skipped(self.id, "the research return series does not vary")
-        resampled = _resampled(ctx, metrics, estimate / error, floor)
+        read = priced(searched, ctx.readings, floor)
+        resampled = _resampled(ctx, metrics, estimate / error, read.level)
         if not isinstance(resampled, str):
             checked, evidence = resampled
             return verdict(
                 self.id,
-                checked.probability >= floor,
+                checked.probability >= read.level,
                 {
                     "method": REALITY_CHECK,
                     "dsr": checked.probability,
                     "min_dsr": floor,
+                    **_reading(read),
                     "sharpe": estimate / scale,
                     "standard_error": error / scale,
                     "t": estimate / error,
@@ -873,12 +876,13 @@ class _DeflatedSharpe:
         dsr = NormalDist().cdf((estimate / scale - expected) / (error / scale))
         return verdict(
             self.id,
-            dsr >= floor,
+            dsr >= read.level,
             {
                 "method": EXPECTED_MAXIMUM,
                 "resampled": resampled,
                 "dsr": dsr,
                 "min_dsr": floor,
+                **_reading(read),
                 "sharpe": estimate / scale,
                 "standard_error": error / scale,
                 "expected_maximum": expected,
@@ -949,6 +953,18 @@ NO_SERIES: Final = (
 )
 
 
+def _reading(read: Priced) -> dict[str, object]:
+    """What a correction records of how its reading was priced: how many readings of the search
+    there have been, this one among them, their share sum `S`, the level this one was struck
+    at, and the chance a search with no edge passed at least one of them (`priced`)."""
+    return {
+        "readings": read.readings,
+        "reading_share": read.share,
+        "level": read.level,
+        "family_wise": read.family_wise,
+    }
+
+
 def _resampled(
     ctx: GateContext, metrics: Sequence[float], observed: float, level: float
 ) -> tuple[Checked, dict[str, object]] | str:
@@ -994,6 +1010,68 @@ def _resampled(
         "seed": f"{checked.seed:016x}",
         "excluded": dict(series.excluded),
     }
+
+
+@dataclass(frozen=True)
+class Priced:
+    """How a reading of a search is priced against the readings before it (`priced`)."""
+
+    readings: int
+    share: float
+    level: float
+    family_wise: float
+
+
+def priced(trials: int, readings: Sequence[Reading], threshold: float) -> Priced:
+    """The level a correction strikes this reading of a search at, given the readings of it
+    before: `threshold ** (1 / S)`, `S` the sum over every reading so far, this one among them,
+    of the share of the draws it was the first to read, `(nⱼ − nⱼ₋₁) / nⱼ`.
+
+    A search is read again at every stall and every certificate, each time on more draws, and
+    a correction at one level re-read that way passes a search with no edge more than once:
+    under independent draws, readings at `n₁ < n₂ < … < n_k` each struck at the level `λ`
+    pass none with probability `λ ** S` — a draw is held, at the first reading to read it, to
+    that reading's bar, and every later bar is higher. So `threshold ** (1 / S)` is the level
+    at which every reading so far, struck there as if this one were the last, would pass a
+    search with no edge with the threshold's complement together; where the draws move
+    together the chance is less. Struck as each was, at its own level `λⱼ`, they pass it with
+    `1 − Π λⱼ ** aⱼ` (`family_wise`, `realised`), which over readings struck at
+    `threshold ** (1 / Sⱼ)` is `1 − threshold ** Σ (aⱼ / Sⱼ)`, under
+    `1 − threshold ** (1 + ln S)`: about 0.10 at 0.95 over ten readings evenly spaced.
+
+    The readings are taken to be reads of one growing sequence of draws, each count's among
+    the next's; that holds for a hypothesis's own readings, and an ancestor that keeps
+    searching after a descendant was drafted from it reads draws the descendant's earlier
+    readings did not (`docs/backlog.md` row 347). A reading at this count or above read no
+    draw this one does not, so it adds nothing: a certificate is the same reading as its
+    precheck, and with none before, the level is the threshold.
+    """
+    earlier = [read for read in readings if 0 < read.trials < trials]
+    share = fsum(a for a, _ in _shares([*earlier, Reading(trials, threshold)]))
+    level = threshold ** (1 / share)
+    return Priced(
+        readings=len(earlier) + 1,
+        share=share,
+        level=level,
+        family_wise=realised([*earlier, Reading(trials, level)]),
+    )
+
+
+def realised(readings: Sequence[Reading]) -> float:
+    """The chance a search with no edge passed at least one of `readings`, each struck at its
+    own level, under independent draws: `1 − Π λⱼ ** aⱼ` (`priced`)."""
+    return -expm1(fsum(a * log(level) for a, level in _shares(readings)))
+
+
+def _shares(readings: Sequence[Reading]) -> list[tuple[float, float]]:
+    """Each reading's share of the draws it was the first to read, beside its level, in the
+    order of their counts."""
+    shares, before = [], 0
+    for read in sorted(readings):
+        if read.trials > before:
+            shares.append(((read.trials - before) / read.trials, read.level))
+            before = read.trials
+    return shares
 
 
 def expected_maximum(trial_variance: float, n_trials: int) -> float:
@@ -1068,16 +1146,18 @@ def _deflated_mean(
     if error <= 0:
         return skipped(gate, "the research estimate's error is zero, so nothing deflates it")
     searched = _searched(ctx, metrics)
-    resampled = _resampled(ctx, metrics, estimate / error, floor)
+    read = priced(searched, ctx.readings, floor)
+    resampled = _resampled(ctx, metrics, estimate / error, read.level)
     if not isinstance(resampled, str):
         checked, evidence = resampled
         return verdict(
             gate,
-            checked.probability >= floor,
+            checked.probability >= read.level,
             {
                 "method": REALITY_CHECK,
                 "probability": checked.probability,
                 "min_probability": floor,
+                **_reading(read),
                 name: estimate,
                 "standard_error_bps": error,
                 "t": estimate / error,
@@ -1091,12 +1171,13 @@ def _deflated_mean(
     probability = NormalDist().cdf((estimate - expected) / error)
     return verdict(
         gate,
-        probability >= floor,
+        probability >= read.level,
         {
             "method": EXPECTED_MAXIMUM,
             "resampled": resampled,
             "probability": probability,
             "min_probability": floor,
+            **_reading(read),
             name: estimate,
             "standard_error_bps": error,
             "expected_maximum_bps": expected,

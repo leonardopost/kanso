@@ -141,8 +141,11 @@ not at the window the hypothesis is registered under now (`plan`'s `sha`), so a 
 before a re-pin that moved the window is the look after those its planner was told of. The
 count is shown and judges nothing: every gate that
 judges, the search correction included, does so by the threshold the plan pins at any look, a
-stall's precheck as well, and a correction that skips passes at any look as at the first. One
-struck on a snapshot that cannot support a claim read no window and records none.
+stall's precheck as well, and a correction that skips passes at any look as at the first. The
+correction's own readings of the search are another count, of the research window rather than
+the hold-out, and it prices them itself: each reading is struck at the threshold raised for the
+readings of the same search before it (`kanso.criteria.gates.priced`). One struck on a snapshot
+that cannot support a claim read no window and records none.
 
 The verdict moves the hypothesis and never ends it: a pass certifies it, a fail returns it
 to research with the ids of its failing gates recorded where the proposer reads them, and
@@ -174,6 +177,7 @@ from kanso import ext
 from kanso.certify import certificate
 from kanso.certify.looks import INADMISSIBLE, read_no_window
 from kanso.certify.looks import looks as looks_at
+from kanso.certify.looks import readings as readings_of
 from kanso.certify.plan import plan as plan_for
 from kanso.certify.power import power, window_params
 from kanso.classify.construct import Harness, HostRef
@@ -973,12 +977,18 @@ def _research_context(
     run can reach a research gate whatever it reads; the trials are counted as certification
     counts them, and `trial_folds` reads them block by block off the measurements the store
     keeps, on the grid of the subject's newest card (`records.trial_folds`) — never off the
-    research run in hand, so the lane and the certification child read one matrix. Nothing the
+    research run in hand, so the lane and the certification child read one matrix. The search
+    correction is handed the readings it judged the search at before
+    (`kanso.certify.looks.readings`) — read from the store as it stands, so the lane's precheck,
+    the child's and the certificate the child writes, none of which records a reading before
+    the child has judged, are handed the same, while another certification of the family judged
+    at the same time is not seen (`docs/backlog.md` row 347). Nothing the
     certification window yields is set: no dataset facts, no volume, no cost re-run, no
     session prices and no replay. `rerun`, where given, runs the subject over the research
     window again with parameters moved.
     """
     objective = cast("ObjectiveRef", hyp.objective).id
+    correction = deflation_gate(objective)
     research = hyp.windows.research
     prior = records.prior_trials(store, hyp.id)
     return GateContext(
@@ -1001,6 +1011,7 @@ def _research_context(
         prior_trials=prior,
         trial_folds=lambda blocks: records.trial_folds(store, hyp.id, strategy_sha, blocks),
         trial_series=lambda folds: records.trial_series(store, hyp.id, strategy_sha, folds),
+        readings=readings_of(store, hyp.id, planned.id) if planned.id == correction else (),
         tunable=dict(tunable or {}),
         rerun=rerun,
     )

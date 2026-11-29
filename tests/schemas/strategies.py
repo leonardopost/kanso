@@ -676,6 +676,8 @@ def plans(draw: st.DrawFn) -> CertificationPlan:
             prior_trials=draw(st.integers(0, 500)),
             looks=draw(st.integers(0, 50)),
             forward_looks=draw(st.integers(0, 50)),
+            readings=draw(st.integers(0, 50)),
+            readings_bound=draw(st.floats(0.0, 1.0)),
         ),
         gates=[
             PlannedGate(id=gid, stage=stage, params=draw(PARAMS), rationale=draw(SAFE_TEXT))

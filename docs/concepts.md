@@ -3038,7 +3038,7 @@ gates      8 judged · 8 pass · 0 fail · 0 skipped
            pass  research_plateau          dropped=[], floor=2.4966824758492794, keep_fraction=0.25, n_backtests=8, n_fields=4, objective=net_edge_bps, perturb_pct=10.0, perturbations=[{'field': 'entry_z', 'direction': 'up', 'value': 2.2, 'metric': 11.416982463589926}, {'field': 'entry_z', 'direction': 'down', 'value': 1.8, 'metric': 8.965624926453094}, {'field': 'exit_z', 'direction': 'up', 'value': 0.55, 'metric': 9.267995951345217}, {'field': 'exit_z', 'direction': 'down', 'value': 0.45, 'metric': 10.436990288278363}, {'field': 'lookback', 'direction': 'up', 'value': 66, 'metric': 11.539589326698463}, {'field': 'lookback', 'direction': 'down', 'value': 54, 'metric': 8.807022144637795}, {'field': 'notional', 'direction': 'up', 'value': 11000.0, 'metric': 9.986729903397102}, {'field': 'notional', 'direction': 'down', 'value': 9000.0, 'metric': 9.98672990339708}], unperturbed=9.986729903397118
            pass  cost_stress               metric_a=5.146082462397, metric_b=0.14229404757398897, mult_a=2.0, mult_b=3.0, objective=net_edge_bps
            pass  bootstrap                 drawn_from=105, limit_pct=15.0, mdd_p95=0.36279330750000277, n=1000, objective=net_edge_bps, objective_ci90=[7.7637008358315, 12.235547163365215], resampled=sessions, statistic=edge_bps
-           pass  deflated_edge             bar_bps=1.984124198941591, block=7, edge_bps=9.986729903397118, excluded={'unmeasured': 0, 'other_objective': 0, 'off_grid': 0, 'other_reading': 0, 'unreadable': 0}, method=reality_check, min_probability=0.95, prior_trials=0, probability=1.0, resamples=999, rows=2, scored_trials=2, seed=2ba8827bc689baa5, standard_error_bps=1.0651735278786558, stored_probability=1.0, subject_row=0, t=9.37568353138307, trades=1003, trials=2, unstored=0, unstored_probability=1.0
+           pass  deflated_edge             bar_bps=1.984124198941591, block=7, edge_bps=9.986729903397118, excluded={'unmeasured': 0, 'other_objective': 0, 'off_grid': 0, 'other_reading': 0, 'unreadable': 0}, family_wise=0.050000000000000044, level=0.95, method=reality_check, min_probability=0.95, prior_trials=0, probability=1.0, reading_share=1.0, readings=1, resamples=999, rows=2, scored_trials=2, seed=2ba8827bc689baa5, standard_error_bps=1.0651735278786558, stored_probability=1.0, subject_row=0, t=9.37568353138307, trades=1003, trials=2, unstored=0, unstored_probability=1.0
 objective  net_edge_bps 10.149871 ± 1.322442
 power      resolves 4.202 at 80% · se 1.69 on the certification window from research's 9.987 ± 1.065 · embargoed_window passes 1.00 at the research estimate, 0.00 at zero
 per trade  net 10.16 bp ± 1.319 by session (t 7.7) · 425 trade(s) on 105 session(s)
@@ -3414,11 +3414,13 @@ save two of one subject under one pin, plan and engine, which collide (`docs/bac
 
 The count judges nothing. At every look each gate that judges, the search correction
 included, judges by the threshold of the plan its hypothesis has pinned when the look is
-made, and so does a stall's precheck, in the lane and in the child. A correction that judges
-by a threshold passes a search with no edge with a chance of about the threshold's complement
-at that look, so the lineage's chance of a false pass over its looks at one window is up to
-the sum of each look's own complement — not the threshold, and as good as the correction's
-own probability, which is a normal approximation. Over `L` looks whose corrections all judged
+made — the correction raised for its own earlier readings of the search, below — and so does
+a stall's precheck, in the lane and in the child. A correction that judges by a threshold
+passes a search with no edge with a chance of at most the threshold's complement at that
+look, so the lineage's chance of a false pass over its looks at one window is up to the sum
+of each look's own complement — not the threshold, and as good as the correction's own
+probability: the reality check's, measured at or under the complement, where the trials kept
+their series, and the expected maximum's where they did not, which holds no such size. Over `L` looks whose corrections all judged
 by one threshold that sum is `L × (1 − threshold)`; it is more where an earlier plan, or a
 sibling's, sat lower, and a look whose correction judged nothing adds up to one: one judged
 under a plan that carried no correction, as one made before the search's second draw is,
@@ -3434,7 +3436,31 @@ look is therefore a decision, and it stays the planner's: it is shown the looks 
 correction judged and by none where it judged nothing — and shown neither those thresholds
 nor which looks skipped — and that the threshold it sets adds its complement at every look
 its plan judges where the correction judges, and up to one where it skips, and sets that
-threshold inside the gate's range at a plan or a replan, as it always does. The certificate
+threshold inside the gate's range at a plan or a replan, as it always does.
+
+**A search read again is priced for its readings.** The correction judges the search behind a
+best at every stall's precheck and on every certificate, each time on the draws it had then,
+and a search read again on more draws has another chance to pass. Each judgement is a reading
+— one per count of draws, of the hypothesis or of any it derives from, read off the stalls'
+prechecks and the certificates (`kanso.certify.looks.readings`) — and the correction strikes
+each at `threshold ** (1 / S)`, `S` the sum over every reading so far, this one among them, of
+the share of the draws it was the first to read, `(nⱼ − nⱼ₋₁) / nⱼ`: struck there as if each
+were the last, every reading so far passes a search of independent noise with the threshold's
+complement together. Struck as each was, at its own level, they pass it with
+`1 − Π levelⱼ ** aⱼ`, which runs above the complement and stays under
+`1 − threshold ** (1 + ln S)` — at 0.95, 0.085 over five readings evenly spaced, 0.096 over
+ten, 0.112 over thirty, where one is 0.05 (`tests/criteria/test_readings.py`). The expected
+maximum this replaced was measured passing a search of noise 0.0054 of the time over ten
+prechecks at 0.95: across readings this is looser, by design, and the planner is shown how
+much — `readings` and `readings_bound`, the realised chance over the readings already taken,
+beside `looks`. The evidence records `readings`, `reading_share` (`S`), `level` and
+`family_wise`, that chance with this reading among them; `min_probability` (`min_dsr`) stays
+the plan's threshold. A reading at the count already read — a certificate after its own
+precheck — is that reading, and a reading recorded before readings were priced is taken at its
+threshold. The readings are taken as reads of one growing set of draws, and the store as it
+stands when each is made (`docs/backlog.md` row 347).
+
+The certificate
 records its look (`holdout`: the window, the look and the lineage), which `cert run` and
 `cert show` print on a `hold-out` line, and `kanso status` gives each hypothesis the looks
 its lineage has taken:

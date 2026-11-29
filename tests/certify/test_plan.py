@@ -36,6 +36,7 @@ from kanso.certify.plan import (
 )
 from kanso.criteria import library as lib
 from kanso.criteria.band import to_resolve
+from kanso.criteria.context import Reading
 from kanso.data.manifest import Manifest, dataset_id, write_manifest
 from kanso.errors import PreconditionError, ValidationError
 from kanso.hyp import add, hypothesis_dir, show
@@ -591,7 +592,8 @@ def test_the_planner_is_told_the_looks_its_lineage_has_taken_and_what_its_thresh
         "that plan carried no correction or the correction skipped — a skip judges nothing "
         "and passes, as the correction does while fewer than two cards of the search ran and "
         "traded, among other cases. You are not shown those thresholds, nor which looks "
-        "skipped. deflated_edge judges by the threshold you set at every look this plan "
+        "skipped. deflated_edge judges by the threshold you set — raised for its own readings "
+        "of the search, below — at every look this plan "
         "judges where it judges, and by none where it skips. So where every look's correction "
         "resampled the trials' series, the lineage's chance of a "
         "false pass over its looks at that window is at most the sum, over every look, of "
@@ -604,12 +606,44 @@ def test_the_planner_is_told_the_looks_its_lineage_has_taken_and_what_its_thresh
         "Where no series was kept it falls back to the expected maximum of the search from the "
         "trials' spread, which holds no such size"
     ) in seen[0].system, "the planner is told the fallback holds no size"
+    assert (
+        "Struck as each was, at its own level, the chance runs above that, and over S "
+        "readings stays under 1 − threshold^(1 + ln S)"
+    ) in seen[0].system, "the planner is told what its threshold bounds across readings"
+    assert '"readings": 0' in seen[0].user and '"readings_bound": 0.0' in seen[0].user
     assert "held to the threshold you set at every look," not in seen[0].system
     assert "is held to the threshold you set at every look this plan judges" not in (
         seen[0].system
     ), "a correction that skips holds a look to no threshold"
     assert "or to none where that plan carried no correction;" not in seen[0].system
     assert "over L looks at that window is at most L × (1 − threshold)" not in seen[0].system
+
+
+def test_the_planner_is_shown_the_readings_its_correction_made_and_the_chance_they_bound(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two readings of the search at five and ten draws, struck at 0.95 and at the level the
+    second was raised to: the plan records them and the chance a search of noise passed either,
+    and the planner is shown both beside the looks."""
+    from kanso.certify.looks import STALLED
+    from kanso.criteria.gates import priced
+
+    second = priced(10, [Reading(5, 0.95)], 0.95)
+    for trials, level in ((5, 0.95), (10, second.level)):
+        evidence = {"trials": trials, "level": level}
+        store.event(
+            STALLED,
+            HYP_ID,
+            {"precheck": {"gate": "deflated_edge", "judged": True, "evidence": evidence}},
+        )
+    script(ws, certify_plan=[answer()])
+    seen = prompts(monkeypatch)
+
+    written = plan(ws, store, HYP_ID)
+
+    assert written.inputs.readings == 2
+    assert written.inputs.readings_bound == pytest.approx(second.family_wise)
+    assert f'"readings_bound": {written.inputs.readings_bound}' in seen[0].user
 
 
 def a_forward_read(store: StateStore, of: str, last: date, *, via: str = "replay") -> None:

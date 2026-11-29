@@ -123,7 +123,11 @@ bounds across them — a false pass up to the sum of each look's complement of t
 its correction judged it by, one for a look whose correction judged nothing, under a plan
 that carried none or because the gate skipped, which passes; `L × (1 − threshold)` only where
 all `L` judged by one, and never the threshold — and wherever the gate judges, at every look,
-it judges by the threshold the plan pins. A look's complement is its size only where the
+it judges by the threshold the plan pins, raised for the correction's own earlier readings of
+the search to `threshold ** (1 / S)` (`criteria/gates`, `priced`), so that its readings so far,
+each struck there, pass noise with the threshold's complement together; struck as each was,
+over `S` they pass it under `1 − threshold ** (1 + ln S)`, which the planner is shown realised
+(`readings_bound`) beside the looks. A look's complement is its size only where the
 correction resampled the trials' stored series (`criteria/reality.py`, a studentized reality
 check whose size `tests/criteria/test_reality.py` holds at or under it on searches of noise);
 the expected maximum it falls back to where no series was kept holds no size, and the planner
