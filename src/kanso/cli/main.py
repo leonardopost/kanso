@@ -23,6 +23,7 @@ import typer
 
 from kanso import __version__, env, skills_sync, workspace
 from kanso.cli import align as align_commands
+from kanso.cli import book as book_commands
 from kanso.cli import cert as cert_commands
 from kanso.cli import classify as classify_commands
 from kanso.cli import data as data_commands
@@ -70,6 +71,7 @@ app.add_typer(data_commands.app, name="data")
 app.add_typer(screen_commands.app, name="screen")
 app.add_typer(hyp_commands.app, name="hyp")
 app.add_typer(research_commands.app, name="research")
+app.add_typer(book_commands.app, name="book")
 app.add_typer(models_commands.app, name="models")
 app.add_typer(align_commands.app, name="align")
 app.add_typer(cert_commands.app, name="cert")

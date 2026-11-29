@@ -66,6 +66,8 @@ MINIMUM_EMBARGO = timedelta(days=1)
 PERCENT = 100.0
 EMBARGO_HORIZONS = 5
 INTEGRITY_GATE = "strategy_integrity"
+MIN_MEMBERS: Final = 2
+"""The fewest sleeves a book holds: one would be the sleeve itself, measured again."""
 
 
 def embargo(horizon: str) -> timedelta:
@@ -509,6 +511,13 @@ class Hypothesis(Versioned):
     refuses evidence outside the workspace or whose bytes hash otherwise — read where the
     hypothesis's pinned file does not already state the block, and never again once it does,
     by a re-pin or by `kanso classify` — and a block an ancestor already states."""
+    members: list[HypId] | None = None
+    """The sleeves a `sleeve_book` holds: the registered hypotheses whose research bests it
+    combines at fixed weights and is carded and certified as (`docs/constructs.md`). Two or
+    more, each once, never the book itself; `kanso hyp validate` holds the rest — every member
+    a registered sleeve, one per lineage, and `derived_from` naming each member's lineage so
+    every count of trials holds its search. Scope, like the universe: changing it clears
+    `best`."""
     required_constraints: list[ConstraintRef] | None = None
     construct_: ConstructRef | None = Field(default=None, alias="construct")
     objective: ObjectiveRef | None = None
@@ -551,6 +560,7 @@ class Hypothesis(Versioned):
             raise ValueError("derived_from: repeats an id")
         if self.id in self.derived_from:
             raise ValueError(f"derived_from: {self.id!r} cannot derive from itself")
+        self._check_members()
         self.windows.check_embargo(self.horizon)
         self._check_resolution()
         self._check_by_instrument()
@@ -561,6 +571,21 @@ class Hypothesis(Versioned):
         self._check_depth()
         self._check_constraints()
         return self
+
+    def _check_members(self) -> None:
+        """A book's members are two or more sleeves, each named once, never the book."""
+        members = self.members
+        if members is None:
+            return
+        if len(members) < MIN_MEMBERS:
+            raise ValueError(
+                f"members: a sleeve book holds {MIN_MEMBERS} or more sleeves, and names "
+                f"{len(members)}"
+            )
+        if len(set(members)) != len(members):
+            raise ValueError("members: repeats an id")
+        if self.id in members:
+            raise ValueError(f"members: {self.id!r} cannot hold itself")
 
     def _check_period_target(self) -> None:
         """A period target the rest of the file lets the harness apply as it is written.

@@ -168,8 +168,9 @@ from __future__ import annotations
 
 import gc
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
+from functools import partial
 from math import inf
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -189,14 +190,15 @@ from kanso.criteria import (
     criteria_version,
     gates,
     objectives,
-    plannable,
 )
 from kanso.criteria import catalogue as toolbox
-from kanso.criteria.context import MovedRunError, skipped
+from kanso.criteria.book import PICKS, SelectionNull, combine, selection_null
+from kanso.criteria.context import Gate, MovedRunError, skipped, verdict
 from kanso.criteria.digest import session_edge
 from kanso.criteria.library import (
     SEARCH_TRIALS,
     deflation_gate,
+    plannable_for,
     required_cert_gates,
     required_deflation,
     research_gates,
@@ -218,9 +220,12 @@ from kanso.nautilus import backtest
 from kanso.replay.parity import Parity
 from kanso.replay.parity import parity as replay_parity
 from kanso.research import records
+from kanso.research.book import BOOK, composition_of, own_draws
+from kanso.research.book import searches as book_searches
 from kanso.research.lanes import DEFAULT_LANE
 from kanso.research.scheduler import CERTIFIABLE as CERTIFIABLE_EVENT
 from kanso.schemas import (
+    Card,
     Certificate,
     CertificationPlan,
     ConstructRef,
@@ -275,6 +280,13 @@ CERT_STAGE: Final = "cert"
 
 CERTIFIABLE: Final = frozenset({"classified", "researching", "candidate", "certified"})
 """The statuses certification starts from: a draft has no construct, and the rest are over."""
+
+SKIP_REASON: Final = 200
+"""The longest reason a skipped gate records (`kanso.schemas.GateResult.skipped`)."""
+
+BOOK_CERTIFIED: Final = "book_certified"
+"""The event a passing sleeve book records in place of a composition: no stage runs a book in
+this version, so it is certified and composes no version, and nothing is offered to paper."""
 
 CANDIDATE: Final = "candidate"
 CERTIFIED: Final = "certified"
@@ -392,6 +404,16 @@ class Subject:
     """The sessions each window warms on, resolved once when the subject is built so every
     run of a window — the subject's, the host's, a perturbation's — is fed the same span;
     `None` for a hypothesis that declares no warmup."""
+    members: tuple[tuple[Subject, float], ...] = ()
+    """A sleeve book's members, each the subject its own certification would run — its pinned
+    bytes, file, snapshot and venue model, read off the run the book's composition names —
+    with its weight; empty for every other subject. A book's run of a window is theirs,
+    combined (`kanso.criteria.book.combine`)."""
+
+    @property
+    def book(self) -> bool:
+        """Whether this subject is a sleeve book, run through its members."""
+        return bool(self.members)
 
     @property
     def certification(self) -> tuple[date, date]:
@@ -433,6 +455,8 @@ class Measured:
     host_research: CardRun | None = None
     benchmark_certification: CardRun | None = None
     benchmark_research: CardRun | None = None
+    members: tuple[Measured, ...] = ()
+    """A sleeve book's members' own measurements, in its members' order; empty otherwise."""
 
 
 @dataclass(frozen=True)
@@ -444,6 +468,8 @@ class _Researched:
     research: CardRun
     host: CardRun | None = None
     benchmark: CardRun | None = None
+    members: tuple[_Researched, ...] = ()
+    """A sleeve book's members' own research runs, in its members' order; empty otherwise."""
 
 
 @dataclass(frozen=True, init=False)
@@ -969,6 +995,7 @@ def _research_context(
     *,
     tunable: Mapping[str, float] | None = None,
     rerun: Callable[[Mapping[str, float]], CardRun] | None = None,
+    selection: Callable[[], SelectionNull] | None = None,
 ) -> GateContext:
     """What a research gate is handed, built from the research window's runs alone.
 
@@ -982,7 +1009,7 @@ def _research_context(
     (`kanso.certify.looks.readings`) — read from the store as it stands, so the lane's precheck,
     the child's and the certificate the child writes, none of which records a reading before
     the child has judged, are handed the same, while another certification of the family judged
-    at the same time is not seen (`docs/backlog.md` row 347). Nothing the
+    at the same time is not seen (`docs/backlog.md` row 353). Nothing the
     certification window yields is set: no dataset facts, no volume, no cost re-run, no
     session prices and no replay. `rerun`, where given, runs the subject over the research
     window again with parameters moved.
@@ -1014,6 +1041,7 @@ def _research_context(
         readings=readings_of(store, hyp.id, planned.id) if planned.id == correction else (),
         tunable=dict(tunable or {}),
         rerun=rerun,
+        selection=selection,
     )
 
 
@@ -1030,6 +1058,7 @@ def _research_readings(
     rerun: Callable[[Mapping[str, float]], CardRun] | None = None,
     stop_at_refusal: bool,
     unread: str | None = None,
+    selection: Callable[[], SelectionNull] | None = None,
 ) -> tuple[GateResult, ...]:
     """The plan's research gates judged on one research run, in the order `_research_order`
     fixes, each by its own `evaluate` on `_research_context`.
@@ -1074,6 +1103,7 @@ def _research_readings(
             folds,
             tunable=tunable,
             rerun=rerun,
+            selection=selection,
         )
         reading = found.evaluate(context)
         readings.append(reading)
@@ -1122,7 +1152,7 @@ def _refuse_unguarded(
     the gate does not guard would certify a contribution or a Sharpe whose timing was never
     told from its exposure.
     """
-    offered = plannable()
+    offered = plannable_for(subject.hyp)
     for guard in required_cert_gates(subject.objective_id):
         planned = next((gate for gate in plan.gates if gate.id == guard), None)
         if guard not in offered or (
@@ -1168,6 +1198,13 @@ def _subject(ws: Workspace, store: StateStore, hyp_id: str, sha: str | None) -> 
     cards = [card for card in records.cards_of(store, hyp_id) if card.strategy_sha == chosen]
     card = cards[-1]
     run = _run_of(store, hyp_id, card.run_id)
+    return _subject_of(ws, store, hyp_id, chosen, card, run)
+
+
+def _subject_of(
+    ws: Workspace, store: StateStore, hyp_id: str, chosen: str, card: Card, run: RunRecord
+) -> Subject:
+    """The subject one card of a hypothesis is, read off the run that produced it."""
     hyp = parse_yaml(
         Hypothesis, store.get_blob(run.hypothesis_sha).decode("utf-8"), HYPOTHESIS_FILE
     )
@@ -1177,6 +1214,8 @@ def _subject(ws: Workspace, store: StateStore, hyp_id: str, sha: str | None) -> 
             "to certify it as",
             remedy=f"run `kanso classify {hyp_id}` and research it again",
         )
+    if hyp.construct.id == BOOK:
+        return _book_subject(ws, store, hyp, chosen, card, run)
     harness = construct_for(hyp.construct.id, ws).harness(
         hyp, _host(ws, hyp.construct), version=run.host_version
     )
@@ -1210,6 +1249,57 @@ def _subject(ws: Workspace, store: StateStore, hyp_id: str, sha: str | None) -> 
         certification_prefix=backtest.warmup_prefix(
             hyp, (windows.certification.start, windows.certification.end), catalog, grains
         ),
+    )
+
+
+def _book_subject(
+    ws: Workspace, store: StateStore, hyp: Hypothesis, chosen: str, card: Card, run: RunRecord
+) -> Subject:
+    """A sleeve book's card as a subject: its composition's members, each read off the run
+    the composition names exactly as that member's own certification would read it, with the
+    weight the book's rule struck."""
+    composition = composition_of(store, chosen)
+    members: list[tuple[Subject, float]] = []
+    for pinned in composition.members:
+        member_run = _run_of(store, pinned.hyp_id, pinned.run_id)
+        member_card = next(
+            (
+                found
+                for found in reversed(records.cards_of(store, pinned.hyp_id))
+                if found.run_id == pinned.run_id and found.strategy_sha == pinned.strategy_sha
+            ),
+            None,
+        )
+        if member_card is None:
+            raise PreconditionError(
+                f"{hyp.id}: {pinned.hyp_id} has no card of {pinned.strategy_sha[:7]} in run "
+                f"{pinned.run_id}, which the book's composition names",
+                remedy=f"card the book again with `kanso book card {hyp.id}`",
+            )
+        member = _subject_of(ws, store, pinned.hyp_id, pinned.strategy_sha, member_card, member_run)
+        members.append((member, pinned.weight))
+    return Subject(
+        hyp=hyp,
+        construct=cast("ConstructRef", hyp.construct),
+        objective_id=cast("ObjectiveRef", hyp.objective).id,
+        strategy_sha=chosen,
+        hypothesis_sha=run.hypothesis_sha,
+        source=store.get_blob(chosen),
+        snapshot_id=composition.snapshot_id,
+        harness=Harness(
+            construct=BOOK,
+            hyp=hyp,
+            objective_mode="absolute",
+            entrypoint="",
+            base="",
+            template="",
+        ),
+        venue_model=card.venue_model,
+        capital=composition.capital,
+        folds=ws.config.research.folds,
+        period=ws.config.research.return_period,
+        catalog=catalog_path(ws),
+        members=tuple(members),
     )
 
 
@@ -1384,6 +1474,12 @@ def _tunable(subject: Subject) -> dict[str, float]:
     hypothesis injects; an attached construct's are the numeric construct parameters it was
     composed with, which is the whole of what a modifier is configured by.
     """
+    if subject.book:
+        return {
+            f"{member.hyp.id}.{name}": value
+            for member, _ in subject.members
+            for name, value in _tunable(member).items()
+        }
     if subject.host_source is None:
         return backtest.tunable(_request(subject, subject.certification))
     return {
@@ -1396,7 +1492,20 @@ def _tunable(subject: Subject) -> dict[str, float]:
 def _research(subject: Subject) -> _Researched:
     """Run the subject over the research window, with the benchmark's run beside it where
     its objective is measured against one and the host's for a relative construct: every
-    research run certification makes, made before the certification window is read."""
+    research run certification makes, made before the certification window is read. A
+    sleeve book's are its members', each made as its own certification would make it, and
+    combined at the composition's weights."""
+    if subject.book:
+        own = tuple(_research(member) for member, _ in subject.members)
+        return _Researched(
+            combine(
+                [
+                    (weight, found.research)
+                    for (_, weight), found in zip(subject.members, own, strict=True)
+                ]
+            ),
+            members=own,
+        )
     request = _request(subject, subject.research)
     research = _ran(subject, lambda: backtest.run(request, subject.catalog))
     benchmark = (
@@ -1446,6 +1555,20 @@ def _measure(subject: Subject, researched: _Researched | None = None) -> Measure
     from kanso.nautilus.venue import PRINT_SIZE
 
     research = _research(subject) if researched is None else researched
+    if subject.book:
+        own = tuple(
+            _measure(member, found)
+            for (member, _), found in zip(subject.members, research.members, strict=True)
+        )
+        weights = [weight for _, weight in subject.members]
+        return Measured(
+            certification=combine(
+                [(w, found.certification) for w, found in zip(weights, own, strict=True)]
+            ),
+            research=research.research,
+            evidence=_merged([found.evidence for found in own]),
+            members=own,
+        )
     request = _request(subject, subject.certification)
     backtest.stage_of(subject.hyp, subject.certification)
     instruments, chunks = backtest.window_chunks(request, subject.catalog)
@@ -1636,6 +1759,76 @@ class _Evidence:
         return volumes
 
 
+def _merged(evidences: Sequence[_Evidence]) -> _Evidence:
+    """A sleeve book's evidence: the smallest delay any member's window was published under, per
+    instrument and type, and each name's daily volume — the same bars whichever member read
+    them, so the largest any member folded for a day rather than their sum."""
+    first = evidences[0]
+    merged = _Evidence(first.opens_ns, (), prints=first.prints)
+    for evidence in evidences:
+        for key, lag in evidence.lags.items():
+            merged.lags[key] = min(merged.lags.get(key, inf), lag)
+        for held, into in (
+            (evidence._volume, merged._volume),
+            (evidence._printed, merged._printed),
+        ):
+            for name, days in held.items():
+                found = into.setdefault(name, {})
+                for day, value in days.items():
+                    found[day] = max(found.get(day, 0.0), value)
+    return merged
+
+
+def _book_run(
+    subject: Subject,
+    window: tuple[date, date],
+    standing: Sequence[CardRun],
+    *,
+    overrides: Mapping[str, float] | None = None,
+    costs: Mapping[str, float] | None = None,
+    moved: bool = False,
+) -> CardRun:
+    """A sleeve book's run of `window` again with some of it moved, combined at its weights.
+
+    `overrides` are the book's own parameters, each a member's named `<member>.<field>`
+    (`_tunable`): a member with one among them is run again with its own moved, through its
+    own request, and every other member's run of the window is `standing`'s. `costs` moves
+    every member's venue model, so every member is run again under it. `moved` marks a run
+    of the research window whose refusal of a moved setting is a verdict (`_ran`).
+    """
+    parts: list[tuple[float, CardRun]] = []
+    for (member, weight), held in zip(subject.members, standing, strict=True):
+        prefix = f"{member.hyp.id}."
+        own = {
+            name[len(prefix) :]: value
+            for name, value in (overrides or {}).items()
+            if name.startswith(prefix)
+        }
+        if not own and not costs:
+            parts.append((weight, held))
+            continue
+        request = _request(member, window, overrides=own or None, costs=costs)
+        run = _ran(
+            member,
+            partial(backtest.run, request, member.catalog),
+            moved=own if moved and own else None,
+        )
+        parts.append((weight, run))
+    return combine(parts)
+
+
+def _book_prices(subject: Subject, keys: Sequence[PriceKey]) -> SessionPrices:
+    """A sleeve book's certification window read once more for `keys`, through the member whose
+    universe holds the most of the names the keys name, the first of them at a tie: one pass, as
+    a subject's own is. A book is carded only where one member's universe holds every member's
+    (`kanso.research.book`), so that member holds them all; were a name left out, `entry_timing`
+    would fail naming it, with the certificate written and the look counted, and never raise
+    after the window was read."""
+    names = {name for name, _ in keys}
+    member, _ = max(subject.members, key=lambda held: len(names & set(held[0].hyp.universe)))
+    return _session_prices(member, keys)
+
+
 def _session_prices(subject: Subject, keys: Sequence[PriceKey]) -> SessionPrices:
     """The subject's certification window read once more and folded to `keys`.
 
@@ -1725,6 +1918,99 @@ def _instrument_of(point: object) -> str:
     return "" if instrument_id is None else str(instrument_id)
 
 
+def _admissibility(ws: Workspace, subject: Subject) -> tuple[Snapshot, list[str]]:
+    """The snapshot a subject is judged on and why it cannot support a claim, if it cannot. A
+    sleeve book's is its members': the first whose snapshot cannot, with each reason naming
+    the member, or the first member's when every one can."""
+    if not subject.book:
+        snapshot = read_snapshot(ws, subject.snapshot_id)
+        return snapshot, _inadmissible(ws, snapshot)
+    first: Snapshot | None = None
+    for member, _ in subject.members:
+        snapshot = read_snapshot(ws, member.snapshot_id)
+        first = first or snapshot
+        reasons = _inadmissible(ws, snapshot)
+        if reasons:
+            return snapshot, [f"{member.hyp.id}: {reason}" for reason in reasons]
+    assert first is not None  # noqa: S101 - a book holds two members or more
+    return first, []
+
+
+def _facts(
+    ws: Workspace, subject: Subject, snapshot: Snapshot, measured: Measured
+) -> tuple[DatasetFacts, ...]:
+    """Each dataset the subject's runs were pinned to, with the delays its window showed: a
+    sleeve book's, every member's snapshot's, each dataset once, at the smallest delay any
+    member's window showed it published under (`_merged`)."""
+    if not subject.book:
+        return _dataset_facts(ws, snapshot, measured.evidence.lags)
+    found: dict[str, DatasetFacts] = {}
+    for member, _ in subject.members:
+        held = read_snapshot(ws, member.snapshot_id)
+        for fact in _dataset_facts(ws, held, measured.evidence.lags):
+            found.setdefault(fact.dataset_id, fact)
+    return tuple(found[name] for name in sorted(found))
+
+
+def _selection(
+    store: StateStore, subject: Subject, research: CardRun
+) -> Callable[[], SelectionNull]:
+    """The joint selection null a sleeve book's search correction judges it on, struck once,
+    when the gate first asks, from the measurements every member's lineage kept."""
+    held: list[SelectionNull] = []
+
+    def strike() -> SelectionNull:
+        if not held:
+            composition = composition_of(store, subject.strategy_sha)
+            held.append(
+                selection_null(
+                    research.returns,
+                    book_searches(store, composition, subject.objective_id, research),
+                    composition.weighting,
+                    pick=PICKS[subject.objective_id],
+                    own_draws=own_draws(
+                        store, subject.hyp.id, [member.hyp_id for member in composition.members]
+                    ),
+                    seed=int(subject.strategy_sha[:16], 16),
+                )
+            )
+        return held[0]
+
+    return strike
+
+
+def _book_parities(
+    ws: Workspace, store: StateStore, plan: CertificationPlan, subject: Subject
+) -> tuple[tuple[str, Parity | None], ...]:
+    """Each member of a sleeve book replayed on both code paths, where the plan asks."""
+    return tuple((member.hyp.id, _parity(ws, store, plan, member)) for member, _ in subject.members)
+
+
+def _book_parity(
+    gate: Gate, context: GateContext, parities: Sequence[tuple[str, Parity | None]]
+) -> GateResult:
+    """`parity_replay` on a sleeve book: each member judged on its own replay, the book passing
+    when every member that was compared passes, and judging nothing when none was."""
+    readings = {
+        member: gate.evaluate(replace(context, session=found)) for member, found in parities
+    }
+    judged = {member: found for member, found in readings.items() if found.skipped is None}
+    if not judged:
+        member, found = next(iter(readings.items()))
+        said = f"no member's two code paths were compared; {member}: {found.skipped}"
+        return skipped(PARITY, said if len(said) <= SKIP_REASON else said[: SKIP_REASON - 1] + "…")
+    return verdict(
+        PARITY,
+        all(found.passed for found in judged.values()),
+        {
+            "members": {
+                member: found.evidence if found.skipped is None else {"skipped": found.skipped}
+                for member, found in readings.items()
+            }
+        },
+    )
+
+
 # --- the two code paths -------------------------------------------------------
 
 
@@ -1793,8 +2079,7 @@ def _judge(
             remedy=f"replan with `kanso cert plan {plan.hyp_id} --replan`",
         )
     objective = objectives()[subject.objective_id]
-    snapshot = read_snapshot(ws, subject.snapshot_id)
-    blocked = _inadmissible(ws, snapshot)
+    snapshot, blocked = _admissibility(ws, subject)
     if blocked:
         return (
             [_blocked(gate, snapshot, blocked) for gate in planned],
@@ -1814,6 +2099,9 @@ def _judge(
         move that kept nothing: `research_plateau` is in every plan, so a refusal here would
         refuse every certification of a best that runs only where the search left it, at
         every stall."""
+        if subject.book:
+            standing = [found.research for found in first.members]
+            return _book_run(subject, subject.research, standing, overrides=overrides, moved=True)
         request = _request(subject, subject.research, overrides=overrides)
         return _ran(subject, lambda: backtest.run(request, subject.catalog), moved=overrides)
 
@@ -1828,12 +2116,14 @@ def _judge(
         tunable=parameters,
         rerun=rerun_research,
         stop_at_refusal=spare is not None,
+        selection=_selection(store, subject, first.research) if subject.book else None,
     )
     checked = None if spare is None else spare(readings)
     if checked is not None and checked.spared:
         return None, checked
     measured = _measure(subject, first)
-    compared = _parity(ws, store, plan, subject)
+    compared = None if subject.book else _parity(ws, store, plan, subject)
+    parities = _book_parities(ws, store, plan, subject) if subject.book else ()
     value, se = objective.compute(
         measured.certification,
         subject.folds,
@@ -1844,23 +2134,30 @@ def _judge(
         measured.research, subject.folds, measured.host_research, measured.benchmark_research
     )
     stated = power(*researched, subject.research, subject.certification, window_params(plan))
-    facts = _dataset_facts(ws, snapshot, measured.evidence.lags)
+    facts = _facts(ws, subject, snapshot, measured)
     volume = measured.evidence.daily_volume
+    held = [found.certification for found in measured.members]
 
     def rerun(overrides: Mapping[str, float]) -> CardRun:
         """The subject over the certification window again, with parameters moved, read
         from the catalog a chunk at a time as the first run was."""
+        if subject.book:
+            return _book_run(subject, subject.certification, held, overrides=overrides)
         request = _request(subject, subject.certification, overrides=overrides)
         return _ran(subject, lambda: backtest.run(request, subject.catalog))
 
     def rerun_costs(costs: Mapping[str, float]) -> CardRun:
         """The subject over the certification window again under a venue model whose cost
         keys are replaced, the strategy as it was."""
+        if subject.book:
+            return _book_run(subject, subject.certification, held, costs=costs)
         request = _request(subject, subject.certification, costs=costs)
         return _ran(subject, lambda: backtest.run(request, subject.catalog))
 
     def session_prices(keys: Sequence[PriceKey]) -> SessionPrices:
         """The certification window read again, folded to the readings at these keys."""
+        if subject.book:
+            return _book_prices(subject, keys)
         return _session_prices(subject, keys)
 
     registry = gates()
@@ -1903,6 +2200,9 @@ def _judge(
             session_prices=session_prices,
             session=compared,
         )
+        if subject.book and gate.id == PARITY:
+            verdicts[gate.id] = _evaluated(gate, _book_parity(implemented, context, parities))
+            continue
         verdicts[gate.id] = _evaluated(gate, implemented.evaluate(context))
     return (
         [verdicts[gate.id] for gate in planned],
@@ -2054,6 +2354,11 @@ def _apply(ws: Workspace, store: StateStore, made: Certificate) -> None:
             "nautilus_version": made.nautilus_version,
         },
     )
+    if made.verdict == "pass" and made.construct.id == BOOK:
+        _set_failures(store, hyp_id, 0)
+        set_status(store, hyp_id, CERTIFIED)
+        store.event(BOOK_CERTIFIED, hyp_id, {"sha": made.sha7, "composed": None})
+        return
     if made.verdict == "pass":
         _set_failures(store, hyp_id, 0)
         set_status(store, hyp_id, CERTIFIED)

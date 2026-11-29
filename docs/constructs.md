@@ -8,7 +8,7 @@ measures, and what class the lane's `strategy.py` has to define. `docs/concepts.
 the surrounding vocabulary; this page is the catalogue.
 
 **The catalogue is the domain, not a menu of what this version implements.** Three of the
-seven constructs below cannot be run in 0.1.0, and they are in the catalogue anyway. A
+constructs below cannot be run in this version, and they are in the catalogue anyway. A
 taxonomy that names only what is built teaches an operator to misclassify their own idea —
 a forecast that does not trade by itself gets written up as a sleeve, and the thing that
 gets measured is the wrapper somebody improvised around it rather than the forecast. So
@@ -36,6 +36,7 @@ not the refusal are elided as `…`.*
 | `alpha` | A return forecast that does not trade by itself; combined with other alphas inside an alpha-combining sleeve. | a sleeve | absolute | classification only |
 | `execution` | How a host's orders are worked: order types, passive or aggressive tactics, slicing — implementation shortfall. | a sleeve | relative | classification only |
 | `allocation` | Capital or risk allocation across sleeves: risk parity, regime switching, a strategy of strategies. | the portfolio | relative | classification only |
+| `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; no stage runs one yet |
 
 Three declarations carry all of that, and each one refuses something.
 
@@ -50,7 +51,8 @@ Three declarations carry all of that, and each one refuses something.
   nothing more.
 
 A construct may also declare **`params`**, a fixed set of names with a fixed set of values
-each. Only `filter` declares any: `scope`, one of `time` or `instrument`. A parameter the
+each. Two declare any: `filter`, `scope`, one of `time` or `instrument`; and `sleeve_book`,
+`weighting`, one of `inverse_vol` or `equal`. A parameter the
 construct does not declare, or a value outside its set, is refused by `hyp validate` and
 `hyp add` (exit 3). The check is the construct's own — the same call the runner makes when it
 builds the harness — so a classification validation admits is one a run accepts:
@@ -201,6 +203,212 @@ comes on its own: a sleeve that composes a new version puts every hypothesis att
 it that is idle — neither running, nor queued, nor held by a lane — back in the queue, with
 a `host_composed` event naming the version, so an overlay registered against a host that
 was not yet composed under its rule begins the moment the host is.
+
+## `sleeve_book`: a book of researched sleeves
+
+Every attached construct waits for a certified host, and nothing certified is nothing to
+attach to; a sleeve is one strategy. Sleeves researched apart — each in its own lane, each its
+own search — have no route to be judged together, though a fixed-weight book of sparse,
+weakly correlated sleeves can carry a t that none of them does alone. `sleeve_book` is that
+route: a hypothesis whose subject is a fixed-weight book of other hypotheses' research bests,
+carded on the research window and certified on the hold-out as one subject, under the same
+plan rules as any other. It runs no code of its own: every number is the members' own runs,
+made by the runner from each member's pinned bytes, combined by weights struck before any
+window it is judged on was read.
+
+**It is declared like any hypothesis, with one key more.** `members` names the registered
+sleeves whose bests it holds, and the construct's one parameter, `weighting`, is the rule that
+strikes their weights — `inverse_vol` or `equal`, chosen by the classifying model or stated in
+the file, and never defaulted:
+
+```yaml
+members: [smr_tape_confirm, smr_open_gap_soxl, smr_daily_ext, smr_relval]
+derived_from: [smr_tape_confirm, smr_bar_shape, smr_open_gap_soxl, smr_open_gap,
+               smr_daily_ext, smr_relval]
+construct: {id: sleeve_book, params: {weighting: inverse_vol}}
+objective: {id: wf_contribution_bps, params: {min_delta: 0.0, k_se: 1.0}}
+prior_trials: {count: 3, source: evidence/smr_book-choice.md, sha256: <digest>}
+```
+
+**Which sleeves it may hold is checked where the file is judged** (`kanso hyp validate`,
+`kanso hyp add`, exit 3; and as complaints on the classifying model's answer):
+
+* two or more members, each named once, none the book itself, each a registered hypothesis
+  classified `sleeve` — a book holds sleeves, not other books or attached constructs;
+* **one member per lineage.** Two members joined by `derived_from`, either way and through any
+  other registered hypothesis that is not a book, are one search seen twice — a refinement
+  and its parent correlate as one sleeve does with itself — so a book naming both is refused,
+  naming the lineage. A book is no search of its own and joins nothing, but a hypothesis that
+  derives from a book was chosen by its members' research, so it is in every member's lineage
+  and joins them, as one that names two members does. Which member to keep is the operator's
+  choice, and it is not made for them: a rule that kept the better-scoring one would be a
+  selection no count prices — the operator's own choice is declared, below;
+* **the choice is declared, with its basis.** A book states `prior_trials`: how many
+  compositions — member sets with their weighting — its own was chosen among, its own
+  included, and the evidence of how its members were chosen, read and hashed as any
+  `prior_trials` evidence is. `count: 1` says the members were fixed before any member's
+  research was read, and the evidence says how; a book whose members were picked from a table
+  of research scores, or of several combinations tried, counts every row of it;
+* **`derived_from` names every member and every hypothesis of each member's lineage**, so the
+  family every count of trials is read over (`kanso.research.records.family`) holds every
+  card and every declared `prior_trials` grid of every search the book was chosen from —
+  the remedy names the ones missing;
+* the members' registered files and the book's agree on the windows, the capital, the
+  horizon and the resolution, and the book's `universe` and `data_requirements` are the
+  union of theirs, so the planner, the power statement and every gate read the book's own
+  file as the facts of what it holds; and one member's universe holds every member's names,
+  since the certification window is read for the book's trades' prices through one member;
+* the objective, once there is one, is the members' own and one of the two period-return
+  objectives, `wf_contribution_bps` or `wf_sharpe_net`: the book's search is priced from its
+  members' trials, which are numbers in their objective's units, and its selection null is
+  struck on per-period returns;
+* none of the keys that configure how a strategy runs — `costs`, `sizing`, `book`,
+  `period_target`, `warmup`, `benchmark`, `depth`, `session_scope`, `bar_resolution` — since
+  a book runs nothing; each member runs under its own registered file;
+* every card-stage constraint is one whose library file declares `books: true`.
+
+**The weights are struck once, from research, before any hold-out look.** `kanso book card ID`
+reads each member's best — the newest keep of the bytes its hypothesis holds as best, and the
+measurement that card kept — and strikes the weights from those research runs: `inverse_vol`
+gives each member the inverse of the standard deviation of its per-period returns over the
+research window, `equal` gives each `1/k`, and both are scaled to sum to one. They are pinned
+with the members' bytes in the book's **composition** (`kanso.schemas.BookComposition`), whose
+sha is the book card's `strategy_sha`; certification reads them from it and never strikes them
+again, so nothing the certification window holds can move them.
+
+**One capital, never rescaled to whichever members are active.** Every member's research run
+is at the same capital, which is the book's, and the book holds `w_i` of each: its return
+each period is `Σ w_i r_i`, its equity `Σ w_i e_i`, its trades and fills each member's scaled
+by its weight. A member that is flat leaves its share idle rather than lending it to the
+others: re-weighting the book to whichever sleeves are trading raises the return on capital
+of the active ones and lowers the book's Sharpe, which is what certification reads, and a
+fixed split of independent sleeves is what maximises it. The ledger that hands several
+versions room from one balance (`kanso.nautilus.book`) is a different book — members sized to
+the whole capital and cut to what is left — and is not this construct's arithmetic.
+
+**Its members must agree on what they were measured under.** A book card refuses (exit 2),
+naming the member, a member with no best or whose best kept no measurement, a best carded
+under a file whose windows are not the book's, a measurement scored under another objective,
+struck over another window, in another currency, at other folds or period ends, or under
+another criteria version, members struck at a capital other than the one the book states, and
+a best charged under another venue model: the combination is struck period by period at one
+capital and its fills are re-priced by one model, so a member whose periods close at other
+instants or whose costs were another schedule's is not combined in this version. The members
+may sit on different snapshots; each is run on its own. The criteria version they share is
+recorded in the composition; the book card's own measurement records the kanso that scored it.
+The card holds one member per lineage again, against the hypotheses registered since the book
+was, and refuses a composition the book already carded under the same pins — its file and this
+kanso's criteria — which would be one draw recorded twice.
+
+**A card of the book runs no backtest.** Its combined research run is struck from the members'
+stored measurements and judged by the book's constraints as any card's is; `strategy_integrity`
+scans every member's bytes again, under this kanso's rules. The card is a run of one card,
+closed as it is written, kept when every constraint passes, and moves the book's best by the
+rule any keep does. Every book card is a trial of the book, so measuring a second composition
+is a second draw of it, priced as below.
+
+**How it certifies.** `kanso cert plan ID` and `kanso cert run ID` are the commands, with every
+rule a plan is held to: the search correction for the objective from the second draw, with
+its threshold; `entry_timing` on `wf_contribution_bps` and `wf_sharpe_net`; `embargoed_window`,
+`walk_forward_consistency`, `research_plateau`, `publication_lag`, `parity_replay`; both paper
+gates, `paper_forward` and `forward_holdout`, each with both parameters. Which gates, which
+thresholds and which values are the planner's, as for any hypothesis. What differs is the
+subject:
+
+* the plan may name a card or certification gate only where its library file declares
+  `books: true` — a gate whose arithmetic reads the book's combined run, or a part this
+  version supplies member by member — and the planner is shown those alone; paper and live
+  gates are offered as for every hypothesis, since stages run them, and no stage runs a book
+  in this version;
+* each member is run again exactly as its own certification would run it — its pinned
+  hypothesis bytes, snapshot and venue model — over the research window, then the
+  certification window, and the book's run of each window is their combination at the pinned
+  weights;
+* `research_plateau` and `param_plateau` move each member's own parameters, named
+  `<member>.<field>`, re-running that member alone; `latency_stress` re-runs every member under
+  the moved latency; `parity_replay` replays every member on both code paths and passes when
+  every one that compared passes; `entry_timing` shifts the book's combined trades, read from
+  the certification window through a member whose universe holds every name the book traded;
+* a member whose snapshot cannot support a claim fails the book's certificate as it would
+  fail its own; the certificate records the members' snapshots joined by `+` and writes the
+  composition's bytes beside itself as `<sha7>.py`, where every certificate keeps its subject's;
+* **a passing book is certified and composes nothing.** No version is written, nothing is
+  offered to the paper stage, and `promote` has nothing to move: a `book_certified` event says
+  so. Running a book on the paper and live paths — each member as its own sleeve at its weight
+  of the book's capital, the same generated implementation every card and certificate ran,
+  with the book's realised objective struck by this combination from their realised runs — is
+  the next version's, and until then the plan's paper and live gates are pinned and judge
+  nothing.
+
+**Its search is priced in full.** A book inherits its members' selection: each member is the
+maximum of its own search, and a sum of maxima over-reads as a sum of means does not. Three
+things price it.
+
+* **Every count is the family's.** Because `derived_from` names every member's lineage, a book's
+  `n_trials`, the `prior_trials` it is priced over, the rule from which a plan carries its
+  correction, and the looks its lineage has taken at the certification window
+  (`kanso.certify.looks`) all hold every member's search — a member's certificate on that
+  window is a look the book's lineage took. The same link runs the other way: registering a
+  book joins its members in the `derived_from` graph the looks and `kanso status` read, so from
+  then on each member's lineage holds the others, and a certificate or a forward look one
+  member takes is counted as a look of every other member's lineage too — including ones taken
+  before the book was registered. A book is joined to every member it has held — its file's and
+  those of every file a run of it pinned — so a book re-pinned onto other members stays in the
+  lineage of the ones it carded, and a certificate it took over them stays one of their looks.
+  The count only grows, and judges nothing.
+* **The correction judges a book on a joint selection null.** The objective's deflation gate,
+  on a book, does not compare the book's number with the expected maximum of its trials' —
+  the book is not one of those draws, and a book at full capital would clear any of them while
+  the same book split would clear none. It asks instead how large the same book's mean return
+  per period would be if every trial of every member's search had zero mean. From the
+  measurement every card keeps, each trial of each member's lineage that was scored under the
+  book's objective over the book's window and period ends, at the book's capital and currency
+  and under its venue model, is a column — a return per period is a number in currency, so a
+  trial struck at another capital or charged under another schedule is another number on the
+  same grid, and stands in instead; each column is centred on its own mean, and every column is
+  resampled together by one stationary bootstrap — `1999` resamples, a mean block of `L + 1`
+  periods at the Newey–West lag `L = floor(4 (T/100)^(2/9))` the objectives' errors already
+  use, seeded from the book's subject — so the dependence between trials and between searches
+  is kept. In each resample each member's search picks its trial **by the rule its own search
+  kept its best by**: the largest mean return per period under `wf_contribution_bps`, whose
+  keep rule ranks by it, and the largest mean over spread under `wf_sharpe_net` — a null that
+  picked by another rule would not be the selection the bests came from, and measured on
+  planted searches whose trials' volatilities spread tenfold, bests kept by mean passed 15–23%
+  of no-edge books at 0.95 against a null that picked by t. Its draws that kept no measurement
+  on the grid — a crash-free card under another objective, off the grid or at another reading,
+  a declared `prior_trials` setting — stand in as independent normal draws as dispersed as its
+  most dispersed column on the rule's own scale, the largest such a draw can be expected to
+  reach among draws that do not move against each other (Sudakov–Fernique). The picks are
+  weighted by the book's own rule into a book read by its mean, as the observed book is, not by
+  a t: a resample of blocks reads every series' error wider than it is, so a t struck on each
+  resample runs narrow, and a book sums several searches' picks, which compounds it. Each
+  trial's resampled deviations are widened where the bootstrap's own variance of its mean falls
+  short of the objective's error of it, so the null is never narrower than the error every
+  mean is judged by. Measured on planted books with no edge, bests kept as kanso keeps them —
+  three searches of twenty correlated trials over 150 periods, 150 books a configuration —
+  3.3–5.3% pass at a threshold of 0.95, by either rule and either weighting, with the
+  volatilities equal or spread tenfold, and 0–4.7% where half of each search kept no
+  measurement and stood in; on four searches of thirty trials, a t on the book with no
+  correction passed 90–93% of such books.
+  `p = (1 + #{m* ≥ m}) / (1 + 1999)`, multiplied by the book-level draws below, and the gate
+  passes when `1 − p` reaches the plan's threshold. The evidence states every family's columns
+  and stand-in draws, the observed book's mean and t, the null's mean, 95th percentile and
+  maximum, and both p's.
+* **The book's own choices are draws.** The member choice is declared (`prior_trials`, above),
+  and every registered book that has held a member of a lineage the certified composition's
+  members hold — named in its `derived_from` or not, and holding them now or before a re-pin
+  moved its file onto others — is another draw of one choice: each adds the compositions it
+  declares and every card of it beyond its first, which is the composition its file names. Two
+  books are two choices even where they cite one evidence file. That sum multiplies the null's
+  p, which holds under any dependence between the draws. The members it is struck over are the
+  composition's being certified, so `cert run --sha` of a card made before the book's own re-pin
+  is priced over the members that card holds.
+
+**What it refuses, and where.** `kanso research begin` on a book is refused (exit 2), since no
+lane researches a composition; `kanso book card ID` is the book's research. `kanso research
+queue add` refuses it the same way. A plan that names a gate without `books: true` is sent back
+with the complaint, as one naming a gate that does not exist is; a pinned one is refused (exit
+3) with `--replan`.
 
 ## The three that classify but do not run
 

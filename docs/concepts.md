@@ -92,10 +92,19 @@ measured on its own or against its host, and which class the lane's `strategy.py
 define.
 
 The catalogue is **the domain, not a menu of what this version implements.** Three of the
-seven constructs cannot be run in 0.1.0, and they are in the catalogue anyway, because a
+constructs cannot be run in this version, and they are in the catalogue anyway, because a
 taxonomy that names only what is built teaches an operator to misclassify their own idea.
 Classification accepts one of those honestly and `research begin` refuses it, naming the
 seam that would make it runnable — late on purpose. `docs/constructs.md` is the catalogue.
+
+One construct is not researched in a lane at all. A **sleeve book** (`sleeve_book`) holds a
+fixed share of other hypotheses' research bests, struck by a weighting rule from research
+before any hold-out is read, and is carded from the measurements its members' cards kept
+(`kanso book card`) and certified as one subject, each member run again as its own
+certification would run it. Its `derived_from` names every lineage it was chosen from, so every
+count of trials and every look holds its members' searches, and its search correction judges
+it on a joint selection null struck from those searches' stored trials rather than on their
+expected maximum, of which a book is no draw.
 
 ## Objective, and why a constraint is never one
 
@@ -2697,7 +2706,8 @@ its host's as `session_of(ctx.ts_event)`, which `kanso.nautilus.strategy` hands 
 session` or `session = …` in the class body — is refused by `strategy_integrity` once its
 workspace runs a kanso that has it, and `kanso doctor`'s `base names` check names it; rename
 yours. Of a card's or a version's stored bytes, kanso scans again only those a research run
-begins from, at its baseline, and `kanso doctor`'s `base names` check reads only
+begins from, at its baseline, and those a sleeve book holds, which `kanso book card` scans as
+the book's `strategy_integrity` and runs none of, and `kanso doctor`'s `base names` check reads only
 `hypotheses/<id>/strategy.py`. Every other step runs them as they were stored: certification
 (`kanso cert run`), composition (`kanso strat compose`, and the one that follows a passing
 certificate), the measurement a deploy, a promotion or a demotion makes again of a version at
@@ -3458,7 +3468,7 @@ beside `looks`. The evidence records `readings`, `reading_share` (`S`), `level` 
 the plan's threshold. A reading at the count already read — a certificate after its own
 precheck — is that reading, and a reading recorded before readings were priced is taken at its
 threshold. The readings are taken as reads of one growing set of draws, and the store as it
-stands when each is made (`docs/backlog.md` row 347).
+stands when each is made (`docs/backlog.md` row 353).
 
 The certificate
 records its look (`holdout`: the window, the look and the lineage), which `cert run` and

@@ -34,6 +34,7 @@ from kanso.errors import PreconditionError
 from kanso.schemas import GateResult, Hypothesis, ParamValue
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
+    from kanso.criteria.book import SelectionNull
     from kanso.criteria.timing import PriceKey, SessionPrices
 
 
@@ -201,7 +202,11 @@ class GateContext:
       reads the window to use;
     * `looks` is how many looks the subject's lineage has taken at the hold-out window the gate
       reads, counted by its caller (`kanso.certify.looks`) and copied into the evidence of the
-      gate that reads that window; it judges nothing, and is `None` wherever no caller counted.
+      gate that reads that window; it judges nothing, and is `None` wherever no caller counted;
+    * `selection` is, for a sleeve book alone, the joint selection null its search is priced by
+      (`kanso.criteria.book.selection_null`), struck by its caller from the measurements every
+      member's lineage kept, once and only when a deflation gate asks: a book is no draw of its
+      trials, so the search correction judges it on this rather than on their expected maximum.
 
     A gate never runs anything itself: `rerun`, `rerun_costs` and `session_prices` are
     supplied by whoever ran the subject in the first place, so a perturbed run is measured,
@@ -242,6 +247,7 @@ class GateContext:
     rerun_costs: Callable[[Mapping[str, float]], CardRun] | None = None
     session_prices: Callable[[Sequence[PriceKey]], SessionPrices] | None = None
     looks: LookCount | None = None
+    selection: Callable[[], SelectionNull] | None = None
 
 
 class MovedRunError(PreconditionError):

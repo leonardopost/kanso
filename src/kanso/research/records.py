@@ -130,6 +130,7 @@ candidate would build again.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import zlib
@@ -482,21 +483,62 @@ def lineage(
     return tuple(found)
 
 
+NO_PROGRAM: Final = hashlib.sha256(b"").hexdigest()
+"""The program a sleeve book's run pins: none, the empty blob, since no lane researches one."""
+
+
 def links(store: StateStore) -> dict[str, set[str]]:
     """Every registered hypothesis with the registered hypotheses one `derived_from` link
     joins it to, either way: the graph `lineage` walks, read off each registered file's
     `derived_from` under its newest registration, as `family` reads it, each file once. A
     name no hypothesis is registered under links nothing, and a hypothesis that names itself
-    round through others is linked to each of them once."""
+    round through others is linked to each of them once.
+
+    A sleeve book is linked besides to every member it has held (`held_members`): a book
+    re-pinned onto other members has still carded, and perhaps certified, the ones it held
+    before, and a look it took over them is one of their lineage's."""
     rows = store.connection.execute("SELECT hyp_id, hypothesis_sha FROM hypotheses").fetchall()
     linked: dict[str, set[str]] = {str(row["hyp_id"]): set() for row in rows}
     for row in rows:
         child = str(row["hyp_id"])
-        for parent in _derived_from(store, row["hypothesis_sha"]):
-            if parent in linked:
+        newest = _document(store, row["hypothesis_sha"])
+        parents = newest.get("derived_from")
+        named = tuple(str(parent) for parent in parents) if isinstance(parents, list) else ()
+        for parent in (*named, *_held(store, child, newest)):
+            if parent in linked and parent != child:
                 linked[child].add(parent)
                 linked[parent].add(child)
     return linked
+
+
+def held_members(store: StateStore, hyp_id: str) -> tuple[str, ...]:
+    """Every member a hypothesis has held as a sleeve book, first seen first: those its newest
+    registration's `members` names, and those named by every file a book run of it pinned — the
+    file each book card was struck under, whose members are its composition's — so a book
+    re-pinned onto other members still holds, here, the ones it carded before. A book's run pins
+    no program (`NO_PROGRAM`), which is how its runs are told from a lane's without reading every
+    file a lane pinned. Nothing for a hypothesis that never named members."""
+    row = store.connection.execute(
+        "SELECT hypothesis_sha FROM hypotheses WHERE hyp_id = ?", (hyp_id,)
+    ).fetchone()
+    return _held(store, hyp_id, {} if row is None else _document(store, row[0]))
+
+
+def _held(store: StateStore, hyp_id: str, newest: Mapping[str, Any]) -> tuple[str, ...]:
+    """`held_members`, the newest registration's file already read as `newest`."""
+    documents = [newest] + [
+        _document(store, row[0])
+        for row in store.connection.execute(
+            "SELECT DISTINCT hypothesis_sha FROM runs WHERE hyp_id = ? AND program_sha = ?",
+            (hyp_id, NO_PROGRAM),
+        ).fetchall()
+    ]
+    found: dict[str, None] = {}
+    for document in documents:
+        members = document.get("members")
+        if isinstance(members, list):
+            found.update(dict.fromkeys(str(member) for member in members))
+    return tuple(found)
 
 
 def _derived_from(store: StateStore, sha: object) -> tuple[str, ...]:

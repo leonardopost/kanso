@@ -23,7 +23,7 @@ from kanso.schemas.base import (
     Sha256,
     Versioned,
 )
-from kanso.schemas.book import BookLeverage, SharedBook
+from kanso.schemas.book import WEIGHTINGS, BookComposition, BookLeverage, BookMember, SharedBook
 from kanso.schemas.catalogue import (
     Applies,
     ConstructItem,
@@ -151,6 +151,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "TASK_CLASSES",
     "TIERS",
+    "WEIGHTINGS",
     "Account",
     "Applies",
     "AttachedRef",
@@ -221,7 +222,9 @@ __all__ = [
     "Resolved",
     "RiskLimits",
     "Book",
+    "BookComposition",
     "BookLeverage",
+    "BookMember",
     "Sizing",
     "Benchmark",
     "FIRST_LEG",

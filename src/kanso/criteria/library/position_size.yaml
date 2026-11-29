@@ -1,6 +1,7 @@
 id: position_size
 kind: gate
 stage: card
+books: true
 required: false
 meaningful_when: "When the hypothesis says what a position is worth, not only how large it may get: risk limits are ceilings, this carries a floor. On period-end marks; under a sizing rule, on entry fills."
 params: {min_pct: float, max_pct: float}

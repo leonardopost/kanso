@@ -171,3 +171,38 @@ def test_classifying_a_hypothesis_with_an_active_run_is_refused(
 
     assert result.exit_code == Exit.PRECONDITION
     assert "active run" in payload(result)["error"]
+
+
+def test_a_book_s_answer_is_held_to_what_a_book_is() -> None:
+    """A file naming members is a sleeve book, weighted, on its members' period objective and
+    constrained only by gates that judge a book; a file naming none is never one."""
+    from kanso.classify.classify import _book_complaints, _BookFacts
+    from kanso.schemas import ConstraintRef, ConstructRef, Hypothesis
+
+    from .conftest import HYPOTHESIS
+
+    book = Hypothesis.model_validate(
+        {
+            **{key: value for key, value in HYPOTHESIS.items() if key != "costs"},
+            "members": ["demo_one", "demo_two"],
+        }
+    )
+    sleeve = Hypothesis.model_validate(HYPOTHESIS)
+    weighted = ConstructRef(id="sleeve_book", params={"weighting": "equal"})
+    facts = _BookFacts("wf_contribution_bps")
+    leg = ConstraintRef(id="leg_edge")
+
+    assert _book_complaints(book, weighted, "wf_contribution_bps", (), facts) == []
+    assert _book_complaints(sleeve, ConstructRef(id="sleeve"), "net_edge_bps", (), None) == []
+    [named] = _book_complaints(sleeve, weighted, "wf_contribution_bps", (), None)
+    assert named.startswith("construct.id: a sleeve_book holds")
+    [other] = _book_complaints(book, ConstructRef(id="sleeve"), "wf_contribution_bps", (), facts)
+    assert "this file names members" in other
+    complaints = _book_complaints(
+        book, ConstructRef(id="sleeve_book"), "wf_sharpe_net", (leg,), facts
+    )
+    assert [problem.split(":")[0] for problem in complaints] == [
+        "construct.params.weighting",
+        "objective",
+        "constraints.leg_edge",
+    ]

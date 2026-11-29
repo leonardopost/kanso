@@ -140,6 +140,19 @@ def test_only_a_cert_gate_reads_the_research_window_before_the_certification_win
         CriteriaItem.model_validate({**GATE, "reads": "certification"})
 
 
+def test_only_a_card_or_cert_gate_claims_to_judge_a_sleeve_book() -> None:
+    """`books: true` is a claim about what a gate reads of the subject, so a card or cert gate
+    makes it; a paper or live gate judges a stage, which runs no book, and an objective
+    measures one rather than judging it."""
+    assert CriteriaItem.model_validate({**GATE, "books": True}).books is True
+    assert CriteriaItem.model_validate({**GATE, "stage": "card", "books": True}).books is True
+    for stage in ("paper", "live"):
+        with pytest.raises(ValidationError, match="only a card or a cert gate judges a sleeve"):
+            CriteriaItem.model_validate({**GATE, "stage": stage, "books": True})
+    with pytest.raises(ValidationError, match="only a gate judges a sleeve book"):
+        CriteriaItem.model_validate({**OBJECTIVE, "books": True})
+
+
 def test_an_objective_declares_applicability_and_priority() -> None:
     with pytest.raises(ValidationError, match="applies"):
         CriteriaItem.model_validate({**OBJECTIVE, "applies": None})

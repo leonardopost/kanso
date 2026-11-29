@@ -20,6 +20,7 @@ TAXONOMY = {
     "exit": ("sleeve", "relative", True),
     "execution": ("sleeve", "relative", False),
     "allocation": ("portfolio", "relative", False),
+    "sleeve_book": ("none", "absolute", True),
 }
 
 
@@ -42,10 +43,13 @@ def test_the_implementation_declares_what_the_item_declares() -> None:
         assert construct.runnable is runnable
 
 
-def test_only_the_filter_declares_parameters() -> None:
+def test_only_the_filter_and_the_book_declare_parameters() -> None:
     assert catalogue().entries["filter"].item.params == {"scope": ["time", "instrument"]}
     assert constructs()["filter"].params == {"scope": ("time", "instrument")}
-    assert all(not c.params for name, c in constructs().items() if name != "filter")
+    assert constructs()["sleeve_book"].params == {"weighting": ("inverse_vol", "equal")}
+    assert all(
+        not c.params for name, c in constructs().items() if name not in ("filter", "sleeve_book")
+    )
 
 
 def test_the_items_are_ordered_and_are_what_classification_reads() -> None:
