@@ -1108,7 +1108,8 @@ def _record(
     `reused` is the replayed card whose stored run this card was judged on instead
     (`_same_program`): such a card records no runner, appends a `same_program` event naming
     that card, and strikes the run's card budget, when it is the run's first card that
-    traded, from that card's backtest as one of a turn `slots` wide would have taken it —
+    traded, from that card's backtest as a child of a turn running `slots` children at once
+    would have taken it —
     its own wall is a lookup's.
     """
     made = Card(
@@ -2357,7 +2358,7 @@ def run_batch(
                 against=item.against,
                 runner=vouched,
                 reused=item.reused,
-                slots=slots,
+                slots=len(running) + (item.reused is not None),
             )
         )
         if item.status == "keep":

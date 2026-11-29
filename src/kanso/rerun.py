@@ -33,12 +33,14 @@ The failure the rule is built against is one fingerprint for two files that trad
 differently, which would judge a new book on another book's run. The price it accepts is
 the converse, two fingerprints for two files that trade alike, and that is every respelling
 but the four above: a renamed variable, two assignments swapped, a helper inlined, a
-threshold no point crosses. One route stays open, and it is stated rather than closed: the
-`repr` of a class or a function carries its module's name, so a strategy whose orders
-depend on the text of its own class's `repr`, reached without naming any word above, would
-read two names where one fingerprint says one program. Nothing in the engine's fill path
-reads a module's name; the engine's own use of it is the importable path a configuration
-carries, which a backtest never imports.
+threshold no point crosses. The rule reads spellings, so a function of an allowed library
+that reads an object's docstring or its module's name is a route only once it is named: the
+builtin `help`, numpy's `info`, `source` and `lookfor` (`NUMPY_READING`), and the engine's
+`fully_qualified_name` and `to_importable_config` are, each found by probing what an
+allowed import reaches. What stays open is stated rather than closed: the `repr` of a class
+or a function carries its module's name, and so would a library function not named here that
+reads a docstring or a module's name, under a spelling this scan does not know. Nothing in
+the engine's fill path reads either.
 
 What the rule reaches was measured, read-only, on the two live stores of 2026-11-29, by
 fingerprinting every stored `strategy.py` and walking the cards in order under each set of
@@ -68,12 +70,16 @@ disk when it starts. The parent — the lane that reads the window, builds the r
 scores what comes back — runs the code it imported when it started, and a lane lives for a
 whole run, across an upgrade, an editable install updated in place, or an extension edited
 mid-run. So the digest is of what this process loaded, and it is given only while the disk
-still holds it: the package's files are noted by path, size, modification time and inode as
-this module is imported, which every kanso process that can run a card does as it starts;
-the directories distributions are installed in are noted alongside; and an extension's files
-are noted as `kanso.ext` imports it (`loaded`). Whenever the disk differs from what was
-noted, or cannot be read — an install half done — `runner` is `None`, and the loop then
-judges no card on a stored run and vouches for none it replays. A content digest is read only
+still holds it. The package's files are noted by path, size, modification time, inode and
+change time as this module is imported, which every kanso process that can run a card does as
+it starts — the change time because an edit in place can set the modification time back and
+nothing sets the change time back. The distributions installed in every directory on
+`sys.path` that holds one are noted alongside, by their metadata, so a `__pycache__` the
+interpreter writes beside them moves nothing. An extensions directory's files are noted, all
+of them, as `kanso.ext` first imports from it (`loaded`), since an extension may import a
+sibling module from its directory. Whenever the disk differs from what was noted, or cannot be
+read — an install half done — `runner` is `None`, and the loop then judges no card on a stored
+run and vouches for none it replays. A content digest is read only
 while the stat of every file still matches, and once per stat, so a card that changes nothing
 pays a stat of each file rather than a read.
 """
@@ -85,7 +91,6 @@ import os
 import platform
 import re
 import sys
-import sysconfig
 from collections.abc import Iterator, Sequence
 from hashlib import sha256
 from importlib import metadata
@@ -108,6 +113,11 @@ SELF_READING: Final = frozenset(
         "warnings",
         "sys",
         "logging",
+        # The builtin that prints a docstring, and the engine's methods that return the module
+        # name the runner gives a strategy: a class's dotted path, and a config naming it.
+        "help",
+        "fully_qualified_name",
+        "to_importable_config",
         # A frame's attributes; a generator's, a coroutine's or a traceback's are below.
         "f_back",
         "f_builtins",
@@ -137,6 +147,11 @@ SELF_READING: Final = frozenset(
 )
 """The words by which a file reads what `fingerprint` does not keep, besides a dunder and the
 attribute families of `SELF_READING_PREFIXES`. A file naming one is always replayed."""
+
+NUMPY_READING: Final = frozenset({"info", "source", "lookfor"})
+"""numpy's functions that write an object's docstring or source to a writer a strategy can hand
+them (`numpy.info(obj, output=w)`): self-reading when read off numpy or imported from it, and
+not otherwise, since `self.log.info(...)` is the engine's logging call."""
 
 SELF_READING_PREFIXES: Final = ("co_", "gi_", "cr_", "ag_", "tb_")
 """A code object's attributes, and the generator's, coroutine's, async generator's and
@@ -227,9 +242,34 @@ def _fingerprint(source: bytes) -> str | None:
             kept = [statement for statement in block if not _bare_string(statement)]
             if len(kept) != len(block):
                 setattr(node, name, kept or [ast.Pass()])
-    if any(_self_reading(word, named) for word, named in _words(tree)):
+    if any(_self_reading(word, named) for word, named in _words(tree)) or _numpy_reads(tree):
         return None
     return sha256(ast.dump(tree).encode("utf-8")).hexdigest()
+
+
+def _numpy_reads(tree: ast.AST) -> bool:
+    """Whether the tree reaches `NUMPY_READING` through numpy: imported from it, or read off a
+    name an import of numpy, or of anything from it, binds."""
+    bound: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            bound.update(
+                alias.asname or alias.name.split(".")[0]
+                for alias in node.names
+                if alias.name.split(".")[0] == "numpy"
+            )
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "numpy":
+            if any(alias.name in NUMPY_READING for alias in node.names):
+                return True
+            bound.update(alias.asname or alias.name for alias in node.names)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in NUMPY_READING:
+            root = node.value
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if isinstance(root, ast.Name) and root.id in bound:
+                return True
+    return False
 
 
 def _bare_string(statement: ast.stmt) -> bool:
@@ -276,30 +316,33 @@ def _words(tree: ast.AST) -> Iterator[tuple[str, bool]]:
 
 # --- the runner --------------------------------------------------------------
 
-_Stamp = tuple[tuple[str, int, int, int], ...]
-"""Each file of a tree by its path relative to the root, its size, its modification time and
-its inode: what a write in place or a file put in its place moves."""
+_Stamp = tuple[tuple[str, int, int, int, int], ...]
+"""Each file of a tree by its path relative to the root, its size, its modification time, its
+inode and its change time: what a write in place, a file put in its place, or an edit whose
+modification time was set back moves — the change time is the kernel's, and no tool sets it."""
+
+_Sites = tuple[tuple[str, tuple[tuple[str, int, int, int], ...]], ...]
+"""Each directory distributions are installed in, with the name, inode, modification time and
+change time of every distribution's metadata it holds: what an install or a removal moves, and
+what a `__pycache__` the interpreter writes beside them does not."""
 
 _PACKAGE: Final = Path(kanso.__file__).parent
+_METADATA: Final = (".dist-info", ".egg-info")
 
 
-def _stamp(root: Path, prefix: str = "") -> _Stamp | None:
-    """The files under `root`, or `root` itself when it is a file, each by its path relative
-    to `root`'s parent with `prefix`, or to `root` without one; `None` when one cannot be
-    read, as one an install is replacing."""
+def _stamp(root: Path) -> _Stamp | None:
+    """The files under the directory `root`, each by its path relative to it, and none for a
+    directory that is not there; `None` when one cannot be read, as one an install is
+    replacing."""
     try:
-        return tuple(sorted(_files(str(root), prefix)))
+        return tuple(sorted(_files(str(root), "")))
     except OSError:
         return None
 
 
-def _files(path: str, relative: str) -> Iterator[tuple[str, int, int, int]]:
-    """Each file under `path` with its size, modification time and inode; `path` itself when
-    it is a file, and nothing under a `__pycache__`, which the interpreter writes."""
-    if os.path.isfile(path):
-        stat = os.stat(path)
-        yield relative, stat.st_size, stat.st_mtime_ns, stat.st_ino
-        return
+def _files(path: str, relative: str) -> Iterator[tuple[str, int, int, int, int]]:
+    """Each file under the directory `path` with its size, modification time, inode and change
+    time, and nothing under a `__pycache__`, which the interpreter writes."""
     if not os.path.isdir(path):
         return
     with os.scandir(path) as entries:
@@ -310,59 +353,85 @@ def _files(path: str, relative: str) -> Iterator[tuple[str, int, int, int]]:
                     yield from _files(entry.path, inner)
             elif entry.is_file():
                 stat = entry.stat()
-                yield inner, stat.st_size, stat.st_mtime_ns, stat.st_ino
+                yield inner, stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns
 
 
-def _sites() -> tuple[tuple[str, int, int], ...] | None:
-    """The directories distributions are installed in, each with its modification time and
-    inode, which an install or a removal moves."""
-    paths = sysconfig.get_paths()
+def _install_dirs() -> tuple[str, ...]:
+    """Every directory on `sys.path` that holds a distribution's metadata: where
+    `importlib.metadata` finds what is installed, a virtual environment's site-packages or any
+    other. A directory on the path that holds none — a project's root, a source tree — is not
+    one, so the files a test run or a coverage tool writes there move nothing."""
+    found: list[str] = []
+    for entry in dict.fromkeys(sys.path):
+        try:
+            with os.scandir(entry or ".") as listed:
+                if any(item.name.endswith(_METADATA) for item in listed):
+                    found.append(os.path.abspath(entry or "."))
+        except OSError:
+            continue
+    return tuple(found)
+
+
+def _sites(directories: Sequence[str]) -> _Sites | None:
+    """Each of `directories` with every distribution's metadata it holds; `None` when one
+    cannot be read."""
     try:
-        return tuple(
-            (directory, os.stat(directory).st_mtime_ns, os.stat(directory).st_ino)
-            for directory in sorted({paths["purelib"], paths["platlib"]})
-        )
+        sites: list[tuple[str, tuple[tuple[str, int, int, int], ...]]] = []
+        for directory in directories:
+            with os.scandir(directory) as listed:
+                held = sorted(
+                    (item.name, *_inode_times(item.stat(follow_symlinks=False)))
+                    for item in listed
+                    if item.name.endswith(_METADATA)
+                )
+            sites.append((directory, tuple(held)))
+        return tuple(sites)
     except OSError:
         return None
 
 
+def _inode_times(stat: os.stat_result) -> tuple[int, int, int]:
+    return stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+_INSTALL_DIRS: Final = _install_dirs()
 _LOADED_PACKAGE: Final = _stamp(_PACKAGE)
-_LOADED_SITES: Final = _sites()
-_LOADED_EXTENSIONS: dict[tuple[str, str], _Stamp | None] = {}
-"""What this process loaded: its package's files and the install directories as this module
-was imported, and each extension's files as `kanso.ext` imported it."""
+_LOADED_SITES: Final = _sites(_INSTALL_DIRS)
+_LOADED_EXTENSIONS: dict[str, _Stamp | None] = {}
+"""What this process loaded: its package's files and the distributions installed beside it as
+this module was imported, and each extensions directory's files as `kanso.ext` first imported
+from it."""
 
 _CONTENTS: dict[tuple[Path, _Stamp], str] = {}
-_INSTALLED: dict[tuple[tuple[str, int, int], ...], str] = {}
+_INSTALLED: dict[_Sites, str] = {}
 
 
 def loaded(directory: str, name: str) -> None:
-    """Note an extension's files as this process imports it: what the parent half of every
-    card that reads its types runs until the process ends."""
-    _LOADED_EXTENSIONS.setdefault((directory, name), _extension(directory, name))
+    """Note an extensions directory's files as this process first imports from it: what the
+    parent half of every card that reads an extension's types runs until the process ends.
 
-
-def _extension(directory: str, name: str) -> _Stamp | None:
-    """An extension's files, relative to its directory: its package, or its single module."""
-    package = _stamp(Path(directory) / name, name)
-    module = _stamp(Path(directory) / f"{name}.py", f"{name}.py")
-    return None if package is None or module is None else package + module
+    The whole directory, and not the extension's own package or module alone, because an
+    extension is imported with its directory on `sys.path` and may import a sibling — a helper
+    module `kanso.ext` does not load as an extension of its own — from there. `name` is the
+    extension being imported, which every extension of the directory shares the note with."""
+    del name
+    _LOADED_EXTENSIONS.setdefault(directory, _stamp(Path(directory)))
 
 
 def runner(extensions: Sequence[tuple[str, str]] = ()) -> str | None:
     """A digest of what turns a card's request into its run besides the request — this
     package's files, the distributions installed beside it, the interpreter, the machine and
-    the files of `extensions`, each a directory and a module name as `kanso.ext.imported`
-    answers them — or `None` when the disk no longer holds what this process loaded, or
-    cannot be read."""
+    the files of the directories `extensions` were imported from, each a directory and a module
+    name as `kanso.ext.imported` answers them — or `None` when the disk no longer holds what
+    this process loaded, or cannot be read."""
     package = _stamp(_PACKAGE)
-    sites = _sites()
+    sites = _sites(_INSTALL_DIRS)
     if package is None or package != _LOADED_PACKAGE or sites is None or sites != _LOADED_SITES:
         return None
     parts = [sys.version, platform.machine(), _content(_PACKAGE, package), _installed(sites)]
-    for directory, name in extensions:
-        held = _extension(directory, name)
-        if held is None or _LOADED_EXTENSIONS.get((directory, name)) != held:
+    for directory in dict.fromkeys(directory for directory, _name in extensions):
+        held = _stamp(Path(directory))
+        if held is None or _LOADED_EXTENSIONS.get(directory) != held:
             return None
         parts.append(_content(Path(directory), held))
     if None in parts:
@@ -381,7 +450,7 @@ def _content(root: Path, stamp: _Stamp) -> str | None:
     if key not in _CONTENTS:
         digest = sha256()
         try:
-            for relative, _size, _mtime, _inode in stamp:
+            for relative, *_held in stamp:
                 digest.update(relative.encode("utf-8"))
                 digest.update(b"\0")
                 digest.update((root / relative).read_bytes())
@@ -391,14 +460,22 @@ def _content(root: Path, stamp: _Stamp) -> str | None:
     return _CONTENTS[key]
 
 
-def _installed(sites: tuple[tuple[str, int, int], ...]) -> str:
-    """The digest of every installed distribution by name and version, read again only when
-    an install directory moved."""
+def _installed(sites: _Sites) -> str | None:
+    """The digest of every distribution installed in the directories `sites` names, by name and
+    version, read again only when their metadata moved; `None` when it cannot be read. A
+    distribution whose metadata is not there yet, as one an install is writing, is read as one
+    with neither, rather than raised into the lane."""
     if sites not in _INSTALLED:
-        named = sorted(
-            (str(found.metadata["Name"]).lower(), found.version)
-            for found in metadata.distributions()
-        )
+        try:
+            named = sorted(
+                (
+                    str(found.metadata.get("Name") or "").lower(),
+                    str(found.metadata.get("Version") or ""),
+                )
+                for found in metadata.distributions(path=[directory for directory, _held in sites])
+            )
+        except OSError:
+            return None
         text = "\n".join(f"{name}=={version}" for name, version in named)
         _INSTALLED[sites] = sha256(text.encode("utf-8")).hexdigest()
     return _INSTALLED[sites]

@@ -438,7 +438,10 @@ def test_a_turn_judges_a_slot_that_is_a_stored_program_on_its_run_and_replays_th
         "SELECT slots FROM measured_by JOIN cards USING (card_id) WHERE strategy_sha = ?",
         (made[1].strategy_sha,),
     ).fetchone()
-    assert width == 2, "the turn it ran in, which its wall is read against"
+    assert width == 1, (
+        "it ran alone, beside a slot judged on a stored run: the children that ran at once, "
+        "not the width the turn asked for, are what its wall is read against"
+    )
 
 
 def test_a_turn_with_every_slot_a_stored_program_starts_no_child(

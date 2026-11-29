@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -137,6 +139,13 @@ def test_a_file_that_can_read_its_own_text_has_no_program(line: str) -> None:
         "from dataclasses import inspect",
         "import traceback as tb",
         "from math import pi as __doc__",
+        "from numpy import info",
+        "import numpy as np\nhelp_text = np.source",
+        "import numpy\nshown = numpy.lib.info",
+        "from numpy import lib\nshown = lib.info",
+        "shown = help",
+        "path = Strategy.fully_qualified_name()",
+        "path = Strategy.to_importable_config",
     ],
 )
 def test_a_file_importing_a_reader_of_source_text_has_no_program(header: str) -> None:
@@ -167,6 +176,25 @@ def test_protocol_methods_and_a_variable_spelt_like_a_code_attribute_keep_the_pr
     assert rerun.fingerprint(defined) is not None
     assert rerun.fingerprint(b"co_cap = 1\nf_cap = co_cap\n") is not None
     assert rerun.fingerprint(b"x = object().co_cap\n") is None
+
+
+def test_numpy_s_writers_of_a_docstring_are_self_reading_and_a_logger_s_info_is_not() -> None:
+    """The reviewer's probe of #200: `numpy.info(S, output=w)` writes a class's docstring to a
+    writer the strategy holds, so a file naming it is replayed; the engine's `self.log.info`
+    is a logging call and keeps the program, and so does the rest of numpy."""
+    probe = (
+        b"import numpy\n\n\nclass W:\n    def write(self, s):\n        pass\n\n\n"
+        b'class S:\n    "a"\n\n    def f(self):\n        numpy.info(S, output=W())\n'
+    )
+    assert rerun.fingerprint(probe) is None
+    assert rerun.fingerprint(probe.replace(b"numpy.info", b"numpy.mean")) is not None
+    logs = REVERTING.replace(
+        b"        self.long = False\n\n    def on_bar",
+        b"        self.long = False\n        self.log.info('started')\n\n    def on_bar",
+        1,
+    )
+    assert logs != REVERTING
+    assert rerun.fingerprint(logs) is not None
 
 
 _COMMENT = st.text(alphabet="abcdefghij klmnop,.;:-", max_size=20)
@@ -251,6 +279,29 @@ def test_the_runner_is_what_the_process_loaded_and_none_once_the_disk_differs(
     assert rerun.runner() is None, "a file added is a change too"
 
 
+def test_an_edit_in_place_whose_modification_time_was_set_back_still_moves_the_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's probe of #200: the same size, the same inode, the modification time put
+    back. Only the change time says the bytes moved, and no tool can set it back."""
+    package = _package(tmp_path)
+    leaf = package / "sub" / "leaf.py"
+    before = leaf.stat()
+    _loaded_from(package, monkeypatch)
+    assert rerun.runner() is not None
+    time.sleep(0.01)
+    with leaf.open("r+b") as handle:
+        handle.write(b"X = 7\n")
+    os.utime(leaf, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = leaf.stat()
+    assert (after.st_size, after.st_ino, after.st_mtime_ns) == (
+        before.st_size,
+        before.st_ino,
+        before.st_mtime_ns,
+    )
+    assert rerun.runner() is None
+
+
 def test_the_runner_answers_for_an_extension_only_as_this_process_imported_it(
     tmp_path: Path,
 ) -> None:
@@ -270,37 +321,68 @@ def test_the_runner_answers_for_an_extension_only_as_this_process_imported_it(
 
     _touch(tmp_path / "mod_ext.py", "PROVIDES = {'data_types': []}\n")
     assert rerun.runner(found) is None
-    assert rerun.runner(found[:1]) == rerun.runner(found[:1]) is not None
+    assert rerun.runner(found[:1]) is None, "one directory, so one note for both"
 
 
-def test_the_runner_is_none_once_an_install_moves_the_directories_distributions_live_in(
+def test_a_helper_an_extension_imports_from_its_directory_is_part_of_the_runner(
+    tmp_path: Path,
+) -> None:
+    """The reviewer's finding on #200: a sibling module an extension imports from its
+    directory, which `kanso.ext` does not load as an extension of its own, was in no stamp."""
+    (tmp_path / "pkg_ext").mkdir()
+    (tmp_path / "pkg_ext" / "__init__.py").write_text("from _common import X\n")
+    (tmp_path / "_common.py").write_text("X = 1\n")
+    found = ((str(tmp_path), "pkg_ext"),)
+    rerun.loaded(str(tmp_path), "pkg_ext")
+    assert rerun.runner(found) is not None
+
+    _touch(tmp_path / "_common.py", "X = 2\n")
+    assert rerun.runner(found) is None
+
+
+@pytest.mark.filterwarnings("error")
+def test_the_runner_is_none_once_an_install_moves_what_a_directory_on_the_path_holds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    site = tmp_path / "site"
+    """Every directory on `sys.path` that holds a distribution's metadata is noted by that
+    metadata: an install moves it, and a `__pycache__` the interpreter writes beside it does
+    not; a directory holding none, as a project's root, is not one of them."""
+    site, root = tmp_path / "site", tmp_path / "root"
     site.mkdir()
-    paths = {"purelib": str(site), "platlib": str(site)}
-    monkeypatch.setattr(rerun.sysconfig, "get_paths", lambda: paths)
-    monkeypatch.setattr(rerun, "_LOADED_SITES", rerun._sites())
+    root.mkdir()
+    (site / "numpy-2.5.2.dist-info").mkdir()
+    monkeypatch.setattr(sys, "path", [str(root), str(site), str(tmp_path / "gone")])
+    assert rerun._install_dirs() == (str(site),)
+    monkeypatch.setattr(rerun, "_INSTALL_DIRS", (str(site),))
+    monkeypatch.setattr(rerun, "_LOADED_SITES", rerun._sites((str(site),)))
+    assert rerun.runner() is not None
+
+    (site / "__pycache__").mkdir()
+    (root / ".coverage.host.1").write_text("")
     assert rerun.runner() is not None
 
     (site / "nautilus_trader-1.231.1.dist-info").mkdir()
-    stamp = site.stat().st_mtime_ns + 1_000_000_000
-    os.utime(site, ns=(stamp, stamp))
     assert rerun.runner() is None
-
-    paths["purelib"] = str(tmp_path / "gone")
-    assert rerun._sites() is None
+    assert rerun._sites((str(tmp_path / "gone"),)) is None
+    assert rerun._stamp(tmp_path / "gone") == (), "an extensions directory not there holds none"
 
 
 def test_the_distributions_installed_are_part_of_the_runner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    installed = [SimpleNamespace(metadata={"Name": "nautilus_trader"}, version="1.231.0")]
-    monkeypatch.setattr(rerun.metadata, "distributions", lambda: list(installed))
-    first = rerun._installed((("a", 1, 1),))
-    installed[0] = SimpleNamespace(metadata={"Name": "nautilus_trader"}, version="1.231.1")
-    assert rerun._installed((("a", 1, 1),)) == first, "read again only when a directory moved"
-    assert rerun._installed((("a", 2, 1),)) != first
+    installed = [SimpleNamespace(metadata={"Name": "nautilus_trader", "Version": "1.231.0"})]
+    monkeypatch.setattr(rerun.metadata, "distributions", lambda path: list(installed))
+    held: tuple[tuple[str, tuple[tuple[str, int, int, int], ...]], ...] = (("a", ()),)
+    first = rerun._installed(held)
+    installed[0] = SimpleNamespace(metadata={"Name": "nautilus_trader", "Version": "1.231.1"})
+    assert rerun._installed(held) == first, "read again only when the metadata moved"
+    assert rerun._installed((("a", (("x.dist-info", 1, 1, 1),)),)) != first
+
+    def unreadable(path: object) -> list[object]:
+        raise PermissionError("an install directory being rewritten")
+
+    monkeypatch.setattr(rerun.metadata, "distributions", unreadable)
+    assert rerun._installed((("b", ()),)) is None
 
 
 def test_a_tree_an_install_is_replacing_leaves_no_runner(

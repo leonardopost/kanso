@@ -1169,8 +1169,11 @@ but the protocol methods a class defines — as a name, an attribute, a class pa
 an import, a keyword argument or a word in a string it keeps — has no fingerprint and is
 always replayed (`kanso.rerun.SELF_READING`, `kanso.rerun.PROTOCOL`); of the strategy files
 stored in two live workspaces, the only dunder named in more than four was `__init__`. The
-one route left open is the `repr` of a class or a function, which carries the module's name;
-nothing in the engine's fill path reads it. Every other kind of sameness is a miss and costs a
+rule reads spellings, so a library function that reads a docstring or a module's name is a
+route only once it is named, and those found are: the builtin `help`, numpy's `info`,
+`source` and `lookfor`, and the engine's `fully_qualified_name` and `to_importable_config`.
+What stays open is the `repr` of a class or a function, which carries the module's name, and
+any such function under a name not yet found; nothing in the engine's fill path reads either. Every other kind of sameness is a miss and costs a
 replay, as before: a renamed variable, two assignments swapped, a threshold no point crosses —
 every program that is another program and holds the same book. Measured read-only on the two
 live stores of 2026-11-29, the rule reaches 338 of soxmr's 15,856 cards (12.2 of 668.4 card

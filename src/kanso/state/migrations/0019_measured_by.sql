@@ -13,9 +13,12 @@
 -- this one, whose wall, memory and digest are a backtest's. A row is written only by a card
 -- that ran its backtest to a result, and never by one judged on a stored run, so no row
 -- vouches for a run its own card did not build. A card recorded before this migration has
--- none, and no card is judged on its run.
+-- none, and no card is judged on its run. `card_id` names a card and declares no foreign key into
+-- `cards`: migrations run with foreign keys on, and a migration that rebuilds `cards` as
+-- `0005_redundant_cards.sql` and `0015_runner_up_cards.sql` did would fail on the first row
+-- here; a card is never deleted, so the name it carries never dangles.
 CREATE TABLE measured_by (
-    card_id          INTEGER NOT NULL PRIMARY KEY REFERENCES cards (card_id),
+    card_id          INTEGER NOT NULL PRIMARY KEY,
     hyp_id           TEXT    NOT NULL REFERENCES hypotheses (hyp_id),
     hypothesis_sha   TEXT    NOT NULL,
     snapshot_id      TEXT    NOT NULL,
