@@ -291,6 +291,16 @@ def test_the_student_t_tail_is_the_quantile_s_inverse_and_the_cauchy_s_at_one(df
     assert student_t_upper(5.0, 10**5) == pytest.approx(NORMAL.cdf(-5.0), rel=3e-3)
 
 
+@pytest.mark.parametrize("df", [7, 43, 260, 719])
+def test_far_in_the_tail_the_student_t_rounds_to_nothing_and_never_past_it(df: int) -> None:
+    """Measured on the demo's own best, nine of its errors out on 260 degrees of freedom: the
+    sum rounded past one, the tail below zero, and the probability read 1.0000000000000002."""
+    for t in (9.38, 20.0, 1e3, 1e9):
+        assert student_t_upper(t, df) >= 0.0
+        assert student_t_upper(-t, df) <= 1.0
+        assert 0.0 <= null_maximum(t, 1.0, 2.0, df) <= 1.0
+
+
 def test_the_null_maximum_on_a_read_error_is_the_maximum_of_student_s_t() -> None:
     for freedom in (5, 43, 249):
         for trials in (2, 200, 10**6):

@@ -104,10 +104,11 @@ def student_t_upper(value: float, df: int) -> float:
     """`P(T > value)` for a Student's t of `df` degrees of freedom, `df` at least one: half
     of what `P(|T| ≤ value)` leaves (Abramowitz and Stegun 26.7.3 and 26.7.4, as
     `student_t_quantile` reads it), taken as the upper tail itself so a tail of a billionth
-    keeps its digits; below zero, one less the tail of its mirror."""
+    keeps its digits, and never below zero where the sum rounds past one far out in it;
+    below zero, one less the tail of its mirror."""
     if value < 0.0:
         return 1.0 - student_t_upper(-value, df)
-    return (1.0 - _t_central(atan(value / sqrt(df)), df)) / 2.0
+    return max(0.0, (1.0 - _t_central(atan(value / sqrt(df)), df)) / 2.0)
 
 
 def _t_central(theta: float, df: int) -> float:
