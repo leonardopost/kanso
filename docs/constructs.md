@@ -352,7 +352,10 @@ things price it.
   book joins its members in the `derived_from` graph the looks and `kanso status` read, so from
   then on each member's lineage holds the others, and a certificate or a forward look one
   member takes is counted as a look of every other member's lineage too — including ones taken
-  before the book was registered. The count only grows, and judges nothing.
+  before the book was registered. A book is joined to every member it has held — its file's and
+  those of every file a run of it pinned — so a book re-pinned onto other members stays in the
+  lineage of the ones it carded, and a certificate it took over them stays one of their looks.
+  The count only grows, and judges nothing.
 * **The correction judges a book on a joint selection null.** The objective's deflation gate,
   on a book, does not compare the book's number with the expected maximum of its trials' —
   the book is not one of those draws, and a book at full capital would clear any of them while
@@ -392,11 +395,14 @@ things price it.
   and stand-in draws, the observed book's mean and t, the null's mean, 95th percentile and
   maximum, and both p's.
 * **The book's own choices are draws.** The member choice is declared (`prior_trials`, above),
-  and every registered book holding a member of a lineage this book's members hold — named in
-  its `derived_from` or not — is another draw of one choice: each adds the compositions it
+  and every registered book that has held a member of a lineage the certified composition's
+  members hold — named in its `derived_from` or not, and holding them now or before a re-pin
+  moved its file onto others — is another draw of one choice: each adds the compositions it
   declares and every card of it beyond its first, which is the composition its file names. Two
   books are two choices even where they cite one evidence file. That sum multiplies the null's
-  p, which holds under any dependence between the draws.
+  p, which holds under any dependence between the draws. The members it is struck over are the
+  composition's being certified, so `cert run --sha` of a card made before the book's own re-pin
+  is priced over the members that card holds.
 
 **What it refuses, and where.** `kanso research begin` on a book is refused (exit 2), since no
 lane researches a composition; `kanso book card ID` is the book's research. `kanso research

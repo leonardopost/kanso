@@ -347,9 +347,10 @@ def _pin_of(store: StateStore, hyp_id: str) -> object:
 
 
 def _book_members(store: StateStore, hyp_id: str) -> list[str] | None:
-    """The members a registered hypothesis's file names, or `None` for one that is no book."""
-    members = records._document(store, _pin_of(store, hyp_id)).get("members")
-    return [str(member) for member in members] if isinstance(members, list) else None
+    """Every member a registered hypothesis has held as a book — its file's and every carded
+    composition's (`records.held_members`) — or `None` for one that never was one."""
+    held = records.held_members(store, hyp_id)
+    return list(held) if held else None
 
 
 def _parents(store: StateStore, hyp_id: str) -> tuple[str, ...]:
@@ -572,7 +573,7 @@ def card(ws: Workspace, store: StateStore, book_id: str) -> Carded:
             dir=str(hypothesis_dir(ws, book_id).relative_to(ws.root)),
             base_sha=sha,
             hypothesis_sha=pin,
-            program_sha=store.put_blob(b""),
+            program_sha=store.put_blob(b""),  # records.NO_PROGRAM: how a book's run is told
             snapshot_id=composition.snapshot_id,
             criteria_version=criteria_version(),
             card_budget_s=CARD_BUDGET_S,
@@ -697,11 +698,15 @@ def _constraints(
 # --- the searches behind a book -------------------------------------------------
 
 
-def own_draws(store: StateStore, book_id: str) -> int:
-    """The draws of the book-level search a book was chosen from, over every registered book
-    holding a member of a lineage this book's members hold — this one among them, and one named
-    in `derived_from` or not, since a second book over the same members is a second draw of one
-    choice whatever its file says.
+def own_draws(store: StateStore, book_id: str, members: Sequence[str]) -> int:
+    """The draws of the book-level search a book's composition over `members` was chosen from,
+    over every registered book that has held a member of a lineage those members hold — this
+    one among them, and one named in `derived_from` or not, since a second book over the same
+    members is a second draw of one choice whatever its file says. A book's members are every
+    member it has held (`records.held_members`), its file's and every composition's it carded,
+    so re-pinning a book onto other members takes none of its earlier draws away from a book
+    over the ones it held before; and `members` is the composition being priced, so a card made
+    before this book's own re-pin is priced over the members it holds, not the file's now.
 
     Each such book adds the compositions its `prior_trials` declares its choice was made among —
     member sets with their weighting, its own included — and every card of it that ran and
@@ -709,11 +714,11 @@ def own_draws(store: StateStore, book_id: str) -> int:
     even where they cite one evidence file, so each adds its own count. A book that declares
     none adds every card."""
     graph = _graph(store)
-    held = _lines(store, _book_members(store, book_id) or [], graph)
+    held = _lines(store, members, graph)
     draws = 0
     for (hyp_id,) in store.connection.execute("SELECT hyp_id FROM hypotheses").fetchall():
-        members = _book_members(store, str(hyp_id))
-        if members is None or (hyp_id != book_id and not _lines(store, members, graph) & held):
+        others = _book_members(store, str(hyp_id))
+        if others is None or (hyp_id != book_id and not _lines(store, others, graph) & held):
             continue
         cards = records._traded(store, [str(hyp_id)])
         declared = records.declared_prior(store, str(hyp_id))

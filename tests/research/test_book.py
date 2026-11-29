@@ -179,7 +179,7 @@ def test_the_searches_count_unmeasured_draws_and_declared_grids_as_stand_ins(
 
     assert (found[FIRST].measured, found[FIRST].stand_ins) == (1, 1)
     assert (found[SECOND].measured, found[SECOND].stand_ins) == (1, 0)
-    assert book.own_draws(store, book_id) == 1
+    assert book.own_draws(store, book_id, [FIRST, SECOND]) == 1
 
 
 @pytest.mark.parametrize(
@@ -282,12 +282,12 @@ def test_every_book_over_overlapping_members_is_a_draw_of_the_choice(
     names: each adds the compositions it declares and every card of it beyond its first."""
     book_id = registered_book(ws, store)
     book.card(ws, store, book_id)
-    assert book.own_draws(store, book_id) == 1
+    assert book.own_draws(store, book_id, [FIRST, SECOND]) == 1
     other = classify(ws, store, {**BOOK_DOC, "id": "demo_book_two"})
     book.card(ws, store, other)
 
-    assert book.own_draws(store, book_id) == 2
-    assert book.own_draws(store, other) == 2
+    assert book.own_draws(store, book_id, [FIRST, SECOND]) == 2
+    assert book.own_draws(store, other, [FIRST, SECOND]) == 2
 
 
 def test_a_composition_carded_twice_under_the_same_pins_is_refused(
@@ -383,3 +383,39 @@ def test_a_book_s_prices_are_read_through_the_member_holding_most_of_its_names(
     cert_run._book_prices(subject, [("A", 0), ("B", 0), ("C", 0)])  # type: ignore[arg-type]
 
     assert read == ["wide"]
+
+
+def test_a_book_re_pinned_onto_other_members_keeps_its_draws_over_the_ones_it_held(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A book's members are every member it has held: re-pinning the first book onto two other
+    sleeves takes none of its draws away from a second book over the members it carded, nor
+    its place in their lineage, where its certificates are looks; and a card the re-pinned book
+    made before is priced over the members it holds, not the ones its file names now."""
+    members(ws, store)
+    for hyp_id, source in (("demo_third", REVERTING), ("demo_fourth", WEAK)):
+        classify(ws, store, document(id=hyp_id), source)
+        loop.begin(ws, store, hyp_id)
+        loop.end(ws, store, hyp_id)
+    first = classify(ws, store, BOOK_DOC)
+    book.card(ws, store, first)
+    second = classify(ws, store, {**BOOK_DOC, "id": "demo_book_two"})
+    book.card(ws, store, second)
+    before = book.own_draws(store, second, [FIRST, SECOND])
+
+    classify(
+        ws,
+        store,
+        {
+            **BOOK_DOC,
+            "members": ["demo_third", "demo_fourth"],
+            "derived_from": ["demo_third", "demo_fourth"],
+        },
+    )
+
+    assert before == 2
+    assert book.own_draws(store, second, [FIRST, SECOND]) == before
+    assert records.held_members(store, first) == ("demo_third", "demo_fourth", FIRST, SECOND)
+    assert first in records.lineage(store, second), "its certificates at the window are looks"
+    assert book.own_draws(store, first, [FIRST, SECOND]) == 2, "the card made before the re-pin"
+    assert book.own_draws(store, first, ["demo_third", "demo_fourth"]) == 1

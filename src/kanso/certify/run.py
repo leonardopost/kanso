@@ -1953,7 +1953,9 @@ def _selection(
                     book_searches(store, composition, subject.objective_id, research),
                     composition.weighting,
                     pick=PICKS[subject.objective_id],
-                    own_draws=own_draws(store, subject.hyp.id),
+                    own_draws=own_draws(
+                        store, subject.hyp.id, [member.hyp_id for member in composition.members]
+                    ),
                     seed=int(subject.strategy_sha[:16], 16),
                 )
             )
