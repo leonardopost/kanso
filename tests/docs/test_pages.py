@@ -317,10 +317,11 @@ def test_the_pages_say_a_card_budget_is_struck_from_the_first_card_that_traded()
 
 
 def test_the_pages_say_a_program_already_run_is_judged_on_its_stored_run() -> None:
-    """A card skips its backtest only as the pages say: one program, one runner, the event it
-    appends and the budget it does not strike; and every word the concepts page names as
-    keeping a file replayed is one the fingerprint refuses."""
-    from kanso.research import loop, rerun
+    """A card skips its backtest only as the pages say: one program, one runner as the process
+    loaded it, the event it appends and the budget it strikes; and every word the concepts
+    page names as keeping a file replayed leaves a file naming it with no fingerprint."""
+    from kanso import rerun
+    from kanso.research import loop
 
     card = next(
         line for line in page("cli.md").splitlines() if line.startswith("| `kanso research card")
@@ -330,12 +331,16 @@ def test_the_pages_say_a_program_already_run_is_judged_on_its_stored_run() -> No
     for text in (card, concepts, skill):
         assert f"`{loop.SAME_PROGRAM}` event" in text
     for text in (card, concepts):
-        assert "strikes no card budget" in text
         assert "every distribution installed beside it by name and version" in text
-    for word in ("__doc__", "__name__", "__module__", "__file__", "inspect", "traceback"):
+        assert "first card that traded" in text and "row 232" in text
+    assert "strikes the budget from that backtest's wall" in card
+    assert "strikes the card budget from that backtest's wall" in concepts
+    assert "a lane started before an upgrade judges nothing on a stored run" in card
+    for word in ("__doc__", "__name__", "__module__", "__file__", "__code__", "inspect"):
         assert f"`{word}`" in concepts
-        assert word in rerun.SELF_READING
-    assert "`kanso.research.rerun.SELF_READING`" in card
+        assert rerun.fingerprint(f"x = y.{word}\n".encode()) is None
+    assert rerun.fingerprint(b"class A:\n    def __init__(self):\n        pass\n") is not None
+    assert "`kanso.rerun.fingerprint`" in card
 
 
 def test_the_cli_page_says_stop_sees_the_cards_it_left_end() -> None:

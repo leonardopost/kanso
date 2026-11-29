@@ -118,13 +118,14 @@ under the same pins and the same reading, by the same kanso, is stored once. Not
 measurement, and a card refused before or during its backtest, a crash and a card recorded
 before cards kept one name none.
 
-A run that was replayed also records **which runner built it** (`record_runner`): the
-strategy, its pins and its reading, the digest of the code and the installation that ran it
-(`kanso.research.rerun.runner`) and the measurement it stored. The measurement's criteria
-version cannot say that, since two development builds of one version share it. It is what
-`same_program` reads: the newest card under a run's pins whose `strategy.py` is one program
-with a candidate's (`kanso.research.rerun.fingerprint`) and whose run this runner built under
-this reading, which is the run a replay of the candidate would build again.
+A card that was replayed also records **which runner built its run** (`record_runner`): one
+row a card, naming the program its `strategy.py` was (`kanso.rerun.fingerprint`), the digest
+of the code and the installation that ran it (`kanso.rerun.runner`), its pins, its reading and
+how many cards its turn ran at once. The measurement's criteria version cannot say which code
+built a run, since two development builds of one version share it. It is what `same_program`
+reads: the newest replayed card under a run's pins whose program and runner and reading are a
+candidate's, read from the row its own replay wrote, which is the run a replay of the
+candidate would build again.
 """
 
 from __future__ import annotations
@@ -135,7 +136,6 @@ import zlib
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, date, datetime
-from functools import partial
 from typing import TYPE_CHECKING, Any, Final
 
 import yaml
@@ -146,7 +146,6 @@ from kanso.criteria.library import objectives
 from kanso.criteria.objectives import difference
 from kanso.criteria.run import NS_PER_DAY, CardRun, day_of
 from kanso.errors import PreconditionError
-from kanso.research.rerun import stored as program_of
 from kanso.schemas import (
     Card,
     CardDigest,
@@ -684,8 +683,8 @@ def objective_of(store: StateStore, pin: str) -> str | None:
     return str(objective["id"]) if isinstance(objective, dict) and "id" in objective else None
 
 
-def record_card(store: StateStore, run: RunRecord, card: Card) -> Card:
-    """Append one card to a run, in the order the run produced them."""
+def record_card(store: StateStore, run: RunRecord, card: Card) -> int:
+    """Append one card to a run, in the order the run produced them, and return its id."""
     row = store.connection.execute(
         "SELECT COALESCE(MAX(seq), 0) FROM cards WHERE run_id = ?", (run.run_id,)
     ).fetchone()
@@ -714,8 +713,8 @@ def record_card(store: StateStore, run: RunRecord, card: Card) -> Card:
         else json.dumps(card.digest.model_dump(mode="json"), sort_keys=True),
         card.measured_sha,
     )
-    store.connection.execute(_INSERT_CARD, values)
-    return card
+    cursor = store.connection.execute(_INSERT_CARD, values)
+    return int(cursor.lastrowid or 0)
 
 
 @dataclass(frozen=True)
@@ -878,50 +877,53 @@ def read_measurement(payload: Mapping[str, Any]) -> Measurement:
 
 
 def record_runner(
-    store: StateStore, run: RunRecord, sha: str, measured_sha: str, measured: str, runner: str
+    store: StateStore,
+    run: RunRecord,
+    card_id: int,
+    *,
+    program: str,
+    measured: str,
+    runner: str,
+    slots: int,
 ) -> None:
-    """Record that `runner` ran the bytes `sha` under this run's pins and the reading
-    `measured`, and stored the run `measured_sha` holds (`kanso.research.rerun.runner`).
+    """Record that the card `card_id`, whose `strategy.py` is the program `program`
+    (`kanso.rerun.fingerprint`), was replayed by `runner` under this run's pins, the reading
+    `measured` and a turn `slots` cards wide.
 
-    Keyed as a signature is, by the strategy under its pins and its reading, with the runner
-    beside them, and never by the blob alone: two strategies whose runs are one blob under one
-    reading say nothing of what either runs under another. The same bytes run again by the
-    same runner under the same pins and reading replace the row, as one fact."""
+    One row a card, written only for a card that ran its backtest to a result, so the card
+    `same_program` reads back is one whose wall, memory and digest are a backtest's and
+    whose run its own replay built."""
     store.connection.execute(
-        "INSERT OR REPLACE INTO measured_by (strategy_sha, hyp_id, hypothesis_sha, snapshot_id,"
-        " criteria_version, measured_under, runner, measured_sha, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (
-            sha,
-            run.hyp_id,
-            run.hypothesis_sha,
-            run.snapshot_id,
-            run.criteria_version,
-            measured,
-            runner,
-            measured_sha,
-            now().isoformat(),
-        ),
+        "INSERT INTO measured_by (card_id, hyp_id, hypothesis_sha, snapshot_id, criteria_version,"
+        " measured_under, runner, program, slots, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (card_id, *_under(run, measured), runner, program, slots, now().isoformat()),
     )
 
 
 @dataclass(frozen=True)
 class Stored:
-    """A card whose run a card of the same program may be judged on (`same_program`): the
-    card, its strategy, the measurement it stored, the metric it was recorded with, its digest,
-    and the wall and the memory its backtest took."""
+    """A replayed card whose run a card of the same program may be judged on
+    (`same_program`): the card, its strategy, the measurement it stored, its digest, the wall
+    and the memory its backtest took, and how many cards its turn ran at once."""
 
     card_id: int
     strategy_sha: str
     measured_sha: str
-    metric: float
     digest: CardDigest | None
     wall_s: float
     peak_mem_gb: float
+    slots: int
 
     @property
     def sha7(self) -> str:
         return self.strategy_sha[:7]
+
+    @property
+    def single_wall_s(self) -> float:
+        """The wall its backtest would have taken as a card alone: a turn's children share the
+        lane's cores, so a child of a turn `slots` wide runs about that many times longer."""
+        return self.wall_s / max(1, self.slots)
 
     def measured(self, store: StateStore) -> Measurement:
         """The measurement the card stored, with the run a card of its program is judged on."""
@@ -931,55 +933,36 @@ class Stored:
 def same_program(
     store: StateStore, run: RunRecord, program: str, measured: str, runner: str
 ) -> Stored | None:
-    """The card that first stored, under this run's pins, the run of the newest strategy whose
-    `strategy.py` is the program `program` (`kanso.research.rerun.fingerprint`) and whose run
-    `runner` built under the reading `measured`, or `None`.
+    """The newest card replayed under this run's pins by `runner` under the reading
+    `measured` whose `strategy.py` was the program `program`, or `None`.
 
-    Only a strategy `record_runner` vouched for under all three is read, so the files parsed
-    are the ones this runner ran under this reading, and each is parsed once a process
-    (`kanso.research.rerun.stored`). The first card to store a run is one that ran it, so its
-    wall and its memory are a backtest's: a later card of the same bytes may have been judged
-    on that run without one. A card stored before runs recorded their runner is never one, nor
-    a crash or a card refused before or during its backtest, which stored no run.
-    """
-    rows = store.connection.execute(
-        "SELECT card_id, strategy_sha, measured_sha, metric, digest, wall_s, peak_mem_gb"
-        " FROM cards WHERE card_id IN (SELECT MIN(cards.card_id) FROM measured_by"
-        " JOIN cards ON cards.hyp_id = measured_by.hyp_id"
-        " AND cards.strategy_sha = measured_by.strategy_sha"
-        " AND cards.measured_sha = measured_by.measured_sha"
-        " JOIN runs ON runs.run_id = cards.run_id"
-        " AND runs.hypothesis_sha = measured_by.hypothesis_sha"
-        " AND runs.snapshot_id = measured_by.snapshot_id"
-        " AND runs.criteria_version = measured_by.criteria_version"
-        f" WHERE{_MEASURED_BY_PINS}"
-        " GROUP BY measured_by.strategy_sha, measured_by.measured_sha)"
-        " ORDER BY card_id DESC",
-        (*_under(run, measured), runner),
-    ).fetchall()
-    for row in rows:
-        sha = str(row["strategy_sha"])
-        if program_of(sha, partial(store.get_blob, sha)) != program:
-            continue
-        return Stored(
-            card_id=int(row["card_id"]),
-            strategy_sha=sha,
-            measured_sha=str(row["measured_sha"]),
-            metric=float(row["metric"]),
-            digest=None
-            if row["digest"] is None
-            else CardDigest.model_validate(json.loads(str(row["digest"]))),
-            wall_s=float(row["wall_s"]),
-            peak_mem_gb=float(row["peak_mem_gb"] or 0.0),
-        )
-    return None
-
-
-_MEASURED_BY_PINS: Final = (
-    " measured_by.hyp_id = ? AND measured_by.hypothesis_sha = ? AND measured_by.snapshot_id = ?"
-    " AND measured_by.criteria_version = ? AND measured_by.measured_under = ?"
-    " AND measured_by.runner = ?"
-)
+    Read from the row its own replay wrote (`record_runner`), never from another card of the
+    same bytes or the same blob, so its wall, memory and digest are its backtest's. One
+    indexed query: no file is parsed to answer it."""
+    row = store.connection.execute(
+        "SELECT cards.card_id, cards.strategy_sha, cards.measured_sha, cards.digest,"
+        " cards.wall_s, cards.peak_mem_gb, measured_by.slots"
+        " FROM measured_by JOIN cards ON cards.card_id = measured_by.card_id"
+        " WHERE measured_by.hyp_id = ? AND measured_by.hypothesis_sha = ?"
+        " AND measured_by.snapshot_id = ? AND measured_by.criteria_version = ?"
+        " AND measured_by.measured_under = ? AND measured_by.runner = ?"
+        " AND measured_by.program = ? AND cards.measured_sha IS NOT NULL"
+        " ORDER BY measured_by.card_id DESC LIMIT 1",
+        (*_under(run, measured), runner, program),
+    ).fetchone()
+    if row is None:
+        return None
+    return Stored(
+        card_id=int(row["card_id"]),
+        strategy_sha=str(row["strategy_sha"]),
+        measured_sha=str(row["measured_sha"]),
+        digest=None
+        if row["digest"] is None
+        else CardDigest.model_validate(json.loads(str(row["digest"]))),
+        wall_s=float(row["wall_s"]),
+        peak_mem_gb=float(row["peak_mem_gb"] or 0.0),
+        slots=int(row["slots"]),
+    )
 
 
 UNMEASURED: Final = "unmeasured"

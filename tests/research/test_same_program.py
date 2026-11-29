@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from kanso.data import manifest, snapshot
 from kanso.nautilus import backtest
 from kanso.research import loop, records
 from kanso.schemas import Card, RunRecord
@@ -60,6 +61,16 @@ def flat(ws: Workspace, hyp_id: str) -> None:
     """Put the flat file back as the workspace's, which a keep rewrote with its champion, so
     a run begun from the workspace begins from a baseline that trades nothing."""
     ws.path("hypotheses", hyp_id, "strategy.py").write_bytes(FLAT)
+
+
+def vouched(store: StateStore, sha: str) -> list[str]:
+    """The runners recorded for the cards of these bytes that were replayed."""
+    rows = store.connection.execute(
+        "SELECT measured_by.runner FROM measured_by JOIN cards USING (card_id)"
+        " WHERE cards.strategy_sha = ? ORDER BY card_id",
+        (sha,),
+    ).fetchall()
+    return [str(row["runner"]) for row in rows]
 
 
 def same_program_events(store: StateStore, hyp_id: str) -> list[dict[str, object]]:
@@ -223,10 +234,7 @@ def test_a_run_another_runner_built_is_replayed(
     assert started == [RESPELT]
     assert made.status == "redundant"
     assert same_program_events(store, registered) == []
-    vouched = store.connection.execute(
-        "SELECT runner FROM measured_by WHERE strategy_sha = ?", (made.strategy_sha,)
-    ).fetchall()
-    assert [row["runner"] for row in vouched] == ["another build"]
+    assert vouched(store, made.strategy_sha) == ["another build"]
 
 
 def test_a_runner_that_moved_while_the_card_ran_vouches_for_nothing(
@@ -241,12 +249,7 @@ def test_a_runner_that_moved_while_the_card_ran_vouches_for_nothing(
     made = card(ws, store, registered, run, REVERTING)
 
     assert made.measured_sha is not None
-    assert (
-        store.connection.execute(
-            "SELECT COUNT(*) FROM measured_by WHERE strategy_sha = ?", (made.strategy_sha,)
-        ).fetchone()[0]
-        == 0
-    )
+    assert vouched(store, made.strategy_sha) == []
 
 
 def test_a_run_stored_under_another_reading_is_replayed(
@@ -311,12 +314,13 @@ def test_a_program_judged_on_its_stored_run_that_beats_the_best_is_a_keep(
     assert len(same_program_events(store, registered)) == 1
 
 
-def test_a_card_judged_on_a_stored_run_strikes_no_card_budget(
+def test_a_card_judged_on_a_stored_run_strikes_the_budget_from_that_backtest(
     ws: Workspace, store: StateStore, registered: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The budget is three times the wall of a card that traded; a lookup's wall would kill the
-    run's next real card. A run begun from the flat file has no card that traded, and the
-    stored program from the run before it is judged without striking one."""
+    """The budget is three times the wall of the run's first card that traded, and a replay of
+    this card would have struck it from its own backtest's; a lookup's wall would kill the
+    run's next real card. A run begun from the flat file has no card that traded, so the stored
+    program from the run before it strikes it, from the wall of the card that ran it."""
     run = loop.begin(ws, store, registered)
     kept = card(ws, store, registered, run, REVERTING)
     loop.end(ws, store, registered)
@@ -329,8 +333,66 @@ def test_a_card_judged_on_a_stored_run_strikes_no_card_budget(
 
     assert started == []
     assert made.status == "keep" and made.n_trades == kept.n_trades > 0
-    assert records.require_active(store, registered).budget_sha is None
+    struck = records.require_active(store, registered)
+    assert struck.budget_sha == made.strategy_sha
+    assert struck.card_budget_s == loop._budget(kept.wall_s)
     assert same_program_events(store, registered)[0]["like"] == kept.sha7
+
+
+def test_a_card_judged_on_a_stored_run_is_never_itself_one(
+    ws: Workspace, store: StateStore, registered: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review's reproduction on #200: a respelling that kept on the stored run was read back
+    as the stored run the next respelling was judged on, with its lookup's wall and memory,
+    which no budget or memory guard can read. Only a card's own replay writes the row a card is
+    judged from, so the next respelling is judged on the card that ran."""
+    run = loop.begin(ws, store, registered)
+    kept = card(ws, store, registered, run, REVERTING)
+    started = replays(monkeypatch)
+    with monkeypatch.context() as patched:
+        patched.setattr(loop, "_keeps", lambda *_: True)
+        keep = card(ws, store, registered, run, RESPELT)
+    again = card(ws, store, registered, run, RESPELT.replace(b"# a fixed clip", b"# the clip"))
+
+    assert started == [] and keep.status == "keep" and again.status == "redundant"
+    assert vouched(store, keep.strategy_sha) == []
+    assert [
+        (event["like"], event["saved_s"]) for event in same_program_events(store, registered)
+    ] == [
+        (kept.sha7, kept.wall_s),
+        (kept.sha7, kept.wall_s),
+    ]
+    assert again.digest == kept.digest
+
+
+@pytest.mark.parametrize("why", ["the process's code moved", "the pinned data was rewritten"])
+def test_a_process_that_cannot_vouch_judges_nothing_on_a_stored_run_and_records_no_runner(
+    ws: Workspace,
+    store: StateStore,
+    registered: str,
+    monkeypatch: pytest.MonkeyPatch,
+    why: str,
+) -> None:
+    """A lane runs the parent half of a card with the code it loaded, so once the disk holds
+    other code it has no runner (`kanso.rerun.runner`); and a dataset rewritten under the
+    snapshot's id carries another checksum than the snapshot recorded (`docs/backlog.md` row
+    232). Either way the card is replayed and vouches for nothing."""
+    run = loop.begin(ws, store, registered)
+    card(ws, store, registered, run, REVERTING)
+    started = replays(monkeypatch)
+    if why == "the process's code moved":
+        monkeypatch.setattr(loop.rerun, "runner", lambda extensions=(): None)
+    else:
+        (dataset,) = snapshot.read(ws, run.snapshot_id).datasets
+        held = manifest.read_manifest(ws, dataset)
+        manifest.write_manifest(ws, held.model_copy(update={"checksum": "0" * 64}))
+
+    made = card(ws, store, registered, run, RESPELT)
+
+    assert started == [RESPELT]
+    assert made.status == "redundant"
+    assert same_program_events(store, registered) == []
+    assert vouched(store, made.strategy_sha) == []
 
 
 def batched(
@@ -368,13 +430,15 @@ def test_a_turn_judges_a_slot_that_is_a_stored_program_on_its_run_and_replays_th
     assert made[0].measured_sha == kept.measured_sha and made[0].digest == kept.digest
     assert made[0].n_trials == kept.n_trials + 1
     assert [event["sha"] for event in same_program_events(store, registered)] == [made[0].sha7]
-    vouched = store.connection.execute(
-        "SELECT strategy_sha FROM measured_by ORDER BY created_at"
-    ).fetchall()
-    assert made[1].strategy_sha in [row["strategy_sha"] for row in vouched]
-    assert made[0].strategy_sha not in [row["strategy_sha"] for row in vouched], (
+    assert len(vouched(store, made[1].strategy_sha)) == 1, "the slot that ran is vouched for"
+    assert vouched(store, made[0].strategy_sha) == [], (
         "a run nothing ran is vouched for by the card that ran it, not by this one"
     )
+    (width,) = store.connection.execute(
+        "SELECT slots FROM measured_by JOIN cards USING (card_id) WHERE strategy_sha = ?",
+        (made[1].strategy_sha,),
+    ).fetchone()
+    assert width == 2, "the turn it ran in, which its wall is read against"
 
 
 def test_a_turn_with_every_slot_a_stored_program_starts_no_child(
@@ -454,3 +518,72 @@ def test_the_stored_card_named_is_the_card_that_ran_the_run(
         (kept.sha7, kept.wall_s),
         (kept.sha7, kept.wall_s),
     ]
+
+
+@pytest.mark.parametrize(("times", "replayed"), [(1.5, False), (2.5, True)])
+def test_a_stored_turn_s_wall_is_read_as_a_card_alone_against_the_card_budget(
+    ws: Workspace,
+    store: StateStore,
+    registered: str,
+    monkeypatch: pytest.MonkeyPatch,
+    times: float,
+    replayed: bool,
+) -> None:
+    """A child of a turn two wide shares the lane's cores and runs about twice as long, so its
+    wall is halved before it is set beside a card's budget: one and a half budgets in a turn of
+    two fit a card alone, two and a half do not."""
+    run = loop.begin(ws, store, registered)
+    loop.run_batch(
+        ws,
+        store,
+        registered,
+        [("trough", REVERTING, ["refactor"]), ("weak", WEAK, ["refactor"])],
+        slots=2,
+    )
+    budget = records.require_active(store, registered).card_budget_s
+    store.connection.execute(
+        "UPDATE cards SET wall_s = ? WHERE strategy_sha = ?",
+        (times * budget, sha256(REVERTING).hexdigest()),
+    )
+    started = replays(monkeypatch)
+
+    card(ws, store, registered, run, RESPELT)
+
+    assert started == ([RESPELT] if replayed else [])
+    assert len(same_program_events(store, registered)) == (0 if replayed else 1)
+
+
+def test_a_turn_of_stored_programs_whose_run_ended_records_nothing(
+    ws: Workspace, store: StateStore, registered: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No child runs to poll the run, so the turn asks once more before it records: a run the
+    operator ended while the turn was judged takes none of its cards (`loop.ongoing`)."""
+    run = loop.begin(ws, store, registered)
+    card(ws, store, registered, run, REVERTING)
+    before = len(records.cards_of(store, registered))
+    real = loop._same_program
+
+    def ending(*args: object, **kwargs: object) -> object:
+        found = real(*args, **kwargs)  # type: ignore[arg-type]
+        records.close(store, records.require_active(store, registered))
+        return found
+
+    monkeypatch.setattr(loop, "_same_program", ending)
+
+    with pytest.raises(loop.TakenError):
+        loop.run_batch(ws, store, registered, [("commented", RESPELT, ["refactor"])], slots=1)
+    assert len(records.cards_of(store, registered)) == before
+
+
+def test_data_that_cannot_be_read_as_pinned_is_not_pinned(
+    ws: Workspace, store: StateStore, registered: str
+) -> None:
+    """A snapshot or a manifest that cannot be read vouches for nothing: no card is judged on a
+    stored run over it, and none replayed is recorded as one."""
+    run = loop.begin(ws, store, registered)
+    assert loop._as_pinned(ws, run.snapshot_id)
+    assert not loop._as_pinned(ws, "0" * 64), "no such snapshot"
+    assert not loop._as_pinned(ws, "not-a-snapshot-id")
+    (dataset,) = snapshot.read(ws, run.snapshot_id).datasets
+    manifest.manifest_file(ws, dataset).unlink()
+    assert not loop._as_pinned(ws, run.snapshot_id)

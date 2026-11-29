@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,8 +11,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-import kanso
-from kanso.research import rerun
+from kanso import rerun
 
 from .conftest import FLAT, RAISING, REVERTING, WEAK
 
@@ -107,11 +105,22 @@ def test_the_suite_s_strategies_are_each_their_own_program() -> None:
         "self.tag = __file__",
         "self.tag = '{0.__doc__}'.format(self)",
         "self.tag = str(self.on_bar.__code__.co_firstlineno)",
+        "self.tag = type(self).__firstlineno__",
+        "self.tag = type(self).__static_attributes__",
+        "self.tag = self.on_bar.__wrapped__",
+        "self.tag = (lambda: (yield 1))().gi_code.co_consts",
+        "self.tag = dict(__doc__=1)",
+        "self.tag = [c for c in [self] if c.f_lineno]",
+        "match self:\n            case object(__doc__=d):\n                self.tag = d",
     ],
 )
 def test_a_file_that_can_read_its_own_text_has_no_program(line: str) -> None:
     """Its docstrings, its line numbers and the name the runner gives its module are what two
-    files of one fingerprint differ in, so a file naming a route to one is always replayed."""
+    files of one fingerprint differ in, so a file naming a route to one — any dunder but a
+    protocol method, a frame's or a code object's attribute, a class pattern's keyword — is
+    always replayed. The last three before the pattern are the reviewer's probes of #200: a
+    generator's code object reaches a docstring as `co_consts[0]`, and a class's
+    `__firstlineno__` (3.13) is a line number."""
     reading = REVERTING.replace(
         b"        self.long = False\n\n    def on_bar",
         f"        self.long = False\n        {line}\n\n    def on_bar".encode(),
@@ -147,17 +156,17 @@ def test_a_body_that_was_only_a_string_is_still_a_body() -> None:
     assert rerun.fingerprint(b"class A:\n    pass\n") != rerun.fingerprint(b"class A:\n    x = 1\n")
 
 
-def test_a_stored_file_is_read_once() -> None:
-    reads: list[int] = []
-
-    def read() -> bytes:
-        reads.append(1)
-        return WEAK
-
-    sha = "f" * 64
-    assert rerun.stored(sha, read) == rerun.fingerprint(WEAK)
-    assert rerun.stored(sha, read) == rerun.fingerprint(WEAK)
-    assert reads == [1]
+def test_protocol_methods_and_a_variable_spelt_like_a_code_attribute_keep_the_program() -> None:
+    """`__init__` is the one dunder the stored strategies name by the thousand; a protocol
+    method says how a class behaves and reads nothing of the file's text. A name of a
+    strategy's own may start like a code object's attribute; read off an object, it may not."""
+    defined = (
+        b"class A:\n    __slots__ = ('x',)\n    def __init__(self):\n        self.x = 1\n"
+        b"    def __eq__(self, other):\n        return True\n"
+    )
+    assert rerun.fingerprint(defined) is not None
+    assert rerun.fingerprint(b"co_cap = 1\nf_cap = co_cap\n") is not None
+    assert rerun.fingerprint(b"x = object().co_cap\n") is None
 
 
 _COMMENT = st.text(alphabet="abcdefghij klmnop,.;:-", max_size=20)
@@ -213,55 +222,105 @@ def _touch(path: Path, text: str) -> None:
     os.utime(path, ns=(before + 1_000_000_000, before + 1_000_000_000))
 
 
-def test_the_runner_moves_with_a_file_of_the_package_and_with_nothing_the_interpreter_writes(
+def _loaded_from(package: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make `package` the one this process loaded, as `kanso.rerun` notes it at import."""
+    monkeypatch.setattr(rerun, "_PACKAGE", package)
+    monkeypatch.setattr(rerun, "_LOADED_PACKAGE", rerun._stamp(package))
+
+
+def test_the_runner_is_what_the_process_loaded_and_none_once_the_disk_differs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A criteria version does not move between two development builds of one version; this
-    does, with any file of the package."""
+    """A lane runs the parent half of every card with the code it loaded when it started, so a
+    package changed under it — an upgrade, an editable install updated in place — leaves it no
+    runner to vouch with until it starts again; nothing the interpreter writes moves it."""
     package = _package(tmp_path)
-    monkeypatch.setattr(kanso, "__file__", str(package / "__init__.py"))
+    _loaded_from(package, monkeypatch)
     first = rerun.runner()
-    assert rerun.runner() == first, "nothing moved, so nothing is read again"
+    assert first is not None and rerun.runner() == first
 
     (package / "__pycache__" / "leaf.cpython-312.pyc").write_bytes(b"compiled again")
     assert rerun.runner() == first
 
     _touch(package / "sub" / "leaf.py", "X = 2\n")
-    assert rerun.runner() != first
+    assert rerun.runner() is None, "the disk is not what this process loaded"
+    _loaded_from(package, monkeypatch)
+    assert rerun.runner() not in (None, first), "a process that loaded it vouches anew"
+
+    (package / "sub" / "new.py").write_text("Y = 1\n")
+    assert rerun.runner() is None, "a file added is a change too"
 
 
-def test_the_runner_moves_with_an_extension_the_card_child_imports(tmp_path: Path) -> None:
-    """A package extension and a single-module one, as `kanso.ext.sources` names them."""
+def test_the_runner_answers_for_an_extension_only_as_this_process_imported_it(
+    tmp_path: Path,
+) -> None:
+    """A package extension and a single-module one, as `kanso.ext.sources` names them: each is
+    noted as `kanso.ext` imports it, and an extension never noted, or edited since, leaves no
+    runner."""
     (tmp_path / "pkg_ext").mkdir()
     (tmp_path / "pkg_ext" / "__init__.py").write_text("PROVIDES = {}\n")
     (tmp_path / "mod_ext.py").write_text("PROVIDES = {}\n")
     found = ((str(tmp_path), "pkg_ext"), (str(tmp_path), "mod_ext"))
+    assert rerun.runner(found) is None, "never imported here, so never noted"
+
+    for directory, name in found:
+        rerun.loaded(directory, name)
     first = rerun.runner(found)
-    assert first != rerun.runner(), "an extension is part of what runs"
+    assert first is not None and first != rerun.runner(), "an extension is part of what runs"
 
     _touch(tmp_path / "mod_ext.py", "PROVIDES = {'data_types': []}\n")
-    second = rerun.runner(found)
-    assert second != first
-
-    _touch(tmp_path / "pkg_ext" / "__init__.py", "PROVIDES = {'loaders': []}\n")
-    assert rerun.runner(found) not in (first, second)
+    assert rerun.runner(found) is None
+    assert rerun.runner(found[:1]) == rerun.runner(found[:1]) is not None
 
 
-def test_the_runner_moves_with_what_is_installed_beside_the_package(
+def test_the_runner_is_none_once_an_install_moves_the_directories_distributions_live_in(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An install or a removal modifies a directory on `sys.path`, which is when the
-    distributions are read again."""
     site = tmp_path / "site"
     site.mkdir()
-    monkeypatch.setattr(sys, "path", [str(site), ""])
-    installed = [SimpleNamespace(metadata={"Name": "nautilus_trader"}, version="1.231.0")]
-    monkeypatch.setattr(rerun.metadata, "distributions", lambda: list(installed))
-    first = rerun.runner()
-    installed[0] = SimpleNamespace(metadata={"Name": "nautilus_trader"}, version="1.231.1")
-    assert rerun.runner() == first, "no directory on the path moved"
+    paths = {"purelib": str(site), "platlib": str(site)}
+    monkeypatch.setattr(rerun.sysconfig, "get_paths", lambda: paths)
+    monkeypatch.setattr(rerun, "_LOADED_SITES", rerun._sites())
+    assert rerun.runner() is not None
 
     (site / "nautilus_trader-1.231.1.dist-info").mkdir()
     stamp = site.stat().st_mtime_ns + 1_000_000_000
     os.utime(site, ns=(stamp, stamp))
-    assert rerun.runner() != first
+    assert rerun.runner() is None
+
+    paths["purelib"] = str(tmp_path / "gone")
+    assert rerun._sites() is None
+
+
+def test_the_distributions_installed_are_part_of_the_runner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    installed = [SimpleNamespace(metadata={"Name": "nautilus_trader"}, version="1.231.0")]
+    monkeypatch.setattr(rerun.metadata, "distributions", lambda: list(installed))
+    first = rerun._installed((("a", 1, 1),))
+    installed[0] = SimpleNamespace(metadata={"Name": "nautilus_trader"}, version="1.231.1")
+    assert rerun._installed((("a", 1, 1),)) == first, "read again only when a directory moved"
+    assert rerun._installed((("a", 2, 1),)) != first
+
+
+def test_a_tree_an_install_is_replacing_leaves_no_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file listed and gone before it is read, or a directory that cannot be read, raises
+    nothing into the lane: there is no runner, and the card is replayed."""
+    package = _package(tmp_path)
+    stamp = rerun._stamp(package)
+    assert stamp is not None
+    (package / "sub" / "leaf.py").unlink()
+    assert rerun._content(package, stamp) is None
+
+    (package / "sub").chmod(0)
+    try:
+        assert rerun._stamp(package) is None
+        _loaded_from(package, monkeypatch)
+        assert rerun.runner() is None
+    finally:
+        (package / "sub").chmod(0o755)
+    _loaded_from(package, monkeypatch)
+    monkeypatch.setattr(rerun, "_content", lambda root, stamp: None)
+    assert rerun.runner() is None, "a file whose stat held and whose bytes could not be read"
