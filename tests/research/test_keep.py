@@ -3,7 +3,9 @@ doubled for a bigger file."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from bisect import bisect_left
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from functools import cache
 from statistics import NormalDist
@@ -12,10 +14,16 @@ import numpy as np
 from hypothesis import given
 from hypothesis import strategies as st
 
-from kanso.criteria.run import CardRun, midnight_ns
+from kanso.criteria.run import CardRun, Trade, midnight_ns
 from kanso.research.keep import (
     COMPLEXITY_FACTOR,
+    RESOLUTION,
+    UNMEASURED,
+    UNPAIRED,
+    UNREAD,
     Against,
+    compared,
+    false_keep,
     grew_by,
     keep,
     line_count,
@@ -106,29 +114,53 @@ def test_a_keep_strictly_beats_its_threshold_and_a_wider_error_never_keeps_more(
     assert keep(by(difference, se + wider), params, grew, max_lines=40) <= kept
 
 
-# --- what the rule keeps, on kanso's own arithmetic -----------------------------------------
+def test_a_difference_that_is_rounding_is_no_improvement_whatever_the_bar() -> None:
+    """Equal includes one number computed twice: a difference within `RESOLUTION` of the
+    comparison's scale is never a keep, even on an error of zero and `min_delta` 0."""
+    tied = Against("b" * 64, 1e-16, 0.0, scale=1.0)
+    assert tied.tied and not keep(tied, PARAMS, grew=0, max_lines=40)
+    assert tied.payload()["tied"] is True
+    apart = Against("b" * 64, 2 * RESOLUTION, 0.0, scale=1.0)
+    assert not apart.tied and keep(apart, PARAMS, grew=0, max_lines=40)
+    assert "tied" not in apart.payload()
+
+
+def test_an_error_that_is_not_a_number_never_keeps() -> None:
+    """`max(min_delta, nan)` is `min_delta`, so a bar on a NaN error would keep any gain."""
+    assert not keep(by(1e6, math.nan), PARAMS, grew=0, max_lines=40)
+
+
+def test_k_se_states_the_rate_a_change_worth_nothing_is_kept_at() -> None:
+    assert false_keep(1.0) == 1 - NormalDist().cdf(1.0)
+    assert round(false_keep(2.0), 4) == 0.0228
+
+
+# --- what the rule keeps, on kanso's own arithmetic, through what the loop calls -------------
 
 SESSIONS = tuple(
     day for day in (date(2024, 1, 1) + timedelta(days=i) for i in range(366)) if day.weekday() < 5
 )[:250]
+ENDS = tuple(midnight_ns(day) + 21 * 3_600 * 10**9 for day in SESSIONS)
 CAPITAL = 100_000.0
 CONTRIBUTION = ObjectiveRef.model_validate({"id": "wf_contribution_bps", "params": PARAMS})
 VS_HOLD = ObjectiveRef.model_validate({"id": "wf_sharpe_vs_hold", "params": PARAMS})
+SHARPE = ObjectiveRef.model_validate({"id": "wf_sharpe_net", "params": PARAMS})
+EDGE = ObjectiveRef.model_validate({"id": "net_edge_bps", "params": PARAMS})
 K_SE = (0.5, 1.0, 2.0)
 DRAWS = 600
 PHI = NormalDist().cdf
 
 
-def run_of(bps: np.ndarray) -> CardRun:
+def run_of(bps: np.ndarray, trades: tuple[Trade, ...] = ()) -> CardRun:
     """A run earning `bps` of the capital each of 250 weekday sessions."""
     returns = tuple(float(x) * CAPITAL / 10_000.0 for x in bps)
     return CardRun(
         window=(SESSIONS[0], SESSIONS[-1]),
         period="1d",
-        period_ends_ns=tuple(midnight_ns(day) + 21 * 3_600 * 10**9 for day in SESSIONS),
+        period_ends_ns=ENDS,
         returns=returns,
         equity=tuple(CAPITAL + total for total in np.cumsum(returns)),
-        trades=(),
+        trades=trades,
         fills=(),
         capital=CAPITAL,
         currency="USD",
@@ -139,6 +171,17 @@ def run_of(bps: np.ndarray) -> CardRun:
 def planted(ref: ObjectiveRef, bps: np.ndarray, hold: CardRun | None = None) -> Measurement:
     """A card earning `bps` a session, over four folds, beside `hold` where it has one."""
     return Measurement(ref, 4, run_of(bps), None, hold, criteria_version="planted")
+
+
+def judge(best: Measurement, card: Measurement, *, floored: bool = False) -> Against:
+    """`card` compared with `best` exactly as the loop compares a card with its run's best."""
+    best_metric, _ = best.compute()
+    metric, se = card.compute()
+    return compared("b" * 64, best_metric, best, card, metric, se, floored=floored)
+
+
+def kept_at(against: Against, k_se: float) -> bool:
+    return keep(against, {"min_delta": 0.0, "k_se": k_se}, 0, 40)
 
 
 @dataclass(frozen=True)
@@ -161,12 +204,12 @@ def planted_rates(objective: str) -> Planted:
     sessions, scored on its contribution or on its Sharpe over a hold of 4 bp a day at 100.
     Best and candidate share that lane and each carries an edit's own noise, so they are
     exchangeable and the difference between them is known to about 1.5 bp a day, five times
-    better than either number. `nothing` is the candidate with nothing
-    in its edit: no better than the best, so the rate it is kept at is the rule's false keep.
-    `refined` is the same candidate a true 3 bp a day better. `unrelated` is an independent
-    strategy as good as the best, whose difference is known less well than either. Beside
-    the rates, the spread of `nothing`'s differences across draws — the error the rule's
-    `se` claims — and the mean `se` it reported, and `refined`'s mean difference."""
+    better than either number. `nothing` is the candidate with nothing in its edit: no better
+    than the best, so the rate it is kept at is the rule's false keep. `refined` is the same
+    candidate a true 3 bp a day better. `unrelated` is an independent strategy as good as the
+    best, whose difference is known less well than either. Beside the rates, the spread of
+    `nothing`'s differences across draws — the error the rule's `se` claims — and the mean
+    `se` it reported, and `refined`'s mean difference."""
     rng = np.random.default_rng(20261129)
     ref = CONTRIBUTION if objective == CONTRIBUTION.id else VS_HOLD
     kept = {name: dict.fromkeys(K_SE, 0) for name in ("nothing", "refined", "unrelated")}
@@ -183,17 +226,15 @@ def planted_rates(objective: str) -> Planted:
             ("refined", lane + 3.0 + edits[1]),
             ("unrelated", 15.0 + 120.0 * rng.standard_normal(250) + edits[2]),
         ):
-            paired = planted(ref, bps, hold).against(best)
-            assert paired is not None
-            difference, se = paired
+            against = judge(best, planted(ref, bps, hold))
+            assert against.unpaired is None
             if name == "nothing":
-                nothing.append(difference)
-                reported.append(se)
+                nothing.append(against.difference)
+                reported.append(against.se)
             if name == "refined":
-                refined.append(difference)
+                refined.append(against.difference)
             for k_se in K_SE:
-                params = {"min_delta": 0.0, "k_se": k_se}
-                kept[name][k_se] += keep(by(difference, se), params, 0, 40)
+                kept[name][k_se] += kept_at(against, k_se)
     return Planted(
         {name: {k: n / DRAWS for k, n in counts.items()} for name, counts in kept.items()},
         float(np.std(nothing)),
@@ -203,8 +244,9 @@ def planted_rates(objective: str) -> Planted:
 
 
 def near(rate: float, expected: float) -> bool:
-    """Whether a rate over `DRAWS` draws is within four binomial errors of `expected`."""
-    return abs(rate - expected) <= 4 * (expected * (1 - expected) / DRAWS) ** 0.5 + 1e-9
+    """Whether a rate over `DRAWS` draws is within three binomial errors of `expected`: at
+    `k_se` 2 that excludes none, where a bar floored by the card's own error keeps."""
+    return abs(rate - expected) <= 3 * (expected * (1 - expected) / DRAWS) ** 0.5 + 1e-9
 
 
 OBJECTIVES = (CONTRIBUTION.id, VS_HOLD.id)
@@ -229,22 +271,154 @@ def test_a_change_worth_nothing_is_kept_at_the_rate_k_se_states() -> None:
         for name in ("nothing", "unrelated"):
             rates = found.rates[name]
             for k_se in K_SE:
-                assert near(rates[k_se], 1 - PHI(k_se)), (objective, name, k_se, rates)
+                assert near(rates[k_se], false_keep(k_se)), (objective, name, k_se, rates)
+        assert found.rates["nothing"][2.0] > 0.0, "a floored bar keeps none at 2"
 
 
 def test_a_true_step_is_kept_as_often_as_its_size_in_errors_of_the_difference_says() -> None:
-    """A refinement truly 3 bp a day better — two errors of its difference on a contribution,
-    under half an error of either card's own — is kept `Φ(z − k_se)` of the time, `z` its
-    difference over the spread differences have: about 0.93, 0.84 and 0.50 at `k_se` 0.5, 1
-    and 2. On the card's own error it was kept about a quarter of the time at 0.5 and almost
-    never at 1."""
+    """A refinement truly 3 bp a day better — two errors of its difference, under half an
+    error of either card's own — is kept `Φ(z − k_se)` of the time, `z` its difference over
+    the spread differences have: about 0.93, 0.84 and 0.50 at `k_se` 0.5, 1 and 2. On the
+    card's own error it was kept about a quarter of the time at 0.5 and almost never at 1."""
     for objective in OBJECTIVES:
         found = planted_rates(objective)
         z = found.step / found.spread
         rates = found.rates["refined"]
         for k_se in K_SE:
             assert near(rates[k_se], PHI(z - k_se)), (objective, k_se, z, rates)
-    assert planted_rates(CONTRIBUTION.id).rates["refined"][1.0] > 0.75
+        assert rates[1.0] > 0.75
+
+
+def test_a_pin_from_before_the_paired_rule_is_judged_on_the_larger_error() -> None:
+    """A hypothesis pinned before the bar was struck on the difference chose its `k_se` for
+    the larger of the two errors, and is judged on it: the refinement the paired bar keeps at
+    `k_se` 1 is not kept, and the comparison says which rule judged it."""
+    rng = np.random.default_rng(1)
+    lane = 15.0 + 120.0 * rng.standard_normal(250)
+    edits = 1.5 * (250 / 2) ** 0.5 * rng.standard_normal((2, 250))
+    best = planted(CONTRIBUTION, lane + edits[0])
+    card = planted(CONTRIBUTION, lane + 6.0 + edits[1])
+    paired, floored = judge(best, card), judge(best, card, floored=True)
+    _, own = card.compute()
+    assert paired.se < 0.5 * own and floored.se == own
+    assert kept_at(paired, 1.0) and not kept_at(floored, 1.0)
+    assert floored.payload()["floored"] is True and "floored" not in paired.payload()
+
+
+def test_a_best_with_nothing_to_pair_is_compared_on_the_card_s_own_error() -> None:
+    rng = np.random.default_rng(2)
+    best = planted(CONTRIBUTION, 15.0 + 120.0 * rng.standard_normal(250))
+    card = planted(CONTRIBUTION, 15.0 + 120.0 * rng.standard_normal(250))
+    metric, own = card.compute()
+    best_metric, _ = best.compute()
+    unmeasured = compared("b" * 64, best_metric, None, card, metric, own)
+    assert (unmeasured.se, unmeasured.unpaired) == (own, UNMEASURED)
+    other = Measurement(SHARPE, 4, best.run, criteria_version="planted")
+    unpaired = compared("b" * 64, best_metric, other, card, metric, own)
+    assert (unpaired.se, unpaired.unpaired) == (own, UNPAIRED)
+    assert unpaired.difference == metric - best_metric
+
+
+def rescaled(ref: ObjectiveRef, rng: np.random.Generator) -> tuple[Measurement, Measurement]:
+    """A best and the same strategy at 1.01 to 3 times its size: scored by `ref`, which a
+    scale does not move, the same number computed twice."""
+    scale = float(rng.uniform(1.01, 3.0))
+    hold = run_of(4.0 + 100.0 * rng.standard_normal(250)) if ref is VS_HOLD else None
+    if ref is not EDGE:
+        bps = 15.0 + 120.0 * rng.standard_normal(250)
+        return planted(ref, bps, hold), planted(ref, bps * scale, hold)
+    spec = [
+        (end, float(rng.uniform(50, 150)), float(30 * rng.standard_normal()))
+        for end in ENDS
+        for _ in range(int(rng.integers(3, 8)))
+    ]
+
+    def sized(size: float) -> Measurement:
+        trades = tuple(
+            Trade(
+                end - 3_600 * 10**9,
+                end - 60 * 10**9,
+                "X.SIM",
+                37 * size,
+                px,
+                px,
+                37 * size * px * bps / 10_000,
+                0.0,
+                (),
+            )
+            for end, px, bps in spec
+        )
+        daily = np.zeros(250)
+        for trade in trades:
+            daily[min(bisect_left(ENDS, trade.closed_ns), 249)] += trade.pnl_net
+        return Measurement(
+            ref, 4, run_of(daily * 10_000 / CAPITAL, trades), criteria_version="planted"
+        )
+
+    return sized(1.0), sized(scale)
+
+
+def test_a_rescaled_best_is_a_tie_under_an_objective_a_scale_does_not_move() -> None:
+    """A Sharpe, a Sharpe over a hold and a per-trade edge score a strategy at twice its size
+    what they scored it at once, to the last few bits, and the error of the difference rounds
+    to zero or near it: none of them is a keep at `min_delta` 0 and any `k_se`, where the
+    bar on the difference alone kept about three in ten."""
+    rng = np.random.default_rng(3)
+    for ref in (SHARPE, VS_HOLD, EDGE):
+        for _ in range(40):
+            best, card = rescaled(ref, rng)
+            against = judge(best, card)
+            assert abs(against.difference) < 1e-12, ref.id
+            assert not kept_at(against, 0.5), (ref.id, against)
+
+
+def test_a_zero_error_of_the_difference_is_judged_on_the_card_s_own() -> None:
+    """Two runs that never differed have an error of the difference of zero — a
+    contribution's exactly, a Sharpe's to rounding — which says nothing varied: the card's
+    own error is the one there is where it reads zero, and the difference is a tie either
+    way."""
+    rng = np.random.default_rng(4)
+    bps = 15.0 + 120.0 * rng.standard_normal(250)
+    for ref in (CONTRIBUTION, SHARPE):
+        best = planted(ref, bps)
+        against = judge(best, replace(best))
+        _, own = best.compute()
+        assert against.tied and not kept_at(against, 0.5), ref.id
+        if ref is CONTRIBUTION:
+            assert (against.se, against.unpaired) == (own, UNREAD)
+
+
+@cache
+def serial_ratios() -> dict[str, float]:
+    """The error the rule reports over the spread the difference has, where each card's edit
+    follows an AR(1) at 0.5 from one session to the next: a contribution's and a Sharpe's."""
+    found: dict[str, float] = {}
+    for ref in (CONTRIBUTION, SHARPE):
+        rng = np.random.default_rng(7)
+        differences, errors = [], []
+        for _ in range(300):
+            lane = 15.0 + 120.0 * rng.standard_normal(250)
+            edits = np.empty((2, 250))
+            shocks = rng.standard_normal((2, 250))
+            edits[:, 0] = shocks[:, 0]
+            for day in range(1, 250):
+                edits[:, day] = 0.5 * edits[:, day - 1] + 0.75**0.5 * shocks[:, day]
+            against = judge(planted(ref, lane + 20 * edits[0]), planted(ref, lane + 20 * edits[1]))
+            differences.append(against.difference)
+            errors.append(against.se)
+        found[ref.id] = float(np.mean(errors)) / float(np.std(differences))
+    return found
+
+
+def test_a_sharpe_difference_is_widened_for_its_own_serial_correlation() -> None:
+    """A Sharpe pair is widened by the factor of the difference's own influence as well as
+    each run's, as a contribution's is by its differences': with the edits persisting from
+    one session to the next and the runs' shared noise not, it reads what the contribution
+    reads — about 0.83 of the spread, Newey–West's short lag at 250 sessions — where each
+    run's factor alone left it at 0.59."""
+    ratios = serial_ratios()
+    assert 0.75 < ratios[SHARPE.id] < 1.0, ratios
+    assert abs(ratios[SHARPE.id] - ratios[CONTRIBUTION.id]) < 0.08, ratios
 
 
 @cache
@@ -260,16 +434,13 @@ def one_period_rates() -> dict[float, float]:
         best, card = lane.copy(), lane.copy()
         best[at] += 40.0 * rng.standard_normal()
         card[at] += 40.0 * rng.standard_normal()
-        paired = planted(CONTRIBUTION, card).against(planted(CONTRIBUTION, best))
-        assert paired is not None
+        against = judge(planted(CONTRIBUTION, best), planted(CONTRIBUTION, card))
         for k_se in kept:
-            kept[k_se] += keep(by(*paired), {"min_delta": 0.0, "k_se": k_se}, 0, 40)
+            kept[k_se] += kept_at(against, k_se)
     return {k_se: n / draws for k_se, n in kept.items()}
 
 
-def test_an_edit_that_moves_one_period_is_kept_on_its_sign_below_one_error_and_never_above() -> (
-    None
-):
+def test_an_edit_that_moves_one_period_is_kept_on_its_sign_under_one_error_never_above() -> None:
     """A difference held in one period is about one of its own errors whatever its size, so a
     bar under one error keeps such an edit about half the time — whenever it moved the
     session up — and a bar much over one never does. `1 − Φ(k_se)` holds for a change spread

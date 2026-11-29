@@ -29,6 +29,7 @@ from kanso.errors import Exit, KansoError, PreconditionError, ValidationError
 from kanso.hyp import show
 from kanso.nautilus import backtest
 from kanso.research import lanes, loop, passages, records, scheduler
+from kanso.research.keep import UNMEASURED, UNPAIRED, UNREAD
 from kanso.research.results import results_file, results_tsv
 from kanso.schemas import Card, Hypothesis, InstrumentsFile, Resolved, RunRecord, write_yaml
 from kanso.state import StateStore
@@ -818,7 +819,7 @@ def test_a_best_that_kept_no_measurement_is_compared_on_the_card_s_own_error_and
         "difference": made.metric - best.metric,
         "se": made.metric_se,
         "paired": False,
-        "unpaired": loop.UNMEASURED,
+        "unpaired": UNMEASURED,
     }
     assert records.best_of(store, hyp_id) == (best.strategy_sha, best.metric)
 
@@ -853,8 +854,62 @@ def test_a_difference_whose_error_is_not_a_number_is_compared_on_the_card_s_own_
         "difference": made.metric - best.metric,
         "se": made.metric_se,
         "paired": False,
-        "unpaired": loop.UNREAD,
+        "unpaired": UNREAD,
     }
+
+
+def test_a_best_whose_measurement_does_not_pair_is_compared_on_the_card_s_own_error(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two measurements struck under readings that moved between them do not pair, so the
+    comparison reads the card's own error and says so."""
+    hyp_id = classify(ws, store, PAIRED)
+    run = loop.begin(ws, store, hyp_id)
+    edit(ws, run, REVERTING)
+    best = loop.card(ws, store, hyp_id, "the trough rule")
+    monkeypatch.setattr(records.Measurement, "pairs", lambda self, other: False)
+    edit(ws, run, LARGER)
+
+    with pytest.raises(loop.RedundantError):
+        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+
+    made = records.cards_of(store, hyp_id)[-1]
+    (against,) = compared(store, hyp_id)
+    assert against == {
+        "best": best.sha7,
+        "difference": made.metric - best.metric,
+        "se": made.metric_se,
+        "paired": False,
+        "unpaired": UNPAIRED,
+    }
+
+
+def test_a_hypothesis_pinned_before_the_paired_rule_keeps_the_rule_its_k_se_was_chosen_for(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A pin that records no keep rule was made when the bar was the larger of the card's own
+    error and the difference's, and its `k_se` was chosen for that: the refinement the paired
+    rule keeps is judged on the card's own error, not kept, and the record says which rule
+    judged it."""
+    hyp_id = classify(ws, store, PAIRED)
+    store.connection.execute(
+        "UPDATE hypotheses SET pins = json_remove(pins, '$.keep_rule') WHERE hyp_id = ?",
+        (hyp_id,),
+    )
+    run = loop.begin(ws, store, hyp_id)
+    edit(ws, run, REVERTING)
+    best = loop.card(ws, store, hyp_id, "the trough rule")
+    edit(ws, run, LARGER)
+
+    with pytest.raises(loop.RedundantError):
+        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+
+    made = records.cards_of(store, hyp_id)[-1]
+    assert made.status == "redundant", "not kept under the floored rule, then a repeat"
+    (against,) = compared(store, hyp_id)
+    assert against["paired"] is True and against["floored"] is True
+    assert against["se"] == made.metric_se
+    assert records.best_of(store, hyp_id) == (best.strategy_sha, best.metric)
 
 
 def edge_of(card: Card) -> dict[str, object]:
@@ -2220,9 +2275,11 @@ def test_every_card_of_a_run_is_differenced_against_one_hold(
 
     assert derived == [RESEARCH]
     trough = records.cards_of(store, hyp_id)[1]
-    assert (trough.metric, trough.metric_se) == pytest.approx((14.527, 2.777), abs=1e-3), (
+    assert (trough.metric, trough.metric_se) == pytest.approx((14.527, 3.921), abs=1e-3), (
         "measured on the saw-tooth: the trough-buyer's 15.689 by wf_sharpe_net, less the hold's,"
-        " its error Memmel's on the two paired return series"
+        " its error Memmel's on the two paired return series, widened for the serial"
+        " correlation of their difference's influence — 2.777 on each run's alone, which a"
+        " four-day cycle leaves well short of the difference's"
     )
     # Each card keeps the hold it was differenced against beside its own run, and the
     # objective on the pair is the card's number exactly; one hold serves every card.

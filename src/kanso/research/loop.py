@@ -138,9 +138,11 @@ from kanso.hyp import (
     show,
     venue_models,
 )
+from kanso.hyp.registry import PAIRED
+from kanso.hyp.registry import keep_rule as pinned_keep_rule
 from kanso.nautilus import backtest, sizing
 from kanso.research import lanes, records
-from kanso.research.keep import Against, noise_floor
+from kanso.research.keep import Against, compared, noise_floor
 from kanso.research.keep import grew_by as lines_added
 from kanso.research.keep import keep as keep_rule
 from kanso.research.passages import BEGUN, RESEED_FROM, reseed_of, taken
@@ -986,13 +988,6 @@ def _grew_by(store: StateStore, run: RunRecord, source: bytes) -> int:
     return lines_added(source, previous)
 
 
-UNMEASURED: Final = "the best card kept no measurement"
-UNPAIRED: Final = "the two cards' measurements do not pair"
-UNREAD: Final = "the error of the difference is not a number"
-"""Why a comparison with the run's best reads the candidate's own error and no error of the
-difference: `Against`."""
-
-
 def _against(
     store: StateStore,
     run: RunRecord,
@@ -1000,23 +995,20 @@ def _against(
     metric: float,
     se: float,
 ) -> Against | None:
-    """What a card is compared with the run's best on, or `None` before the run's first keep.
-
-    The difference and its error are read off both cards' measurements period by period
-    (`records.Measurement.against`), and the bar is struck on that error alone. A best that
-    kept none — a card recorded before cards kept their measurement — a pair whose runs do
-    not pair, under a reading changed between the two, or an error of the difference that is
-    not a number leaves the card's metric less the best's on the card's own error `se`, the
-    one error there is, and `unpaired` says which.
-    """
+    """What a card is compared with the run's best on (`keep.compared`), or `None` before
+    the run's first keep: the best's measurement read from the store, and the keep rule the
+    hypothesis was pinned under (`kanso.hyp.registry.keep_rule`)."""
     if run.best_sha is None or run.best_metric is None:
         return None
-    best = records.best_measurement(store, run)
-    paired = None if best is None else measured.against(best)
-    if paired is not None and not math.isnan(paired[1]):
-        return Against(run.best_sha, *paired)
-    why = UNMEASURED if best is None else UNPAIRED if paired is None else UNREAD
-    return Against(run.best_sha, metric - run.best_metric, se, why)
+    return compared(
+        run.best_sha,
+        run.best_metric,
+        records.best_measurement(store, run),
+        measured,
+        metric,
+        se,
+        floored=pinned_keep_rule(store, run.hyp_id) != PAIRED,
+    )
 
 
 def _keeps(

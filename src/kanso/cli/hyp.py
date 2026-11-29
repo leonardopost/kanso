@@ -28,8 +28,10 @@ from kanso import hyp
 from kanso.cli.context import global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.hyp import Registration
+from kanso.hyp.registry import PAIRED
 from kanso.research import records
 from kanso.research.explore import explore
+from kanso.research.keep import false_keep
 from kanso.research.lanes import DEFAULT_LANE
 from kanso.schemas import Hypothesis, PriorTrials
 from kanso.state import StateStore
@@ -131,10 +133,29 @@ def _add(ws: Workspace, path: Path) -> Report:
         + (
             field("status", registration.status),
             field("sha", registration.hypothesis_sha),
+            field("keep", _keep(registration, admitted.hyp)),
         )
         + _warnings(admitted.warnings)
     )
     return Report(data=data, lines=lines)
+
+
+def _keep(registration: Registration, pinned: Hypothesis | None = None) -> str:
+    """The keep rule a registration's cards are judged under, and, given the file it pinned,
+    how often its `k_se` keeps a change worth nothing under that rule."""
+    if registration.keep_rule != PAIRED:
+        return (
+            f"{registration.keep_rule} · pinned before the bar was struck on the error of the "
+            "difference, so cards are judged on the larger of it and their own error, the rule "
+            "k_se was chosen for; `kanso hyp add` moves it to paired"
+        )
+    if pinned is None or pinned.objective is None:
+        return PAIRED
+    k_se = pinned.objective.params.k_se
+    return (
+        f"{PAIRED} · k_se {k_se:g} errors of the difference from the best: a change worth "
+        f"nothing is kept about {false_keep(k_se):.2g} of the time"
+    )
 
 
 def _warnings(warnings: tuple[str, ...]) -> tuple[str, ...]:
@@ -156,6 +177,7 @@ def _show(ws: Workspace, hyp_id: str | None) -> Report:
             field("pinned", "yes" if found.pinned else "no (the workspace file has moved)"),
             field("construct", found.construct or "unclassified"),
             field("objective", found.objective or "unclassified"),
+            field("keep", _keep(found)),
             *_prior_lines(prior),
             field("best", _best(found)),
             field("run", found.active_run or "none active"),

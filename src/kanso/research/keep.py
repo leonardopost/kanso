@@ -24,11 +24,25 @@ than the best clears it about `1 − Φ(k_se)` of the time where the difference 
 many periods. Both parameters come from the hypothesis's own `objective.params`, chosen at
 classification, so the bar is set before any result is seen. Where the best card kept
 nothing to pair with — one recorded before cards kept their measurement — the two do not
-pair, or the error of their difference is not a number, the error is the candidate's own
-alone, the only one there is, and the comparison says so (`Against`).
+pair, or the error of their difference is not a positive number, the error is the
+candidate's own alone, the only one there is, and the comparison says so (`Against`). An
+error of the difference reads zero only where the two runs never differed but by rounding —
+the same book, or one scaled under an objective a scale does not move — so it is no error to
+judge on.
+
+A hypothesis pinned before the bar was struck on the difference chose its `k_se` for the
+rule it replaced, which held the same `k_se` to the larger of the card's own error and the
+difference's and so kept a change worth nothing a tenth as often or less. Its cards are
+judged under that rule, `floored`, until a re-pin moves the hypothesis onto this one
+(`kanso.hyp.registry.keep_rule`): a `k_se` is never read under a meaning it was not chosen
+for.
 
 **The comparison is strict.** Equal is not better. A loop that kept ties would drift
-across a plateau of indistinguishable strategies and call the drift progress.
+across a plateau of indistinguishable strategies and call the drift progress. Equal includes
+one number computed twice: a difference within `RESOLUTION` of the larger of the two metrics
+and the card's own error is rounding, not a result, and is no improvement whatever the bar —
+under an objective a scale does not move, a rescaled best scores what it scored to the last
+few bits, and its error of the difference rounds to zero.
 
 **Complexity pays double.** A keep that grows `strategy.py` by more than
 `[research] max_lines_per_keep` lines must clear twice `k_se`, because added lines are
@@ -45,22 +59,40 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
+from math import isnan
+from statistics import NormalDist
+from typing import TYPE_CHECKING, Final
 
 from kanso.schemas import ObjectiveParams
 
+if TYPE_CHECKING:
+    from kanso.research.records import Measurement
+
 __all__ = [
     "COMPLEXITY_FACTOR",
+    "RESOLUTION",
+    "UNMEASURED",
+    "UNPAIRED",
+    "UNREAD",
     "Against",
+    "compared",
     "grew_by",
     "keep",
     "line_count",
+    "false_keep",
     "noise_floor",
     "threshold",
 ]
 
 COMPLEXITY_FACTOR: Final = 2.0
 """What `k_se` is multiplied by when a keep grows the file past the line budget."""
+
+RESOLUTION: Final = 1e-9
+"""The fraction of a comparison's scale within which a difference is the same number
+computed twice. A metric is a mean of fold statistics each summed over hundreds to thousands
+of periods, so two computations of one number disagree in their last few bits — about
+`1e-16` of their size — and nothing a strategy edit does moves a metric by a billionth of
+itself and of its own error."""
 
 
 @dataclass(frozen=True)
@@ -69,13 +101,24 @@ class Against:
     metric less the best's, and the error of that difference the bar is struck on.
 
     `unpaired` is `None` when that error was read off both cards' runs period by period, and
-    otherwise why it is the candidate's own error instead.
+    otherwise why it is the candidate's own error instead. `floored` says the hypothesis was
+    pinned before the bar was struck on the difference, so `se` is the larger of the card's
+    own error and the difference's. `scale` is the size the difference is read against for
+    rounding: the larger of the two metrics and the card's own error (`RESOLUTION`).
     """
 
     best: str
     difference: float
     se: float
     unpaired: str | None = None
+    floored: bool = False
+    scale: float = 0.0
+
+    @property
+    def tied(self) -> bool:
+        """Whether the difference is rounding: within `RESOLUTION` of the comparison's
+        scale."""
+        return abs(self.difference) <= RESOLUTION * self.scale
 
     def payload(self) -> dict[str, object]:
         """The comparison as the `card` event records it."""
@@ -87,7 +130,57 @@ class Against:
         }
         if self.unpaired is not None:
             found["unpaired"] = self.unpaired
+        if self.floored:
+            found["floored"] = True
+        if self.tied:
+            found["tied"] = True
         return found
+
+
+UNMEASURED: Final = "the best card kept no measurement"
+UNPAIRED: Final = "the two cards' measurements do not pair"
+UNREAD: Final = "the error of the difference is not a positive number"
+"""Why a comparison with the run's best reads the candidate's own error and no error of the
+difference: `Against.unpaired`."""
+
+
+def compared(
+    best: str,
+    best_metric: float,
+    best_measured: Measurement | None,
+    measured: Measurement,
+    metric: float,
+    se: float,
+    *,
+    floored: bool = False,
+) -> Against:
+    """What a card measured as `measured`, scoring `metric` with its own error `se`, is
+    compared with the run's best on: the best's sha, its metric and what it was measured
+    from, `None` where it kept nothing.
+
+    The difference and its error are read off both measurements period by period
+    (`records.Measurement.against`), and the bar is struck on that error alone — on the
+    larger of it and `se` under `floored`, a pin's older rule. A best that kept nothing, a
+    pair whose runs do not pair, or an error of the difference that is not a positive number
+    — which rounding gives two runs that never differed, and a NaN anything — leaves the
+    card's metric less the best's on `se`, the one error there is, and `unpaired` says
+    which. The difference is read for rounding against the larger of the two metrics and
+    `se` (`RESOLUTION`).
+    """
+    scale = max(abs(metric), abs(best_metric), se)
+    paired = None if best_measured is None else measured.against(best_measured)
+    if paired is not None and paired[1] > 0:
+        difference, error = paired
+        error = max(se, error) if floored else error
+        return Against(best, difference, error, floored=floored, scale=scale)
+    why = UNMEASURED if best_measured is None else UNPAIRED if paired is None else UNREAD
+    return Against(best, metric - best_metric, se, why, floored=floored, scale=scale)
+
+
+def false_keep(k_se: float) -> float:
+    """`1 − Φ(k_se)`: how often a candidate no better than the best clears `k_se` errors of a
+    difference spread over many periods."""
+    return NormalDist().cdf(-k_se)
 
 
 def line_count(source: bytes) -> int:
@@ -142,8 +235,11 @@ def keep(
 
     `against` is the comparison with the run's current best, or `None` before its first
     keep; `grew` is the lines this candidate adds to that best, and `max_lines` the run's
-    line budget.
+    line budget. A difference that is rounding is never a keep, and nor is one whose error
+    is not a number, since `max(min_delta, nan)` would strike the bar at `min_delta` alone.
     """
     if against is None:
         return True
+    if against.tied or isnan(against.se):
+        return False
     return against.difference > threshold(against.se, params, grew, max_lines)
