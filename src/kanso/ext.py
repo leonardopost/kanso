@@ -40,6 +40,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from kanso import rerun
 from kanso.workspace import Workspace
 
 KINDS = (
@@ -214,7 +215,11 @@ def _load(name: str, path: Path, directory: Path) -> Extension:
 
 
 def _import(name: str, directory: Path) -> object:
+    """Import an extension by its bare name, with its directory briefly on `sys.path`, having
+    noted its files as this process loads them: a card may be judged on a stored run only
+    while they are what was imported (`kanso.rerun.loaded`)."""
     root = str(directory)
+    rerun.loaded(root, name)
     sys.path.insert(0, root)
     try:
         importlib.invalidate_caches()

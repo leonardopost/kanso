@@ -369,6 +369,22 @@ def test_a_depth_sleeve_is_refused_the_clock_and_a_book_of_its_own_asking(line: 
     assert scan(source)
 
 
+def test_a_class_pattern_reads_its_keywords_as_attributes_under_depth_too() -> None:
+    """`case object(subscribe_order_book_deltas=f)` reads the attribute as `.attr` would, so a
+    pattern is refused what the attribute is, on the line the pattern is on."""
+    source = (
+        "class Strategy:\n"
+        "    def on_start(self):\n"
+        "        match self:\n"
+        "            case object(subscribe_order_book_deltas=asked):\n"
+        "                asked()\n"
+    )
+
+    assert scan(source) == []
+    (problem,) = scan(source, depth=True)
+    assert problem.startswith("line 4: attribute '.subscribe_order_book_deltas' is denied under")
+
+
 def test_an_attached_construct_under_depth_may_not_subscribe_the_book() -> None:
     source = (
         "from nautilus_trader.model.identifiers import InstrumentId\n"
@@ -402,6 +418,8 @@ def test_an_attached_construct_under_depth_may_not_subscribe_the_book() -> None:
         'shown = "{0._depth_books[DEMO.XNAS][1].keys}".format(self)',
         'shown = "{0.price:{1.cache}}".format(tick, self)',
         'shown = "{0.__dict__}".format(self)',
+        "match self:\n    case object(__class__=found):\n        pass",
+        "match self:\n    case object(cache=found):\n        pass",
     ],
 )
 def test_a_denied_name_reached_by_another_spelling_is_refused(source: str) -> None:
