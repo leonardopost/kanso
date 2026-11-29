@@ -316,6 +316,28 @@ def test_the_pages_say_a_card_budget_is_struck_from_the_first_card_that_traded()
     assert "**closed:**" in row
 
 
+def test_the_pages_say_a_program_already_run_is_judged_on_its_stored_run() -> None:
+    """A card skips its backtest only as the pages say: one program, one runner, the event it
+    appends and the budget it does not strike; and every word the concepts page names as
+    keeping a file replayed is one the fingerprint refuses."""
+    from kanso.research import loop, rerun
+
+    card = next(
+        line for line in page("cli.md").splitlines() if line.startswith("| `kanso research card")
+    )
+    concepts = prose(section(page("concepts.md"), "Card"))
+    skill = prose((ROOT / "src/kanso/skills/kanso-research/SKILL.md").read_text("utf-8"))
+    for text in (card, concepts, skill):
+        assert f"`{loop.SAME_PROGRAM}` event" in text
+    for text in (card, concepts):
+        assert "strikes no card budget" in text
+        assert "every distribution installed beside it by name and version" in text
+    for word in ("__doc__", "__name__", "__module__", "__file__", "inspect", "traceback"):
+        assert f"`{word}`" in concepts
+        assert word in rerun.SELF_READING
+    assert "`kanso.research.rerun.SELF_READING`" in card
+
+
 def test_the_cli_page_says_stop_sees_the_cards_it_left_end() -> None:
     """`stop` once slept a second for the cards its kills left and called that their end; CI
     found one still running when it returned. The page says what it waits on now, what it

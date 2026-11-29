@@ -694,8 +694,11 @@ def test_a_run_starts_from_a_strategy(ws: Workspace, store: StateStore, register
 
 
 def test_a_keep_beats_the_noise_floor_and_a_repeat_of_it_does_not(
-    ws: Workspace, store: StateStore, registered: str
+    ws: Workspace, store: StateStore, registered: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The repeat is replayed here, so what its replay gives is what is asserted; the same file
+    judged on the run its first card stored is `tests/research/test_same_program.py`'s."""
+    monkeypatch.setattr(loop.rerun, "fingerprint", lambda source: None)
     run = loop.begin(ws, store, registered)
     edit(ws, run, REVERTING)
     kept = loop.card(ws, store, registered, "buy the trough, sell the peak")
@@ -1690,15 +1693,18 @@ def test_a_turn_s_cards_each_run_on_the_card_budget_times_the_turn_s_width(
 
 
 def test_a_batched_card_carries_the_digest_one_card_of_the_same_bytes_carries(
-    ws: Workspace, store: StateStore, registered: str
+    ws: Workspace, store: StateStore, registered: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A card that ran carries what its trades did, however it was run. Measured before
     this, on 0.18.0 and 0.19.0: `run_batch` recorded every card with no digest, so a
     batched card's twelve digest cells in `results.tsv` were empty and the proposer was
-    shown none of its trades — on the path tick lanes were meant to search with."""
+    shown none of its trades — on the path tick lanes were meant to search with. The
+    batched replay is what is measured, so the same bytes are not judged on the run the
+    first card stored (`loop._same_program`)."""
     run = loop.begin(ws, store, registered)
     edit(ws, run, WEAK)
     alone = loop.card(ws, store, registered, "weak, one card")
+    monkeypatch.setattr(loop.rerun, "fingerprint", lambda source: None)
 
     together = loop.run_batch(
         ws,

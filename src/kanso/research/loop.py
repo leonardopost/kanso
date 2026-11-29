@@ -71,6 +71,26 @@ keep rule runs first, so a candidate that beats the best is a keep whatever it r
 and the baseline is never redundant, since it is the best blob of the last run and its own
 signature is already stored.
 
+**A program already run is judged on its run.** Before a card's backtest, its file is read
+as a program (`rerun.fingerprint`: its syntax tree without comments, layout or bare string
+statements, and none at all for a file that names a word by which it could read its own text)
+and looked for among the strategies already run under the run's pins and the card's reading
+by the runner that would run it now (`rerun.runner`, `records.same_program`). When one is
+found, the card is judged on that strategy's stored run, which is the run a replay would build
+again, through every step a replayed card is judged by: its gates under its own trial count
+and its own sha, its measurement, the keep rule against the run's best and the card's own
+lines, its signature and the redundancy check. Before it is, the stored run is scored again
+with this card's host-alone and benchmark runs, and a measurement that is not the stored blob
+to the byte is no match (`_same_program`). So the card is a card, with its trial and the number
+a replay would have given it — most often redundant, since the book it repeats is stored with
+its number, and a keep where it beats the best, as a replay would have made it. What it does
+not cost is the backtest, and what it does not do is strike the run's card budget, which is
+three times the wall of a card that ran; a `same_program` event names the card whose run it
+was. A replayed card records the runner that built its run beside its measurement
+(`records.record_runner`), unless the runner moved while it ran, so the record vouches only
+for what ran. The baseline is always replayed, because it calibrates the run's budgets on the
+host as it is.
+
 **A benchmark is run once per run.** A hypothesis whose objective is measured against a
 hold of its first leg has that hold produced by the runner — the card's own request with
 the strategy replaced (`backtest.benchmark`) — in a child of the lane, as a card is, before
@@ -99,6 +119,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -139,7 +160,7 @@ from kanso.hyp import (
     venue_models,
 )
 from kanso.nautilus import backtest, sizing
-from kanso.research import lanes, records
+from kanso.research import lanes, records, rerun
 from kanso.research.keep import Against, noise_floor
 from kanso.research.keep import grew_by as lines_added
 from kanso.research.keep import keep as keep_rule
@@ -177,6 +198,7 @@ __all__ = [
     "RESOURCES",
     "RUNNER_UP",
     "SAME_BOOK",
+    "SAME_PROGRAM",
     "RedundantError",
     "Setup",
     "TakenError",
@@ -241,6 +263,12 @@ the number, and it is an experiment — cannot be applied by a model shown only 
 Measured on the live workspace of 2026-09-18, 106 of 3,092 refusals were this rather than
 a repeat, and each of them stores its own anchor, so a book re-trodden this way costs
 roughly `ceil(spread / 2 x floor)` backtests before matching resumes."""
+
+SAME_PROGRAM: Final = "same_program"
+"""The event a card appends when it was judged on a stored run rather than a replay: its file
+is one program with a strategy this runner already ran under the run's pins and the card's
+reading (`_same_program`). It names that strategy's card and the wall its backtest took, which
+is what this card did not spend; nothing in `cards` says the card ran no backtest."""
 
 
 class RedundantError(PreconditionError):
@@ -1057,6 +1085,7 @@ def _record(
     digest: CardDigest | None = None,
     measured_sha: str | None = None,
     against: Against | None = None,
+    ran: bool = True,
 ) -> Card:
     """Write the card, then move `best` or restore the lane copy, then render the log.
 
@@ -1064,7 +1093,9 @@ def _record(
     when the hypothesis's best is now these bytes: a keep that moved no more than its
     run's best — a re-seeded run's baseline, a lesser keep under new pins — leaves it.
     `against` is what the keep rule compared the card with, which the `card` event carries
-    as `keep` for every card the rule was asked of with a best to beat.
+    as `keep` for every card the rule was asked of with a best to beat. `ran` is false for a
+    card judged on a stored run (`_same_program`), which strikes no card budget: the budget is
+    three times the wall of a card that traded, and such a card's wall is a lookup's.
     """
     made = Card(
         run_id=run.run_id,
@@ -1087,7 +1118,7 @@ def _record(
         measured_sha=measured_sha,
     )
     records.record_card(store, run, made)
-    if n_trades > 0:
+    if n_trades > 0 and ran:
         records.strike_budget(store, run, strategy_sha, _budget(wall_s))
     if status == "keep":
         records.set_best(store, run, strategy_sha, metric)
@@ -1129,10 +1160,17 @@ def _judge(
     baseline: bool = False,
     benchmark_run: CardRun | None = None,
     request: backtest.RunRequest | None = None,
+    runner: str | None = None,
+    reused: records.Stored | None = None,
 ) -> Card:
     """Steps 3 to 5: the constraints, the keep rule, the redundancy check and the record.
 
     `baseline` exempts the run's first card from the redundancy check and nothing else.
+    `runner` is the runner that built `result` (`rerun.runner`), recorded beside the
+    measurement so a later card of the same program may be judged on it, and `None` where it
+    is not known — it moved while the card ran, or the caller records none. `reused` is the
+    card whose stored run `result` is, for a card judged without a backtest (`_same_program`):
+    it carries that card's digest, strikes no budget, and appends a `same_program` event.
     The signature is taken and the card is written whatever the check says: a candidate
     that ran is a card, and the check decides which status it carries and whether the
     caller is refused, never whether there is a record. The measurement comes before the
@@ -1198,6 +1236,8 @@ def _judge(
     measured = _measure(setup, result.run, host_run, benchmark_run)
     metric, se = measured.compute()
     measured_sha = records.record_measurement(store, measured)
+    if runner is not None and reused is None:
+        records.record_runner(store, run, strategy_sha, measured_sha, setup.measured_under, runner)
     passed = integrity.passed and all(gate.passed for gate in constraints)
     against = _against(store, run, measured, metric, se) if passed else None
     kept = passed and _keeps(setup, store, run, source, against)
@@ -1237,10 +1277,17 @@ def _judge(
         crash_tail=None,
         directory=directory,
         tags=tags,
-        digest=digest_of(result.run, result.intents, result.firsts_ns, result.commands),
+        digest=(
+            digest_of(result.run, result.intents, result.firsts_ns, result.commands)
+            if reused is None
+            else reused.digest
+        ),
         measured_sha=measured_sha,
         against=against,
+        ran=reused is None,
     )
+    if reused is not None:
+        _same_program_event(store, run, strategy_sha, reused)
     if like is not None:
         _same_book(store, run, made.strategy_sha, desc, metric, floor, like)
     return made
@@ -1427,6 +1474,7 @@ def begin(
     directory = lanes.prepare(lanes.lane_dir(ws, lane, hyp_id))
     lanes.restore(store, directory, pins)
     host_cache: dict[str, CardRun] = {}
+    built = rerun.runner(setup.extensions)
     try:
         with backtest.wanted(held):
             host_run = _host_run(
@@ -1443,6 +1491,7 @@ def begin(
                 ws, setup, snapshot.snapshot_id, directory, pins, from_best=from_best
             )
         held()  # the card's last poll may have come before a removal did
+        vouched = built if rerun.runner(setup.extensions) == built else None
     except (TakenError, backtest.DrainedError):
         lanes.remove(directory)  # the operator's word, not a failure of the baseline
         raise
@@ -1508,6 +1557,7 @@ def begin(
         directory=directory,
         baseline=True,
         benchmark_run=benchmark_run,
+        runner=vouched,
     )
     return records.require_active(store, hyp_id)
 
@@ -1701,6 +1751,91 @@ def _card_run(
 
 
 @dataclass(frozen=True)
+class _Reused:
+    """A card's run read from the store instead of replayed (`_same_program`): the card it was
+    stored by, the run as a result whose wall is the lookup's, and the host-alone and benchmark
+    runs it was scored with again."""
+
+    stored: records.Stored
+    result: backtest.RunResult
+    host_run: CardRun | None
+    benchmark_run: CardRun | None
+
+
+def _same_program(
+    store: StateStore,
+    setup: Setup,
+    run: RunRecord,
+    source: bytes,
+    directory: Path,
+    *,
+    cache: dict[str, CardRun],
+    runner: str,
+    budget_s: float,
+    mem_cap_gb: float,
+) -> _Reused | None:
+    """The stored run a replay of `source` would build again, or `None` when there is none to
+    be sure of.
+
+    There is one when `source` is one program with a strategy `runner` already ran under the
+    run's pins and the card's reading (`rerun.fingerprint`, `records.same_program`), and when
+    that strategy's run, scored again with this card's host-alone and benchmark runs by the
+    installed objective, is its stored measurement to the byte. The second check is what lets
+    nothing else the measurement holds — the objective, the folds, the two runs beside it, the
+    criteria version — differ from what a replay would be scored with. A stored run whose
+    backtest took longer than `budget_s` or held more than `mem_cap_gb`, the limits a replay of
+    this card would run under, is no match either: that replay could have been killed, and a
+    card judged on a run it might not have finished is not the card it would have made. A file
+    that does not parse, or names a word by which it could read its own text
+    (`rerun.SELF_READING`), has no program and is replayed. Every miss costs a replay and
+    nothing else, which is the direction the rule is built to fail in.
+    """
+    started = time.monotonic()
+    found = rerun.fingerprint(source)
+    if found is None:
+        return None
+    stored = records.same_program(store, run, found, setup.measured_under, runner)
+    if stored is None or stored.wall_s > budget_s or stored.peak_mem_gb > mem_cap_gb:
+        return None
+    measured = stored.measured(store)
+    host_run = _host_run(
+        setup,
+        snapshot_id=run.snapshot_id,
+        budget_s=run.card_budget_s,
+        directory=directory,
+        cache=cache,
+    )
+    benchmark_run = _benchmark_run(
+        setup, snapshot_id=run.snapshot_id, directory=directory, cache=cache
+    )
+    again = _measure(setup, measured.run, host_run, benchmark_run)
+    if sha256(records.encode_measurement(again)).hexdigest() != stored.measured_sha:
+        return None
+    result = backtest.RunResult(
+        run=measured.run, wall_s=time.monotonic() - started, peak_mem_gb=0.0, intents=()
+    )
+    return _Reused(stored, result, host_run, benchmark_run)
+
+
+def _same_program_event(
+    store: StateStore, run: RunRecord, strategy_sha: str, stored: records.Stored
+) -> None:
+    """Name the card whose stored run this card was judged on, and the backtest it saved."""
+    store.event(
+        SAME_PROGRAM,
+        run.hyp_id,
+        {
+            "run_id": run.run_id,
+            "lane": run.lane,
+            "sha": strategy_sha[:7],
+            "like": stored.sha7,
+            "card_id": stored.card_id,
+            "saved_s": stored.wall_s,
+        },
+    )
+
+
+@dataclass(frozen=True)
 class Probe:
     """One strategy run as a card of a run and recorded as nothing (`probe`).
 
@@ -1785,8 +1920,10 @@ def card(
     ran, held what a judged strategy already held and scored what it scored is recorded all
     the same, with the status `redundant` and the metric it measured, and then
     `RedundantError` refuses the caller another experiment: the check decides the status,
-    never whether there is a record. `tags` are the proposer's account of the change, from
-    `kanso.schemas.TAGS`; a card made by hand carries none.
+    never whether there is a record. A file that is one program with a strategy this runner
+    already ran under the run's pins and the card's reading is judged on that run rather than
+    a replay (`_same_program`), and appends a `same_program` event. `tags` are the proposer's
+    account of the change, from `kanso.schemas.TAGS`; a card made by hand carries none.
 
     A run the operator ends while its card runs is no longer one to record a card of: the
     card is refused with `TakenError` at the next catalog read of its window, or within
@@ -1822,11 +1959,42 @@ def card(
             restore_all=True,
         )
     still = partial(ongoing, store, run)
+    cache = _HOST_RUNS.setdefault(run.run_id, {})
+    built = rerun.runner(setup.extensions)
     with backtest.wanted(still):
-        request, result, host_run, benchmark_run = _card_run(
-            ws, setup, run, source, directory, cache=_HOST_RUNS.setdefault(run.run_id, {})
+        reused = _same_program(
+            store,
+            setup,
+            run,
+            source,
+            directory,
+            cache=cache,
+            runner=built,
+            budget_s=run.card_budget_s,
+            mem_cap_gb=mem_cap(ws, run),
         )
+        if reused is None:
+            request, result, host_run, benchmark_run = _card_run(
+                ws, setup, run, source, directory, cache=cache
+            )
     still()  # the card's last poll may have come before the end did
+    if reused is not None:
+        return _judge(
+            ws,
+            store,
+            setup,
+            run,
+            strategy_sha=strategy_sha,
+            source=source,
+            desc=desc,
+            integrity=integrity,
+            result=reused.result,
+            host_run=reused.host_run,
+            directory=directory,
+            tags=tags,
+            benchmark_run=reused.benchmark_run,
+            reused=reused.stored,
+        )
     return _judge(
         ws,
         store,
@@ -1842,6 +2010,7 @@ def card(
         tags=tags,
         benchmark_run=benchmark_run,
         request=request,
+        runner=built if rerun.runner(setup.extensions) == built else None,
     )
 
 
@@ -1866,6 +2035,7 @@ class _Decided:
     measured_sha: str | None = None
     digest: CardDigest | None = None
     against: Against | None = None
+    reused: records.Stored | None = None
 
 
 def run_batch(
@@ -1901,12 +2071,31 @@ def run_batch(
     budget = frozen.card_budget_s * max(1, slots)
     prepared: list[tuple[str, bytes, Sequence[Tag], str, GateResult]] = []
     running: list[tuple[int, backtest.RunRequest]] = []
+    still = partial(ongoing, store, frozen)
+    cache = _HOST_RUNS.setdefault(frozen.run_id, {})
+    built = rerun.runner(setup.extensions)
+    reused: dict[int, _Reused] = {}
     for desc, source, tags in proposals:
         digest_sha = store.put_blob(source)
         lanes.write_atomic(directory / STRATEGY_FILE, source)
         integrity = _integrity(setup, frozen, digest_sha, directory)
         prepared.append((desc, source, tags, digest_sha, integrity))
         if integrity.passed:
+            with backtest.wanted(still):
+                found = _same_program(
+                    store,
+                    setup,
+                    frozen,
+                    source,
+                    directory,
+                    cache=cache,
+                    runner=built,
+                    budget_s=budget,
+                    mem_cap_gb=cap,
+                )
+            if found is not None:
+                reused[len(prepared) - 1] = found
+                continue
             running.append(
                 (
                     len(prepared) - 1,
@@ -1919,23 +2108,27 @@ def run_batch(
                     ),
                 )
             )
-    results: dict[int, backtest.RunResult] = {}
+    results: dict[int, backtest.RunResult] = {
+        index: found.result for index, found in reused.items()
+    }
     asked: dict[int, backtest.RunRequest] = {}
+    host_run: CardRun | None = None
+    benchmark_run: CardRun | None = None
+    vouched: str | None = None
     if running:
-        still = partial(ongoing, store, frozen)
         with backtest.wanted(still):
             host_run = _host_run(
                 setup,
                 snapshot_id=frozen.snapshot_id,
                 budget_s=frozen.card_budget_s,
                 directory=directory,
-                cache=_HOST_RUNS.setdefault(frozen.run_id, {}),
+                cache=cache,
             )
             benchmark_run = _benchmark_run(
                 setup,
                 snapshot_id=frozen.snapshot_id,
                 directory=directory,
-                cache=_HOST_RUNS.setdefault(frozen.run_id, {}),
+                cache=cache,
             )
             ran = backtest.run_subprocesses(
                 [request for _index, request in running],
@@ -1947,9 +2140,10 @@ def run_batch(
         for (index, request_made), result in zip(running, ran, strict=True):
             results[index] = result
             asked[index] = request_made
-    else:
-        host_run = None
-        benchmark_run = None
+        vouched = built if rerun.runner(setup.extensions) == built else None
+    elif reused:
+        first = next(iter(reused.values()))
+        host_run, benchmark_run = first.host_run, first.benchmark_run
     decided: list[_Decided] = []
     for index, (desc, source, tags, digest_sha, integrity) in enumerate(prepared):
         if not integrity.passed:
@@ -2000,6 +2194,11 @@ def run_batch(
         measured = _measure(setup, result.run, host_run, benchmark_run)
         metric, se = measured.compute()
         measured_sha = records.record_measurement(store, measured)
+        found = reused.get(index)
+        if vouched is not None and found is None:
+            records.record_runner(
+                store, frozen, digest_sha, measured_sha, setup.measured_under, vouched
+            )
         passed = all(gate.passed for gate in constraints)
         against = _against(store, frozen, measured, metric, se) if passed else None
         kept = passed and _keeps(setup, store, frozen, source, against)
@@ -2037,8 +2236,13 @@ def run_batch(
                 peak_mem_gb=result.peak_mem_gb,
                 like=like,
                 measured_sha=measured_sha,
-                digest=digest_of(result.run, result.intents, result.firsts_ns, result.commands),
+                digest=(
+                    digest_of(result.run, result.intents, result.firsts_ns, result.commands)
+                    if found is None
+                    else found.stored.digest
+                ),
                 against=against,
+                reused=None if found is None else found.stored,
             )
         )
     best_at: int | None = None
@@ -2075,8 +2279,11 @@ def run_batch(
                 digest=item.digest,
                 measured_sha=item.measured_sha,
                 against=item.against,
+                ran=item.reused is None,
             )
         )
+        if item.reused is not None:
+            _same_program_event(store, current, item.sha, item.reused)
         if item.status == "keep":
             current = records.set_best(store, current, item.sha, item.metric)
         if item.like is not None:
