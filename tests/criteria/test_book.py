@@ -18,16 +18,18 @@ import pytest
 from kanso.criteria.book import (
     EQUAL,
     INVERSE_VOL,
+    MEAN,
+    SHARPE,
     Search,
     block_length,
     combine,
     selection_null,
     strike,
-    t_of,
 )
-from kanso.criteria.run import Adjustment, FundingPayment
+from kanso.criteria.run import Adjustment, Fill, FundingPayment, Trade
+from kanso.criteria.timing import struck_in
 from kanso.errors import ValidationError
-from tests.criteria.builders import build_run, fill, held, trade
+from tests.criteria.builders import at, build_run, fill, held, trade
 
 DAY = date(2024, 1, 2)
 
@@ -80,21 +82,71 @@ def test_the_combination_scales_every_additive_part_and_sums_it() -> None:
     assert book.worst_ratio == () and book.period_stops is None
 
 
-def test_holdings_that_net_to_nothing_are_no_holding_and_splits_keep_their_place() -> None:
+def test_holdings_that_net_to_nothing_are_no_holding_and_funding_is_scaled() -> None:
     long = build_run((1.0,), holdings=(held(DAY, 1_000.0, qty=100.0),))
     short = build_run((1.0,), holdings=(held(DAY, 1_000.0, qty=-100.0),))
-    split = Adjustment(ts_ns=5, instrument_id="DEMO", qty=10.0, paid=2.0, fills_before=1)
     paid = FundingPayment(ts_ns=3, instrument_id="DEMO", qty=10.0, rate=0.01, paid=4.0)
-    one = replace(
-        build_run((1.0,), fills=(fill(DAY), fill(DAY))), adjustments=(split,), funding=(paid,)
-    )
+    funded = replace(build_run((1.0,)), funding=(paid,))
 
     assert combine([(0.5, long), (0.5, short)]).held == ()
-    merged = combine([(0.5, one), (0.5, build_run((1.0,), fills=(fill(DAY),)))])
-    (moved,) = merged.adjustments
-    assert (moved.qty, moved.paid) == (5.0, 1.0)
-    assert merged.fills[moved.fills_before].ts_ns == one.fills[1].ts_ns
-    assert merged.funding[0].paid == 2.0
+    assert combine([(0.5, funded), (0.5, build_run((1.0,)))]).funding[0].paid == 2.0
+
+
+SPLIT_AT = at(DAY, 14)
+
+
+def struck(price: float, side: str = "BUY") -> Fill:
+    """A fill of DEMO at the split's instant."""
+    return Fill(ts_ns=SPLIT_AT, instrument_id="DEMO", side=side, qty=10.0, px=price, cost=0.0)
+
+
+def test_one_split_both_members_held_through_is_one_adjustment_each_fill_in_its_own_shares() -> (
+    None
+):
+    """`fills_before` counts a run's fills of the name at the split's instant; two members that
+    held through one split book it twice, and the book holds it once, its fills ordered so each
+    is struck in the shares its own run struck it in — and a member that held nothing through it
+    has its closing fill there before it and its opening fill after."""
+    opened = at(DAY, 9)
+    first = replace(
+        build_run((1.0,), fills=(struck(10.0, "SELL"), struck(5.0))),
+        adjustments=(Adjustment(SPLIT_AT, "DEMO", qty=100.0, paid=1.0, ratio=2.0, fills_before=1),),
+    )
+    second = replace(
+        build_run((1.0,), fills=(struck(10.0, "SELL"), struck(10.0, "SELL"), struck(5.0))),
+        adjustments=(Adjustment(SPLIT_AT, "DEMO", qty=60.0, paid=3.0, ratio=2.0, fills_before=2),),
+    )
+    closing = struck(10.0, "SELL")
+    third = build_run(
+        (1.0,),
+        fills=(struck(5.0), closing),
+        trades=(
+            Trade(
+                opened_ns=opened,
+                closed_ns=SPLIT_AT,
+                instrument_id="DEMO",
+                qty=10.0,
+                avg_open=9.0,
+                avg_close=10.0,
+                pnl_net=10.0,
+                cost=0.0,
+                fills=(closing,),
+            ),
+        ),
+    )
+    parts = [(0.5, first), (0.25, second), (0.25, third)]
+
+    book = combine(parts)
+
+    (split,) = book.adjustments
+    assert (split.qty, split.paid, split.ratio) == (65.0, 1.25, 2.0)
+    assert split.fills_before == 4, "one of the first's, two of the second's, the third's close"
+    shares = struck_in(book)
+    assert [(fill.side, fill.px) for fill in book.fills] == [
+        *[("SELL", 10.0)] * 4,
+        *[("BUY", 5.0)] * 3,
+    ], "every fill struck before the split first, the first member's, the second's, the third's"
+    assert [shares[fill] for fill in book.fills] == [1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0]
 
 
 def test_runs_struck_otherwise_are_not_combined() -> None:
@@ -114,37 +166,86 @@ def test_the_block_is_one_longer_than_the_lag_the_errors_are_widened_over() -> N
 
 
 def searches_of(
-    rng: np.random.Generator, members: int, trials: int, periods: int, edge: float = 0.0
+    rng: np.random.Generator,
+    members: int,
+    trials: int,
+    periods: int,
+    edge: float = 0.0,
+    pick: str = MEAN,
+    spread: tuple[float, float] = (0.3, 3.0),
 ) -> tuple[list[Search], np.ndarray]:
-    """Member searches of correlated trials, each search's best summed into a book."""
+    """Member searches of correlated trials of unequal volatility, each search's best kept as
+    kanso keeps it under `pick` — by mean for a contribution, by mean over spread for a Sharpe —
+    and the bests summed equally into a book."""
     found: list[Search] = []
     bests: list[np.ndarray] = []
     for index in range(members):
         common = rng.normal(0.0, 1.0, size=periods)
         columns = 0.7 * common[:, None] + 0.7 * rng.normal(0.0, 1.0, size=(periods, trials))
+        columns *= np.exp(rng.uniform(np.log(spread[0]), np.log(spread[1]), size=trials))
         columns += edge
         found.append(Search(f"m{index}", columns, 0))
-        ts = [t_of(columns[:, j]) for j in range(trials)]
-        bests.append(columns[:, int(np.argmax(ts))])
+        means = columns.mean(axis=0)
+        kept = means if pick == MEAN else means / columns.std(axis=0, ddof=1)
+        bests.append(columns[:, int(np.argmax(kept))])
     return found, np.mean(bests, axis=0)
 
 
-def test_a_book_of_searches_with_no_edge_passes_about_as_often_as_its_threshold_allows() -> None:
+@pytest.mark.parametrize("pick", [MEAN, SHARPE])
+def test_a_book_of_searches_with_no_edge_passes_about_as_often_as_its_threshold_allows(
+    pick: str,
+) -> None:
+    """The bests are kept as kanso keeps them, among trials whose volatilities spread tenfold:
+    a null that picked by another rule than the members' searches did passed 15–23% of such
+    books at 0.95."""
     rng = np.random.default_rng(7)
     passed = 0
-    books = 60
+    books = 80
     for seed in range(books):
-        found, book = searches_of(rng, members=3, trials=20, periods=120)
-        null = selection_null(book, found, EQUAL, own_draws=1, seed=seed, resamples=199)
-        passed += null.probability >= 0.9
-    assert passed <= 0.1 * books + 3 * np.sqrt(0.1 * 0.9 * books), passed
+        found, book = searches_of(rng, members=3, trials=20, periods=150, pick=pick)
+        null = selection_null(book, found, EQUAL, pick=pick, own_draws=1, seed=seed, resamples=199)
+        passed += null.probability >= 0.95
+    assert passed <= 0.05 * books + 3 * np.sqrt(0.05 * 0.95 * books), passed
+
+
+def test_a_null_that_picks_by_another_rule_than_the_search_kept_by_is_too_low() -> None:
+    """Why the rule is the objective's: bests kept by mean, priced by a null picking by
+    mean over spread, pass far more often than the threshold allows."""
+    rng = np.random.default_rng(7)
+    books = 80
+    wrong = 0
+    for seed in range(books):
+        found, book = searches_of(rng, members=3, trials=20, periods=150, pick=MEAN)
+        null = selection_null(
+            book, found, EQUAL, pick=SHARPE, own_draws=1, seed=seed, resamples=199
+        )
+        wrong += null.probability >= 0.95
+    assert wrong > 0.05 * books + 3 * np.sqrt(0.05 * 0.95 * books), wrong
+
+
+def test_a_draw_that_kept_no_measurement_stands_in_at_least_as_high_as_it_could_reach() -> None:
+    """Half of each search measured, the best among it: the stand-ins for the other half keep
+    the null at or under its threshold, whichever half held the best."""
+    rng = np.random.default_rng(3)
+    books = 60
+    passed = 0
+    for seed in range(books):
+        full, book = searches_of(rng, members=3, trials=20, periods=150)
+        found = []
+        for search in full:
+            best = int(np.argmax(search.columns.mean(axis=0)))
+            seen = sorted({best, *range(10, 20)})
+            found.append(Search(search.member, search.columns[:, seen], 20 - len(seen)))
+        null = selection_null(book, found, EQUAL, pick=MEAN, own_draws=1, seed=seed, resamples=199)
+        passed += null.probability >= 0.95
+    assert passed <= 0.05 * books + 3 * np.sqrt(0.05 * 0.95 * books), passed
 
 
 def test_a_book_with_an_edge_clears_the_null_its_selection_sets() -> None:
     rng = np.random.default_rng(11)
     found, book = searches_of(rng, members=3, trials=20, periods=240, edge=0.35)
 
-    null = selection_null(book, found, INVERSE_VOL, own_draws=1, seed=3, resamples=399)
+    null = selection_null(book, found, INVERSE_VOL, pick=MEAN, own_draws=1, seed=3, resamples=399)
 
     assert null.probability >= 0.99
     assert null.observed > float(np.percentile(null.null, 99))
@@ -156,8 +257,8 @@ def test_draws_that_kept_no_measurement_raise_the_bar_and_own_draws_multiply_p()
     found, book = searches_of(rng, members=2, trials=5, periods=200, edge=0.12)
     widened = [replace(search, stand_ins=500) for search in found]
 
-    plain = selection_null(book, found, EQUAL, own_draws=1, seed=1, resamples=399)
-    priced = selection_null(book, widened, EQUAL, own_draws=4, seed=1, resamples=399)
+    plain = selection_null(book, found, EQUAL, pick=MEAN, own_draws=1, seed=1, resamples=399)
+    priced = selection_null(book, widened, EQUAL, pick=MEAN, own_draws=4, seed=1, resamples=399)
 
     assert np.mean(priced.null) > np.mean(plain.null)
     assert priced.p >= plain.p
@@ -172,8 +273,8 @@ def test_the_null_reproduces_from_its_seed() -> None:
     rng = np.random.default_rng(2)
     found, book = searches_of(rng, members=2, trials=4, periods=60)
 
-    first = selection_null(book, found, EQUAL, own_draws=1, seed=9, resamples=99)
-    again = selection_null(book, found, EQUAL, own_draws=1, seed=9, resamples=99)
+    first = selection_null(book, found, EQUAL, pick=MEAN, own_draws=1, seed=9, resamples=99)
+    again = selection_null(book, found, EQUAL, pick=MEAN, own_draws=1, seed=9, resamples=99)
 
     assert first.null == again.null and first.p == again.p
 
@@ -184,11 +285,18 @@ def test_a_search_with_nothing_on_the_grid_is_refused() -> None:
             np.zeros(10) + 1.0,
             [Search("m0", np.empty((10, 0)), 3)],
             EQUAL,
+            pick=MEAN,
             own_draws=1,
             seed=0,
         )
+    with pytest.raises(ValidationError, match="pick"):
+        selection_null(
+            np.ones(10), [Search("m0", np.ones((10, 1)), 0)], EQUAL, pick="t", own_draws=1, seed=0
+        )
     with pytest.raises(ValidationError, match="too few periods"):
-        selection_null([1.0, 2.0], [Search("m0", np.ones((2, 1)), 0)], EQUAL, own_draws=1, seed=0)
+        selection_null(
+            [1.0, 2.0], [Search("m0", np.ones((2, 1)), 0)], EQUAL, pick=MEAN, own_draws=1, seed=0
+        )
 
 
 def test_the_bootstrap_s_own_variance_of_a_mean_is_what_resampling_finds() -> None:
@@ -214,7 +322,7 @@ def test_a_book_correction_that_cannot_be_struck_fails_rather_than_skips() -> No
 
     def unreadable() -> object:
         selection_null(
-            np.ones(10), [Search("m0", np.empty((10, 0)), 3)], EQUAL, own_draws=1, seed=0
+            np.ones(10), [Search("m0", np.empty((10, 0)), 3)], EQUAL, pick=MEAN, own_draws=1, seed=0
         )
         raise AssertionError("unreachable")  # pragma: no cover
 

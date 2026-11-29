@@ -466,20 +466,25 @@ derived_from: [sox_main]     # this idea was chosen by sox_main's research, so i
 (`docs/constructs.md`) names the registered sleeves whose research bests it holds — two or
 more, each once — and is carded by `kanso book card` and certified by `kanso cert run`; no
 lane researches it. `kanso hyp validate` and `kanso hyp add` refuse (exit 3) a member that is
-not a registered `sleeve`, two members of one lineage, a `derived_from` that leaves out a
-member or any hypothesis of a member's lineage (the remedy names them), windows, a capital, a
-horizon or a resolution other than the members' registered files state, a `universe` or
-`data_requirements` other than the union of theirs, an objective other than theirs or other
-than `wf_contribution_bps` or `wf_sharpe_net`, a card gate whose library file does not declare
-`books: true`, a `construct.params.weighting` left unset, and any of `costs`, `sizing`, `book`,
-`period_target`, `warmup`, `benchmark`, `depth`, `session_scope` or `bar_resolution`, since a
-book runs nothing and each member runs under its own file. It is scope: changing the members
-clears `best`.
+not a registered `sleeve`, two members of one lineage (a hypothesis derived from a book joins
+its members), a `derived_from` that leaves out a member or any hypothesis of a member's lineage
+(the remedy names them), windows, a capital, a horizon or a resolution other than the members'
+registered files state, a `universe` or `data_requirements` other than the union of theirs,
+members no one of whose universes holds every member's names, an objective other than theirs or
+other than `wf_contribution_bps` or `wf_sharpe_net`, a card gate whose library file does not
+declare `books: true`, a `construct.params.weighting` left unset, a book without `prior_trials`,
+and any of `costs`, `sizing`, `book`, `period_target`, `warmup`, `benchmark`, `depth`,
+`session_scope` or `bar_resolution`, since a book runs nothing and each member runs under its
+own file. A book's `prior_trials` is required and declares its own choice: how many
+compositions — member sets with their weighting — it was chosen among, its own included, and
+the evidence of how its members were chosen; `count: 1` with evidence that they were fixed
+before any member's research was read. It is scope: changing the members clears `best`.
 
 ```yaml
 members: [smr_tape_confirm, smr_daily_ext]
 derived_from: [smr_tape_confirm, smr_bar_shape, smr_daily_ext]   # every lineage the members were chosen from
 construct: {id: sleeve_book, params: {weighting: inverse_vol}}
+prior_trials: {count: 1, source: evidence/book-choice.md, sha256: <digest>}   # how the members were chosen
 ```
 
 **`prior_trials` states the offline grid that chose the seed.** A seed you picked as the best

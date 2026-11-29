@@ -112,6 +112,9 @@ def compositions(draw: st.DrawFn) -> BookComposition:
         {
             "book": "a_book_of_them",
             "weighting": draw(st.sampled_from(WEIGHTINGS)),
+            "criteria_version": draw(
+                st.from_regex(r"0\.[0-9]{1,2}\.[0-9]\+[0-9a-f]{12}", fullmatch=True)
+            ),
             "capital": draw(st.floats(1.0, 1e9)),
             "members": [
                 {

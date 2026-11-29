@@ -163,6 +163,10 @@ class BookComposition(Versioned):
     book: HypId
     weighting: Literal["inverse_vol", "equal"]
     capital: float = Field(gt=0)
+    criteria_version: NonEmpty
+    """The criteria version every member's measurement was struck under, one for them all: the
+    book's research run is their runs combined, and the book's card scores it under the kanso
+    installed when it was carded, which the card's own measurement records."""
     members: list[BookMember] = Field(min_length=2)
 
     @model_validator(mode="after")

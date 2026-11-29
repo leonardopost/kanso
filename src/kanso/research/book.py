@@ -38,9 +38,10 @@ from __future__ import annotations
 import json
 import uuid
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import numpy as np
@@ -51,7 +52,7 @@ from kanso.criteria.book import Search, combine, strike
 from kanso.criteria.context import verdict
 from kanso.criteria.integrity import scan
 from kanso.criteria.run import CardRun
-from kanso.errors import PreconditionError, ValidationError
+from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.research import records
 from kanso.research.lanes import DEFAULT_LANE
 from kanso.schemas import (
@@ -157,6 +158,16 @@ def check(ws: Workspace, hyp: Hypothesis) -> None:
             f"{', '.join(RUNS_NOTHING)}; each member runs under its own registered file",
             remedy=f"drop {', '.join(stated)} from the file",
         )
+    if hyp.prior_trials is None:
+        raise ValidationError(
+            f"prior_trials: a {BOOK} declares the choice it was made by — how many "
+            "compositions, member sets with their weighting, this one was chosen among, this one "
+            "included, and the evidence of how its members were chosen — since a choice made "
+            "after their research was read is a search the null does not hold",
+            remedy="state prior_trials: {count: N, source: evidence/<file>, sha256: <digest>}; "
+            "count 1 with evidence that the members were fixed before any member's research "
+            "was read",
+        )
     if construct is not None and (construct.params or {}).get(WEIGHTING) is None:
         raise ValidationError(
             f"construct.params.{WEIGHTING}: a {BOOK} is weighted by a rule chosen before it "
@@ -213,15 +224,7 @@ def _check_members(ws: Workspace, hyp: Hypothesis, members: Sequence[str]) -> No
                 )
         graph = _graph(store, exclude=hyp.id)
         lines = {member: lineage(store, member, graph) for member in members}
-    for member, line in lines.items():
-        shared = [other for other in members if other != member and other in line]
-        if shared:
-            raise ValidationError(
-                f"members: {member} and {shared[0]} are one lineage, joined by derived_from, "
-                "and a book holds one member per lineage: two of one search are one sleeve "
-                "seen twice",
-                remedy=f"keep one of {member} and {shared[0]}",
-            )
+    _one_per_lineage(members, lines)
     named = set(hyp.derived_from)
     unnamed = [one for line in lines.values() for one in line if one not in named]
     if unnamed:
@@ -264,6 +267,7 @@ def _check_facts(ws: Workspace, hyp: Hypothesis, files: Mapping[str, Hypothesis]
             )
         universe.update(found.universe)
         data.update(found.data_requirements)
+    _one_universe(files.items())
     unions: tuple[tuple[str, set[str], set[str]], ...] = (
         ("universe", set(hyp.universe), universe),
         ("data_requirements", set(hyp.data_requirements), data),
@@ -275,6 +279,24 @@ def _check_facts(ws: Workspace, hyp: Hypothesis, files: Mapping[str, Hypothesis]
                 f"{', '.join(sorted(union))}",
                 remedy=f"set {name} to {', '.join(sorted(union))}",
             )
+
+
+def _one_universe(
+    members: Iterable[tuple[str, Hypothesis]], error: type[KansoError] = ValidationError
+) -> None:
+    """Refuse a book no one of whose members' universes holds every member's names: the
+    certification window's prices a book's `entry_timing` moves its trades through are read in
+    one pass of one member's window, and a book that could trade a name no member reads there
+    would fail that gate for want of its prices rather than for its timing."""
+    files = list(members)
+    every = {name for _, found in files for name in found.universe}
+    if not any(every <= set(found.universe) for _, found in files):
+        raise error(
+            f"universe: no member of the book holds every name its members trade "
+            f"({', '.join(sorted(every))}), and a book's certification window is read for its "
+            "trades' prices through one member",
+            remedy="hold members whose universes nest, one of them holding every name",
+        )
 
 
 def _registered(store: StateStore, hyp_id: str) -> Hypothesis | None:
@@ -290,22 +312,61 @@ def _registered(store: StateStore, hyp_id: str) -> Hypothesis | None:
 
 
 def _graph(store: StateStore, *, exclude: str | None = None) -> dict[str, set[str]]:
-    """The `derived_from` graph among registered hypotheses with every book left out, and
-    `exclude`: a book joins its members to each other, and is not a search."""
+    """The `derived_from` graph among registered hypotheses, with every book — and `exclude`,
+    the book being judged — left out: a book joins its members to each other and is no search
+    of its own. A hypothesis that derives from a book was chosen by its members' research, so
+    it is joined to each of them instead: a sleeve drafted from a book is in every member's
+    lineage, and joins them, as one that names two members in `derived_from` does."""
     linked = records.links(store)
-    books = {hyp_id for hyp_id in linked if _registered_book(store, hyp_id) or hyp_id == exclude}
-    return {
+    books = {
+        hyp_id: members
+        for hyp_id in linked
+        if (members := _book_members(store, hyp_id)) is not None or hyp_id == exclude
+    }
+    graph = {
         hyp_id: {other for other in others if other not in books}
         for hyp_id, others in linked.items()
         if hyp_id not in books
     }
+    for book_id, members in books.items():
+        for child in linked.get(book_id, ()):
+            if child in books or book_id not in _parents(store, child):
+                continue
+            for member in members or ():
+                if member in graph:
+                    graph[child].add(member)
+                    graph[member].add(child)
+    return graph
 
 
-def _registered_book(store: StateStore, hyp_id: str) -> bool:
+def _pin_of(store: StateStore, hyp_id: str) -> object:
     row = store.connection.execute(
         "SELECT hypothesis_sha FROM hypotheses WHERE hyp_id = ?", (hyp_id,)
     ).fetchone()
-    return row is not None and records._document(store, row[0]).get("members") is not None
+    return None if row is None else row[0]
+
+
+def _book_members(store: StateStore, hyp_id: str) -> list[str] | None:
+    """The members a registered hypothesis's file names, or `None` for one that is no book."""
+    members = records._document(store, _pin_of(store, hyp_id)).get("members")
+    return [str(member) for member in members] if isinstance(members, list) else None
+
+
+def _parents(store: StateStore, hyp_id: str) -> tuple[str, ...]:
+    return records._derived_from(store, _pin_of(store, hyp_id))
+
+
+def _one_per_lineage(members: Sequence[str], lines: Mapping[str, Sequence[str]]) -> None:
+    """Refuse two members of one lineage, naming them."""
+    for member, line in lines.items():
+        shared = [other for other in members if other != member and other in line]
+        if shared:
+            raise ValidationError(
+                f"members: {member} and {shared[0]} are one lineage, joined by derived_from, "
+                "and a book holds one member per lineage: two of one search are one sleeve "
+                "seen twice",
+                remedy=f"keep one of {member} and {shared[0]}",
+            )
 
 
 def lineage(
@@ -382,6 +443,7 @@ def _refuse_unlike(book: Hypothesis, members: Sequence[Member]) -> None:
     """Refuse members whose measurements a book cannot combine period by period."""
     objective = cast("Any", book.objective).id
     first = members[0]
+    _one_universe(((m.hyp_id, m.hypothesis) for m in members), PreconditionError)
     for member in members:
         run = member.measured.run
         if member.measured.objective.id != objective:
@@ -409,6 +471,7 @@ def _refuse_unlike(book: Hypothesis, members: Sequence[Member]) -> None:
             ("capital", run.capital, theirs.capital),
             ("currency", run.currency, theirs.currency),
             ("folds", member.measured.folds, first.measured.folds),
+            ("criteria version", member.measured.criteria_version, first.measured.criteria_version),
             ("period", run.period, theirs.period),
             ("period ends", run.period_ends_ns, theirs.period_ends_ns),
             ("venue model", member.card.venue_model, first.card.venue_model),
@@ -450,6 +513,25 @@ def card(ws: Workspace, store: StateStore, book_id: str) -> Carded:
             remedy=f"name its members and classify it with `kanso classify {book_id}`",
         )
     members = members_of(store, book)
+    graph = _graph(store, exclude=book_id)
+    try:
+        _one_per_lineage(
+            [m.hyp_id for m in members],
+            {m.hyp_id: lineage(store, m.hyp_id, graph) for m in members},
+        )
+    except ValidationError as joined:
+        raise PreconditionError(
+            f"{joined.message}; a hypothesis registered since the book joined them",
+            remedy=f"keep one of them in {book_id}'s members and `kanso hyp add` it again",
+        ) from None
+    stated = book.capital or ws.config.research.capital
+    if members[0].measured.run.capital != stated:
+        raise PreconditionError(
+            f"members: their bests were struck at a capital of "
+            f"{members[0].measured.run.capital:,.2f}, and {book_id} states {stated:,.2f}; a book "
+            "holds its members at its own capital",
+            remedy=f"state the members' capital in {book_id}, or research them at the book's",
+        )
     weighting = str((book.construct.params or {})[WEIGHTING])
     try:
         weights = strike(weighting, {m.hyp_id: m.measured.run.returns for m in members})
@@ -460,6 +542,7 @@ def card(ws: Workspace, store: StateStore, book_id: str) -> Carded:
         book=book_id,
         weighting=cast("Any", weighting),
         capital=capital,
+        criteria_version=members[0].measured.criteria_version,
         members=[
             BookMember(
                 hyp_id=m.hyp_id,
@@ -474,6 +557,7 @@ def card(ws: Workspace, store: StateStore, book_id: str) -> Carded:
         ],
     )
     source = dump_yaml(composition).encode("utf-8")
+    _refuse_repeat(store, book_id, sha256(source).hexdigest(), pin)
     combined = combine([(weights[m.hyp_id], m.measured.run) for m in members])
     prior = records.prior_trials(store, book_id)
     trials = records.candidates(store, book_id) + 1 + prior
@@ -547,6 +631,23 @@ def card(ws: Workspace, store: StateStore, book_id: str) -> Carded:
     return Carded(made, composition, sha, combined, trials, prior)
 
 
+def _refuse_repeat(store: StateStore, book_id: str, sha: str, pin: str) -> None:
+    """Refuse a card of a composition this book already carded under the same pins — its own
+    file and this kanso's criteria — which would be the same draw recorded twice."""
+    row = store.connection.execute(
+        "SELECT cards.card_id FROM cards JOIN runs USING (run_id) WHERE cards.hyp_id = ?"
+        " AND cards.strategy_sha = ? AND runs.hypothesis_sha = ? AND runs.criteria_version = ?",
+        (book_id, sha, pin, criteria_version()),
+    ).fetchone()
+    if row is not None:
+        raise PreconditionError(
+            f"{book_id} already carded composition {sha[:7]} under these pins, and a card of the "
+            "same composition is the same draw recorded twice",
+            remedy=f"certify it with `kanso cert run {book_id}`, or card it again once a "
+            "member's best moves",
+        )
+
+
 def _integrity(members: Sequence[Member]) -> GateResult:
     """`strategy_integrity` on a book: every member's bytes scanned again, under this kanso."""
     problems: dict[str, list[str]] = {}
@@ -597,10 +698,32 @@ def _constraints(
 
 
 def own_draws(store: StateStore, book_id: str) -> int:
-    """The book's own draws: its cards that ran and traded, and the compositions its own file
-    declares tried outside kanso."""
-    declared = records.declared_prior(store, book_id)
-    return records._traded(store, [book_id]) + (0 if declared is None else declared.count)
+    """The draws of the book-level search a book was chosen from, over every registered book
+    holding a member of a lineage this book's members hold — this one among them, and one named
+    in `derived_from` or not, since a second book over the same members is a second draw of one
+    choice whatever its file says.
+
+    Each such book adds the compositions its `prior_trials` declares its choice was made among —
+    member sets with their weighting, its own included — and every card of it that ran and
+    traded beyond its first, which is the composition its file names. Two books are two choices
+    even where they cite one evidence file, so each adds its own count. A book that declares
+    none adds every card."""
+    graph = _graph(store)
+    held = _lines(store, _book_members(store, book_id) or [], graph)
+    draws = 0
+    for (hyp_id,) in store.connection.execute("SELECT hyp_id FROM hypotheses").fetchall():
+        members = _book_members(store, str(hyp_id))
+        if members is None or (hyp_id != book_id and not _lines(store, members, graph) & held):
+            continue
+        cards = records._traded(store, [str(hyp_id)])
+        declared = records.declared_prior(store, str(hyp_id))
+        draws += cards if declared is None else declared.count + max(cards - 1, 0)
+    return draws
+
+
+def _lines(store: StateStore, members: Sequence[str], graph: Mapping[str, set[str]]) -> set[str]:
+    """Every hypothesis of every member's lineage."""
+    return {one for member in members for one in lineage(store, member, graph)}
 
 
 def searches(
@@ -609,8 +732,7 @@ def searches(
     """Each member's search on the book's grid: its lineage's trials as columns where they
     were measured there under the book's objective, and as stand-in draws where not."""
     graph = _graph(store)
-    window = [grid.window[0].isoformat(), grid.window[1].isoformat()]
-    ends = list(grid.period_ends_ns)
+    held = _Grid.of(grid)
     pins: dict[str, str | None] = {}
     found: list[Search] = []
     for member in composition.members:
@@ -632,23 +754,26 @@ def searches(
             if measured is None or pins[pin] != objective_id or measured in refused:
                 continue
             if measured not in columns:
-                series = _on_grid(store, str(measured), objective_id, window, ends)
+                series = _on_grid(store, str(measured), objective_id, held)
                 if series is None:
                     refused.add(str(measured))
                     continue
                 columns[str(measured)] = series
             represented += 1
         draws = len(rows) + records._grids(store, line)
-        matrix = np.column_stack(list(columns.values())) if columns else np.empty((len(ends), 0))
+        matrix = (
+            np.column_stack(list(columns.values())) if columns else np.empty((len(held.ends), 0))
+        )
         found.append(Search(member.hyp_id, matrix, max(draws - represented, 0)))
     return tuple(found)
 
 
-def _on_grid(
-    store: StateStore, sha: str, objective_id: str, window: list[str], ends: list[int]
-) -> np.ndarray | None:
+def _on_grid(store: StateStore, sha: str, objective_id: str, grid: _Grid) -> np.ndarray | None:
     """A stored measurement's per-period returns where it was scored under the book's objective
-    over the book's window and period ends, measured on its own; `None` otherwise. Read off the
+    over the book's window and period ends, measured on its own, and struck under the book's
+    reading — its capital, currency and venue model — since a return per period is a number in
+    currency, and a trial struck at another capital or charged under another schedule is
+    another number on the same grid; `None` otherwise, which makes it a stand-in. Read off the
     stored payload without building its run, since a search holds thousands."""
     try:
         payload: dict[str, Any] = json.loads(zlib.decompress(store.get_blob(sha)))
@@ -657,10 +782,36 @@ def _on_grid(
             payload["objective"]["id"] != objective_id
             or payload.get("host") is not None
             or payload.get("benchmark") is not None
-            or list(run["window"]) != window
-            or list(run["period_ends_ns"]) != ends
+            or list(run["window"]) != grid.window
+            or list(run["period_ends_ns"]) != grid.ends
+            or _reading(run["capital"], run["currency"], run["venue_model"]) != grid.reading
         ):
             return None
         return np.asarray(run["returns"], dtype=float)
     except Exception:
         return None
+
+
+@dataclass(frozen=True)
+class _Grid:
+    """What a trial must have been struck on to be a column of a book's search."""
+
+    window: list[str]
+    ends: list[int]
+    reading: str
+
+    @classmethod
+    def of(cls, run: CardRun) -> _Grid:
+        return cls(
+            window=[run.window[0].isoformat(), run.window[1].isoformat()],
+            ends=list(run.period_ends_ns),
+            reading=_reading(run.capital, run.currency, run.venue_model),
+        )
+
+
+def _reading(capital: object, currency: object, venue_model: object) -> str:
+    """A run's reading as one comparable string: the stored form reads dates as text and rows
+    as lists, and a run in hand holds dates and tuples, so both are put through JSON alike."""
+    return json.dumps(
+        [float(cast("float", capital)), str(currency), venue_model], sort_keys=True, default=str
+    )

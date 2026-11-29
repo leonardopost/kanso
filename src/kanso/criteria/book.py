@@ -25,23 +25,25 @@ its own search, so the book's research t is a combination of selected maxima and
 under no edge at all. The null keeps that selection: every trial of every member's search whose
 measurement lies on the book's grid is a column, centred on its own mean; one stationary
 bootstrap (Politis and Romano) resamples every column together, so the dependence between
-trials and between searches survives; in each resample each search picks its largest t —
-studentised by the column's own error, as White's reality check does — and its draws that
-kept no measurement on the grid stand in as independent standard normal t's, the largest a
+trials and between searches survives; in each resample each search picks its trial by the
+rule its own search kept a best by (`PICKS`) — the largest mean for a contribution, the
+largest mean over spread for a Sharpe — and its draws that kept no measurement on the grid
+stand in as independent normal draws as dispersed as its most dispersed column, the largest a
 draw can be expected to reach among draws that do not move against each other
 (Sudakov–Fernique); and the picks are weighted by the book's own rule into a book whose mean
 return per period is read as the observed book's is. `p = (1 + #{m* ≥ m}) / (1 + B)`,
-multiplied by the book's own draws (Bonferroni, which holds under any dependence between
-them), is what the search correction judges. The resample count and the block length are
-this module's, not a plan's: `RESAMPLES`, and a mean block one period longer than the
-Newey–West lag the objectives' errors already widen for (`quantities.long_run_factor`), so
-the null keeps as much serial dependence as the error it is read against assumes. The seed
-is the caller's, struck from the subject, so the null reproduces bit for bit.
+multiplied by the book-level draws its caller counts (Bonferroni, which holds under any
+dependence between them), is what the search correction judges. The resample count and the
+block length are this module's, not a plan's: `RESAMPLES`, and a mean block one period longer
+than the Newey–West lag the objectives' errors already widen for
+(`quantities.long_run_factor`), so the null keeps as much serial dependence as the error it is
+read against assumes. The seed is the caller's, struck from the subject, so the null
+reproduces bit for bit.
 
 A t here is the mean of a per-period return series over the objective's error of a mean —
-its standard deviation widened by `long_run_factor`, over the root of its length: what each
-search picks its trial by, and what the evidence states of the observed book beside its mean.
-The books themselves are compared by their means (`selection_null` says why).
+its standard deviation widened by `long_run_factor`, over the root of its length: what the
+evidence states of the observed book beside its mean. The books themselves are compared by
+their means (`selection_null` says why).
 """
 
 from __future__ import annotations
@@ -61,7 +63,10 @@ from kanso.errors import ValidationError
 __all__ = [
     "EQUAL",
     "INVERSE_VOL",
+    "MEAN",
+    "PICKS",
     "RESAMPLES",
+    "SHARPE",
     "Search",
     "SelectionNull",
     "block_length",
@@ -73,6 +78,14 @@ __all__ = [
 
 INVERSE_VOL: Final = "inverse_vol"
 EQUAL: Final = "equal"
+
+MEAN: Final = "mean"
+SHARPE: Final = "sharpe"
+
+PICKS: Final = {"wf_contribution_bps": MEAN, "wf_sharpe_net": SHARPE}
+"""How each objective a book may be scored on keeps its search's best: a contribution by its
+mean return per period, a Sharpe by its mean over its spread. The null picks each search's
+trial by the same rule."""
 
 RESAMPLES: Final = 1999
 """The resamples the null is drawn from: `p` moves in steps of one in two thousand."""
@@ -148,13 +161,15 @@ def combine(parts: Sequence[tuple[float, CardRun]]) -> CardRun:
     periods = len(first.period_ends_ns)
     returns = _summed(weights, [run.returns for run in runs], periods)
     equity = _summed(weights, [run.equity for run in runs], periods)
-    fills: list[tuple[int, int, int, Fill]] = []
-    for index, (weight, run) in enumerate(parts):
-        fills.extend(
-            (fill.ts_ns, index, order, _fill(fill, weight)) for order, fill in enumerate(run.fills)
-        )
-    fills.sort(key=lambda item: item[:3])
-    placed = {(index, order): position for position, (_, index, order, _) in enumerate(fills)}
+    splits = _splits(parts)
+    fills = sorted(
+        (
+            (fill.ts_ns, _phase(splits, index, run, order, fill), index, order, _fill(fill, weight))
+            for index, (weight, run) in enumerate(parts)
+            for order, fill in enumerate(run.fills)
+        ),
+        key=lambda item: item[:4],
+    )
     trades = sorted(
         (
             (trade.closed_ns, trade.opened_ns, index, order, _trade(trade, weight))
@@ -188,25 +203,7 @@ def combine(parts: Sequence[tuple[float, CardRun]]) -> CardRun:
                 key=lambda item: item[:2],
             )
         ),
-        adjustments=tuple(
-            adjustment
-            for _, _, adjustment in sorted(
-                (
-                    (
-                        adjustment.ts_ns,
-                        index,
-                        _adjustment(
-                            adjustment,
-                            weight,
-                            placed.get((index, adjustment.fills_before), len(fills)),
-                        ),
-                    )
-                    for index, (weight, run) in enumerate(parts)
-                    for adjustment in run.adjustments
-                ),
-                key=lambda item: item[:2],
-            )
-        ),
+        adjustments=_merged_splits(splits, parts, [(item[0], item[1], item[4]) for item in fills]),
     )
 
 
@@ -250,13 +247,91 @@ def _funding(payment: FundingPayment, weight: float) -> FundingPayment:
     return replace(payment, qty=payment.qty * weight, paid=payment.paid * weight)
 
 
-def _adjustment(adjustment: Adjustment, weight: float, fills_before: int) -> Adjustment:
-    return replace(
-        adjustment,
-        qty=adjustment.qty * weight,
-        paid=adjustment.paid * weight,
-        fills_before=fills_before,
-    )
+_Split = tuple[str, int, float | None]
+"""One split the venue applied, as every member that held through it booked it: the name, the
+instant and the ratio."""
+
+
+def _splits(parts: Sequence[tuple[float, CardRun]]) -> dict[tuple[str, int], list[_Split]]:
+    """Every split any member booked, by the name and instant it was applied at, each once, in
+    the order of the fewest fills any member had matched there before it."""
+    found: dict[tuple[str, int], dict[_Split, int]] = {}
+    for _, run in parts:
+        for made in run.adjustments:
+            key = (made.instrument_id, made.ts_ns)
+            split = (made.instrument_id, made.ts_ns, made.ratio)
+            held = found.setdefault(key, {})
+            held[split] = min(held.get(split, made.fills_before), made.fills_before)
+    return {
+        key: [split for split, _ in sorted(held.items(), key=lambda item: item[1])]
+        for key, held in found.items()
+    }
+
+
+def _phase(
+    splits: Mapping[tuple[str, int], Sequence[_Split]],
+    index: int,
+    run: CardRun,
+    order: int,
+    fill: Fill,
+) -> int:
+    """How many of the splits applied to a fill's name at its own instant came before it, in
+    the shares its own run struck it in.
+
+    A member that booked those splits says so itself: its `fills_before`, counted among its
+    fills of the name at the instant. One that booked none held nothing through them, so a fill
+    of it there either closed a position opened earlier — struck before the splits, or it would
+    have held through them — or opened one, struck after them. Zero for a fill at an instant no
+    split was applied at, which is every fill of a book whose members booked none."""
+    applied = splits.get((fill.instrument_id, fill.ts_ns))
+    if not applied:
+        return 0
+    own = [
+        made
+        for made in run.adjustments
+        if (made.instrument_id, made.ts_ns) == (fill.instrument_id, fill.ts_ns)
+    ]
+    if own:
+        before = sum(
+            1
+            for other in run.fills[:order]
+            if (other.instrument_id, other.ts_ns) == (fill.instrument_id, fill.ts_ns)
+        )
+        return sum(1 for made in own if made.fills_before <= before)
+    closes = any(fill in trade.fills and trade.opened_ns < fill.ts_ns for trade in run.trades)
+    return 0 if closes else len(applied)
+
+
+def _merged_splits(
+    splits: Mapping[tuple[str, int], Sequence[_Split]],
+    parts: Sequence[tuple[float, CardRun]],
+    fills: Sequence[tuple[int, int, Fill]],
+) -> tuple[Adjustment, ...]:
+    """One adjustment per split, its quantity and payment every member's scaled and summed, and
+    `fills_before` the book's fills of the name at the instant whose own runs struck them before
+    it — which the book's order (`_phase`) puts first."""
+    made: list[Adjustment] = []
+    for (name, ts_ns), applied in sorted(splits.items(), key=lambda item: (item[0][1], item[0][0])):
+        at = [phase for when, phase, fill in fills if when == ts_ns and fill.instrument_id == name]
+        for rank, (_, _, ratio) in enumerate(applied):
+            booked = [
+                (weight, adjustment)
+                for weight, run in parts
+                for adjustment in run.adjustments
+                if (adjustment.instrument_id, adjustment.ts_ns, adjustment.ratio)
+                == (name, ts_ns, ratio)
+            ]
+            made.append(
+                Adjustment(
+                    ts_ns=ts_ns,
+                    instrument_id=name,
+                    qty=fsum(weight * adjustment.qty for weight, adjustment in booked),
+                    paid=fsum(weight * adjustment.paid for weight, adjustment in booked),
+                    ratio=ratio,
+                    fills_before=sum(1 for phase in at if phase <= rank),
+                )
+            )
+    return tuple(made)
 
 
 def _held(parts: Sequence[tuple[float, CardRun]]) -> tuple[Held, ...]:
@@ -351,6 +426,7 @@ def selection_null(
     searches: Sequence[Search],
     weighting: str,
     *,
+    pick: str,
     own_draws: int,
     seed: int,
     resamples: int = RESAMPLES,
@@ -361,33 +437,38 @@ def selection_null(
     `observed` is the book's research returns per period. Each search holds at least one column
     on that grid — the member's own best is one — and every column is that grid's length.
 
-    Each search picks by t — a column's resampled mean over its own error, as White's reality
-    check studentises — and the book the picks make is read by its mean, as the observed book
-    is: not by a t of its own. A resample of blocks reads every series' error wider than the
-    series has, so a t struck on each resample runs narrower than the sampling t it stands in
-    for, and a book sums several searches' picks, so that narrowing compounds into a null too
-    low to price a book of four searches; the mean carries no error to narrow. A resampled mean
-    still varies a little less than the mean it stands in for over a short window — the
-    stationary bootstrap's own variance of a mean (`_bootstrap_variance`) is struck from
-    centred autocovariances — so each column's deviations are widened, where they fall short,
-    until that variance is the objective's own error of the column's mean: the null is never
-    narrower than the error every mean of the run is judged by.
+    **Each search picks by the rule its own search kept by** (`pick`, `PICKS`): the largest
+    mean return per period where the members' objective is a contribution, which the keep rule
+    ranks by its mean, and the largest mean over spread where it is a Sharpe. A null that picked
+    by anything else would not be the selection the members' bests came from: measured on
+    planted books of searches whose trials' volatilities spread 0.3–3x, bests kept by mean
+    passed 14.7% (`equal`) and 22.7% (`inverse_vol`) of no-edge books at 0.95 against a null
+    that picked by t. A search's draws that kept no measurement on the grid stand in as
+    independent normal draws, each as dispersed as the most dispersed column it measured — on
+    the rule's own scale — so the largest of them is `z` of that column's error, `z` the largest
+    of that many standard normals.
 
-    Measured on planted books with no edge, 300 of each, at 299 resamples: of four searches of
-    thirty trials over 150 periods, correlated at 0.5 within a search, 3.0% pass at 0.95 (1.0%
-    uncorrelated; 1.7% over 600 periods; 5.3% weighted `inverse_vol` among trials of unequal
-    volatility), where a t on the book with no correction passes 90–93% and a t struck on each
-    resample passed 9–10%; of books with no search to price, one trial a member, 5.7–6.7%.
+    The book the picks make is read by its mean, as the observed book is: not by a t of its
+    own. A resample of blocks reads every series' error wider than the series has, so a t struck
+    on each resample runs narrower than the sampling t it stands in for, and a book sums several
+    searches' picks, so that narrowing compounds into a null too low to price a book of four
+    searches; the mean carries no error to narrow. A resampled mean still varies a little less
+    than the mean it stands in for over a short window — the stationary bootstrap's own variance
+    of a mean (`_bootstrap_variance`) is struck from centred autocovariances — so each column's
+    deviations are widened, where they fall short, until that variance is the objective's own
+    error of the column's mean: the null is never narrower than the error every mean of the run
+    is judged by. `tests/criteria/test_book.py` measures what that leaves on planted books whose
+    bests were kept as kanso keeps them.
     """
+    if pick not in (MEAN, SHARPE):
+        raise ValidationError(f"pick: {pick!r} is not one of {MEAN}, {SHARPE}")
     book = np.asarray(observed, dtype=float)
     periods = len(book)
     if periods < 3:
         raise ValidationError("the book's research window holds too few periods to resample")
     if not searches:
         raise ValidationError("a book's null is struck over its members' searches, and has none")
-    centred: list[np.ndarray] = []
-    errors: list[np.ndarray] = []
-    spreads: list[np.ndarray] = []
+    held: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
     for search in searches:
         columns = np.asarray(search.columns, dtype=float)
         if columns.ndim != 2 or columns.shape[0] != periods or columns.shape[1] < 1:
@@ -405,10 +486,8 @@ def selection_null(
         widen = np.where(
             resampled > 0, np.maximum(1.0, error / np.where(resampled > 0, resampled, 1.0)), 1.0
         )
-        error[~(error > 0)] = np.inf
-        centred.append(deviations * widen)
-        errors.append(error)
-        spreads.append(spread)
+        scale = np.ones_like(spread) if pick == MEAN else np.where(spread > 0, spread, np.inf)
+        held.append((deviations * widen, error, spread, scale))
     rng = np.random.default_rng(seed)
     block = block_length(periods)
     drawn: list[float] = []
@@ -416,19 +495,22 @@ def selection_null(
         index = _stationary(rng, periods, block)
         counts = np.bincount(index, minlength=periods).astype(float)
         means: list[float] = []
-        scale: list[float] = []
-        for search, matrix, error, spread in zip(searches, centred, errors, spreads, strict=True):
+        spreads: list[float] = []
+        for search, (matrix, error, spread, scale) in zip(searches, held, strict=True):
             resampled = counts @ matrix / periods
-            ts = resampled / error
-            best = int(np.argmax(ts))
-            mean = float(resampled[best])
+            scores = resampled / scale
+            best = int(np.argmax(scores))
+            mean, chosen = float(resampled[best]), float(spread[best])
             if search.stand_ins > 0:
-                stand_in = _max_normal(rng, search.stand_ins)
-                if isfinite(float(error[best])) and stand_in > ts[best]:
-                    mean += (stand_in - float(ts[best])) * float(error[best])
+                dispersed = error / scale
+                widest = int(np.argmax(dispersed))
+                stand_in = _max_normal(rng, search.stand_ins) * float(dispersed[widest])
+                if stand_in > float(scores[best]):
+                    mean = stand_in * float(scale[widest])
+                    chosen = float(spread[widest])
             means.append(mean)
-            scale.append(float(spread[best]))
-        weights = _weights(scale, weighting)
+            spreads.append(chosen)
+        weights = _weights(spreads, weighting)
         drawn.append(fsum(w * m for w, m in zip(weights, means, strict=True)))
     observed_mean = float(np.mean(book))
     above = sum(value >= observed_mean for value in drawn)

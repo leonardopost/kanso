@@ -20,6 +20,11 @@ from kanso.errors import Exit
 from .conftest import BETTER, HYPOTHESIS, REVERTING, at, payload, write_hypothesis
 
 FIRST, SECOND, BOOK = "demo_fast", "demo_slow", "demo_book"
+EVIDENCE = (
+    "# How this book's members were chosen\n\n"
+    "The members were fixed before any member's research was read.\n"
+)
+EVIDENCE_SHA = "3e8db0fad0d4ca05749fb93de9af03678f0b52b8f139b6e9b08cc57d6db5403a"
 
 CONTRIBUTION: dict[str, Any] = {
     "objective": {"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 0.5}},
@@ -39,7 +44,9 @@ BOOK_DOC: dict[str, Any] = {
     "members": [FIRST, SECOND],
     "derived_from": [FIRST, SECOND],
     "construct": {"id": "sleeve_book", "params": {"weighting": "inverse_vol"}},
+    "prior_trials": {"count": 1, "source": "evidence/book.md", "sha256": EVIDENCE_SHA},
 }
+"""The book, its members declared fixed before any member's research was read."""
 
 
 def researched(runner: CliRunner, root: Path, hyp_id: str, strategy: str) -> None:
@@ -53,6 +60,8 @@ def researched(runner: CliRunner, root: Path, hyp_id: str, strategy: str) -> Non
 
 @pytest.fixture
 def members(runner: CliRunner, loaded: Path) -> Path:
+    (loaded / "evidence").mkdir(exist_ok=True)
+    (loaded / "evidence" / "book.md").write_text(EVIDENCE, encoding="utf-8")
     researched(runner, loaded, FIRST, REVERTING)
     researched(runner, loaded, SECOND, BETTER)
     return loaded
@@ -72,12 +81,18 @@ def test_a_book_is_registered_carded_and_shown(runner: CliRunner, members: Path)
     assert made["card"]["status"] == "keep", made["card"]["gate_results"]
     weights = {member["hyp_id"]: member["weight"] for member in made["composition"]["members"]}
     assert set(weights) == {FIRST, SECOND} and abs(sum(weights.values()) - 1) < 1e-12
-    assert made["trials"] == 3, "both members' baselines and the book's own card"
+    assert made["trials"] == 4, (
+        "both members' baselines, the book's own card and the composition its file declares"
+    )
+    assert made["prior_trials"] == 1
     shown = payload(at(runner, members, "book", "show", BOOK, "--json"))
     assert shown["best_sha"] == made["composition_sha"]
     assert shown["composition"] == made["composition"]
-    text = at(runner, members, "book", "card", BOOK).stdout
+    text = at(runner, members, "book", "show", BOOK).stdout
     assert "weighting" in text and FIRST in text and SECOND in text
+    again = at(runner, members, "book", "card", BOOK, "--json")
+    assert again.exit_code == Exit.PRECONDITION
+    assert "already carded composition" in payload(again)["error"]
     shown_cards = at(runner, members, "research", "show", BOOK, "--json")
     assert shown_cards.exit_code == Exit.OK, shown_cards.stdout
     status = at(runner, members, "status", "--json")
@@ -119,6 +134,7 @@ def test_show_refuses_a_sleeve(runner: CliRunner, members: Path) -> None:
     ("changes", "said"),
     [
         ({"members": [FIRST]}, "2 or more sleeves"),
+        ({"prior_trials": None}, "prior_trials: a sleeve_book declares the choice"),
         ({"members": [FIRST, "nonesuch"]}, "nonesuch is not a registered hypothesis"),
         ({"derived_from": [FIRST]}, f"names none of {SECOND}"),
         ({"construct": {"id": "sleeve_book"}}, "construct.params.weighting"),

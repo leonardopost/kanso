@@ -227,6 +227,7 @@ derived_from: [smr_tape_confirm, smr_bar_shape, smr_open_gap_soxl, smr_open_gap,
                smr_daily_ext, smr_relval]
 construct: {id: sleeve_book, params: {weighting: inverse_vol}}
 objective: {id: wf_contribution_bps, params: {min_delta: 0.0, k_se: 1.0}}
+prior_trials: {count: 3, source: evidence/smr_book-choice.md, sha256: <digest>}
 ```
 
 **Which sleeves it may hold is checked where the file is judged** (`kanso hyp validate`,
@@ -237,9 +238,17 @@ objective: {id: wf_contribution_bps, params: {min_delta: 0.0, k_se: 1.0}}
 * **one member per lineage.** Two members joined by `derived_from`, either way and through any
   other registered hypothesis that is not a book, are one search seen twice — a refinement
   and its parent correlate as one sleeve does with itself — so a book naming both is refused,
-  naming the lineage. Which one to keep is the operator's choice, made before the book is
-  measured, and it is not made for them: a rule that kept the better-scoring one would be a
-  selection no count prices;
+  naming the lineage. A book is no search of its own and joins nothing, but a hypothesis that
+  derives from a book was chosen by its members' research, so it is in every member's lineage
+  and joins them, as one that names two members does. Which member to keep is the operator's
+  choice, and it is not made for them: a rule that kept the better-scoring one would be a
+  selection no count prices — the operator's own choice is declared, below;
+* **the choice is declared, with its basis.** A book states `prior_trials`: how many
+  compositions — member sets with their weighting — its own was chosen among, its own
+  included, and the evidence of how its members were chosen, read and hashed as any
+  `prior_trials` evidence is. `count: 1` says the members were fixed before any member's
+  research was read, and the evidence says how; a book whose members were picked from a table
+  of research scores, or of several combinations tried, counts every row of it;
 * **`derived_from` names every member and every hypothesis of each member's lineage**, so the
   family every count of trials is read over (`kanso.research.records.family`) holds every
   card and every declared `prior_trials` grid of every search the book was chosen from —
@@ -247,7 +256,8 @@ objective: {id: wf_contribution_bps, params: {min_delta: 0.0, k_se: 1.0}}
 * the members' registered files and the book's agree on the windows, the capital, the
   horizon and the resolution, and the book's `universe` and `data_requirements` are the
   union of theirs, so the planner, the power statement and every gate read the book's own
-  file as the facts of what it holds;
+  file as the facts of what it holds; and one member's universe holds every member's names,
+  since the certification window is read for the book's trades' prices through one member;
 * the objective, once there is one, is the members' own and one of the two period-return
   objectives, `wf_contribution_bps` or `wf_sharpe_net`: the book's search is priced from its
   members' trials, which are numbers in their objective's units, and its selection null is
@@ -277,12 +287,18 @@ versions room from one balance (`kanso.nautilus.book`) is a different book — m
 the whole capital and cut to what is left — and is not this construct's arithmetic.
 
 **Its members must agree on what they were measured under.** A book card refuses (exit 2),
-naming the member, a member with no best or whose best kept no measurement, a measurement
-scored under another objective, struck over another window, at another capital or in another
-currency, or at other period ends, and a best charged under another venue model: the
-combination is struck period by period and its fills are re-priced by one model, so a member
-whose periods close at other instants or whose costs were another schedule's is not combined
-in this version. The members may sit on different snapshots; each is run on its own.
+naming the member, a member with no best or whose best kept no measurement, a best carded
+under a file whose windows are not the book's, a measurement scored under another objective,
+struck over another window, in another currency, at other folds or period ends, or under
+another criteria version, members struck at a capital other than the one the book states, and
+a best charged under another venue model: the combination is struck period by period at one
+capital and its fills are re-priced by one model, so a member whose periods close at other
+instants or whose costs were another schedule's is not combined in this version. The members
+may sit on different snapshots; each is run on its own. The criteria version they share is
+recorded in the composition; the book card's own measurement records the kanso that scored it.
+The card holds one member per lineage again, against the hypotheses registered since the book
+was, and refuses a composition the book already carded under the same pins — its file and this
+kanso's criteria — which would be one draw recorded twice.
 
 **A card of the book runs no backtest.** Its combined research run is struck from the members'
 stored measurements and judged by the book's constraints as any card's is; `strategy_integrity`
@@ -332,40 +348,55 @@ things price it.
   `n_trials`, the `prior_trials` it is priced over, the rule from which a plan carries its
   correction, and the looks its lineage has taken at the certification window
   (`kanso.certify.looks`) all hold every member's search — a member's certificate on that
-  window is a look the book's lineage took.
+  window is a look the book's lineage took. The same link runs the other way: registering a
+  book joins its members in the `derived_from` graph the looks and `kanso status` read, so from
+  then on each member's lineage holds the others, and a certificate or a forward look one
+  member takes is counted as a look of every other member's lineage too — including ones taken
+  before the book was registered. The count only grows, and judges nothing.
 * **The correction judges a book on a joint selection null.** The objective's deflation gate,
   on a book, does not compare the book's number with the expected maximum of its trials' —
   the book is not one of those draws, and a book at full capital would clear any of them while
-  the same book split would clear none. It asks instead how large the same book's t would be
-  if every trial of every member's search had zero mean. From the measurement every card keeps,
-  each trial of each member's lineage that was scored under the book's objective over the
-  book's window and period ends is a column; each column is centred on its own mean, and every
-  column is resampled together by one stationary bootstrap — `1999` resamples, a mean block of
-  `L + 1` periods at the Newey–West lag `L = floor(4 (T/100)^(2/9))` the objectives' errors
-  already use, seeded from the book's subject — so the dependence between trials and between
-  searches is kept. In each resample each member's search picks its largest t, its draws that
-  kept no measurement on the grid — a crash-free card under another objective or off the
-  grid, a declared `prior_trials` setting — standing in as independent standard normal t's,
-  which is the largest a draw can be expected to reach (Sudakov–Fernique, for draws that do
-  not move against each other). A search picks by t — a trial's mean over the objective's own
-  error of a mean, widened for serial correlation — and the picks are weighted by the book's
-  own rule into a book read by its mean return per period, as the observed book is. The books
-  are compared by their means, not by a t each: a resample of blocks reads every series' error
-  wider than it is, so a t struck on each resample runs narrow, and a book sums several
-  searches' picks, which compounds it. Each trial's resampled deviations are widened where the
-  bootstrap's own variance of its mean falls short of the objective's error of it, so the null
-  is never narrower than the error every mean is judged by. Measured on planted books with no
-  edge — four searches of thirty correlated trials over 150 or 600 periods, 300 books each —
-  1.0–5.3% pass at a threshold of 0.95, where a t on the book with no correction passes
-  90–93%; books with no search to price, one trial a member, pass 5.7–6.7%. `p = (1 + #{m* ≥
-  m}) / (1 + 1999)`, multiplied by the book's own draws — its cards
-  that ran and traded and the `prior_trials` its own file declares, the compositions tried
-  outside kanso — and the gate passes when `1 − p` reaches the plan's threshold. The evidence
-  states every family's columns and stand-in draws, the observed book's mean and t, the null's
-  mean, 95th percentile and maximum, and both p's.
-* **The book's own choices are draws.** The weighting rule and the members are chosen before
-  the book is measured; every composition measured is a book card, and every one tried
-  elsewhere is the `prior_trials` its file declares — both multiply the null's p.
+  the same book split would clear none. It asks instead how large the same book's mean return
+  per period would be if every trial of every member's search had zero mean. From the
+  measurement every card keeps, each trial of each member's lineage that was scored under the
+  book's objective over the book's window and period ends, at the book's capital and currency
+  and under its venue model, is a column — a return per period is a number in currency, so a
+  trial struck at another capital or charged under another schedule is another number on the
+  same grid, and stands in instead; each column is centred on its own mean, and every column is
+  resampled together by one stationary bootstrap — `1999` resamples, a mean block of `L + 1`
+  periods at the Newey–West lag `L = floor(4 (T/100)^(2/9))` the objectives' errors already
+  use, seeded from the book's subject — so the dependence between trials and between searches
+  is kept. In each resample each member's search picks its trial **by the rule its own search
+  kept its best by**: the largest mean return per period under `wf_contribution_bps`, whose
+  keep rule ranks by it, and the largest mean over spread under `wf_sharpe_net` — a null that
+  picked by another rule would not be the selection the bests came from, and measured on
+  planted searches whose trials' volatilities spread tenfold, bests kept by mean passed 15–23%
+  of no-edge books at 0.95 against a null that picked by t. Its draws that kept no measurement
+  on the grid — a crash-free card under another objective, off the grid or at another reading,
+  a declared `prior_trials` setting — stand in as independent normal draws as dispersed as its
+  most dispersed column on the rule's own scale, the largest such a draw can be expected to
+  reach among draws that do not move against each other (Sudakov–Fernique). The picks are
+  weighted by the book's own rule into a book read by its mean, as the observed book is, not by
+  a t: a resample of blocks reads every series' error wider than it is, so a t struck on each
+  resample runs narrow, and a book sums several searches' picks, which compounds it. Each
+  trial's resampled deviations are widened where the bootstrap's own variance of its mean falls
+  short of the objective's error of it, so the null is never narrower than the error every
+  mean is judged by. Measured on planted books with no edge, bests kept as kanso keeps them —
+  three searches of twenty correlated trials over 150 periods, 150 books a configuration —
+  3.3–5.3% pass at a threshold of 0.95, by either rule and either weighting, with the
+  volatilities equal or spread tenfold, and 0–4.7% where half of each search kept no
+  measurement and stood in; on four searches of thirty trials, a t on the book with no
+  correction passed 90–93% of such books.
+  `p = (1 + #{m* ≥ m}) / (1 + 1999)`, multiplied by the book-level draws below, and the gate
+  passes when `1 − p` reaches the plan's threshold. The evidence states every family's columns
+  and stand-in draws, the observed book's mean and t, the null's mean, 95th percentile and
+  maximum, and both p's.
+* **The book's own choices are draws.** The member choice is declared (`prior_trials`, above),
+  and every registered book holding a member of a lineage this book's members hold — named in
+  its `derived_from` or not — is another draw of one choice: each adds the compositions it
+  declares and every card of it beyond its first, which is the composition its file names. Two
+  books are two choices even where they cite one evidence file. That sum multiplies the null's
+  p, which holds under any dependence between the draws.
 
 **What it refuses, and where.** `kanso research begin` on a book is refused (exit 2), since no
 lane researches a composition; `kanso book card ID` is the book's research. `kanso research

@@ -188,7 +188,7 @@ from kanso.criteria import (
     objectives,
 )
 from kanso.criteria import catalogue as toolbox
-from kanso.criteria.book import SelectionNull, combine, selection_null
+from kanso.criteria.book import PICKS, SelectionNull, combine, selection_null
 from kanso.criteria.context import Gate, MovedRunError, skipped, verdict
 from kanso.criteria.digest import session_edge
 from kanso.criteria.library import (
@@ -1803,18 +1803,15 @@ def _book_run(
 
 
 def _book_prices(subject: Subject, keys: Sequence[PriceKey]) -> SessionPrices:
-    """A sleeve book's certification window read once more for `keys`, through the first member
-    whose universe holds every name the keys name: one pass, as a subject's own is."""
+    """A sleeve book's certification window read once more for `keys`, through the member whose
+    universe holds the most of the names the keys name, the first of them at a tie: one pass, as
+    a subject's own is. A book is carded only where one member's universe holds every member's
+    (`kanso.research.book`), so that member holds them all; were a name left out, `entry_timing`
+    would fail naming it, with the certificate written and the look counted, and never raise
+    after the window was read."""
     names = {name for name, _ in keys}
-    for member, _ in subject.members:
-        if names <= set(member.hyp.universe):
-            return _session_prices(member, keys)
-    raise PreconditionError(
-        f"no member of {subject.hyp.id} holds every name its trades are struck in "
-        f"({', '.join(sorted(names))}), and entry_timing reads them in one pass of one member's "
-        "window",
-        remedy="certify a book whose members share a universe",
-    )
+    member, _ = max(subject.members, key=lambda held: len(names & set(held[0].hyp.universe)))
+    return _session_prices(member, keys)
 
 
 def _session_prices(subject: Subject, keys: Sequence[PriceKey]) -> SessionPrices:
@@ -1955,6 +1952,7 @@ def _selection(
                     research.returns,
                     book_searches(store, composition, subject.objective_id, research),
                     composition.weighting,
+                    pick=PICKS[subject.objective_id],
                     own_draws=own_draws(store, subject.hyp.id),
                     seed=int(subject.strategy_sha[:16], 16),
                 )

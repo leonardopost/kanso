@@ -525,11 +525,12 @@ BOOK: Final = (
     "a member at this window. The search correction judges it not against the expected "
     "maximum of its trials but against a joint selection null: the same book built, in each "
     "of 1999 block resamples of every trial of every member's search under no edge, from each "
-    "search's largest t, the draws that kept no measurement standing in as independent normal "
-    "t's, and compared by its mean return per period; its p is multiplied by the book's own "
-    "cards and declared compositions, and the gate passes when 1 - p reaches the threshold "
-    "you set. research_plateau and param_plateau move "
-    "each member's own parameters, re-running that member; parity_replay replays every member"
+    "search's best by the rule its objective keeps a best by, the draws that kept no "
+    "measurement standing in as independent normal draws, and compared by its mean return per "
+    "period; its p is multiplied by the declared compositions and cards of every book over the "
+    "same lineages, and the gate passes when 1 - p reaches the threshold you set. "
+    "research_plateau and param_plateau move each member's own parameters, re-running that "
+    "member; parity_replay replays every member"
 )
 """The invariant a sleeve book's plan is shown, stating what judging one does differently."""
 
