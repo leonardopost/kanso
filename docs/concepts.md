@@ -1707,16 +1707,17 @@ which passed every gate it is still held to.
 When a card's number is an improvement rather than an accident. Three clauses, and together
 they are the loop's whole defence against fitting noise.
 
-**A metric arrives with its own noise floor.** The objective is computed on each of the
-research window's contiguous folds; the metric is their mean, and `metric_se` is the error
-of that mean read off the series it is a mean of — the per-period returns for a contribution
-or a Sharpe, the per-trade edges taken period by period for a per-trade objective. A
-candidate is compared with the run's best by their difference, and an improvement counts
-only when that difference clears `max(min_delta, k_se × se)`, where `se` is the larger of
-two errors: the candidate's own `metric_se` — the error of the number that would become the
-best — and the error of the difference. `min_delta` is the operator's smallest interesting
-difference, in the objective's units, and `k_se` how many of that larger error it must
-clear. Both parameters are fixed at classification, before any result is seen.
+**An improvement is judged on the error of the difference.** The objective is computed on
+each of the research window's contiguous folds; the metric is their mean, and `metric_se` is
+the error of that mean read off the series it is a mean of — the per-period returns for a
+contribution or a Sharpe, the per-trade edges taken period by period for a per-trade
+objective. A candidate is compared with the run's best by their difference, and an
+improvement counts only when that difference clears `max(min_delta, k_se × se)`, where `se`
+is the error of the difference (below). `min_delta` is the operator's smallest interesting
+difference, in the objective's own units — basis points of the capital per return period for
+a contribution, basis points of the position per trade for a per-trade edge, an annualised
+Sharpe for a Sharpe, over a hold or not — and `k_se` how many errors of the difference it
+must clear. Both parameters are fixed at classification, before any result is seen.
 
 The error was once the spread of the fold means over the root of their count: four numbers,
 three degrees of freedom, scattering from half to one and a half times the true error card
@@ -1743,29 +1744,109 @@ The keep rule reads the same pairing between two cards. Each card keeps what it 
 from (Card, above), and the best stands where a relative objective's host stands: the
 difference is the candidate's statistic less the best's, fold by fold, and its error is the
 paired one that objective would read — the per-period differences of two contributions,
-Memmel's for two Sharpes, two per-trade edges' linearisations differenced period by period —
-widened for serial correlation like any other. Two cards over the same sessions share most
-of their day-to-day noise, so a refinement has a difference far better known than either
-number, and two unrelated strategies one less well known than either. The bar takes the
-larger error, so it is never lower than the one the candidate's own error struck before the
-rule paired: an unrelated strategy is held to the error of its difference, and a refinement
-to its own error, as it was. Measured over 4,000 synthetic draws of a lane earning 15 bp a
-day at 120 bp of spread over 250 sessions, at `k_se` 0.5 and 1: an unrelated strategy no
-better than the best was kept 0.36 and 0.24 of the time on its own error and is kept 0.31
-and 0.16, the rate `k_se` states, `1 − Φ(k_se)`; a refinement truly worth +3 bp a day, its
-difference known to 1.5 bp a day, is kept 0.26 and 0.001 of the time, and the same edit with
-nothing in it 0.004 and in none of the draws, the rule deciding every draw of the two as its
-own error did. Struck on the difference's error alone, the bar kept that refinement 0.93 and
-0.82 of the time and the edit with nothing in it 0.30 and 0.16: on a difference known that
-well, no bar keeps more of the one without keeping more of the other. `edge_per_trade`'s
-margin, which grows with the search, is not part of the comparison: it holds the card's own
-trades to their own error before the keep rule is asked, as it always has. Where the best
-card kept no measurement — one recorded before cards kept theirs — or the two do not pair,
-because what they were measured under moved between them, the bar is struck on the
-candidate's own error alone. The `card` event of every card the rule compared with a best
-carries the comparison as `keep`: the best's sha7, the `difference`, its `se`, whether it
-was `paired`, and when it was not, `unpaired`, saying why; the card's own error is its
-`metric_se`.
+Memmel's for two Sharpes, over a hold too, where the hold is in both and cancels, two
+per-trade edges' linearisations differenced period by period. Each is widened for the serial
+correlation of what is left once the shared part cancels: a contribution's and an edge's by
+the factor of their differences, and two cards' Sharpes by the larger of each run's factor and
+the factor of the difference's own period-by-period influence, since an edit's effect can
+persist from one session to the next when neither run's returns do. That last widening is the
+keep rule's alone: an objective's own error — a Sharpe over a hold, a marginal Sharpe — keeps
+each run's factor, so it moves nothing a card's `metric_se`, a certificate's `±` or a
+deflation gate reads. Measured on 250 synthetic
+sessions whose two runs shared their noise and each carried an edit's own following an AR(1)
+at 0.5, a Sharpe pair widened by its runs' factors alone read 0.59 of the spread its
+differences had; widened by the difference's too, 0.84, where a contribution reads 0.83 —
+Newey–West's lag of four at 250 periods catches most of that persistence and not all, so on
+such a lane a change worth nothing is kept about 0.21 of the time at `k_se` 1 rather than
+0.16 (`docs/backlog.md` row 171).
+
+Two cards over the same sessions share most of their day-to-day noise, so a refinement has a
+difference far better known than either number and is held to that, and two unrelated
+strategies have one less well known than either and are held to that. The candidate's own
+error is not a floor under the bar: it is the error of the number, not of the difference.
+Struck on the larger of the two, as the rule was until this one, a local edit was held to
+several errors of its difference — five on the lane below — and at any one rate of keeping
+edits worth nothing, that keeps fewer real ones than a bar on the difference. Computed from
+the errors of the 2,333 paired comparisons a workspace of 15,753 cards had recorded by
+2026-11-27, where the card's own error set the bar in 97.7% of them: a true step of half the
+card's own error is kept 8.5% of the time under that bar, and 39.6% under a bar on the
+difference alone at the same 1.63% rate of keeping a change worth nothing.
+
+So `k_se` states that rate. A candidate no better than the best clears `k_se` errors of its
+difference about `1 − Φ(k_se)` of the time — 0.31 at 0.5, 0.16 at 1, 0.067 at 1.5, 0.023 at
+2, 0.0062 at 2.5, 0.0013 at 3 — per comparison, however noisy the objective, because the
+error already grows with the noise: a `k_se` raised for a noisy objective counts its noise
+twice. Measured on kanso's own arithmetic over 4,000 synthetic draws of a lane earning
+15 bp a day at 120 bp of spread over 250 sessions, the best and a local edit sharing the
+lane and the difference between them known to 1.5 bp a day, a fifth of either card's
+error: scored on its contribution, the edit with nothing in it is kept 0.310, 0.160 and
+0.018 of the time at `k_se` 0.5, 1 and 2, an unrelated strategy no better than the best
+0.314, 0.153 and 0.020, and a refinement truly worth +3 bp a day — two errors of its
+difference, 0.39 of its own — 0.936, 0.842 and 0.490, `Φ(2 − k_se)`, where the bar on the
+larger error kept it 0.278, 0.0005 and never, and the empty edit 0.004 and never. Scored on
+its Sharpe over a hold of 4 bp a day at 100 bp of spread, the empty edit is kept 0.307, 0.153
+and 0.016, the refinement 0.929, 0.828 and 0.454, and Memmel's error reads 1.05 of the
+spread the differences had across draws. The rate holds for a difference spread over many
+periods. One held in a handful is never far from one of its own errors, whatever its size:
+on the same lane over 400 draws, an empty edit that moved one session was kept 0.48 of the
+time at 0.5 and 0.24 at 1, one that moved two to five sessions 0.36 to 0.38 and 0.22 to
+0.25, and at 2 none of the first and at most 0.005 of the second.
+
+**The rate is per comparison, and a run makes many.** Every proposal edits the current best,
+so where none of them is worth anything each card is kept with the same chance `p`, and the
+run reaches `[research] stall_k` misses in a row after `(1 − (1−p)^k) / (p (1−p)^k)` cards on
+average — at the template's 30, about 2×10⁵ at `k_se` 0.5, 1,100 at 1, 104 at 1.5, 44 at 2,
+33 at 2.5 and 31 at 3, against 39 at the 1.6% the rule before this one kept a change worth
+nothing at `k_se` 1 on the workspace above. So `k_se` also sets how often a lane stalls, and
+with it how often a stall's research gates and certification, `explore_after_stalls` and
+`park_after_stalls` are reached. And each keep of nothing moves the best on noise the next
+comparison starts from: the research number a run ends on is inflated by its path, which
+certification's deflation prices by counting every card as a trial and not by the path
+(`docs/backlog.md` row 59). In the edge audit's simulation of that path on the pairings the
+workspace above recorded — not kanso's arithmetic — 300 cards of edits worth nothing lift the
+best 1.8 of its own errors under the rule before this one, and 5.4, 3.6, 2.0 and 0.2 under
+this one at `k_se` 1, 1.5, 2 and 3. A `k_se` is the classifier's to choose with both in view.
+
+**A pin keeps the rule its `k_se` was chosen for.** A hypothesis pinned before this rule chose
+its `k_se` for the larger of the two errors, and the same number means a lower bar here. So a
+pin records the keep rule its cards are judged under, `keep_rule` in its pins: every pin from
+this release on is `paired`, and a row pinned before holds no key and reads `own_floor`, under
+which a card is judged on the larger of its own error and the difference's as before, its
+`keep` comparison saying `floored`. A re-pin — `kanso hyp add`, or a classification — moves
+it to `paired`, records `keep_rule` on its `repinned` event, and `hyp add` prints the keep rule
+with the rate its `k_se` now keeps a change worth nothing at; `hyp show` names the rule. The
+rule is not scope: a best kept under one is a best under the other, so the move clears
+nothing.
+
+**More of the same trade is more contribution.** A contribution is bp of the capital a period,
+so a card that holds the best's book at a larger size improves it by that much, its
+difference paired period by period with the best's: a pure size-up is kept whenever the
+best's own number clears `k_se` of its own errors, where the floored rule held it to `k_se`
+errors of the card — ten times as many for a tenth more. A contribution lane can therefore
+climb in size to what the hypothesis lets a card hold — under a `sizing` rule its
+`max_position_pct` and `max_leverage` of the book, otherwise what its card gates admit — and
+the keep rule does not stop it, because the objective the hypothesis is scored on counts the
+larger book as the better one; a ceiling on size is the hypothesis's to state. A Sharpe, a
+Sharpe over a hold and a per-trade edge do not move with size.
+
+**Equal is not better, to the last bit.** A difference within a billionth of the larger of the
+two metrics and the card's own error is one number computed twice, and no keep at any bar,
+with `tied` on its comparison: under an objective a scale does not move, a best rescaled
+scores what it scored to about 10⁻¹⁶, and its error of the difference rounds to zero or near
+it. Measured on 2,000 rescales of a Sharpe and a Sharpe over a hold and 500 of a per-trade
+edge, a bar on the difference alone kept 585, 594 and 61 of them at `k_se` 1; none is kept.
+`edge_per_trade`'s margin, which grows with the search, is not part of the comparison: it
+holds the card's own trades to their own error before the keep rule is asked, as it always
+has. Where the best card kept no measurement — one recorded before cards kept theirs — the
+two do not pair, because what they were measured under moved between them, or the error of
+their difference is not a positive number, the bar is struck on the candidate's own error
+alone, the one error there is; a candidate no better than a best known as well is kept there
+`1 − Φ(k_se / √2)` of the time, 0.36 at 0.5 and 0.24 at 1, since the difference of two
+numbers that share nothing has √2 times either's error. An error that is not a number keeps
+nothing. The `card` event of every card the rule compared with a best carries the comparison
+as `keep`: the best's sha7, the `difference`, the `se` the bar was struck on, whether it was
+`paired`, and when it was not, `unpaired`, saying why, `floored` under a pin's older rule and
+`tied` for a difference that is rounding; the card's own error is its `metric_se`.
 
 The folds are `[research] folds` equal spans of the calendar, not of the sessions, and a
 return period belongs to the fold its end falls in. So the metric is a mean of folds and not

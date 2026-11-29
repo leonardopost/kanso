@@ -15,7 +15,7 @@ import yaml
 
 from kanso import hyp
 from kanso.errors import Exit, KansoError
-from kanso.hyp.registry import RESCOPED
+from kanso.hyp.registry import KEEP_RULE, OWN_FLOOR, PAIRED, RESCOPED, keep_rule
 from kanso.schemas import Hypothesis, parse_yaml
 from kanso.state import StateStore
 from kanso.workspace import Workspace
@@ -108,6 +108,7 @@ def test_registering_pins_the_scope_a_best_is_comparable_under(
 
     assert record(ws, store).pins == {
         "hypothesis_sha": record(ws, store).hypothesis_sha,
+        "keep_rule": "paired",
         "universe": ["DEMO"],
         "resolution": "1m",
         "bar_resolution": None,
@@ -166,6 +167,32 @@ def test_re_registering_appends_a_repin_event(ws: Workspace, store: StateStore) 
     register(ws, store, document(title="A better title"))
 
     assert [event.kind for event in store.events(subject=HYP_ID)] == ["registered", "repinned"]
+
+
+def test_a_pin_records_the_keep_rule_and_a_re_pin_moves_an_older_one_saying_so(
+    ws: Workspace, store: StateStore
+) -> None:
+    """Every pin is judged under the paired keep rule; a row pinned before pins recorded one
+    reads the floored rule its `k_se` was chosen for, until a re-pin moves it and the
+    `repinned` event says from what."""
+    register(ws, store)
+    assert keep_rule(store, HYP_ID) == PAIRED == record(ws, store).keep_rule
+    assert keep_rule(store, "never_registered") == PAIRED
+    store.connection.execute(
+        "UPDATE hypotheses SET pins = json_remove(pins, '$.keep_rule') WHERE hyp_id = ?",
+        (HYP_ID,),
+    )
+    assert keep_rule(store, HYP_ID) == OWN_FLOOR == record(ws, store).keep_rule
+    assert record(ws, store).payload()["keep_rule"] == OWN_FLOOR
+
+    register(ws, store)
+
+    assert keep_rule(store, HYP_ID) == PAIRED
+    moved = store.events(subject=HYP_ID)[1:]
+    assert moved[-1].detail[KEEP_RULE] == {"from": OWN_FLOOR, "to": PAIRED}
+    register(ws, store, document(title="A better title"))
+    again = store.events(subject=HYP_ID)[-1]
+    assert KEEP_RULE not in again.detail, "a pin already paired moves nothing"
 
 
 def test_a_re_registration_keeps_the_status_of_a_still_classified_hypothesis(

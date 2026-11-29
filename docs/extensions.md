@@ -266,9 +266,9 @@ An objective's YAML carries `applies` and `priority` instead of `stage` and `req
 which hypotheses it is meaningful for, and which wins when several are — and its
 implementation returns `compute(run, folds) -> (metric, standard error)`. The standard error
 is not decoration: the redundancy rule's floor is `max(min_delta, k_se × se)` on it, and the
-keep rule's is the same bar on the larger of it and the error of a candidate's difference
-from the best, read by the relative objective of the same statistic with the best in the
-host's place — so a new statistic ships with a relative objective too, and
+keep rule's is the same bar on the error of a candidate's difference from the best, read by
+the relative objective of the same statistic with the best in the host's place — so a new
+statistic ships with a relative objective too, and
 `tests/criteria/test_objectives.py` fails until it does. It is the error of the metric read
 off the series the metric is a mean of — the shipped objectives read it off the per-period
 returns, or the per-trade edges taken period by period so that trades one session moves
