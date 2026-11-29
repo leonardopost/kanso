@@ -36,7 +36,7 @@ from kanso.criteria.gates import (
     walk_forward_consistency,
 )
 from kanso.criteria.objectives import marginal_net_edge_bps, wf_sharpe_net, wf_sharpe_vs_hold
-from kanso.criteria.quantities import fill_path_drawdown_pct, periods_per_year, variance
+from kanso.criteria.quantities import fill_path_drawdown_pct, periods_per_year
 from kanso.criteria.run import NS_PER_SECOND, Fill, midnight_ns
 from kanso.errors import PreconditionError
 from tests.criteria.builders import (
@@ -1356,10 +1356,14 @@ def test_a_wider_search_deflates_a_sharpe_further() -> None:
     assert wide < narrow
 
 
-def test_a_noisier_search_deflates_a_sharpe_further() -> None:
-    tight = deflated_sharpe.evaluate(sharpe_context(trial_metrics=(1.0, 1.01))).evidence["dsr"]
-    loose = deflated_sharpe.evaluate(sharpe_context(trial_metrics=(-40.0, 40.0))).evidence["dsr"]
-    assert loose < tight
+def test_the_trials_values_move_nothing_but_their_count() -> None:
+    """The Sharpe is held to the maximum of as many standard normals as were drawn, on its
+    own error: trials that differ by forty move it no more than trials that differ by a
+    hundredth, since a wider spread may be variants whose errors are wider, which the best's
+    own t already allows for, or variants that earn differently, which no edge can raise."""
+    tight = deflated_sharpe.evaluate(sharpe_context(trial_metrics=(1.0, 1.01))).evidence
+    loose = deflated_sharpe.evaluate(sharpe_context(trial_metrics=(-40.0, 40.0))).evidence
+    assert loose == tight
 
 
 def test_deflated_sharpe_fails_below_the_floor() -> None:
@@ -1403,22 +1407,18 @@ def test_deflated_sharpe_without_its_context_judges_nothing(overrides: Any) -> N
 
 
 def test_deflated_sharpe_deflates_by_the_error_the_card_carried() -> None:
-    """The estimate, its error and the trials' spread, all out of annualised units: the
-    error is the objective's own — Mertens' variance of a Sharpe, fold by fold — and not one
-    the gate computes for itself, so the deflation reads the number the card reported."""
+    """The estimate and its error, both out of annualised units: the error is the
+    objective's own — Mertens' variance of a Sharpe, fold by fold — and not one the gate
+    computes for itself, so the deflation reads the number the card reported."""
     research = build_run((3.0, -1.0, 4.0, 1.0, 5.0, -2.0, 6.0, 2.0))
     result = deflated_sharpe.evaluate(sharpe_context())
     scale = periods_per_year(research) ** 0.5
     estimate, error = wf_sharpe_net.compute(research, 4)
-    spread = variance((1.0, 1.2, 0.9, 1.1)) ** 0.5 / scale
     assert result.evidence["sharpe"] == pytest.approx(estimate / scale)
     assert result.evidence["standard_error"] == pytest.approx(error / scale)
-    assert result.evidence["trial_spread"] == pytest.approx(spread)
     assert (result.evidence["readings"], result.evidence["priced_trials"]) == (1, 4.0)
-    assert result.evidence["dsr"] == pytest.approx(
-        null_maximum(estimate / scale, error / scale, spread, 4)
-    )
-    assert result.evidence["bar"] == pytest.approx(null_quantile(0.5, error / scale, spread, 4))
+    assert result.evidence["dsr"] == pytest.approx(null_maximum(estimate / scale, error / scale, 4))
+    assert result.evidence["bar"] == pytest.approx(null_quantile(0.5, error / scale, 4))
     assert "expected_maximum" not in result.evidence, "the rule takes the maximum's quantile"
 
 

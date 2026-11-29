@@ -37,6 +37,7 @@ from kanso.certify.run import (
 )
 from kanso.criteria import criteria_version
 from kanso.criteria.context import skipped, verdict
+from kanso.criteria.gates import NO_SEARCH
 from kanso.data import snapshot as snapshots
 from kanso.errors import PreconditionError
 from kanso.hyp import set_status, show
@@ -66,16 +67,23 @@ from tests.research.conftest import (
     classify,
 )
 
-RESEARCH_RUN = build_run((3.0, -1.0, 4.0, 1.0, 5.0, -2.0, 6.0, 2.0))
-"""A research run that earned on six days of eight, its error read off all eight."""
+RESEARCH_RUN = build_run((3.0, -1.0, 4.0, 2.0, 5.0, -1.0, 6.0, 3.0))
+"""A research run that earned on six days of eight and in every fold, its error read off all
+eight: a Sharpe 1.96 of its errors out, which the best of three draws of noise reaches with a
+probability of 0.927 and the best of five with 0.881."""
 
 TIGHT = (1.0001, 0.9999)
-"""Two trials beside a best that scored 1.0: a search whose candidates barely differ, so its
-null maximum is one draw of the estimate's own error and an estimate clear of that passes."""
+"""Two trials beside a best that scored 1.0: a search of three draws, which `RESEARCH_RUN`
+clears at the plan's 0.9 — only the count reads, so how little the trials differ is beside
+the point."""
 
 WIDE = (-40.0, 40.0, -20.0, 20.0)
-"""Four trials spread forty either side: a search whose null maximum no estimate of this size
-reaches, so the correction refuses it."""
+"""Four trials beside the best: a search of five draws, which `RESEARCH_RUN` does not clear at
+the plan's 0.9, so the correction refuses it."""
+
+VAST = 1_000_000
+"""Settings of a grid declared behind the demo: a search wide enough that the demo's own
+best, run again by certification, does not clear it at the plan's 0.9."""
 
 FICKLE = build_run((3.0, -1.0, -4.0, -1.0, 5.0, -2.0, -6.0, -2.0))
 """A research run that earned in two of its four folds and lost in the other two."""
@@ -348,7 +356,7 @@ def test_a_correction_that_skips_on_research_data_spares_nothing(
     checked = precheck(ws, store, HYP_ID, sha, plan)
 
     assert (checked.judged, checked.passed, checked.spared) == (False, None, False)
-    assert checked.reason == "fewer than two trials, so the trial spread is unknown"
+    assert checked.reason == NO_SEARCH
 
 
 @pytest.mark.parametrize("missing", ["objective", "construct"])
@@ -774,8 +782,10 @@ def test_a_stall_the_correction_refuses_on_research_data_never_reads_the_window(
     research window, judges the correction there and stops before the certification window,
     and before the plateau's backtests. An operator's `cert run` is never spared: its
     certificate's correction is the one the child read, every research gate is judged but the
-    plateau, which is not run behind a refusal, and the certification window is read."""
-    hyp_id = classify(ws, store, DOCUMENT, REVERTING)
+    plateau, which is not run behind a refusal, and the certification window is read. The
+    demo's own best is 4.9 of its errors out, so the search that refuses it is a declared grid
+    of a million settings, whose 0.9-quantile is 5.1."""
+    hyp_id = classify(ws, store, {**DOCUMENT, "prior_trials": a_grid(ws, VAST)}, REVERTING)
     set_status(store, hyp_id, "researching")
     sha = a_card(ws, store, REVERTING)
     searched(ws, store, *WIDE)

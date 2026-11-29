@@ -1,158 +1,169 @@
-"""The search correction's arithmetic: the null maximum a deflation holds its estimate to, the
-quantile that is its bar, and the price of the readings a search was judged at before.
+"""The search correction's arithmetic: the null maximum a deflation holds its estimate's t to,
+the quantile that is its bar, and the price of the readings a search was judged at before.
 
 What is under test is that a threshold means what it says. A deflation passes a search with
-no edge with the threshold's complement — exactly, where its candidates are normals that are
-independent or share one common part, and as the gates read the trials' spread from the
-trials themselves — and the readings it prices hold that complement across every reading of a
-search so far. Each simulation is seeded, so it is deterministic, and its band is wide enough
-for the draws it makes and narrow enough to refuse the construction this replaced: the
-expected maximum of the search plus a whole normal quantile of the estimate's error, which
-at a threshold of 0.95 passed a search of independent noise three times in ten thousand.
+no edge with at most the threshold's complement — exactly that where its trials are
+independent, and less where they differ in error, move together or repeat one book — and the
+readings it prices hold that complement across every reading of a search so far. Each
+simulation is seeded, so it is deterministic: a search of noise drawn with each trial's own
+error, its best chosen by estimate as the keep rule chooses, and judged as a deflation
+judges it, on its own error and the count of draws. The bands allow for the draws made and
+fail a gate laxer than its threshold, and the one for independent trials fails the
+construction this replaced, the expected maximum plus a whole normal quantile of the error,
+which at 0.95 passed such a search three times in ten thousand at a thousand trials.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from math import exp, log, log1p, sqrt
-from statistics import NormalDist, variance
+from statistics import NormalDist
 
 import numpy as np
 import pytest
 
-from kanso.criteria.gates import (
-    expected_maximum,
-    null_maximum,
-    null_quantile,
-    priced_trials,
-    robust_variance,
-)
+from kanso.criteria.gates import expected_maximum, null_maximum, null_quantile, priced_trials
 
 NORMAL = NormalDist()
 
+Errors = Callable[[np.random.Generator, int], np.ndarray]
 
-# --- the closed forms -------------------------------------------------------------
+
+# --- the closed form ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("trials", [2, 7, 200, 1000, 3000, 10**9])
-@pytest.mark.parametrize("spread", [1.0, 1.5, 7.6])
-def test_independent_draws_are_the_maximum_of_independent_noise(trials: int, spread: float) -> None:
-    """A spread at or above the error is that many independent draws of the spread, and the
-    bar is their maximum's quantile in closed form."""
-    for estimate in (0.5 * spread, 3.0 * spread, 6.0 * spread):
-        tail = NORMAL.cdf(-estimate / spread)
-        assert null_maximum(estimate, 1.0, spread, trials) == pytest.approx(
-            exp(trials * log1p(-tail)), rel=1e-9, abs=1e-300
-        )
-    for level in (0.9, 0.95, 0.999):
-        bar = null_quantile(level, 1.0, spread, trials)
-        assert null_maximum(bar, 1.0, spread, trials) == pytest.approx(level, abs=1e-9)
+@pytest.mark.parametrize("trials", [1, 2, 7, 200, 1000, 3000, 10**9, 2.5 * 10**9])
+def test_the_null_maximum_is_the_maximum_of_independent_standard_normals(trials: float) -> None:
+    """`Φ(t) ** trials` at the estimate's own t, kept exact in the upper tail, and the bar is
+    its quantile, in the estimate's units."""
+    for error in (0.4, 1.0, 7.6):
+        for t in (-1.0, 0.5, 3.0, 6.0):
+            tail = NORMAL.cdf(-t)
+            assert null_maximum(t * error, error, trials) == pytest.approx(
+                exp(trials * log1p(-tail)), rel=1e-9, abs=1e-300
+            )
+        for level in (0.9, 0.95, 0.999):
+            bar = null_quantile(level, error, trials)
+            assert null_maximum(bar, error, trials) == pytest.approx(level, abs=1e-9)
+    assert null_quantile(0.95, 2.0, 1) == pytest.approx(2.0 * NORMAL.inv_cdf(0.95))
 
 
 def test_the_bar_is_the_maximum_s_quantile_and_about_one_error_under_the_old_one() -> None:
-    """At a spread of one error, 0.95's bar is 3.47, 3.88 and 4.14 errors at 200, 1,000 and
-    3,000 trials — the exact max-test — where the expected maximum plus a normal quantile of
-    the error put it at 4.41, 4.90 and 5.20."""
+    """0.95's bar is 3.47, 3.88 and 4.14 errors at 200, 1,000 and 3,000 trials — the exact
+    max-test — where the expected maximum plus a normal quantile of the error, at a spread of
+    one error, put it at 4.41, 4.90 and 5.20."""
     z = NORMAL.inv_cdf(0.95)
-    bars = [round(null_quantile(0.95, 1.0, 1.0, n), 2) for n in (200, 1000, 3000)]
+    bars = [round(null_quantile(0.95, 1.0, n), 2) for n in (200, 1000, 3000)]
     replaced = [round(expected_maximum(1.0, n) + z, 2) for n in (200, 1000, 3000)]
     assert bars == [3.47, 3.88, 4.14]
     assert replaced == [4.41, 4.90, 5.20]
 
 
-@pytest.mark.parametrize("trials", [1, 2, 1000, 10**9])
-def test_a_search_of_clones_is_one_draw_however_often_it_was_drawn(trials: int) -> None:
-    """Candidates that do not differ share their whole error: their best is one draw of it,
-    and so is a search of one candidate at any spread within the error."""
-    for estimate in (-1.0, 0.0, 1.645, 3.0):
-        assert null_maximum(estimate, 2.0, 0.0, trials) == pytest.approx(
-            NORMAL.cdf(estimate / 2.0), abs=1e-15
-        )
-        assert null_maximum(estimate, 2.0, 1.3, 1) == pytest.approx(
-            NORMAL.cdf(estimate / 2.0), abs=1e-12
-        )
-    assert null_quantile(0.95, 2.0, 0.0, trials) == pytest.approx(2.0 * NORMAL.inv_cdf(0.95))
-
-
-@pytest.mark.parametrize("trials", [2, 50, 1000, 10**6])
-def test_the_null_maximum_is_continuous_where_the_spread_meets_the_error(trials: int) -> None:
-    """The closed form above the error and the sum below it are one function."""
-    for estimate in (1.0, 3.0, 5.0):
-        at = null_maximum(estimate, 1.0, 1.0, trials)
-        below = null_maximum(estimate, 1.0, 1.0 - 1e-9, trials)
-        assert below == pytest.approx(at, rel=1e-6, abs=1e-12)
-        assert null_maximum(estimate, 1.0, 1e-12, trials) == pytest.approx(
-            NORMAL.cdf(estimate), abs=1e-9
-        )
-
-
-def test_the_bar_rises_with_the_search_and_falls_as_its_candidates_move_together() -> None:
-    narrow, wide = (null_quantile(0.95, 1.0, 0.6, n) for n in (10, 1000))
-    together, apart = (null_quantile(0.95, 1.0, s, 1000) for s in (0.2, 0.9))
-    assert narrow < wide and together < apart
-    assert NORMAL.inv_cdf(0.95) < together < apart < null_quantile(0.95, 1.0, 1.0, 1000)
-
-
-@pytest.mark.parametrize(("trials", "spread"), [(2, 0.3), (20, 0.5), (200, 0.7), (200, 0.95)])
-def test_the_null_maximum_is_the_cdf_of_simulated_searches_that_share_a_part(
-    trials: int, spread: float
-) -> None:
-    """Equicorrelated noise: each candidate's error is one, `spread` of it differing between
-    candidates and the rest common. The simulated best falls under each quantile the
-    threshold says it does."""
-    rng = np.random.default_rng(20261129 + trials)
-    reps = 20_000
-    common = sqrt(1.0 - spread**2)
-    best = common * rng.standard_normal(reps) + spread * rng.standard_normal((reps, trials)).max(
-        axis=1
-    )
-    for level in (0.9, 0.95, 0.99):
-        under = float(np.mean(best <= null_quantile(level, 1.0, spread, trials)))
-        assert under == pytest.approx(level, abs=0.006), (level, under)
-
-
 # --- the size at the threshold --------------------------------------------------------
 
-SIZES = [
-    *(("robust", trials, rho) for trials in (10, 200, 1000) for rho in (0.0, 0.5, 0.9)),
-    *(("plain", trials, rho) for trials, rho in ((10, 0.9), (200, 0.0), (200, 0.9))),
-]
 
+def searched(
+    trials: int,
+    errors: Errors,
+    *,
+    rho: float = 0.0,
+    block: float = 0.0,
+    copies_of_best: bool = False,
+    seed: int,
+) -> float:
+    """The share of 4,000 simulated searches of noise whose best a deflation passes at 0.95.
 
-def sizes(reader: str, trials: int, rho: float) -> dict[float, float]:
-    """The share of 1,200 simulated searches of noise whose best a deflation passes, at 0.95
-    and at 0.9: each search `trials` draws of error one sharing `rho` of their variance, its
-    best judged on its own error, the trials' spread read off the trials as the gate reads it
-    — robustly for a mean, plainly for a Sharpe — and the count of draws."""
-    rng = np.random.default_rng(trials * 10 + int(rho * 10) + (reader == "plain"))
-    reps = 1_200
-    draws = sqrt(rho) * rng.standard_normal((reps, 1)) + sqrt(1 - rho) * rng.standard_normal(
+    Each search is `trials` draws, the i-th of error `σᵢ` drawn by `errors`, sharing `rho`
+    of their variance; a `block` share of them, where given, repeats one book — a run of
+    identical cards at one draw, or, with `copies_of_best`, at the best of the rest. The best
+    is the largest estimate, as the keep rule keeps it, judged on its own error against
+    `trials` draws."""
+    rng = np.random.default_rng(seed)
+    reps = 4_000
+    clones = int(block * trials)
+    fresh = trials - clones
+    sigma = errors(rng, reps * trials).reshape(reps, trials)
+    z = sqrt(rho) * rng.standard_normal((reps, 1)) + sqrt(1 - rho) * rng.standard_normal(
         (reps, trials)
     )
-    read = robust_variance if reader == "robust" else variance
-    found = [null_maximum(float(row.max()), 1.0, sqrt(read(row.tolist())), trials) for row in draws]
-    return {level: float(np.mean([one >= level for one in found])) for level in (0.95, 0.9)}
+    if clones:
+        held = np.argmax(z[:, :fresh] * sigma[:, :fresh], axis=1) if copies_of_best else None
+        for row in range(reps):
+            at = int(held[row]) if held is not None else fresh
+            z[row, fresh:] = z[row, at]
+            sigma[row, fresh:] = sigma[row, at]
+    estimates = z * sigma
+    best = np.argmax(estimates, axis=1)
+    rows = np.arange(reps)
+    passed = [
+        null_maximum(float(estimate), float(error), trials) >= 0.95
+        for estimate, error in zip(estimates[rows, best], sigma[rows, best], strict=True)
+    ]
+    return float(np.mean(passed))
 
 
-@pytest.mark.parametrize(("reader", "trials", "rho"), SIZES)
-def test_a_search_with_no_edge_passes_with_the_threshold_s_complement(
-    reader: str, trials: int, rho: float
+def equal(rng: np.random.Generator, n: int) -> np.ndarray:
+    return np.ones(n)
+
+
+HETEROGENEOUS: dict[str, Errors] = {
+    "lognormal(0, 0.5)": lambda rng, n: np.exp(rng.normal(0.0, 0.5, n)),
+    "U(0.25, 2)": lambda rng, n: rng.uniform(0.25, 2.0, n),
+    "U(0.5, 1.5)": lambda rng, n: rng.uniform(0.5, 1.5, n),
+    "one in ten twice as wide": lambda rng, n: np.where(rng.random(n) < 0.1, 2.0, 1.0),
+}
+"""Trial errors that differ, as they do between cards that trade more or less often."""
+
+CEILING = 0.05 + 3 * sqrt(0.05 * 0.95 / 4_000)
+"""The share a search of noise may pass at 0.95 before 4,000 draws call the gate lax."""
+
+
+@pytest.mark.parametrize("trials", [10, 200, 1000])
+def test_independent_trials_of_one_error_pass_at_the_complement(trials: int) -> None:
+    """The max-test is exact here: the share sits at 0.05, where the construction this
+    replaced passed 0.0003 at a thousand trials."""
+    assert 0.041 <= searched(trials, equal, seed=trials) <= CEILING
+
+
+@pytest.mark.parametrize("name", sorted(HETEROGENEOUS))
+@pytest.mark.parametrize("trials", [200, 1000])
+def test_trials_that_differ_in_error_never_pass_noise_above_the_complement(
+    name: str, trials: int
 ) -> None:
-    """Independent and correlated alike, the share of searches of noise a deflation passes
-    sits at the threshold's complement. The construction this replaced passed 0.002 to 0.02
-    of these at 0.95 where the draws were independent and 0.01 to 0.04 where they shared half
-    their variance, near the complement only where they shared nine tenths, so it fails here,
-    as a drift either way does."""
-    passed = sizes(reader, trials, rho)
-    assert 0.032 <= passed[0.95] <= 0.072, passed
-    assert 0.074 <= passed[0.9] <= 0.13, passed
+    """The keep rule chooses the largest estimate, which the noisiest trials supply; judged on
+    its own t the best is one standard normal among them, so trials of any errors pass no
+    more than the threshold allows. A null whose width was the trials' robust spread passed
+    0.088 to 0.22 of these at a thousand trials."""
+    passed = searched(trials, HETEROGENEOUS[name], seed=trials + len(name))
+    assert passed <= CEILING, passed
 
 
-def test_a_plain_spread_over_few_independent_trials_holds_noise_under_the_complement() -> None:
-    """A Sharpe's spread is plain, and over ten independent trials the best widens it most
-    when it is highest: at 0.95 such a search passes about one time in a hundred and thirty,
-    not one in twenty. The direction is the safe one, and it is gone by two hundred trials."""
-    passed = sizes("plain", 10, 0.0)
-    assert passed[0.95] < 0.02 and passed[0.9] < 0.05, passed
+@pytest.mark.parametrize("rho", [0.5, 0.9])
+@pytest.mark.parametrize("name", ["equal", "lognormal(0, 0.5)", "U(0.25, 2)"])
+def test_trials_that_move_together_pass_noise_under_the_complement(name: str, rho: float) -> None:
+    """Correlated at zero or above, the trials' maximum is no larger than independent ones'
+    (Slepian), so the share falls under the complement: the gate gives up the credit, and
+    never the level."""
+    errors = equal if name == "equal" else HETEROGENEOUS[name]
+    passed = searched(1000, errors, rho=rho, seed=int(rho * 10) + len(name))
+    assert passed <= CEILING, passed
+    if rho == 0.9:
+        assert passed < 0.03, "the credit given up"
+
+
+@pytest.mark.parametrize("copies_of_best", [False, True], ids=["one_draw", "copies_of_best"])
+@pytest.mark.parametrize("block", [0.1, 0.3, 0.45, 0.7])
+def test_a_block_of_cards_repeating_one_book_never_passes_noise_above_the_complement(
+    block: float, copies_of_best: bool
+) -> None:
+    """Identical cards — one book re-measured, at one draw or at the best's own — are trials
+    correlated at one. They collapse a robust spread, and a null whose width was that spread
+    passed 0.24 to 0.86 of such searches; counted as draws and judged on the best's own t,
+    they can only make the bar stricter than the search needed."""
+    passed = searched(
+        1000, equal, block=block, copies_of_best=copies_of_best, seed=int(block * 100)
+    )
+    assert passed <= CEILING, passed
 
 
 # --- the readings ----------------------------------------------------------------------
@@ -171,7 +182,7 @@ READINGS = tuple(range(100, 1001, 100))
 
 
 def running_maxima(reps: int, seed: int) -> np.ndarray:
-    """The best of a search of independent standard normals at each of `READINGS`, drawn
+    """The best t of a search of independent standard normals at each of `READINGS`, drawn
     segment by segment: the best of `n` draws is `Φ⁻¹(U ** (1 / n))`."""
     rng = np.random.default_rng(seed)
     before, columns = 0, []
@@ -192,8 +203,8 @@ def test_every_reading_so_far_struck_at_this_one_s_level_passes_noise_at_the_com
     best = running_maxima(20_000, 7)
     _, priced = priced_trials(READINGS[-1], READINGS[:-1])
     level = exp(log(0.95) * READINGS[-1] / priced)
-    struck = np.array([null_quantile(level, 1.0, 1.0, count) for count in READINGS])
-    unpriced = np.array([null_quantile(0.95, 1.0, 1.0, count) for count in READINGS])
+    struck = np.array([null_quantile(level, 1.0, count) for count in READINGS])
+    unpriced = np.array([null_quantile(0.95, 1.0, count) for count in READINGS])
     assert float(np.mean((best >= struck).any(axis=1))) == pytest.approx(0.05, abs=0.005)
     harmonic = sum(1 / k for k in range(1, 11))
     assert float(np.mean((best >= unpriced).any(axis=1))) == pytest.approx(
@@ -215,7 +226,7 @@ def test_a_search_s_readings_as_struck_pass_noise_under_their_stated_bound() -> 
     passed = np.zeros(len(best), dtype=bool)
     for index, priced in enumerate(prices):
         passed |= np.array(
-            [null_maximum(float(top), 1.0, 1.0, priced) >= 0.95 for top in best[:, index]]
+            [null_maximum(float(top), 1.0, priced) >= 0.95 for top in best[:, index]]
         )
     stated = 1 - 0.95 ** sum(shares)
     bound = 1 - 0.95 ** (1 + log(prices[-1] / READINGS[-1]))

@@ -8,6 +8,7 @@ or an agent branches on, and that every model call it made is in the ledger.
 
 from __future__ import annotations
 
+import importlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,14 +44,27 @@ def ledger_calls(root: Path) -> int:
 
 
 WIDE_EDGES = (-400.0, 400.0, -200.0, 200.0, 0.0, 300.0, -300.0)
-"""Per-trade edges in basis points far wider than anything the scripted cycle keeps, so the
-search's expected maximum is out of its best's reach."""
+"""Per-trade edges in basis points of an earlier search: draws the correction counts, whose
+values move nothing."""
+
+PAST_REACH = 1e300
+"""The draws the earlier search is priced at. The scripted cycle's best sits twelve of its
+errors out — 73 bp a trade, known to 6 — and the best of a billion draws of noise sits 6.1
+out, so no search a test can record refuses it; the best of this many sits 37 out."""
 
 
-def searched_wide(root: Path) -> None:
+def searched_wide(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Cards of the hypothesis from a search before this one, under its registered file and
-    another criteria version, one trial of each of `WIDE_EDGES`: the spread the deflation
-    reads, and nothing the next proposal is shown as a number."""
+    another criteria version, one trial of each of `WIDE_EDGES` — nothing the next proposal is
+    shown as a number — and that search priced at `PAST_REACH` draws, so the correction
+    refuses the best the scripted cycle keeps, by its own arithmetic at that count."""
+    module = importlib.import_module("kanso.criteria.gates")
+    priced = module.priced_trials
+    monkeypatch.setattr(
+        module,
+        "priced_trials",
+        lambda trials, readings: (priced(trials, readings)[0], PAST_REACH),
+    )
     ws = find(root)
     with StateStore(ws.path("state.db")) as store:
         pin = str(show(ws, store, HYP_ID).hypothesis_sha)  # type: ignore[union-attr]
@@ -395,11 +409,11 @@ def test_a_spared_stall_is_said_in_the_terms_of_the_gate_that_spared_it(
 
 
 def test_a_stall_its_search_correction_refuses_is_spared_and_says_so(
-    runner: CliRunner, mocked_ws: Path
+    runner: CliRunner, mocked_ws: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The best clears no search this wide on research data, so certifying it would read the
     certification window for a verdict already known: the stall certifies nothing."""
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
     mocked.tuned(mocked_ws, stall_k=1)
 
     result = at(runner, mocked_ws, "research", "run", HYP_ID)
@@ -413,7 +427,7 @@ def test_a_stall_its_search_correction_refuses_is_spared_and_says_so(
 
 @pytest.mark.parametrize("as_json", [True, False])
 def test_a_spared_stall_reports_no_certificate_an_earlier_plan_made(
-    runner: CliRunner, mocked_ws: Path, as_json: bool
+    runner: CliRunner, mocked_ws: Path, as_json: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The best was certified under the first plan; after a replan its search is priced wider,
     and the next stall on the same bytes is spared. The first plan's certificate is still the
@@ -424,7 +438,7 @@ def test_a_spared_stall_reports_no_certificate_an_earlier_plan_made(
     assert first["certificate"] is not None and first["stall"]["certifiable"] is True
     replanned = at(runner, mocked_ws, "cert", "plan", HYP_ID, "--replan", "--json")
     assert replanned.exit_code == Exit.OK, replanned.stdout
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
 
     second = at(runner, mocked_ws, "research", "run", HYP_ID, *(("--json",) if as_json else ()))
 
@@ -445,7 +459,7 @@ def test_a_spared_stall_reports_no_certificate_an_earlier_plan_made(
 
 @pytest.mark.parametrize("as_json", [True, False])
 def test_a_spared_stall_reports_no_certificate_an_earlier_pin_made(
-    runner: CliRunner, mocked_ws: Path, as_json: bool
+    runner: CliRunner, mocked_ws: Path, as_json: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The best was certified under the first `hypothesis.yaml`; the operator re-pins an edited
     one, the same bytes are carded under it, the search is priced wider, and the next stall on
@@ -458,7 +472,7 @@ def test_a_spared_stall_reports_no_certificate_an_earlier_pin_made(
     edited = write_hypothesis(mocked_ws, mocked.SEED, thesis=f"{HYPOTHESIS['thesis']} Edited.")
     added = at(runner, mocked_ws, "hyp", "add", str(edited), "--json")
     assert added.exit_code == Exit.OK, added.stdout
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
 
     second = at(runner, mocked_ws, "research", "run", HYP_ID, *(("--json",) if as_json else ()))
 
@@ -516,7 +530,7 @@ def test_a_stall_that_wrote_nothing_reports_no_earlier_stall_as_its_own(
     """A retire that lands as the run ends leaves the stall nothing to decide and nothing to
     record; the hypothesis's newest `stalled` event is then an earlier run's, and what this
     invocation reports is its own stall, which certified nothing and judged nothing."""
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
     mocked.tuned(mocked_ws, stall_k=1)
     first = payload(at(runner, mocked_ws, "research", "run", HYP_ID, "--json"))
     assert first["stall"]["precheck"]["pass"] is False, "the first stall was spared"

@@ -108,7 +108,10 @@ def test_the_certify_skill_counts_a_declared_grid_where_kanso_does() -> None:
         "settings or more, where `cert run` has no card to certify"
     ) in text
     assert "or none yet behind a grid" not in text
-    assert "or the first card behind a declared grid" in text
+    assert (
+        "the first card scored under a new objective, and the first behind a declared grid, are "
+        "priced for every draw behind them"
+    ) in text
     assert "can exceed the certificate's `n_trials`, which counts cards alone" in text
     assert "every card it has, reaches two" not in text
 

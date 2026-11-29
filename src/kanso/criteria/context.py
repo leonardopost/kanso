@@ -108,8 +108,8 @@ class GateContext:
       window, for the gates that compare a certification result against the estimate
       selection acted on;
     * `trial_metrics` are the metrics of this hypothesis's trials — the cards that ran to
-      a result and traded — whose count and spread are how wide the search that produced
-      the candidate was. A crash and a card that placed no order are edits that failed,
+      a result and traded — whose count is how wide the search that produced the candidate
+      was, at least. A crash and a card that placed no order are edits that failed,
       not attempts at the hypothesis, so neither is a trial here even though both are
       cards and both are counted by the `n_trials` a certificate records. A card refused
       as redundant is a trial: it ran, it traded, and the keep rule was asked before its
@@ -119,8 +119,8 @@ class GateContext:
       objective, and this one; at certification, every such card. Either way it includes
       `prior_trials`, the settings the hypothesis's family declared tried outside kanso in
       the grids that chose its seeds, which the evidence states beside it. A deflation takes
-      its null maximum over this many draws and their spread from `trial_metrics`, since
-      a count has no units to keep apart and a spread does. It is 1 — no search — wherever
+      its null maximum over this many draws — or over `trial_metrics`'s count where that is
+      the larger — since a count has no units to keep apart. It is 1 — no search — wherever
       no caller counts one;
     * `readings` are the counts of draws at which the search's correction judged it before —
       at a stall's precheck or a certificate, of the hypothesis or of any it derives from

@@ -112,21 +112,18 @@ before the window was read, so nothing the window shows spares or moves them.
 from the search's second draw takes its null maximum over every card of the hypothesis's family
 that ran and traded, under any objective, priced for every reading it made of the search
 before — each stall precheck and certificate of the family at which it judged
-(`kanso.certify.looks.readings`, `kanso.criteria.gates.priced_trials`) — and its spread from
-the cards scored under the subject's own (`kanso.criteria.gates._searched`): a hypothesis
-re-pinned to another objective carries across the strategy the earlier search selected, and
-it is that search the certificate prices. The settings the family declares tried outside
-kanso in the grids that chose its seeds (`kanso.research.records.prior_trials`) are draws of
-the same search, so they join the cards in every count here — the draws, the count of two
-from which a plan carries the correction, and the two refusals below — and in no spread, and
-the certificate's `n_trials` stays kanso's cards. Two cases are refused before anything runs,
-because each would otherwise be a certificate whose correction judged nothing and so
-passed. One is a subject behind two or more such draws with fewer than two cards scored in
-its objective's units — the carried strategy certified as the first card under its new
-objective, or the first card behind a declared grid — whose spread cannot be read
-(`unpriced`). The other is a subject scored under an objective whose correction the pinned
-plan does not carry, with its threshold, once the search has two draws: `cert run --sha` of
-a card from before the re-pin, whose plan was made for the objective the hypothesis has now.
+(`kanso.certify.looks.readings`, `kanso.criteria.gates.priced_trials`) — and holds the
+subject's own t to it (`kanso.criteria.gates.null_maximum`), so it needs the count and no
+spread: a hypothesis re-pinned to another objective carries across the strategy the earlier
+search selected, and the certificate prices that search from the first card scored under the
+new objective on. The settings the family declares tried outside kanso in the grids that
+chose its seeds (`kanso.research.records.prior_trials`) are draws of the same search, so they
+join the cards in every count here — the draws and the count of two from which a plan carries
+the correction — and the certificate's `n_trials` stays kanso's cards. One case is refused
+before anything runs, because it would otherwise be a certificate whose correction judged
+nothing and so passed: a subject scored under an objective whose correction the pinned plan
+does not carry, with its threshold, once the search has two draws — `cert run --sha` of a
+card from before the re-pin, whose plan was made for the objective the hypothesis has now.
 That route is refused too for a subject scored under an objective a cert gate guards —
 `entry_timing` on a contribution or a Sharpe — when the plan does not carry the gate with
 every parameter set, at any number of cards: its certificate would credit a drift held as
@@ -269,7 +266,6 @@ __all__ = [
     "read_precheck",
     "show",
     "subject_run",
-    "unpriced",
 ]
 
 CERT_STAGE: Final = "cert"
@@ -660,13 +656,6 @@ def _certify(
     n_trials = records.n_trials(store, hyp_id)
     _refuse_uncorrected(plan, subject, n_trials + records.prior_trials(store, hyp_id), registration)
     _refuse_unguarded(plan, subject, registration)
-    reason = unpriced(store, hyp_id, subject.objective_id, n_trials)
-    if reason is not None:
-        raise PreconditionError(
-            reason,
-            remedy=f"research it further with `kanso research begin {hyp_id}` until two cards "
-            f"are scored under {subject.objective_id}",
-        )
     certificate.refuse_repeat(
         ws,
         store,
@@ -733,36 +722,6 @@ def show(ws: Workspace, store: StateStore, hyp_id: str) -> Certificate | None:
     """This hypothesis's newest certificate, or `None` when it has none."""
     _registration(ws, store, hyp_id)
     return certificate.latest(store, hyp_id)
-
-
-def unpriced(store: StateStore, hyp_id: str, objective_id: str, n_trials: int) -> str | None:
-    """Why the search behind a card scored under `objective_id` cannot be priced, or `None`.
-
-    The search is priced from `SEARCH_TRIALS` trials on, by the deflation gate the toolbox
-    says `deflates` the objective: over every card of the family that ran and traded and the
-    settings the family declares tried outside kanso (`records.prior_trials`), with the
-    spread of the cards scored in the objective's units. A search of two such draws with
-    fewer than two cards in those units has no spread to price it by, and a deflation that
-    cannot read its spread skips, which passes — the route a strategy carried across a re-pin
-    to another objective took to an uncorrected certificate as the first card scored under
-    its new one (`docs/backlog.md` row 173), and the route a declared grid would take on the
-    first card of its hypothesis. `n_trials` is kanso's count of the family's cards; the
-    declared settings are added to it here.
-    """
-    gate = deflation_gate(objective_id)
-    prior = records.prior_trials(store, hyp_id)
-    if n_trials + prior < SEARCH_TRIALS or gate is None:
-        return None
-    searched = records.candidates(store, hyp_id)
-    scored = len(records.trial_metrics(store, hyp_id, objective_id))
-    if searched + prior < SEARCH_TRIALS or scored >= SEARCH_TRIALS:
-        return None
-    beside = f", beside {prior} settings its family declares tried outside kanso" if prior else ""
-    return (
-        f"{hyp_id} has {searched} cards that ran and traded behind it and {scored} of them "
-        f"scored under {objective_id}{beside}, so {gate} cannot read the spread of the search "
-        "that selected this card: it prices the search from two cards in its units"
-    )
 
 
 def precheck_at_stall(
@@ -980,7 +939,9 @@ def _research_context(
     counts them, the search correction is handed the counts it judged the search at before
     (`kanso.certify.looks.readings`) — read from the store as it stands, so the lane's
     precheck, the child's and the certificate the child writes, none of which records a
-    reading before the child has judged, are handed the same — and `trial_folds` reads them
+    reading before the child has judged, are handed the same, while another certification of
+    the family judged at the same time is not seen (`docs/backlog.md` row 349) — and
+    `trial_folds` reads them
     block by block off the measurements the store keeps, on the grid of the subject's newest
     card (`records.trial_folds`) — never off the research run in hand, so the lane and the
     certification child read one matrix. Nothing the

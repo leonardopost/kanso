@@ -35,11 +35,12 @@ from kanso.research.loop import BEGUN
 from kanso.schemas import RunRecord
 from kanso.state import StateStore, usable
 from kanso.workspace import Workspace
-from tests.certify.test_precheck import TIGHT, WIDE, measurement, searched
+from tests.certify.test_precheck import TIGHT, VAST, WIDE, measurement, searched
 from tests.certify.test_run import (
     CERT_GATES,
     SEARCHED,
     a_card,
+    a_grid,
     a_manifest,
     snapshot_id,
     write_plan,
@@ -575,7 +576,7 @@ def test_a_stall_the_child_refuses_on_research_data_is_spared_by_the_child(
 ) -> None:
     """Where the lane could not judge, the child's refusal spares the stall just the same: it
     stops before the certification window, writes nothing and moves nothing."""
-    hyp_id = classify(ws, store, DOCUMENT, REVERTING)
+    hyp_id = classify(ws, store, {**DOCUMENT, "prior_trials": a_grid(ws, VAST)}, REVERTING)
     set_status(store, hyp_id, "researching")
     a_card(ws, store, REVERTING)
     searched(ws, store, *WIDE)
@@ -667,7 +668,7 @@ def test_a_stall_reads_kanso_toml_as_the_certification_child_it_would_start_read
     judged on its own start's folds, it spared the stall on a reading the child never makes
     and withheld whatever the child would have certified — and the child judges the
     correction on the research run it makes under the file's folds."""
-    hyp_id = classify(ws, store, DOCUMENT, REVERTING)
+    hyp_id = classify(ws, store, {**DOCUMENT, "prior_trials": a_grid(ws, VAST)}, REVERTING)
     set_status(store, hyp_id, "researching")
     sha = a_card(ws, store, REVERTING, measured_sha=measurement(ws, store))
     searched(ws, store, *WIDE)
@@ -777,10 +778,12 @@ def test_a_refusal_the_lane_meets_in_the_child_s_place_is_raised_as_itself(
     assert store.events(kind=scheduler.STALLED) == []
 
 
-def test_a_stall_on_a_best_whose_search_cannot_be_priced_is_not_certified(
+def test_a_stall_on_a_strategy_carried_across_a_re_pin_is_priced_from_its_first_card(
     ws: Workspace, store: StateStore
 ) -> None:
-    """Certification would refuse it, and the lane with it: the run goes on drawing cards."""
+    """The correction reads the count of draws alone, so a stall on the first card scored
+    under a new objective judges it against every card behind it, the earlier objective's
+    among them, rather than leaving it uncertified until a second card is scored."""
     from tests.certify.test_run import searched_then_switched
 
     hyp_id = DOCUMENT["id"]
@@ -788,10 +791,11 @@ def test_a_stall_on_a_best_whose_search_cannot_be_priced_is_not_certified(
 
     stall = scheduler.on_stall(ws, store, hyp_id)
 
-    assert stall.certifiable is False
-    assert stall.best_sha is not None
-    assert store.connection.execute("SELECT COUNT(*) FROM certificates").fetchone()[0] == 0
-    assert ids(store) == [hyp_id]
+    assert stall.best_sha is not None and stall.precheck is not None
+    readings = cast("list[dict[str, Any]]", stall.precheck["gates"])
+    (correction,) = [reading for reading in readings if reading["gate"] == "deflated_contribution"]
+    assert correction["judged"] is True
+    assert (correction["evidence"]["trials"], correction["evidence"]["scored_trials"]) == (4, 1)
 
 
 def test_a_stall_with_no_keep_only_requeues(ws: Workspace, store: StateStore) -> None:

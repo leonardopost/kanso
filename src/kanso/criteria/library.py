@@ -442,11 +442,8 @@ def plan_complaints(
     then the best of a search, nothing else in a plan prices one, and a deflation gate with
     no threshold skips, which passes. The threshold's value stays the planner's. The gate
     itself takes its null maximum over every card that ran and traded and every setting
-    the family declares, and its spread from the narrower set of `trial_metrics`;
-    certification refuses a subject behind two such draws — one card behind a declared grid
-    among them — with fewer than two of these (`kanso.certify.run.unpriced`), since that
-    spread cannot be read, and the gate skips only where the search has fewer than two draws
-    at all: then nothing was chosen over anything.
+    the family declares, and skips only where the search has fewer than two draws at all:
+    then nothing was chosen over anything.
 
     A cert gate the toolbox declares `required_for` the hypothesis's objective is held as the
     search correction is, from the first plan on: present, not excluded, and with every

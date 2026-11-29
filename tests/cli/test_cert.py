@@ -325,7 +325,7 @@ def test_the_certificate_reads_as_the_verdict_then_the_gates(
     assert "embargoed_window" in result.stdout
     assert "publication_lag" in result.stdout
     assert "2 skipped" in result.stdout and "nothing is deployed" in result.stdout
-    assert "fewer than two trials" in result.stdout, "one card that traded is no search yet"
+    assert "fewer than two draws" in result.stdout, "one card that traded is no search yet"
     assert "engine" in result.stdout and "snapshot" in result.stdout
     (folds,) = [line for line in result.stdout.splitlines() if "walk_forward_consistency" in line]
     assert "walk_forward_consistency  " in folds, "the gate column holds the longest id"

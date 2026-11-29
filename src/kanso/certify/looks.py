@@ -271,8 +271,12 @@ def readings(store: StateStore, hyp_id: str, gate: str) -> tuple[int, ...]:
     from, or a certificate of theirs — smallest first.
 
     The family is `records.family`, the set whose cards the correction counts, so a reading of
-    an ancestor's search, which read draws this one counts, is a reading of this search. A
-    reading that skipped judged nothing and is not one; a precheck recorded before stalls
+    an ancestor's search, which read draws this one counts, is taken as a reading of this
+    search — exactly where the ancestor stopped searching before this one was drafted, and a
+    little short of the price where it went on (`docs/backlog.md` row 349). The store is read
+    as it stands, outside the lock a certificate's look is counted under, so two
+    certifications of one family judged at once do not price each other. A reading that
+    skipped judged nothing and is not one; a precheck recorded before stalls
     listed every reading is read off the one reading its own keys state; a detail kanso did
     not write — a key missing, a count that is not a whole number — reads as no reading,
     never as an exception. The certificate a passing precheck leads to is struck at its

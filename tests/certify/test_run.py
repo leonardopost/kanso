@@ -1262,26 +1262,23 @@ def test_a_declared_grid_is_among_the_draws_a_certificate_deflates_by_and_not_it
     assert made.n_trials == records.n_trials(store, HYP_ID) == 2
 
 
-def test_a_declared_grid_does_not_price_a_search_whose_spread_no_two_cards_read(
+def test_the_first_card_behind_a_declared_grid_is_priced_for_the_grid(
     ws: Workspace, store: StateStore
 ) -> None:
-    """A grid is a count with no units: the first card behind it has a search of 28 draws
-    and no spread to price it by, so it is refused until a second card is scored."""
+    """A grid is a count with no units: the first card behind one has a search of 28 draws,
+    and the correction needs no more than that count to price it — it holds the card's own t
+    to the best of 28, so nothing waits on a second card."""
     classify(ws, store, {**DOCUMENT, "prior_trials": a_grid(ws, 27)}, REVERTING)
     a_card(ws, store, REVERTING, seq=1, metric=1.5)
     write_plan(ws, gates=[*CERT_GATES, SEARCHED])
 
-    with pytest.raises(PreconditionError) as refused:
-        certify(ws, store, HYP_ID)
+    made = certify(ws, store, HYP_ID)
 
-    assert refused.value.message == (
-        "demo_mr has 1 cards that ran and traded behind it and 1 of them scored under "
-        "wf_sharpe_net, beside 27 settings its family declares tried outside kanso, so "
-        "deflated_sharpe cannot read the spread of the search that selected this card: it "
-        "prices the search from two cards in its units"
-    )
-    assert run.unpriced(store, HYP_ID, "wf_sharpe_net", 1) == refused.value.message
-    assert store.connection.execute("SELECT COUNT(*) FROM certificates").fetchone()[0] == 0
+    (deflated,) = [gate for gate in made.gates if gate.id == "deflated_sharpe"]
+    assert deflated.skipped is None
+    assert deflated.evidence["trials"] == 28 and deflated.evidence["prior_trials"] == 27
+    assert deflated.evidence["scored_trials"] == 1
+    assert made.n_trials == 1
 
 
 def test_a_plan_pinned_without_its_correction_is_refused_once_a_grid_is_declared(
@@ -1341,34 +1338,28 @@ def searched_then_switched(ws: Workspace, store: StateStore, *, after: int) -> s
     return best
 
 
-def test_the_carried_strategy_is_not_certified_before_two_cards_score_it(
+def test_the_carried_strategy_is_priced_from_the_first_card_that_scores_it(
     ws: Workspace, store: StateStore
 ) -> None:
     """Row 173: the re-pin cleared the best, the carried bytes became the next run's baseline
     and its best, and the first certificate deflated it by one trial — which skipped, and a
-    skip passes — while it was stamped with the four cards behind it."""
+    skip passes. The correction now reads the count alone, so the first card scored under the
+    new objective is held to the best of every card behind it."""
     searched_then_switched(ws, store, after=1)
 
-    with pytest.raises(PreconditionError) as refused:
-        certify(ws, store, HYP_ID)
+    made = certify(ws, store, HYP_ID)
 
-    assert refused.value.message == (
-        "demo_mr has 4 cards that ran and traded behind it and 1 of them scored under "
-        "wf_contribution_bps, so deflated_contribution cannot read the spread of the search "
-        "that selected this card: it prices the search from two cards in its units"
-    )
-    assert refused.value.remedy == (
-        "research it further with `kanso research begin demo_mr` until two cards are scored "
-        "under wf_contribution_bps"
-    )
-    assert store.connection.execute("SELECT COUNT(*) FROM certificates").fetchone()[0] == 0
+    (deflated,) = [gate for gate in made.gates if gate.id == "deflated_contribution"]
+    assert deflated.skipped is None
+    assert deflated.evidence["trials"] == records.candidates(store, HYP_ID) == 4
+    assert deflated.evidence["scored_trials"] == 1
 
 
 def test_the_carried_strategy_is_priced_for_every_card_behind_it(
     ws: Workspace, store: StateStore
 ) -> None:
-    """The spread is the contribution's own, from its two cards; the count of draws the
-    maximum is taken over is all five, the three the Sharpe's search spent among them."""
+    """The count of draws the maximum is taken over is all five, the three the Sharpe's
+    search spent among them, beside the two scored on the contribution."""
     searched_then_switched(ws, store, after=2)
 
     made = certify(ws, store, HYP_ID)

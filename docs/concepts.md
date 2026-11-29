@@ -1351,29 +1351,27 @@ is a card that ran to a result and traded, of the hypothesis or of any it derive
 file each card's run pinned names. A crash produced no metric to compare and a card that
 placed no order did not trade the hypothesis, so neither is a candidate the selection could
 have kept. The null maximum a deflation measures the result against is that of as many
-draws as there are candidates, under every objective, from the spread of the trials alone: a
-spread taken across a per-trade edge and a contribution is the spread of neither, but how
-many draws the selection was taken over has no units, and a strategy carried across a re-pin
-to another objective was chosen by the cards before it. Nothing else about the pins narrows
+draws as there are candidates, under every objective: how many draws the selection was taken
+over has no units, and a strategy carried across a re-pin to another objective was chosen by
+the cards before it. Nothing else about the pins narrows
 either set — a re-pin under the same objective, a newer snapshot or a kanso upgrade is the
 same search going on. A redundant card is a trial — it ran, it traded, and the keep rule
 was asked before the signature, so it would have been kept had it beaten the best. That
 another candidate held the same book makes it a correlated trial rather than no trial, and
 how much less than one a correlated trial is worth is open on the same terms as the
-hill-climbing path it sits on (`docs/backlog.md` row 59). The gate reports the candidates as
+hill-climbing path it sits on (`docs/backlog.md` rows 59 and 347); counted as a whole one, it
+makes the bar stricter than the search needed, never laxer. The gate reports the candidates as
 `trials`, at or below the certificate's `n_trials` until a grid is declared, and the trials
-its spread was read from as `scored_trials`.
+as `scored_trials`.
 
 A seed chosen as the best of a grid run outside kanso was chosen from draws no card made, and
 `prior_trials` in `hypothesis.yaml` states how many, with the evidence (`docs/workspace.md`,
 `hypotheses/<id>/`). Every count by which kanso prices a search adds the settings the
 hypothesis's family declares — summed over the hypotheses `n_trials` counts, a grid two of
 them state counted once — to the cards it counts: the trials `edge_per_trade` holds a card's
-margin to, the candidates a deflation's null maximum is taken over, the count of two
-from which a plan must carry its search correction, and the refusal of a search with no
-spread to read. It is a count with no units, so it widens the draws and never the spread: a
-deflation still reads its spread from the trials and is still refused until two of them
-exist. `n_trials` stays kanso's cards, since a card and a certificate are stamped with it
+margin to, the candidates a deflation's null maximum is taken over and the count of two
+from which a plan must carry its search correction. It is a count with no units, so it
+widens the draws, and the first card behind a declared grid is priced for the grid. `n_trials` stays kanso's cards, since a card and a certificate are stamped with it
 and the certificate's filename carries it; each gate's evidence carries `trials`, the whole
 count, and `prior_trials`, the declared part of it, and a plan records `inputs.n_trials` and
 `inputs.prior_trials` apart.
@@ -2705,31 +2703,21 @@ error: the plan pinned for demo_mr is not one this kanso can run: gates: deflate
 remedy: run `kanso cert plan demo_mr --replan` to plan again
 ```
 
-The requirement counts cards and the gate counts candidates and trials. `n_trials` is what a
-certificate is stamped with, a baseline and a crash among it; the gate takes its null
-maximum over the candidates, under every objective, and its spread from the trials defined
-above. While fewer than two cards are candidates at all it skips, which passes — nothing has
-yet been chosen over anything. A subject behind two candidates or more with fewer than two
-trials of its objective is refused before anything runs (exit 2): that search has a spread
-nobody can read, and a deflation that cannot read it skips. A grid the family declares
-(`prior_trials`, *Card* above) joins the cards in the requirement and the candidates in the
-gate and in this refusal, and never the trials, so the first card behind one is refused here
-until a second is scored. It is where a re-pin to another
-objective used to lead — the strategy the earlier search selected, carried across in the
-workspace `strategy.py`, became the next run's baseline and its best, and was certified with
-its correction skipping while the certificate was stamped with hundreds of cards:
-
-```
-$ kanso cert run demo_mr
-error: demo_mr has 3 cards that ran and traded behind it and 1 of them scored under wf_contribution_bps, so deflated_contribution cannot read the spread of the search that selected this card: it prices the search from two cards in its units
-remedy: research it further with `kanso research begin demo_mr` until two cards are scored under wf_contribution_bps
-```
-
-From the second trial on, the carried strategy is deflated by the null maximum of every
-candidate behind it, the cards of the earlier objective among them. A daemon stall on such a
-best does not certify it either, and the run goes on. The other route is `cert run --sha` of
-a card scored under the objective before the re-pin: the plan was made for the objective
-the hypothesis has now, and carries that one's correction, which skips on a number in other
+The requirement counts cards and the gate counts candidates. `n_trials` is what a certificate
+is stamped with, a baseline and a crash among it; the gate takes its null maximum over the
+candidates, under every objective, and the settings a grid the family declares adds
+(`prior_trials`, *Card* above). While fewer than two draws stand behind the subject it
+skips, which passes — nothing has yet been chosen over anything. It reads no spread, so a
+search is priced from the first card scored under its objective: the first card behind a
+declared grid is held to the grid's draws, and a strategy carried across a re-pin to
+another objective — the strategy the earlier search selected, carried across in the
+workspace `strategy.py`, which becomes the next run's baseline and its best — is deflated by
+the null maximum of every candidate behind it, the cards of the earlier objective among them.
+Until 0.21 the gate read the trials' spread, so such a subject, with one card of its
+objective behind it, was refused before anything ran until a second was scored; before
+that, it was certified with its correction skipping. The other route is `cert run --sha` of
+a card scored under the objective before the re-pin: the plan was made for the objective the
+hypothesis has now, and carries that one's correction, which skips on a number in other
 units. A subject scored under an objective whose correction the pinned plan does not carry
 with its threshold is refused (exit 2), naming the gate, once the search has two draws —
 cards, and the settings a declared grid adds.
@@ -2888,7 +2876,7 @@ gates      8 judged · 8 pass · 0 fail · 0 skipped
            pass  research_plateau          dropped=[], floor=2.4966824758492794, keep_fraction=0.25, n_backtests=8, n_fields=4, objective=net_edge_bps, perturb_pct=10.0, perturbations=[{'field': 'entry_z', 'direction': 'up', 'value': 2.2, 'metric': 11.416982463589926}, {'field': 'entry_z', 'direction': 'down', 'value': 1.8, 'metric': 8.965624926453094}, {'field': 'exit_z', 'direction': 'up', 'value': 0.55, 'metric': 9.267995951345217}, {'field': 'exit_z', 'direction': 'down', 'value': 0.45, 'metric': 10.436990288278363}, {'field': 'lookback', 'direction': 'up', 'value': 66, 'metric': 11.539589326698463}, {'field': 'lookback', 'direction': 'down', 'value': 54, 'metric': 8.807022144637795}, {'field': 'notional', 'direction': 'up', 'value': 11000.0, 'metric': 9.986729903397102}, {'field': 'notional', 'direction': 'down', 'value': 9000.0, 'metric': 9.98672990339708}], unperturbed=9.986729903397118
            pass  cost_stress               metric_a=5.146082462397, metric_b=0.14229404757398897, mult_a=2.0, mult_b=3.0, objective=net_edge_bps
            pass  bootstrap                 drawn_from=105, limit_pct=15.0, mdd_p95=0.36279330750000277, n=1000, objective=net_edge_bps, objective_ci90=[7.7637008358315, 12.235547163365215], resampled=sessions, statistic=edge_bps
-           pass  deflated_edge             bar_bps=6.811998295790903, edge_bps=9.986729903397118, min_probability=0.95, priced_trials=2.0, prior_trials=0, probability=0.9958395987931672, readings=1, scored_trials=2, standard_error_bps=1.0651735278786558, trades=1003, trial_spread_bps=3.485274634516859, trials=2
+           pass  deflated_edge             bar_bps=2.081890530166738, edge_bps=9.986729903397118, min_probability=0.95, priced_trials=2.0, prior_trials=0, probability=1.0, readings=1, scored_trials=2, standard_error_bps=1.0651735278786558, trades=1003, trials=2
 objective  net_edge_bps 10.149871 ± 1.322442
 power      resolves 4.202 at 80% · se 1.69 on the certification window from research's 9.987 ± 1.065 · embargoed_window passes 1.00 at the research estimate, 0.00 at zero
 per trade  net 10.16 bp ± 1.319 by session (t 7.7) · 425 trade(s) on 105 session(s)
@@ -3404,36 +3392,33 @@ subject travels with the files even where `state.db` does not.
 Four gates read what the others cannot. `deflated_contribution` is the multiple-testing
 control for a run scored on a contribution, and `deflated_edge` for one scored on a per-trade
 edge, where `deflated_sharpe` skips: the research estimate in basis points per period or per
-trade, against the **null maximum** of the search — the best a search of as many draws as it
-had candidates and declared settings (`prior_trials`) throws up when no candidate has an
-edge — at a stall, on research data before the certification window is read (above). Each
-null draw carries the estimate's own error, the one its card carried; the part of it that
-differs from one draw to the next is as wide as the spread of the trials in the same units,
-and the rest is common to them all, as it is to clones of one book. So a search whose trials
-differ by as much as their error is that many independent draws, one whose trials do not
-differ is one draw however often it was drawn, and one whose trials differ by more than their
-error is read as independent draws of that spread. The gate reports, as `probability`, the
-chance that such a search has a best below the estimate, and passes when it reaches
-`min_probability` — which is the estimate reaching `bar_bps`, the null maximum's
-`min_probability`-quantile. A search with no edge therefore passes with the threshold's
-complement: simulated over 10 to 1,000 trials sharing none, half or nine tenths of their
-variance, with the spread read off the trials as the gate reads it, between 0.04 and 0.06
-of such searches pass at 0.95 (`tests/criteria/test_null_maximum.py`). The rule replaced the
-expected maximum of the search plus a whole normal quantile of the estimate's error, which at
-0.95 passed under 2% of searches of independent noise — three in ten thousand at 1,000
-trials — and 1% to 4% where their trials shared half their variance, near the complement only
-where they shared nine tenths: at a spread of one error the bar is now 3.47, 3.88 and 4.14
-errors at 200, 1,000 and 3,000 trials, where it was 4.41, 4.90 and 5.20, and a true edge
-whose research estimate sits 3.46 errors out — a Sharpe of two over three years — clears it
-at 1,000 trials 34% of the time rather than 8%. The trials' spread is read
-robustly, as 1.4826 times the median absolute deviation of their metrics, so a few trials
-that blew up — a rule that traded itself to ruin, a seed that fired once — do not widen the
-search past any candidate the selection weighed; the spread it used is in the evidence as
-`trial_spread_bps`. `deflated_sharpe` deflates a Sharpe the same way, by the Sharpe's own
-error and the plain spread of its trials, all out of annualised units, and reports `dsr`
-against `min_dsr` beside its `bar` and `trial_spread` in those units; over a few independent
-trials its plain spread, which the best itself widens, holds a search with no edge under the
-complement — about one in a hundred and thirty at 0.95 over ten.
+trade, over its own error — the one its card carried — against the **null maximum** of the
+search, the best of as many independent standard normals as it had candidates and declared
+settings (`prior_trials`), at a stall, on research data before the certification window is
+read (above). The gate reports, as `probability`, the chance that the best of that many draws
+of noise falls below the estimate's t, and passes when it reaches `min_probability` — which
+is the estimate reaching `bar_bps`, the null maximum's `min_probability`-quantile times the
+error. With no edge, each candidate's estimate over its own error is a standard normal, so
+the subject's is one of them, and the gate passes a search of noise with at most the
+threshold's complement: exactly that where the trials are independent, and less where they
+differ in error — as cards that trade more or less often do — move together or repeat one
+book, since normals correlated at zero or above have a maximum no larger than independent
+ones (Slepian). Simulated at 0.95, 4,000 searches each, it passed 0.046 to 0.053 of searches
+of independent trials of one error from 10 to 1,000 trials, 0.007 to 0.031 where the trials'
+errors differed, 0.0003 to 0.016 where they shared half or nine tenths of their variance and
+0.013 to 0.044 where a tenth to seven tenths of them repeated one book
+(`tests/criteria/test_null_maximum.py`). It reads neither the trials' errors nor their
+spread, so it gives up the credit trials that move together would earn, which only their
+joint returns can measure (`docs/backlog.md` row 347). The rule replaced the expected maximum
+of the search, scaled by the trials' spread, plus a whole normal quantile of the estimate's
+error, which at 0.95 passed under 2% of searches of independent noise — three in ten thousand
+at 1,000 trials: at a spread of one error the bar is now 3.47, 3.88 and 4.14 errors at 200,
+1,000 and 3,000 trials, where it was 4.41, 4.90 and 5.20, and a true edge whose research
+estimate sits 3.46 errors out — a Sharpe of two over three years — clears it at 1,000 trials
+34% of the time rather than 8%. Where the trials barely differed the old bar sat lower, and
+the new one is the stricter of the two. `deflated_sharpe` deflates a Sharpe the same way, by
+the Sharpe's own error, both out of annualised units, and reports `dsr` against `min_dsr`
+beside its `bar` in those units.
 
 **A search read again is priced for its readings.** The correction reads a search at every
 stall's precheck and every certificate, each time on more draws, and a search with no edge
@@ -3451,9 +3436,23 @@ runs above the complement, slowly, to at most `1 − threshold^(1 + ln S)`, `S` 
 where the bar this replaced passed 0.0054. A reading at the count a reading was already
 struck at reads no new draw and adds nothing, so the certificate a passing precheck leads to
 is that precheck's reading, and the evidence says how many readings it priced (`readings`).
-Which of the three a plan carries is not
-the planner's to choose once the hypothesis has two draws, cards and declared settings
-together (above). `min_event_days` is a card gate counting the distinct sessions any fill
+Two approximations stand: a family's readings are taken as reads of one growing sequence of
+draws, which they are only roughly where an ancestor went on searching after a descendant
+was drafted from it, and they are read outside the lock a look is counted under, so two
+certifications of one family judged at once do not price each other (`docs/backlog.md` row
+349).
+
+**What the rule judges again.** A certificate is immutable, and a best already certified under
+the plan pinned and the engine installed — pass or fail — is not certified again: a stall
+starts no child for it and `cert run` refuses it. So a best certified under the rule this one
+replaced keeps its certificate, whose `criteria_version` names the toolbox that judged it,
+until `kanso cert plan ID --replan` pins a new plan version or the engine changes, and is
+judged under this rule at its next stall or `cert run` after that. A stall the correction
+spared wrote no certificate, so its best is judged under this rule at its next stall with
+nothing done, as every new best is.
+
+Which of the three a plan carries is not the planner's to choose once the hypothesis has two
+draws, cards and declared settings together (above). `min_event_days` is a card gate counting the distinct sessions any fill
 fell on, for a rule that fires on a regime or an
 event and could put its whole sample into a handful of days that `min_trades` would count as
 many. `cost_scenario` re-prices the

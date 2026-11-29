@@ -73,7 +73,6 @@ from kanso.criteria.quantities import (
     periods_per_year,
     stdev,
     student_t_quantile,
-    variance,
     years,
 )
 from kanso.criteria.run import BPS, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
@@ -815,32 +814,28 @@ class _DeflatedSharpe:
     """The research Sharpe, deflated by how many trials went into selecting it.
 
     The estimate deflated is the one selection acted on — the research-window metric the
-    keep rule compared — and it passes when it reaches the `min_dsr`-quantile of the null
-    maximum: the best a search of this width throws up when no candidate has an edge
-    (`null_maximum`). The probability it reports, `dsr`, is that maximum's cdf at the
-    estimate, so it clears `min_dsr` exactly when the estimate clears the quantile, and a
-    search with no edge clears it with the threshold's complement — at its one reading, and
-    at all its readings together where each is struck at this one's level (`priced_trials`).
-    The name is the deflated Sharpe ratio's, kept because pinned plans name `min_dsr`; the
-    test is the maximum's own quantile, not Bailey and Lopez de Prado's probability that the
-    Sharpe exceeds the maximum's expectation, which put a whole normal quantile of the
-    estimate's error on top of that expectation — about one error too many at a thousand
-    trials, so a threshold of 0.95 passed a search with no edge three times in ten thousand.
+    keep rule compared — and it passes when its own t, the Sharpe over the error its card
+    carried, reaches the `min_dsr`-quantile of the null maximum: the best of as many
+    independent standard normals as the search drew, priced for the readings of the search
+    before this one (`null_maximum`, `priced_trials`). The probability it reports, `dsr`, is
+    that maximum's cdf at the t, so it clears `min_dsr` exactly when the Sharpe clears `bar`,
+    and a search with no edge clears it with at most the threshold's complement, whatever its
+    trials' errors and however they move together (`null_maximum`). The name is the deflated
+    Sharpe ratio's, kept because pinned plans name `min_dsr`; the test is the maximum's own
+    quantile, not Bailey and Lopez de Prado's probability that the Sharpe exceeds the
+    maximum's expectation, which put a whole normal quantile of the error on top of that
+    expectation — about one error too many at a thousand trials, so a threshold of 0.95
+    passed a search of independent noise three times in ten thousand.
 
-    The maximum is of as many draws as the selection was taken over, priced for the times the
-    search was read before (`priced_trials`), with the trials' spread as the part that differs
-    between draws and the estimate's own error as their whole. The spread is read off
-    `trial_metrics`, which excludes a crash, a card that placed no order and a card scored
-    under another objective — the first two are edits that failed rather than candidates the
-    selection could have chosen, the third a number in other units — and includes one refused
-    as redundant, which is a candidate the selection ranked and declined. The count is the
-    larger of that set's and `trials`, every card that ran and traded under any objective and
-    every setting the family declares tried outside kanso (`_searched`). The estimate's own
-    error is the objective's, the one its card carried: Mertens' variance of a Sharpe for
-    skewed and fat-tailed returns, fold by fold, widened for serial correlation, and Memmel's
-    paired one for a Sharpe differenced against a host or a hold. The estimate, the error and
-    the spread are all taken back out of annualised units first, so the deflation is done in
-    the units the return series was actually sampled in; `bar` is the quantile in those units.
+    The count is the larger of the trials' and `trials`, every card that ran and traded under
+    any objective and every setting the family declares tried outside kanso (`_searched`);
+    the trials are `trial_metrics`, which excludes a crash, a card that placed no order and a
+    card scored under another objective and includes one refused as redundant, and only their
+    number is read. The estimate's own error is the objective's, the one its card carried:
+    Mertens' variance of a Sharpe for skewed and fat-tailed returns, fold by fold, widened for
+    serial correlation, and Memmel's paired one for a Sharpe differenced against a host or a
+    hold. The estimate and the error are both taken back out of annualised units first, so
+    `sharpe`, `standard_error` and `bar` are in the units the return series was sampled in.
     """
 
     id: ClassVar[str] = "deflated_sharpe"
@@ -860,9 +855,8 @@ class _DeflatedSharpe:
         scale = sqrt(periods_per_year(research))
         searched = _searched(ctx, metrics)
         read, priced = priced_trials(searched, ctx.readings)
-        spread = sqrt(variance(metrics) / periods_per_year(research))
         sharpe, standard = estimate / scale, error / scale
-        dsr = null_maximum(sharpe, standard, spread, priced)
+        dsr = null_maximum(sharpe, standard, priced)
         return verdict(
             self.id,
             dsr >= floor,
@@ -871,8 +865,7 @@ class _DeflatedSharpe:
                 "min_dsr": floor,
                 "sharpe": sharpe,
                 "standard_error": standard,
-                "bar": null_quantile(floor, standard, spread, priced),
-                "trial_spread": spread,
+                "bar": null_quantile(floor, standard, priced),
                 "trials": searched,
                 "prior_trials": ctx.prior_trials,
                 "scored_trials": len(metrics),
@@ -885,11 +878,13 @@ class _DeflatedSharpe:
 def _deflatable(
     gate: str, ctx: GateContext, family: frozenset[str], kind: str
 ) -> tuple[CardRun, list[float], tuple[float, float]] | GateResult:
-    """What every deflation gate needs before it can judge — the research run, the trials and
-    the research estimate with its error — or the skip that says which was missing.
+    """What every deflation gate needs before it can judge — the research run, a search of two
+    draws or more and the research estimate with its error — or the skip that says which was
+    missing.
 
     The estimate and its error are the objective's own over the research run, the numbers a
-    card of these bytes carried, so a deflation never computes an error of its own.
+    card of these bytes carried, so a deflation never computes an error of its own. A search
+    of one draw chose nothing over anything, so there is nothing to price.
     """
     objective = _objective(ctx)
     if objective is None:
@@ -902,8 +897,8 @@ def _deflatable(
     if research is None:
         return skipped(gate, NO_RESEARCH_RUN)
     metrics = list(ctx.trial_metrics)
-    if len(metrics) < 2:
-        return skipped(gate, "fewer than two trials, so the trial spread is unknown")
+    if _searched(ctx, metrics) < 2:
+        return skipped(gate, NO_SEARCH)
     try:
         measured = objective.compute(
             research, ctx.research_folds, ctx.host_research_run, ctx.benchmark_research_run
@@ -913,19 +908,23 @@ def _deflatable(
     return research, metrics, measured
 
 
+NO_SEARCH: Final = "fewer than two draws, so no search chose this card over another"
+"""Why a deflation judges nothing behind a single card and no declared grid."""
+
+
 def _searched(ctx: GateContext, metrics: Sequence[float]) -> int:
     """How many candidates the selection a deflation prices was taken over.
 
     Every card that ran to a result and traded counts, under whichever objective it was
-    scored — the count is of draws and has no units, which only the spread has — so a
-    hypothesis re-pinned to another objective is priced for the search that chose the
-    strategy it carried across, not for the cards scored since. Measured on a lane switched
-    from a per-trade edge to a contribution after three hundred cards: its first certificate
-    was deflated by one trial and so skipped, and two cards later by the expected maximum of
-    two draws rather than of three hundred, seven to thirteen basis points a day of selection
-    left unpriced (`docs/backlog.md` row 173). `trials` is what certification counts — those
-    cards and the settings the family declares tried outside kanso, `prior_trials` — and 1
-    where nothing did, so the set's own count is the floor.
+    scored — the count is of draws and has no units — so a hypothesis re-pinned to another
+    objective is priced for the search that chose the strategy it carried across, not for the
+    cards scored since. Measured on a lane switched from a per-trade edge to a contribution
+    after three hundred cards: its first certificate was deflated by one trial and so skipped,
+    and two cards later by the expected maximum of two draws rather than of three hundred,
+    seven to thirteen basis points a day of selection left unpriced (`docs/backlog.md` row
+    173). `trials` is what certification counts — those cards and the settings the family
+    declares tried outside kanso, `prior_trials` — and 1 where nothing did, so the scored
+    trials' own count is the floor.
     """
     return max(ctx.trials, len(metrics))
 
@@ -943,17 +942,6 @@ def expected_maximum(trial_variance: float, n_trials: int) -> float:
     )
 
 
-NULL_STEP: Final = 0.05
-"""The spacing, in standard normal units, of the grid a null maximum's probability is summed
-on. What is summed is smooth and decays like a normal, so the sum converges faster than any
-power of the step: measured at 2e-14 from a sum at a twenty-fifth of it, over spreads from a
-thousandth of the error to all of it and two to a billion trials."""
-
-_NULL_GRID: Final = tuple(index * NULL_STEP for index in range(-200, 201))
-"""Ten standard deviations either side of zero, past which a normal holds under 1e-22."""
-
-_NULL_WEIGHTS: Final = tuple(NULL_STEP * NormalDist().pdf(z) for z in _NULL_GRID)
-
 _ROOT_TWO: Final = sqrt(2.0)
 
 
@@ -966,67 +954,32 @@ def _log_cdf(value: float) -> float:
     return log(lower) if lower > 0.0 else -inf
 
 
-def null_maximum(estimate: float, error: float, spread: float, trials: float) -> float:
-    """The probability that the best of `trials` candidates with no edge reads below
-    `estimate`: the cdf of the search's null maximum at the estimate, which a deflation holds
-    to its threshold.
+def null_maximum(estimate: float, error: float, trials: float) -> float:
+    """The probability that the best of `trials` independent standard normals reads below the
+    estimate's own t, `estimate / error`: `Φ(t) ** trials`, which a deflation holds to its
+    threshold.
 
-    Each candidate's estimate is a normal of mean zero whose error is the subject's own,
-    `error`; the part that differs from one candidate to the next is as wide as the trials'
-    `spread`, and the rest, `sqrt(error² − spread²)`, is common to them all — the trials
-    moving together, as clones of one book do. The best is that common part plus `spread`
-    times the maximum of `trials` independent standard normals, and the probability is its
-    cdf, summed on a grid over whichever of the two parts is the narrower, so that what is
-    summed, the cdf of the wider, varies smoothly across it (`NULL_STEP`). Three cases
-    are exact and in closed form: a spread at or above the error is `trials` independent
-    draws of the spread, `Φ(estimate / spread) ** trials` — the maximum of independent noise,
-    and a spread wider than the error reads as if the dispersion were noise; a spread of
-    zero is one draw, `Φ(estimate / error)`, however many times it was drawn; one trial is
-    one draw of the error either way. `trials` need not be whole (`priced_trials`). `error`
-    is positive; a deflation skips an estimate whose error is not.
+    It is the max-test on each candidate's own scale. With no edge, a candidate's estimate
+    over its own error is a standard normal — or below one, where its true value is below
+    zero — whatever that error is, so the subject's t, one of the search's, exceeds the
+    threshold-quantile of their maximum with at most the threshold's complement: exactly that
+    where the candidates are independent, and less where they move together, since normals
+    correlated at zero or above have a maximum no larger than independent ones do (Slepian's
+    inequality) — a clone is a correlation of one. Neither the trials' errors nor their
+    spread enters, so trials that differ in error, as cards that trade more or less do, or
+    that repeat one book, cannot make the gate pass more often than its threshold says; what
+    it gives up is the credit correlated trials would earn, which only their joint returns
+    can measure (`docs/backlog.md` row 347). `trials` need not be whole (`priced_trials`);
+    `error` is positive, and a deflation skips an estimate whose error is not.
     """
-    common = sqrt(max(error * error - spread * spread, 0.0))
-    if common == 0.0:
-        return exp(trials * _log_cdf(estimate / spread))
-    if spread == 0.0:
-        return NormalDist().cdf(estimate / common)
-    if common <= spread:
-        summed = fsum(
-            weight * exp(trials * _log_cdf((estimate - common * z) / spread))
-            for z, weight in zip(_NULL_GRID, _NULL_WEIGHTS, strict=True)
-        )
-    else:
-        summed = fsum(
-            weight
-            * trials
-            * exp((trials - 1.0) * _log_cdf(z))
-            * exp(_log_cdf((estimate - spread * z) / common))
-            for z, weight in zip(_NULL_GRID, _NULL_WEIGHTS, strict=True)
-        )
-    return min(max(summed, 0.0), 1.0)
+    return exp(trials * _log_cdf(estimate / error))
 
 
-def null_quantile(level: float, error: float, spread: float, trials: float) -> float:
-    """The estimate at which `null_maximum` reaches `level`: the `level`-quantile of the
-    search's null maximum, the bar a deflation's estimate has to reach to pass at that
-    threshold — in closed form where `null_maximum` is, `spread × Φ⁻¹(level ** (1 /
-    trials))` for independent draws and `error × Φ⁻¹(level)` for one, and found by bisection
-    to well under a millionth of the error otherwise."""
-    common = sqrt(max(error * error - spread * spread, 0.0))
-    normal = NormalDist()
-    if common == 0.0:
-        return -spread * normal.inv_cdf(-expm1(log(level) / trials))
-    if spread == 0.0:
-        return common * normal.inv_cdf(level)
-    width = common + spread
-    low, high = -12.0 * width, width * (12.0 + sqrt(2.0 * log(max(trials, 2.0))))
-    for _ in range(60):
-        middle = (low + high) / 2.0
-        if null_maximum(middle, error, spread, trials) < level:
-            low = middle
-        else:
-            high = middle
-    return high
+def null_quantile(level: float, error: float, trials: float) -> float:
+    """The estimate at which `null_maximum` reaches `level`: `error × Φ⁻¹(level ** (1 /
+    trials))`, the bar a deflation's estimate has to reach to pass at that threshold, struck
+    on the upper tail so a billion draws keep their precision."""
+    return -error * NormalDist().inv_cdf(-expm1(log(level) / trials))
 
 
 def priced_trials(trials: int, readings: Sequence[int]) -> tuple[int, float]:
@@ -1042,9 +995,15 @@ def priced_trials(trials: int, readings: Sequence[int]) -> tuple[int, float]:
     reading's bar, and every later bar is higher. So striking this reading at the
     threshold-quantile of the maximum of `trials × S` draws is striking it at the level at
     which every reading so far, each at that level, would pass a search with no edge with
-    the threshold's complement, together. `readings` are the counts earlier readings were
-    struck at (`kanso.certify.looks.readings`); one at this count or above read no draw this
-    one does not, so it adds nothing, and with none the price is `trials` itself.
+    the threshold's complement, together; where the draws move together the chance is less.
+    The readings are taken to be reads of one growing sequence of draws, each count's draws
+    among the next's. That holds for a hypothesis's own readings; an ancestor that keeps
+    searching after a descendant was drafted from it reads draws the descendant's earlier
+    readings did not, so its readings sit in the descendant's sequence where they do not
+    quite belong, and the descendant is priced a little low (`docs/backlog.md` row 349).
+    `readings` are the counts earlier readings were struck at
+    (`kanso.certify.looks.readings`); one at this count or above read no draw this one does
+    not, so it adds nothing, and with none the price is `trials` itself.
     """
     earlier = sorted({read for read in readings if 0 < read < trials})
     share, before = 0.0, 0
@@ -1052,30 +1011,6 @@ def priced_trials(trials: int, readings: Sequence[int]) -> tuple[int, float]:
         share += (read - before) / read
         before = read
     return len(earlier) + 1, trials * share
-
-
-MAD_TO_SIGMA: Final = 1.4826
-"""The median absolute deviation of a normal sample, scaled to its standard deviation."""
-
-
-def robust_variance(values: Sequence[float]) -> float:
-    """The variance of a set read off its median absolute deviation, scaled to a normal's.
-
-    The spread of a search's candidates is what the expected maximum is built from, and
-    a few trials that sit far out — a rule that traded itself to ruin, a seed that fired
-    once — hand a plain variance a width no candidate the selection weighed ever had:
-    measured on a posting hypothesis, thirty-three trials whose kept candidates lay within
-    thirty basis points of each other gave an expected maximum of a hundred and five. The
-    median absolute deviation, scaled by 1.4826, is the same number as the standard
-    deviation on a normal sample and is moved by no single trial. Falls back to the plain
-    variance when the deviation is zero — most trials on one value — so a set that varies
-    at all still has a spread.
-    """
-    centre = median(values)
-    deviation = median(abs(value - centre) for value in values)
-    if deviation == 0.0:
-        return variance(values)
-    return (MAD_TO_SIGMA * deviation) ** 2
 
 
 CONTRIBUTION_FAMILY: Final = frozenset({"wf_contribution_bps", "marginal_wf_contribution_bps"})
@@ -1093,9 +1028,9 @@ def _deflated_mean(
     units: tuple[str, str],
 ) -> GateResult:
     """A mean objective's research estimate, deflated by how many trials went into selecting
-    it: the probability that the best of the search, had no candidate an edge, reads below
-    it (`null_maximum`), held to `min_probability` — which is the estimate reaching the null
-    maximum's `min_probability`-quantile, `bar_bps`.
+    it: the probability that the best of the search's t-statistics, had no candidate an edge,
+    reads below the estimate's own (`null_maximum`), held to `min_probability` — which is the
+    estimate reaching `bar_bps`, the null maximum's `min_probability`-quantile in its error.
 
     `units` names the estimate's evidence key and what its error was read off — periods or
     trades — which is all that differs between a contribution and a per-trade edge.
@@ -1113,10 +1048,9 @@ def _deflated_mean(
         return skipped(gate, f"the research window holds too few {counted} to give an error")
     if error <= 0:
         return skipped(gate, "the research estimate's error is zero, so nothing deflates it")
-    spread = sqrt(robust_variance(metrics))
     searched = _searched(ctx, metrics)
     read, priced = priced_trials(searched, ctx.readings)
-    probability = null_maximum(estimate, error, spread, priced)
+    probability = null_maximum(estimate, error, priced)
     return verdict(
         gate,
         probability >= floor,
@@ -1125,8 +1059,7 @@ def _deflated_mean(
             "min_probability": floor,
             name: estimate,
             "standard_error_bps": error,
-            "bar_bps": null_quantile(floor, error, spread, priced),
-            "trial_spread_bps": spread,
+            "bar_bps": null_quantile(floor, error, priced),
             "trials": searched,
             "prior_trials": ctx.prior_trials,
             "scored_trials": len(metrics),
@@ -1143,18 +1076,14 @@ class _DeflatedContribution:
     The contribution's sampling error is the objective's own — the error of a mean of the
     per-period net returns in basis points of the capital over the research window, of the
     paired per-period differences against the host's for the marginal form, widened for
-    serial correlation — and the null maximum it is measured against (`null_maximum`) is that
-    of as many draws as the selection took the maximum over (`_searched`, every card that ran
-    and traded under any objective and every setting a declared grid adds), priced for the
-    readings of the search before this one (`priced_trials`), with the trials' own metrics in
-    the same units (`trial_metrics`, the same set `deflated_sharpe` reads) as the part that
-    differs between draws, read robustly as 1.4826 times their median absolute deviation
-    (`robust_variance`), so a few trials that blew up do not widen the search past any
-    candidate the selection weighed. The probability reported is that maximum's cdf at the
-    estimate — the chance a search with no edge has a best below it — and the gate passes
-    when it clears the floor chosen for it, which is the estimate reaching `bar_bps`, the
-    maximum's quantile at that floor: the multiple-testing control a per-period objective
-    has where a Sharpe has `deflated_sharpe`.
+    serial correlation — and the gate passes the contribution where its t reaches the
+    threshold-quantile of the null maximum of as many draws as the selection took the maximum
+    over (`_searched`, every card that ran and traded under any objective and every setting a
+    declared grid adds), priced for the readings of the search before this one
+    (`priced_trials`). The probability reported is that maximum's cdf at the t — the chance a
+    search with no edge has a best t below it — and `bar_bps` is the contribution the
+    threshold asked for: the multiple-testing control a per-period objective has where a
+    Sharpe has `deflated_sharpe`.
     """
 
     id: ClassVar[str] = "deflated_contribution"
@@ -1173,12 +1102,12 @@ class _DeflatedEdge:
     linearised period by period, so trades of one session that move together count as one
     session's worth, widened for serial correlation across periods, and for the marginal form
     the two runs' linearisations differenced period by period — and the bar the null maximum's
-    quantile at the threshold, from the count of its candidates — the cards and the settings a
-    declared grid adds, priced for the search's earlier readings — and the robust spread of
-    its trials scored under the same objective. Until it existed a run scored on a per-trade edge
-    reached a certificate with nothing pricing the search behind it: both other deflations
-    skip it, and the embargo's fraction of a selected maximum is only an implicit, partial
-    correction, gone altogether when the research number is at or below zero.
+    quantile at the threshold, in that error, from the count of its candidates — the cards and
+    the settings a declared grid adds, priced for the search's earlier readings. Until it
+    existed a run scored on a per-trade edge reached a certificate with nothing pricing the
+    search behind it: both other deflations skip it, and the embargo's fraction of a selected
+    maximum is only an implicit, partial correction, gone altogether when the research number
+    is at or below zero.
     """
 
     id: ClassVar[str] = "deflated_edge"

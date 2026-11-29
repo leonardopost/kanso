@@ -6,7 +6,7 @@ model."""
 from __future__ import annotations
 
 from datetime import date, timedelta
-from math import fsum, sqrt
+from math import fsum
 from typing import Any
 
 import pytest
@@ -21,7 +21,6 @@ from kanso.criteria.gates import (
     null_maximum,
     null_quantile,
     repriced,
-    robust_variance,
     stressed,
 )
 from kanso.criteria.objectives import wf_contribution_bps
@@ -61,30 +60,30 @@ def test_deflated_contribution_reports_a_probability_in_the_units_of_the_objecti
     assert result.evidence["standard_error_bps"] > 0
 
 
-def test_a_wider_or_noisier_search_deflates_a_contribution_further() -> None:
+def test_a_wider_search_deflates_a_contribution_further_and_a_noisier_one_no_further() -> None:
+    """Only the count of draws and the estimate's own error set the bar: trials forty apart
+    and trials a hundredth apart, two each, are the same search to the gate."""
     narrow = deflated_contribution.evaluate(contribution_context(trial_metrics=(2.0, 2.4)))
     wide = deflated_contribution.evaluate(contribution_context(trial_metrics=(2.0, 2.4) * 2500))
     tight = deflated_contribution.evaluate(contribution_context(trial_metrics=(2.0, 2.01)))
     loose = deflated_contribution.evaluate(contribution_context(trial_metrics=(-40.0, 40.0)))
 
     assert wide.evidence["probability"] < narrow.evidence["probability"]
-    assert loose.evidence["probability"] < tight.evidence["probability"]
+    assert loose.evidence == tight.evidence
 
 
-def test_the_search_is_counted_across_objectives_and_spread_in_one() -> None:
+def test_the_search_is_counted_across_objectives() -> None:
     """Row 173: a hypothesis re-pinned from a per-trade edge to a contribution carries the
     strategy three hundred cards chose, and its deflation used to price two. The count of
-    draws is every card that ran and traded, under any objective; the spread is still read
-    off the cards in this objective's units alone."""
+    draws is every card that ran and traded, under any objective."""
     scored = (2.0, 2.4)
     alone = deflated_contribution.evaluate(contribution_context(trial_metrics=scored))
     carried = deflated_contribution.evaluate(contribution_context(trial_metrics=scored, trials=300))
 
     assert alone.evidence["trials"] == alone.evidence["scored_trials"] == 2
     assert carried.evidence["trials"] == 300 and carried.evidence["scored_trials"] == 2
-    assert carried.evidence["trial_spread_bps"] == alone.evidence["trial_spread_bps"]
-    error, spread = carried.evidence["standard_error_bps"], sqrt(robust_variance(scored))
-    assert carried.evidence["bar_bps"] == pytest.approx(null_quantile(0.5, error, spread, 300))
+    error = carried.evidence["standard_error_bps"]
+    assert carried.evidence["bar_bps"] == pytest.approx(null_quantile(0.5, error, 300))
     assert carried.evidence["bar_bps"] > alone.evidence["bar_bps"]
     assert carried.evidence["probability"] < alone.evidence["probability"]
 
@@ -96,30 +95,16 @@ def test_a_count_below_the_scored_set_is_never_used() -> None:
     assert result.evidence["trials"] == 4
 
 
-def test_a_few_ruinous_trials_do_not_widen_the_search() -> None:
-    """The spread the null maximum is built from is the candidates', not the outliers'."""
+def test_a_few_ruinous_trials_are_two_more_draws_and_nothing_else() -> None:
+    """A rule that traded itself to ruin is a draw the selection weighed, and no more: the
+    search is priced at its count, never at the width a ruin would read as."""
     steady = (2.0, 2.4, 2.2, 2.3, 2.1, 2.5)
-    calm = deflated_contribution.evaluate(contribution_context(trial_metrics=steady))
+    calm = deflated_contribution.evaluate(contribution_context(trial_metrics=steady, trials=8))
     ruined = deflated_contribution.evaluate(
         contribution_context(trial_metrics=(*steady, -400.0, -250.0))
     )
 
-    assert ruined.evidence["trial_spread_bps"] == pytest.approx(
-        calm.evidence["trial_spread_bps"], rel=0.5
-    )
-    assert ruined.evidence["bar_bps"] < 1.0, "not the hundreds of bp two ruins would read as"
-    assert abs(ruined.evidence["probability"] - calm.evidence["probability"]) < 0.1
-
-
-def test_the_robust_variance_is_the_plain_one_on_a_normal_sample_and_unmoved_by_an_outlier() -> (
-    None
-):
-    from statistics import variance
-
-    sample = (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0)
-    assert robust_variance(sample) == pytest.approx((1.4826 * 2.0) ** 2)
-    assert robust_variance((*sample, 1_000.0)) == pytest.approx((1.4826 * 2.5) ** 2)
-    assert robust_variance((3.0, 3.0, 3.0, 4.0)) == variance((3.0, 3.0, 3.0, 4.0))
+    assert ruined.evidence == {**calm.evidence, "scored_trials": 8}
 
 
 def test_deflated_contribution_fails_below_the_floor() -> None:
@@ -178,15 +163,11 @@ def test_deflated_contribution_deflates_by_the_error_the_card_carried() -> None:
     numbers a card of these bytes carried, so the gate computes no error of its own."""
     research = build_run(RETURNS)
     estimate, error = wf_contribution_bps.compute(research, 4)
-    trials = (2.0, 2.4, 1.8, 2.2)
-    spread = sqrt(robust_variance(trials))
-
     result = deflated_contribution.evaluate(contribution_context())
 
     assert result.evidence["standard_error_bps"] == pytest.approx(error)
-    assert result.evidence["trial_spread_bps"] == pytest.approx(spread)
-    assert result.evidence["probability"] == pytest.approx(null_maximum(estimate, error, spread, 4))
-    assert result.evidence["bar_bps"] == pytest.approx(null_quantile(0.5, error, spread, 4))
+    assert result.evidence["probability"] == pytest.approx(null_maximum(estimate, error, 4))
+    assert result.evidence["bar_bps"] == pytest.approx(null_quantile(0.5, error, 4))
     assert (result.evidence["readings"], result.evidence["priced_trials"]) == (1, 4.0)
     assert "expected_maximum_bps" not in result.evidence
 
@@ -214,7 +195,6 @@ def test_a_mean_s_deflation_prices_the_readings_of_its_search_before_this_one(
         null_maximum(
             read.get("contribution_bps", read.get("edge_bps")),
             read["standard_error_bps"],
-            read["trial_spread_bps"],
             800.0,
         )
     )
@@ -242,22 +222,19 @@ def edge_context(**overrides: Any) -> Any:
 
 
 def test_deflated_edge_deflates_the_research_edge_by_its_per_trade_error() -> None:
-    """20 bp a trade over eight trades of variance 800/7 is known to 3.78 bp; three trials a
-    median absolute deviation of 2 bp apart differ by 2.97 bp, less than that error, so the
-    rest of it, 2.35 bp, is what they share. The best of three such draws reaches 7.88 bp one
-    time in twenty, and 20 bp clears that by more than three of its errors."""
+    """20 bp a trade over eight trades of variance 800/7 is known to 3.78 bp. The best t of
+    three draws of noise reaches 2.12 one time in twenty, so the bar is 8.02 bp, and 20 bp
+    clears it by more than three of its errors."""
     error = (800 / 7) ** 0.5 / 8**0.5
-    spread = 1.4826 * 2.0
 
     result = deflated_edge.evaluate(edge_context())
 
     assert result.passed and result.skipped is None
     assert result.evidence["edge_bps"] == pytest.approx(20.0)
     assert result.evidence["standard_error_bps"] == pytest.approx(error)
-    assert result.evidence["trial_spread_bps"] == pytest.approx(spread)
-    assert result.evidence["bar_bps"] == pytest.approx(7.879, abs=1e-3)
-    assert result.evidence["bar_bps"] == pytest.approx(null_quantile(0.95, error, spread, 3))
-    assert result.evidence["probability"] == pytest.approx(null_maximum(20.0, error, spread, 3))
+    assert result.evidence["bar_bps"] == pytest.approx(8.017, abs=1e-3)
+    assert result.evidence["bar_bps"] == pytest.approx(null_quantile(0.95, error, 3))
+    assert result.evidence["probability"] == pytest.approx(null_maximum(20.0, error, 3))
     assert (result.evidence["trials"], result.evidence["trades"]) == (3, 8)
 
 
@@ -281,8 +258,13 @@ def test_a_mean_s_deflation_states_how_many_of_its_draws_a_grid_declared(
 
 
 def test_deflated_edge_fails_an_edge_a_wide_search_would_have_found_by_chance() -> None:
-    result = deflated_edge.evaluate(edge_context(trial_metrics=(-60.0, 0.0, 60.0) * 200))
+    """20 bp a trade is 5.29 of its errors: clear of the 0.95-quantile of the best of 600
+    draws of noise, 3.76, and short of a million's, 5.32 — a search that wide finds that much
+    by chance."""
+    cleared = deflated_edge.evaluate(edge_context(trial_metrics=(-60.0, 0.0, 60.0) * 200))
+    result = deflated_edge.evaluate(edge_context(trials=1_000_000))
 
+    assert cleared.passed and cleared.evidence["bar_bps"] < 20.0
     assert not result.passed and result.skipped is None
     assert result.evidence["bar_bps"] > 20.0
 

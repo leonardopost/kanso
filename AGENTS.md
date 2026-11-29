@@ -122,8 +122,9 @@ recorded on the certificate and shown to the planner beside `n_trials` with what
 bounds across them, and wherever the gate judges, at every look, it judges by the threshold
 the plan pins. `tests/certify/test_looks.py` fails when the count moves a verdict. What the
 threshold bounds is the null maximum's: the gate passes a best that reaches the
-threshold-quantile of the maximum of the search's draws with no edge — exact for normal
-candidates that are independent or share one common part — and it prices its own earlier
+threshold-quantile of the maximum of the search's draws with no edge, each on its own error
+— exact for independent candidates, and stricter where they differ in error, move together
+or repeat one book — and it prices its own earlier
 readings of the search, every stall precheck and certificate of the family at which it
 judged, as more draws (`criteria/gates/__init__.py`, `priced_trials`), so the readings so
 far, each struck at this one's level, pass a search with no edge with the threshold's
