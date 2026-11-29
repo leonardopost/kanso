@@ -1619,6 +1619,9 @@ def test_a_batch_records_a_refusal_and_a_turn_with_nothing_to_run(
         ]
 
     monkeypatch.setattr(loop.backtest, "run_subprocesses", fake)
+    # `good` is the run's base, whose run the baseline stored; the refusal is the runner's, so
+    # the slot is made to reach it rather than be judged on that run (`loop._same_program`).
+    monkeypatch.setattr(loop.rerun, "fingerprint", lambda source: None)
     made = loop.run_batch(
         ws,
         store,
