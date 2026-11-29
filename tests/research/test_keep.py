@@ -14,6 +14,7 @@ import numpy as np
 from hypothesis import given
 from hypothesis import strategies as st
 
+from kanso.criteria.library import objectives
 from kanso.criteria.run import CardRun, Trade, midnight_ns
 from kanso.research.keep import (
     COMPLEXITY_FACTOR,
@@ -391,8 +392,11 @@ def test_a_zero_error_of_the_difference_is_judged_on_the_card_s_own() -> None:
 @cache
 def serial_ratios() -> dict[str, float]:
     """The error the rule reports over the spread the difference has, where each card's edit
-    follows an AR(1) at 0.5 from one session to the next: a contribution's and a Sharpe's."""
+    follows an AR(1) at 0.5 from one session to the next: a contribution's and a Sharpe's,
+    and beside them what `marginal_wf_sharpe` reports as its own error for the same pairs."""
     found: dict[str, float] = {}
+    marginal = objectives()["marginal_wf_sharpe"]
+    owns: list[float] = []
     for ref in (CONTRIBUTION, SHARPE):
         rng = np.random.default_rng(7)
         differences, errors = [], []
@@ -403,10 +407,15 @@ def serial_ratios() -> dict[str, float]:
             edits[:, 0] = shocks[:, 0]
             for day in range(1, 250):
                 edits[:, day] = 0.5 * edits[:, day - 1] + 0.75**0.5 * shocks[:, day]
-            against = judge(planted(ref, lane + 20 * edits[0]), planted(ref, lane + 20 * edits[1]))
+            best, card = planted(ref, lane + 20 * edits[0]), planted(ref, lane + 20 * edits[1])
+            against = judge(best, card)
             differences.append(against.difference)
             errors.append(against.se)
+            if ref is SHARPE:
+                owns.append(marginal.compute(card.run, 4, best.run)[1])
         found[ref.id] = float(np.mean(errors)) / float(np.std(differences))
+        if ref is SHARPE:
+            found[marginal.id] = float(np.mean(owns)) / float(np.std(differences))
     return found
 
 
@@ -415,10 +424,12 @@ def test_a_sharpe_difference_is_widened_for_its_own_serial_correlation() -> None
     each run's, as a contribution's is by its differences': with the edits persisting from
     one session to the next and the runs' shared noise not, it reads what the contribution
     reads — about 0.83 of the spread, Newey–West's short lag at 250 sessions — where each
-    run's factor alone left it at 0.59."""
+    run's factor alone left it at 0.59. Only the keep rule's difference of two cards is
+    widened so: an objective's own error, a marginal Sharpe's here, is read as it was."""
     ratios = serial_ratios()
     assert 0.75 < ratios[SHARPE.id] < 1.0, ratios
     assert abs(ratios[SHARPE.id] - ratios[CONTRIBUTION.id]) < 0.08, ratios
+    assert ratios["marginal_wf_sharpe"] < 0.7, ratios
 
 
 @cache

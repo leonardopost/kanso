@@ -2275,11 +2275,9 @@ def test_every_card_of_a_run_is_differenced_against_one_hold(
 
     assert derived == [RESEARCH]
     trough = records.cards_of(store, hyp_id)[1]
-    assert (trough.metric, trough.metric_se) == pytest.approx((14.527, 3.921), abs=1e-3), (
+    assert (trough.metric, trough.metric_se) == pytest.approx((14.527, 2.777), abs=1e-3), (
         "measured on the saw-tooth: the trough-buyer's 15.689 by wf_sharpe_net, less the hold's,"
-        " its error Memmel's on the two paired return series, widened for the serial"
-        " correlation of their difference's influence — 2.777 on each run's alone, which a"
-        " four-day cycle leaves well short of the difference's"
+        " its error Memmel's on the two paired return series"
     )
     # Each card keeps the hold it was differenced against beside its own run, and the
     # objective on the pair is the card's number exactly; one hold serves every card.

@@ -1727,10 +1727,9 @@ spread of fold means it replaced was robust to correlation inside a fold without
 and this is what keeps that robustness. How well that holds, and where it falls short, is
 `docs/backlog.md` row 171. A relative or benchmark objective's error is the paired one
 wherever the two runs share their periods: a contribution's per-period differences, a
-difference of Sharpes by Memmel's correction of Jobson–Korkie — widened by the larger of each
-run's factor and the factor of the difference's own influence (below) — a per-trade edge's
-difference linearised period by period. That one number is the card's, the redundancy
-floor's, a certificate's `±` and every deflation gate's.
+difference of Sharpes by Memmel's correction of Jobson–Korkie, a per-trade edge's difference
+linearised period by period. That one number is the card's, the redundancy floor's, a
+certificate's `±` and every deflation gate's.
 
 The keep rule reads the same pairing between two cards. Each card keeps what it was measured
 from (Card, above), and the best stands where a relative objective's host stands: the
@@ -1739,9 +1738,12 @@ paired one that objective would read — the per-period differences of two contr
 Memmel's for two Sharpes, over a hold too, where the hold is in both and cancels, two
 per-trade edges' linearisations differenced period by period. Each is widened for the serial
 correlation of what is left once the shared part cancels: a contribution's and an edge's by
-the factor of their differences, a Sharpe pair's by the larger of each run's factor and the
-factor of the difference's own period-by-period influence, since an edit's effect can persist
-from one session to the next when neither run's returns do. Measured on 250 synthetic
+the factor of their differences, and two cards' Sharpes by the larger of each run's factor and
+the factor of the difference's own period-by-period influence, since an edit's effect can
+persist from one session to the next when neither run's returns do. That last widening is the
+keep rule's alone: an objective's own error — a Sharpe over a hold, a marginal Sharpe — keeps
+each run's factor, so it moves nothing a card's `metric_se`, a certificate's `±` or a
+deflation gate reads. Measured on 250 synthetic
 sessions whose two runs shared their noise and each carried an edit's own following an AR(1)
 at 0.5, a Sharpe pair widened by its runs' factors alone read 0.59 of the spread its
 differences had; widened by the difference's too, 0.84, where a contribution reads 0.83 —
