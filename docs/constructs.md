@@ -341,9 +341,9 @@ remedy: add `{id: edge_per_trade, params: {min_bps: <0.0..50.0>, k_se: <0.0..3.0
 
 The `deflated_sharpe` gate skips a run scored on a contribution, as it does the per-trade
 edge, since no card computed a Sharpe to deflate; `deflated_contribution` is its
-multiple-testing control instead — the research contribution against the expected maximum
-of the search, over the error of the per-period returns it is the mean of, passed at
-`min_probability` — as `deflated_edge` is the per-trade edge's, and from the search's second
+multiple-testing control instead — the research contribution over the error of the
+per-period returns it is the mean of, against the best the search's trials reach when none has
+an edge, resampled from their stored series, passed at `min_probability` — as `deflated_edge` is the per-trade edge's, and from the search's second
 draw — card, or setting of a declared `prior_trials` grid — a plan carries whichever of the
 three its objective names (`docs/concepts.md`, Certification); the bootstrap, cost-stress,
 cost-scenario, walk-forward and plateau gates read it as they read any objective.

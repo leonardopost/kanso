@@ -466,15 +466,16 @@ derived_from: [sox_main]     # this idea was chosen by sox_main's research, so i
 of a grid run outside kanso — a pre-registered sweep, a spreadsheet of settings — was chosen
 from that many draws before its first card ran. State the count, the evidence and its digest,
 and kanso adds the count to every number by which it prices the search: the trials
-`edge_per_trade` widens its margin for, the draws `deflated_*` take their expected maximum
-over, the count of two from which a plan must carry its search correction, and
+`edge_per_trade` widens its margin for, the draws `deflated_*` price the selection over —
+each declared setting a draw no card kept, priced as one more of the null the stored trials'
+series give, or among the draws of the expected maximum where none was kept — the count of two from which a plan must carry its search correction, and
 certification's refusal of a search it cannot read a spread for (`docs/concepts.md`, Card).
 It is summed over the family `derived_from` names, so a draft inherits its parent's grid as
 it inherits its cards; a block two members state from one evidence file — the same
 `sha256`, whatever name `source` gives the file, a copy of it included — is one grid, counted
 once, so give each grid its own evidence file. It is a count with no units: the deflation
-still reads its spread from kanso's own cards scored under the objective, and a certification
-behind one such card is still refused until a second is scored. The `n_trials` a card and a
+still reads what a draw with no edge does from kanso's own cards scored under the objective,
+and a certification behind one such card is still refused until a second is scored. The `n_trials` a card and a
 certificate are stamped with stays kanso's own cards.
 
 `source` is a file inside the workspace, named relative to its root — copy the evidence in,

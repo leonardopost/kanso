@@ -1000,6 +1000,7 @@ def _research_context(
         trials=max(records.candidates(store, hyp.id) + prior, 1),
         prior_trials=prior,
         trial_folds=lambda blocks: records.trial_folds(store, hyp.id, strategy_sha, blocks),
+        trial_series=lambda folds: records.trial_series(store, hyp.id, strategy_sha, folds),
         tunable=dict(tunable or {}),
         rerun=rerun,
     )

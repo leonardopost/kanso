@@ -76,6 +76,7 @@ from kanso.criteria.quantities import (
     variance,
     years,
 )
+from kanso.criteria.reality import RESAMPLES, Checked, block_length, reality_check, seed_of
 from kanso.criteria.run import BPS, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
 from kanso.errors import PreconditionError, ValidationError
 from kanso.schemas import GateResult, parse_duration
@@ -815,8 +816,12 @@ class _DeflatedSharpe:
     """The research Sharpe, deflated by how many trials went into selecting it.
 
     The estimate deflated is the one selection acted on — the research-window metric the
-    keep rule compared. The expected maximum it is measured against is the maximum of as many
-    draws as the selection was taken over, from the distribution of the trials' own metrics.
+    keep rule compared. Where the store kept the trials' series on its grid, its t is held to
+    the reality check of `_resampled` (`kanso.criteria.reality`): the maximum t the trials
+    reach, resampled jointly with no edge in any of them, every draw no series stands for
+    priced as one more. Where it kept none, the expected maximum it is measured against is the
+    maximum of as many draws as the selection was taken over, from the distribution of the
+    trials' own metrics.
     The spread is read off `trial_metrics`, which excludes a crash, a card that placed no
     order and a card scored under another objective — the first two are edits that failed
     rather than candidates the selection could have chosen, the third a number in other
@@ -848,11 +853,30 @@ class _DeflatedSharpe:
         expected = expected_maximum(variance(metrics) / periods_per_year(research), searched)
         if error <= 0:
             return skipped(self.id, "the research return series does not vary")
+        resampled = _resampled(ctx, metrics, estimate / error, floor)
+        if not isinstance(resampled, str):
+            checked, evidence = resampled
+            return verdict(
+                self.id,
+                checked.probability >= floor,
+                {
+                    "method": REALITY_CHECK,
+                    "dsr": checked.probability,
+                    "min_dsr": floor,
+                    "sharpe": estimate / scale,
+                    "standard_error": error / scale,
+                    "t": estimate / error,
+                    "bar": checked.bar * error / scale,
+                    **evidence,
+                },
+            )
         dsr = NormalDist().cdf((estimate / scale - expected) / (error / scale))
         return verdict(
             self.id,
             dsr >= floor,
             {
+                "method": EXPECTED_MAXIMUM,
+                "resampled": resampled,
                 "dsr": dsr,
                 "min_dsr": floor,
                 "sharpe": estimate / scale,
@@ -913,6 +937,65 @@ def _searched(ctx: GateContext, metrics: Sequence[float]) -> int:
     return max(ctx.trials, len(metrics))
 
 
+REALITY_CHECK: Final = "reality_check"
+EXPECTED_MAXIMUM: Final = "expected_maximum"
+"""How a deflation judged: by the reality check over the trials' stored series, or — where no
+grid of them could be resampled — by the expected maximum of the search over its spread."""
+
+NO_READER: Final = "no reader of the trials' stored series was supplied"
+NO_SERIES: Final = (
+    "the subject's newest card kept no measurement a resample could stand on, so the search's "
+    "trials could not be resampled"
+)
+
+
+def _resampled(
+    ctx: GateContext, metrics: Sequence[float], observed: float, level: float
+) -> tuple[Checked, dict[str, object]] | str:
+    """The reality check of a subject whose t is `observed` over the trials' stored series
+    (`kanso.criteria.reality`), with the evidence it records beside the probability, or why it
+    could not be drawn: no reader, or no grid the subject's card kept.
+
+    Every draw of the search the rows do not stand for is priced as one more draw of their
+    null: the count a deflation prices the search by (`_searched`) less the family's cards whose
+    bytes a row holds (`TrialSeries.covered`) — a card of another objective, another grid or
+    reading, one that kept no measurement, a declared grid's settings.
+    """
+    if ctx.trial_series is None:
+        return NO_READER
+    series = ctx.trial_series(ctx.research_folds)
+    if series is None:
+        return NO_SERIES
+    searched = _searched(ctx, metrics)
+    unstored = max(searched - series.covered, 0)
+    block = block_length(series.own.shape[-1])
+    seed = seed_of(series.keys, series.statistic, RESAMPLES, block)
+    checked = reality_check(
+        series.statistic,
+        series.own,
+        series.against,
+        series.layout,
+        observed,
+        unstored,
+        level,
+        seed,
+    )
+    return checked, {
+        "rows": len(series.keys),
+        "subject_row": series.subject,
+        "unstored": unstored,
+        "stored_probability": checked.stored,
+        "unstored_probability": checked.unstored,
+        "trials": searched,
+        "prior_trials": ctx.prior_trials,
+        "scored_trials": len(metrics),
+        "resamples": checked.resamples,
+        "block": checked.block,
+        "seed": f"{checked.seed:016x}",
+        "excluded": dict(series.excluded),
+    }
+
+
 def expected_maximum(trial_variance: float, n_trials: int) -> float:
     """The statistic a search of this width is expected to produce from pure noise: the
     expected maximum of `n_trials` draws from a normal of this variance (Bailey and Lopez de
@@ -964,7 +1047,9 @@ def _deflated_mean(
     units: tuple[str, str],
 ) -> GateResult:
     """A mean objective's research estimate, deflated by how many trials went into selecting
-    it: the probability it exceeds the expected maximum of the search by its own error.
+    it: the probability its t exceeds the maximum the search's trials reach with no edge —
+    resampled from their stored series (`_resampled`), or, where none was kept, the probability
+    it exceeds the expected maximum of the search by its own error.
 
     `units` names the estimate's evidence key and what its error was read off — periods or
     trades — which is all that differs between a contribution and a per-trade edge.
@@ -982,14 +1067,34 @@ def _deflated_mean(
         return skipped(gate, f"the research window holds too few {counted} to give an error")
     if error <= 0:
         return skipped(gate, "the research estimate's error is zero, so nothing deflates it")
-    spread = robust_variance(metrics)
     searched = _searched(ctx, metrics)
+    resampled = _resampled(ctx, metrics, estimate / error, floor)
+    if not isinstance(resampled, str):
+        checked, evidence = resampled
+        return verdict(
+            gate,
+            checked.probability >= floor,
+            {
+                "method": REALITY_CHECK,
+                "probability": checked.probability,
+                "min_probability": floor,
+                name: estimate,
+                "standard_error_bps": error,
+                "t": estimate / error,
+                "bar_bps": checked.bar * error,
+                **evidence,
+                counted: count_of,
+            },
+        )
+    spread = robust_variance(metrics)
     expected = expected_maximum(spread, searched)
     probability = NormalDist().cdf((estimate - expected) / error)
     return verdict(
         gate,
         probability >= floor,
         {
+            "method": EXPECTED_MAXIMUM,
+            "resampled": resampled,
             "probability": probability,
             "min_probability": floor,
             name: estimate,

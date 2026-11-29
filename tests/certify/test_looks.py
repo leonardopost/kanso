@@ -37,7 +37,7 @@ from kanso.research import records
 from kanso.schemas import Certificate, DateWindow, Holdout
 from kanso.state import StateStore
 from kanso.workspace import Workspace
-from tests.certify.test_precheck import TIGHT, best_with, plan_of, searched
+from tests.certify.test_precheck import STRONG, TIGHT, best_with, plan_of, searched
 from tests.certify.test_run import (
     CERT_GATES,
     SEARCHED,
@@ -579,7 +579,7 @@ def test_the_lane_s_precheck_is_held_to_the_plan_s_threshold_at_any_look(
 ) -> None:
     """The lane reads the same verdict, on the same evidence, before the lineage's first look
     at its window and after it."""
-    sha = best_with(ws, store, *TIGHT)
+    sha = best_with(ws, store, *TIGHT, run=STRONG)
     first = precheck(ws, store, HYP_ID, sha, plan_of(ws))
     looked(ws, store, HYP_ID, 1)
 

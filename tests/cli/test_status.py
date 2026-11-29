@@ -88,11 +88,11 @@ def test_the_best_metric_is_reported_per_hypothesis(runner: CliRunner, mocked_ws
 
 
 def test_a_hypothesis_s_last_stall_says_what_its_search_correction_decided(
-    runner: CliRunner, mocked_ws: Path
+    runner: CliRunner, mocked_ws: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A stall the correction spared certified nothing and says why, by the gate's own
     probability against the threshold the plan pinned."""
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
     mocked.tuned(mocked_ws, stall_k=1)
     outcome = payload(at(runner, mocked_ws, "research", "run", HYP_ID, "--json"))
 
@@ -161,10 +161,10 @@ def test_a_hypothesis_s_last_stall_says_whether_it_parked_it_and_after_how_many(
 
 
 def test_a_spared_stall_that_parked_says_both_the_spare_first_and_ends_on_the_park(
-    runner: CliRunner, mocked_ws: Path
+    runner: CliRunner, mocked_ws: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The two suffixes are appended in one order: what spared the stall, then the park."""
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
     mocked.tuned(mocked_ws, stall_k=1, park_after_stalls=1)
     outcome = payload(at(runner, mocked_ws, "research", "run", HYP_ID, "--json"))
     assert outcome["stall"]["precheck"]["pass"] is False, "spared"

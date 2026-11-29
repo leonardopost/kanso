@@ -25,6 +25,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Protocol
 
+import numpy as np
+from numpy.typing import NDArray
+
+from kanso.criteria.reality import Layout
 from kanso.criteria.run import CardRun
 from kanso.errors import PreconditionError
 from kanso.schemas import GateResult, Hypothesis, ParamValue
@@ -94,6 +98,31 @@ class TrialFolds:
 
 
 @dataclass(frozen=True)
+class TrialSeries:
+    """The trials of a search as per-period atoms on one grid, as the gate's caller read them
+    off the cards the store keeps (`kanso.research.records.trial_series`): what a search
+    correction resamples (`kanso.criteria.reality`).
+
+    `own` holds one row per trial, the atoms of `statistic` by period — a contribution's
+    returns on the capital, a Sharpe's returns, a per-trade edge's summed edges and trade count
+    — and `against` the atoms of the run every row on the grid is differenced against, `None`
+    for an absolute objective. `layout` is how the grid's periods fall into its folds,
+    `subject` the row of the card being judged and `keys` each row's strategy, in row order.
+    `covered` is how many of the family's candidate cards are cards of a row's bytes, which
+    the rows stand for, and `excluded` how many strategies made no row, by why. Plain data, so
+    a gate reads it without reaching the store."""
+
+    statistic: str
+    own: NDArray[np.float64]
+    against: NDArray[np.float64] | None
+    layout: Layout
+    subject: int
+    keys: tuple[str, ...]
+    covered: int
+    excluded: Mapping[str, int]
+
+
+@dataclass(frozen=True)
 class GateContext:
     """Everything one gate evaluation may read.
 
@@ -127,6 +156,11 @@ class GateContext:
       on that many equal blocks of it (`TrialFolds`), or `None` where the subject's card kept
       no measurement to be the grid — what a gate that asks how the search's selection ranks
       out of sample needs, read off stored measurements, so it runs nothing;
+    * `trial_series` reads the same search as per-period atoms: handed the fold count, it
+      returns every trial whose stored measurement shares the subject's grid and its reading
+      (`TrialSeries`), or `None` where the subject's card kept none a resample could stand on
+      — what a search correction resamples its null from, read off stored measurements, so it
+      runs nothing;
     * `lane_dir` and `pinned` are the lane directory and the sha256 of each blob the run
       pinned, which is what the scope rule is checked against;
     * `datasets` are the pinned snapshot's datasets with their observed and documented
@@ -179,6 +213,7 @@ class GateContext:
     trials: int = 1
     prior_trials: int = 0
     trial_folds: Callable[[int], TrialFolds | None] | None = None
+    trial_series: Callable[[int], TrialSeries | None] | None = None
     lane_dir: Path | None = None
     pinned: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     datasets: Sequence[DatasetFacts] = ()

@@ -138,12 +138,15 @@ from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Final
 
+import numpy as np
 import yaml
+from numpy.typing import NDArray
 
+from kanso.criteria import reality
 from kanso.criteria.codec import decode_run, encode_run
-from kanso.criteria.context import TrialFolds
+from kanso.criteria.context import TrialFolds, TrialSeries
 from kanso.criteria.library import objectives
-from kanso.criteria.objectives import difference
+from kanso.criteria.objectives import ABSOLUTE, BENCHMARK, difference
 from kanso.criteria.run import NS_PER_DAY, CardRun, day_of
 from kanso.errors import PreconditionError
 from kanso.schemas import (
@@ -202,6 +205,7 @@ __all__ = [
     "superseded",
     "trial_folds",
     "trial_metrics",
+    "trial_series",
     "unset_best",
 ]
 
@@ -1070,13 +1074,25 @@ def _on_grid(
     store: StateStore, sha: str, grid: Measurement, blocks: int
 ) -> tuple[float, ...] | str:
     """A stored measurement's block values where it pairs with `grid` over the grid's own
-    window and under its reading, or why it has none: decoded and scored here, and nothing of it
-    kept but the values.
+    window and under its reading, or why it has none (`_paired_on_grid`): decoded and scored
+    here, and nothing of it kept but the values."""
+    found = _paired_on_grid(store, sha, grid)
+    if isinstance(found, str):
+        return found
+    try:
+        return found.fold_values(blocks)
+    except Exception:
+        return UNREADABLE
 
-    The window is asked beside `pairs` because the blocks are cut from each run's own window
-    (`CardRun.folds`) while its period ends hold only the periods that held a point: a window
-    moved across days that held none — an end moved from a Friday to the Sunday after it, a
-    start on a holiday — keeps every period end and cuts every block over another span. The
+
+def _paired_on_grid(store: StateStore, sha: str, grid: Measurement) -> Measurement | str:
+    """A stored measurement where it pairs with `grid` over the grid's own window and under its
+    reading, or why it does not.
+
+    The window is asked beside `pairs` because the blocks and folds are cut from each run's own
+    window (`CardRun.folds`) while its period ends hold only the periods that held a point: a
+    window moved across days that held none — an end moved from a Friday to the Sunday after it,
+    a start on a holiday — keeps every period end and cuts every block over another span. The
     reading is asked after both (`_reading`), because `pairs` asks only what makes two numbers
     comparable period for period and not whether they are one number: a card struck at another
     capital or charged under another venue model strikes its returns at the grid's instants all
@@ -1090,9 +1106,116 @@ def _on_grid(
             return OFF_GRID
         if _reading(measured.run) != _reading(grid.run):
             return OTHER_READING
-        return measured.fold_values(blocks)
+        return measured
     except Exception:
         return UNREADABLE
+
+
+def trial_series(
+    store: StateStore, hyp_id: str, subject_sha: str, folds: int
+) -> TrialSeries | None:
+    """The search behind a card as per-period atoms on the card's own grid: every trial
+    `trial_folds` would make a row of, read period by period for the statistic the grid's
+    objective is the fold mean of (`kanso.criteria.reality.atoms`), beside the run they are all
+    differenced against.
+
+    The grid is the newest card of `subject_sha` among the hypothesis's own cards, as for
+    `trial_folds`, and its folds `folds` equal calendar spans of its window. `None` comes back
+    where a resample could not stand on that grid: the card kept no measurement, or one this
+    build cannot read; a relative or benchmark objective whose run against does not close its
+    periods at the grid's instants, since a resample draws the two period by period; a fold
+    holding no period, or a trade closing in none. A trial whose own measurement cannot be read
+    as atoms makes no row and counts as `unreadable`. Every other exclusion is `trial_folds`'
+    own, and every carded trial that made no row is still a draw of the search: the caller
+    prices it from `covered`, the family's candidate cards whose bytes a row holds, beside the
+    count it prices the search by.
+
+    Each trial's measurement is decoded only once it is wanted and reduced to its atoms at
+    once, so what is held at a time is the rows' atoms and one trial's measurement.
+    """
+    newest = store.connection.execute(
+        "SELECT card_id, measured_sha FROM cards WHERE hyp_id = ? AND strategy_sha = ?"
+        " ORDER BY card_id DESC LIMIT 1",
+        (hyp_id, subject_sha),
+    ).fetchone()
+    if newest is None or newest["measured_sha"] is None:
+        return None
+    try:
+        grid = _measurement(store, str(newest["measured_sha"]))
+        objective = objectives()[grid.objective.id]
+        against_run = (
+            None
+            if objective.mode == ABSOLUTE
+            else grid.benchmark
+            if objective.mode == BENCHMARK
+            else grid.host
+        )
+        shape = reality.layout(grid.run, folds)
+        if shape is None:
+            return None
+        if objective.mode != ABSOLUTE and (
+            against_run is None or against_run.period_ends_ns != grid.run.period_ends_ns
+        ):
+            return None
+        own = reality.atoms(objective.statistic, grid.run, shape)
+        against = (
+            None if against_run is None else reality.atoms(objective.statistic, against_run, shape)
+        )
+        if own is None or (against_run is not None and against is None):
+            return None
+    except Exception:
+        return None
+    statistic = objective.statistic
+    trials = _trial_rows(store, hyp_id)
+    scored = _objectives_of(store, trials)
+    read: dict[str, NDArray[np.float64] | str] = {}
+
+    def reading(row: sqlite3.Row) -> NDArray[np.float64] | str:
+        """The atoms of one card on the grid, or why it has none."""
+        if row["measured_sha"] is None:
+            return UNMEASURED
+        if scored[str(row["hypothesis_sha"])] != grid.objective.id:
+            return OTHER_OBJECTIVE
+        sha = str(row["measured_sha"])
+        if sha not in read:
+            found = _paired_on_grid(store, sha, grid)
+            if isinstance(found, str):
+                read[sha] = found
+            else:
+                values = reality.atoms(statistic, found.run, shape)
+                read[sha] = UNREADABLE if values is None else values
+        return read[sha]
+
+    by_strategy: dict[str, list[sqlite3.Row]] = {}
+    for row in trials:
+        if row["strategy_sha"] != subject_sha:
+            by_strategy.setdefault(str(row["strategy_sha"]), []).append(row)
+    rows: list[tuple[int, str, NDArray[np.float64]]] = [(int(newest["card_id"]), subject_sha, own)]
+    excluded = dict.fromkeys(EXCLUSIONS, 0)
+    for strategy, cards in by_strategy.items():
+        reasons: list[str] = []
+        for row in reversed(cards):
+            values = reading(row)
+            if isinstance(values, str):
+                reasons.append(values)
+                continue
+            rows.append((int(row["card_id"]), strategy, values))
+            break
+        else:
+            excluded[reasons[0]] += 1
+    rows.sort(key=lambda row: row[0])
+    keys = tuple(key for _, key, _ in rows)
+    held = set(keys)
+    return TrialSeries(
+        statistic=statistic,
+        own=np.stack([values for _, _, values in rows]),
+        against=against,
+        layout=shape,
+        subject=keys.index(subject_sha),
+        keys=keys,
+        covered=sum(1 for row in trials if str(row["strategy_sha"]) in held),
+        excluded=excluded,
+    )
 
 
 def _reading(run: CardRun) -> tuple[float, str, Mapping[str, object]]:

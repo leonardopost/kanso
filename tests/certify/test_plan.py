@@ -592,13 +592,18 @@ def test_the_planner_is_told_the_looks_its_lineage_has_taken_and_what_its_thresh
         "and passes, as the correction does while fewer than two cards of the search ran and "
         "traded, among other cases. You are not shown those thresholds, nor which looks "
         "skipped. deflated_edge judges by the threshold you set at every look this plan "
-        "judges where it judges, and by none where it skips. So the lineage's chance of a "
+        "judges where it judges, and by none where it skips. So where every look's correction "
+        "resampled the trials' series, the lineage's chance of a "
         "false pass over its looks at that window is at most the sum, over every look, of "
         "1 − the threshold its correction judged it by, counting 1 for a look whose "
         "correction judged nothing: each look this plan judges adds 1 − threshold where the "
         "correction judges and up to 1 where it skips, and the sum is L × (1 − threshold) "
         "only where every look's correction judged by the threshold you set"
     ) in seen[0].system
+    assert (
+        "Where no series was kept it falls back to the expected maximum of the search from the "
+        "trials' spread, which holds no such size"
+    ) in seen[0].system, "the planner is told the fallback holds no size"
     assert "held to the threshold you set at every look," not in seen[0].system
     assert "is held to the threshold you set at every look this plan judges" not in (
         seen[0].system

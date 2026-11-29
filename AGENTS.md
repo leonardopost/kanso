@@ -123,8 +123,11 @@ bounds across them — a false pass up to the sum of each look's complement of t
 its correction judged it by, one for a look whose correction judged nothing, under a plan
 that carried none or because the gate skipped, which passes; `L × (1 − threshold)` only where
 all `L` judged by one, and never the threshold — and wherever the gate judges, at every look,
-it judges by the threshold the plan pins. `tests/certify/test_looks.py` fails when the count
-moves a verdict.
+it judges by the threshold the plan pins. A look's complement is its size only where the
+correction resampled the trials' stored series (`criteria/reality.py`, a studentized reality
+check whose size `tests/criteria/test_reality.py` holds at or under it on searches of noise);
+the expected maximum it falls back to where no series was kept holds no size, and the planner
+is told so. `tests/certify/test_looks.py` fails when the count moves a verdict.
 The objective itself is the classifying model's to name, from the set the toolbox's
 `applies` admits; the predicate bounds the set and picks nothing in it. Another invariant is
 that a contribution, which rewards trading less once every trade loses, is scored only
