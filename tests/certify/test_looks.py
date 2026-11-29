@@ -757,6 +757,7 @@ def test_the_readings_of_a_search_are_the_counts_its_correction_judged_its_famil
     which the correction judged, once per count: a precheck recorded before stalls listed every
     reading by its own keys; a reading that skipped, another gate's, another family's, and a
     detail kanso did not write are no reading."""
+    assert looks_module.STALLED == scheduler.STALLED, "the event the scheduler writes"
     classify(ws, store, DOCUMENT, REVERTING)
     derived(ws, store, CHILD, HYP_ID)
     derived(ws, store, STRANGER)

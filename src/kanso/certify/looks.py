@@ -118,7 +118,6 @@ import yaml
 
 from kanso.errors import ValidationError
 from kanso.research import records
-from kanso.research.scheduler import STALLED
 from kanso.schemas import DateWindow, Holdout, OpenWindow
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
@@ -130,6 +129,7 @@ __all__ = [
     "INADMISSIBLE",
     "REPLAY",
     "STAGE",
+    "STALLED",
     "Declared",
     "ForwardLook",
     "ForwardLooks",
@@ -162,6 +162,11 @@ Declared = MutableMapping[object, Mapping[str, object] | None]
 """The `windows` each pinned file declares, by pin, as the files were read: a caller reading
 several windows of one file — `kanso status`, its certification window and its forward start —
 passes one, so the file is parsed once."""
+
+STALLED: Final = "stalled"
+"""The event a stall is recorded as (`kanso.research.scheduler.STALLED`), whose precheck lists
+the correction's readings. Spelled here rather than imported: the scheduler reaches the stage
+record, which this counter must not."""
 
 FORWARD_READ: Final = "forward_read"
 """The event a read of a forward window is recorded as, its subject the hypothesis whose
