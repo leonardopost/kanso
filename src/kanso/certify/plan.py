@@ -99,7 +99,7 @@ from kanso.certify.looks import forward_looks as forward_looks_at
 from kanso.certify.looks import looks as looks_at
 from kanso.certify.looks import subject_pin, window_of
 from kanso.certify.power import power, window_days, window_params
-from kanso.criteria import plan_complaints, plannable, resolve_bound
+from kanso.criteria import plan_complaints, plannable, plannable_for, resolve_bound
 from kanso.criteria.band import SHARPE_FOLD, to_resolve
 from kanso.criteria.library import SEARCH_TRIALS, as_pinned, deflation_gate, required_cert_gates
 from kanso.criteria.objectives import REGISTRY
@@ -379,7 +379,7 @@ def _toolbox(hyp: Hypothesis, folds: int) -> list[dict[str, Any]]:
             "params": dict(item.params),
             "ranges": _ranges(item, hyp, folds),
         }
-        for item in plannable().values()
+        for item in plannable_for(hyp).values()
     ]
 
 
@@ -420,9 +420,10 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
     plan, as a fact that states no bound: what it does to `resolve` and `min_fraction` is the
     planner's answer. So is which gates are judged on research data before the certification
     window is read, and what each plateau's `keep_fraction` is a fraction of: the research
-    score the search selected, or the certification score.
+    score the search selected, or the certification score. A sleeve book is told what is
+    different about judging one (`BOOK`), and is shown only the gates that judge a book.
     """
-    offered = plannable()
+    offered = plannable_for(hyp)
     gate = None if hyp.objective is None else deflation_gate(hyp.objective.id)
     guarding = [
         found
@@ -488,6 +489,7 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
             *correction,
             RESEARCH_GATES,
             FORWARD_LOOKS,
+            *([BOOK] if hyp.members is not None else []),
             "the plan includes at least one gate at each of the cert, paper and live stages",
             "no gate is named twice, and no gate is both included and excluded",
         ],
@@ -513,6 +515,24 @@ the one fact of the plateaus' arithmetic that sets a bound on what `keep_fractio
 measured on the research suite's saw-tooth on 2026-11-23, a notional moved from 5,000 to
 4,500 took `wf_contribution_bps` from 11.3242 to 10.1917, a ratio of 0.9000, and left
 `net_edge_bps` and `wf_sharpe_net` where they were."""
+
+BOOK: Final = (
+    "this hypothesis is a sleeve_book: a fixed-weight book of its members' research bests, "
+    "each run from its own pinned bytes and combined at weights struck from research before "
+    "any certification window was read. The toolbox above holds only the card and cert gates "
+    "that judge a book, and every paper and live gate, which no stage runs on a book yet. Its "
+    "n_trials and prior_trials hold every member's search, and its looks every certificate of "
+    "a member at this window. The search correction judges it not against the expected "
+    "maximum of its trials but against a joint selection null: the same book built, in each "
+    "of 1999 block resamples of every trial of every member's search under no edge, from each "
+    "search's best by the rule its objective keeps a best by, the draws that kept no "
+    "measurement standing in as independent normal draws, and compared by its mean return per "
+    "period; its p is multiplied by the declared compositions and cards of every book over the "
+    "same lineages, and the gate passes when 1 - p reaches the threshold you set. "
+    "research_plateau and param_plateau move each member's own parameters, re-running that "
+    "member; parity_replay replays every member"
+)
+"""The invariant a sleeve book's plan is shown, stating what judging one does differently."""
 
 FORWARD_LOOKS: Final = (
     "forward_looks is how many looks this hypothesis's lineage — every registered hypothesis "

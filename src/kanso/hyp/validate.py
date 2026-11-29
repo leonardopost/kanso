@@ -174,6 +174,9 @@ CARD_STAGE: Final = "card"
 QUOTE_TYPE: Final = "quote"
 
 STATE_DB: Final = "state.db"
+
+BOOK: Final = "sleeve_book"
+"""The construct a file that runs nothing is classified as: no venue model is resolved for it."""
 """Where the workspace's state store lives, which records what every screen read."""
 """The data requirement a spread read from quotes needs."""
 
@@ -228,7 +231,10 @@ def admit(ws: Workspace, path: Path, source: bytes | None = None) -> Admitted:
     _check_location(ws, path, hyp)
     _check_data_requirements(ws, hyp)
     instruments = resolve_universe(ws, hyp.universe, hyp.windows.research.start, record=False)
-    models = venue_models(ws, hyp, instruments)
+    # A sleeve book runs nothing, so no venue model is resolved for it: its members' were,
+    # when each was registered, and each runs under its own.
+    book = hyp.members is not None or (hyp.construct is not None and hyp.construct.id == BOOK)
+    models = {} if book else venue_models(ws, hyp, instruments)
     _check_funding(hyp, instruments)
     _check_required(ws, hyp)
     _check_sizing(ws, hyp)
@@ -240,9 +246,18 @@ def admit(ws: Workspace, path: Path, source: bytes | None = None) -> Admitted:
     check_tick_costs(ws, hyp, models)
     _check_classification(ws, hyp)
     _check_derived_from(ws, hyp)
+    _check_members(ws, hyp)
     _check_prior_trials(ws, hyp)
     _check_screened(ws, hyp)
     return Admitted(hyp, cost_warnings(ws, hyp, instruments, models))
+
+
+def _check_members(ws: Workspace, hyp: Hypothesis) -> None:
+    """A sleeve book holds what it may (`kanso.research.book.check`): registered sleeves, one
+    per lineage, every lineage named in `derived_from`, read under the book's own facts."""
+    from kanso.research.book import check
+
+    check(ws, hyp)
 
 
 def _check_dated_warmup(ws: Workspace, hyp: Hypothesis) -> None:

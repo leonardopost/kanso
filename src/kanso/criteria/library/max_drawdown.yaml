@@ -1,6 +1,7 @@
 id: max_drawdown
 kind: gate
 stage: card
+books: true
 required: false
 meaningful_when: "Always: the hypothesis's own drawdown limit, measured peak to trough over starting capital. Carries no parameter, since the limit is the hypothesis's."
 params: {}

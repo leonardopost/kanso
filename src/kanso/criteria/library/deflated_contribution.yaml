@@ -1,6 +1,7 @@
 id: deflated_contribution
 kind: gate
 stage: cert
+books: true
 required: false
 reads: research
 deflates: [wf_contribution_bps, marginal_wf_contribution_bps]

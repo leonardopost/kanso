@@ -1042,3 +1042,38 @@ def test_the_correction_required_is_the_one_for_the_hypothesis_s_objective() -> 
     assert lib.required_deflation(make_hyp(objective=None, constraints=None), 40) is None
     assert lib.required_deflation(contribution, 1) is None
     assert lib.required_deflation(contribution, 2) == "deflated_contribution"
+
+
+def test_a_sleeve_book_is_offered_and_held_to_the_gates_that_judge_one() -> None:
+    """A book's plan names a card or cert gate only where its library file says it judges a
+    book; every paper and live gate is offered as for any hypothesis, since stages run them."""
+    book = make_hyp(
+        members=["demo_one", "demo_two"],
+        objective={"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 1.0}},
+    )
+    offered = lib.plannable_for(book)
+    assert "overfit_probability" in lib.plannable() and "overfit_probability" not in offered
+    assert "book_correlation" not in offered
+    assert all(item.books or item.stage in ("paper", "live") for item in offered.values())
+    assert {item.id for item in lib.plannable().values() if item.stage in ("paper", "live")} <= set(
+        offered
+    )
+    assert lib.plannable_for(make_hyp()) == lib.plannable()
+    named = CertificationPlan.model_validate(
+        plan(
+            gates=[
+                *PLAN["gates"],
+                {"id": "overfit_probability", "stage": "cert", "params": {}, "rationale": "x"},
+            ],
+            excluded=[{"id": "book_correlation", "reason": "nothing deployed"}],
+        )
+    )
+    problems = lib.plan_complaints(named.gates, named.excluded, book, FOLDS, 40)
+    assert (
+        "gates.overfit_probability: its library file does not declare that it judges a sleeve "
+        "book, so a plan cannot name it"
+    ) in problems
+    assert (
+        "excluded.book_correlation: its library file does not declare that it judges a sleeve "
+        "book, so it was never yours to exclude"
+    ) in problems

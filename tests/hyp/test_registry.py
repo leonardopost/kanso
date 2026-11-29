@@ -129,6 +129,7 @@ def test_registering_pins_the_scope_a_best_is_comparable_under(
         },
         "depth": None,
         "period_target": None,
+        "members": None,
     }
 
 

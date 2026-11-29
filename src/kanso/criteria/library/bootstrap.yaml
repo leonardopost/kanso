@@ -1,6 +1,7 @@
 id: bootstrap
 kind: gate
 stage: cert
+books: true
 required: false
 meaningful_when: "Needs two closed trades, or two return periods for a contribution. Resamples periods, or the sessions that closed the trades, whole: the drawdown in another order, and whether the 90% band tops zero."
 params: {n: int}

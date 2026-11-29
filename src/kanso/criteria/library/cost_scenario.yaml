@@ -1,6 +1,7 @@
 id: cost_scenario
 kind: gate
 stage: cert
+books: true
 required: false
 meaningful_when: "When the account the strategy would run on prices fills differently from the model it was measured under: the recorded fills are re-charged under the stated schedule and the objective recomputed."
 params: {commission_bps: float, commission_per_share: float, slippage_bps: float, slippage_ticks: float, fixed_bps: float, maker_bps: float, maker_per_share: float, sell_fee_bps: float, sell_fee_per_share: float, min_metric: float}

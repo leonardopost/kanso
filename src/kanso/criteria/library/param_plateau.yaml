@@ -1,6 +1,7 @@
 id: param_plateau
 kind: gate
 stage: cert
+books: true
 required: false
 meaningful_when: "Informative with numeric config fields to perturb and a positive objective: skipped with none, failed before any move at or below zero. A metric that survives only at one setting was fitted to it."
 params: {perturb_pct: float, keep_fraction: float}

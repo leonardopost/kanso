@@ -161,6 +161,9 @@ back."""
 
 STALLED: Final = "stalled"
 CERTIFIABLE: Final = "certifiable"
+
+SLEEVE_BOOK: Final = "sleeve_book"
+"""The construct no lane researches, so the queue refuses it (`docs/constructs.md`)."""
 HOST_COMPOSED: Final = "host_composed"
 RESEED: Final = "reseed"
 """The events a stall and a host's new version append beside the passages
@@ -962,4 +965,13 @@ def _alive(store: StateStore, hyp_id: str) -> None:
         raise PreconditionError(
             f"{hyp_id} is retired, and research resumes it only when you say so",
             remedy=f"run `kanso hyp resume {hyp_id}`",
+        )
+    row = store.connection.execute(
+        "SELECT construct_id FROM hypotheses WHERE hyp_id = ?", (hyp_id,)
+    ).fetchone()
+    if row is not None and row["construct_id"] == SLEEVE_BOOK:
+        raise PreconditionError(
+            f"{hyp_id} is a {SLEEVE_BOOK}, which no lane researches: its members are researched "
+            "in their own, and the book is carded from their bests",
+            remedy=f"card it with `kanso book card {hyp_id}`",
         )

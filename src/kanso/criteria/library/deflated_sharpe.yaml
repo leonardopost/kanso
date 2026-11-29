@@ -1,6 +1,7 @@
 id: deflated_sharpe
 kind: gate
 stage: cert
+books: true
 required: false
 reads: research
 deflates: [wf_sharpe_net, marginal_wf_sharpe, wf_sharpe_vs_hold]
