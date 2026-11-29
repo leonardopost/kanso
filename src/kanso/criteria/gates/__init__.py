@@ -77,7 +77,7 @@ from kanso.criteria.quantities import (
     years,
 )
 from kanso.criteria.run import BPS, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
-from kanso.errors import PreconditionError, ValidationError
+from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.schemas import GateResult, parse_duration
 from kanso.schemas.screen import hours_minutes
 
@@ -837,6 +837,8 @@ class _DeflatedSharpe:
         floor = number(ctx, "min_dsr")
         if floor is None:
             return skipped(self.id, "no minimum was chosen, so no deflation was required")
+        if ctx.selection is not None:
+            return _deflated_book(self.id, ctx, SHARPE_FAMILY, "a Sharpe", "min_dsr", floor)
         found = _deflatable(self.id, ctx, SHARPE_FAMILY, "a Sharpe")
         if isinstance(found, GateResult):
             return found
@@ -972,6 +974,8 @@ def _deflated_mean(
     floor = number(ctx, "min_probability")
     if floor is None:
         return skipped(gate, "no minimum was chosen, so no deflation was required")
+    if ctx.selection is not None:
+        return _deflated_book(gate, ctx, family, kind, "min_probability", floor)
     found = _deflatable(gate, ctx, family, kind)
     if isinstance(found, GateResult):
         return found
@@ -1000,6 +1004,53 @@ def _deflated_mean(
             "prior_trials": ctx.prior_trials,
             "scored_trials": len(metrics),
             counted: count_of,
+        },
+    )
+
+
+def _deflated_book(
+    gate: str,
+    ctx: GateContext,
+    family: frozenset[str],
+    kind: str,
+    name: str,
+    floor: float,
+) -> GateResult:
+    """A sleeve book's research mean return per period against the same book built under no
+    edge from every member's search, each search's selection kept
+    (`kanso.criteria.book.selection_null`).
+
+    The book is no draw of its members' trials — a sum of selected maxima, at a weight each — so
+    its number is not set against their expected maximum, which a book at full capital would
+    clear and the same book split would not. The null resamples every trial of every member's
+    lineage together, picks each search's largest t in each resample, and builds the book the
+    picks make under its own rule; `p` is the share of those books whose mean reaches the
+    observed one, over the book's own draws, and the gate passes when `1 − p` reaches `floor`,
+    which is the plan's threshold under the name this gate already gives it.
+    """
+    objective = _objective(ctx)
+    if objective is None:
+        return skipped(gate, NO_OBJECTIVE)
+    if objective.id not in family:
+        return skipped(
+            gate, f"the objective {objective.id} is not {kind}, so no card computed one to deflate"
+        )
+    assert ctx.selection is not None  # noqa: S101 - the caller asked only where it is set
+    try:
+        null = ctx.selection()
+    except KansoError as missing:
+        # A correction that cannot be struck fails: one that skipped would pass, and a book
+        # with a search the store cannot read has a search nothing priced.
+        return verdict(gate, False, {"reason": missing.message[:200], name: floor})
+    return verdict(
+        gate,
+        null.probability >= floor,
+        {
+            "probability": null.probability,
+            name: floor,
+            **null.evidence(),
+            "trials": ctx.trials,
+            "prior_trials": ctx.prior_trials,
         },
     )
 

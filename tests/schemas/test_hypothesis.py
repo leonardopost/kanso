@@ -266,6 +266,17 @@ def test_derived_from_names_other_hypotheses_once_each() -> None:
         build(derived_from=["Not-An-Id"])
 
 
+def test_a_book_names_two_or_more_members_once_each_and_never_itself() -> None:
+    assert build().members is None
+    assert build(members=["demo_one", "demo_two"]).members == ["demo_one", "demo_two"]
+    with pytest.raises(ValidationError, match="members: a sleeve book holds 2 or more"):
+        build(members=["demo_one"])
+    with pytest.raises(ValidationError, match="members: repeats an id"):
+        build(members=["demo_one", "demo_one"])
+    with pytest.raises(ValidationError, match="cannot hold itself"):
+        build(members=[build().id, "demo_two"])
+
+
 GRID: dict[str, Any] = {"count": 27, "source": "evidence/grid.md", "sha256": "3f" * 32}
 """An offline grid of 27 settings and the evidence it is stated from."""
 

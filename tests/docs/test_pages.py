@@ -1289,9 +1289,11 @@ def test_the_pages_name_every_step_that_runs_older_stored_bytes_unscanned() -> N
     """Of a card's or a version's stored bytes, only the baseline a research run begins from is
     scanned again: the scans are imported by the research loop, by the `strategy_integrity`
     gate — which skips without a lane directory, and only the research loop hands it one — by
-    the two commands that read the workspace's own files, and by exploration, which scans an
+    the two commands that read the workspace's own files, by exploration, which scans an
     answer's seed before it runs as the parent's card and refuses bytes the workspace already
-    stores, so it runs none of them. So certification, composition, a
+    stores, so it runs none of them, and by a sleeve book's card, which scans every member's
+    stored bytes again as the book's `strategy_integrity` and runs none of them either. So
+    certification — a book's included, which runs its members as stored — composition, a
     deploy's measurement, a replay, a stage and a construct's research on its host run them as
     stored. The concepts page and the release note name each of those steps, what bytes made
     before `session` was the base's do there, and the way back: `kanso research end` first
@@ -1303,6 +1305,7 @@ def test_the_pages_name_every_step_that_runs_older_stored_bytes_unscanned() -> N
         "kanso.cli.doctor",
         "kanso.criteria.gates",
         "kanso.hyp.validate",
+        "kanso.research.book",
         "kanso.research.explore",
         "kanso.research.loop",
     }

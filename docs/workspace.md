@@ -462,6 +462,26 @@ than it was while counting nothing. Classification neither reads nor writes it.
 derived_from: [sox_main]     # this idea was chosen by sox_main's research, so its 412 cards are trials here too
 ```
 
+**`members` makes the file a sleeve book.** A hypothesis classified `sleeve_book`
+(`docs/constructs.md`) names the registered sleeves whose research bests it holds — two or
+more, each once — and is carded by `kanso book card` and certified by `kanso cert run`; no
+lane researches it. `kanso hyp validate` and `kanso hyp add` refuse (exit 3) a member that is
+not a registered `sleeve`, two members of one lineage, a `derived_from` that leaves out a
+member or any hypothesis of a member's lineage (the remedy names them), windows, a capital, a
+horizon or a resolution other than the members' registered files state, a `universe` or
+`data_requirements` other than the union of theirs, an objective other than theirs or other
+than `wf_contribution_bps` or `wf_sharpe_net`, a card gate whose library file does not declare
+`books: true`, a `construct.params.weighting` left unset, and any of `costs`, `sizing`, `book`,
+`period_target`, `warmup`, `benchmark`, `depth`, `session_scope` or `bar_resolution`, since a
+book runs nothing and each member runs under its own file. It is scope: changing the members
+clears `best`.
+
+```yaml
+members: [smr_tape_confirm, smr_daily_ext]
+derived_from: [smr_tape_confirm, smr_bar_shape, smr_daily_ext]   # every lineage the members were chosen from
+construct: {id: sleeve_book, params: {weighting: inverse_vol}}
+```
+
 **`prior_trials` states the offline grid that chose the seed.** A seed you picked as the best
 of a grid run outside kanso — a pre-registered sweep, a spreadsheet of settings — was chosen
 from that many draws before its first card ran. State the count, the evidence and its digest,
@@ -1980,7 +2000,8 @@ cards were answering.
 A re-pin keeps `best` while the file still asks the same question. A change to the
 `universe`, the `resolution`, `bar_resolution`, the `data_requirements`, `data_by_instrument` (an entry that
 narrows an instrument), `session_scope`, `construct.id`, `sizing`, `objective.id`,
-`warmup`, `benchmark`, `book`, `period_target`, `costs` or `depth` clears it — stripping the classification
+`warmup`, `benchmark`, `book`, `period_target`, `costs`, `depth` or a sleeve book's `members`
+clears it — stripping the classification
 counts, since a draft has no construct and the best was earned as one — and the event log
 records `best_cleared` naming the field that moved. So does a re-pin whose card gates —
 `constraints` and `required_constraints` together — name one the held pin did not, or one at

@@ -95,6 +95,7 @@ SCOPE: Final = (
     "costs",
     "depth",
     "period_target",
+    "members",
 )
 """What a `best` is comparable under; a change to any of them clears it."""
 
@@ -109,8 +110,10 @@ BOOK: Final = "book"
 DEPTH: Final = "depth"
 BAR_RESOLUTION: Final = "bar_resolution"
 PERIOD_TARGET: Final = "period_target"
+MEMBERS: Final = "members"
 """`sizing` joined the scope in 0.4.0, `warmup`, `benchmark` and `book` in 0.8.0, and `depth`,
-`bar_resolution` and `period_target` each with the key itself; `objective` in 0.5.0, answering
+`bar_resolution`, `period_target` and a sleeve book's `members` each with the key itself;
+`objective` in 0.5.0, answering
 from its own column. A row pinned before `sizing`, `warmup`, `benchmark`, `book`, `depth`,
 `bar_resolution` or `period_target` holds no key for it, which reads as `None` — the same
 answer a file without the key gives — so an older pin keeps its best until the file actually
@@ -476,7 +479,7 @@ def _pins(held: sqlite3.Row) -> dict[str, Any]:
 
 
 def scope_of(hyp: Hypothesis) -> dict[str, Any]:
-    """The fifteen fields a metric is only comparable within, in a stable order.
+    """The sixteen fields a metric is only comparable within, in a stable order.
 
     The data a strategy is shown is scope, however the file narrows it: the types it
     requires, the bar size a tick sleeve reads its bars at (`bar_resolution`), which of them
@@ -543,6 +546,7 @@ def _scope_fields(hyp: Hypothesis) -> dict[str, Any]:
         COSTS: hyp.costs.model_dump(exclude_none=True) if hyp.costs else None,
         DEPTH: hyp.depth.model_dump() if hyp.depth else None,
         PERIOD_TARGET: hyp.period_target.model_dump() if hyp.period_target else None,
+        MEMBERS: sorted(hyp.members) if hyp.members is not None else None,
     }
 
 
@@ -563,7 +567,8 @@ def _scope_of(store: StateStore, held: sqlite3.Row, now: dict[str, Any]) -> dict
     The construct and the objective were pinned in their own columns before they joined the
     pins, and the columns are written with the pins, so a row from before then answers from its
     column rather than reporting a move that never happened. `sizing`, `warmup`, `benchmark`,
-    `book`, `depth`, `bar_resolution` and `period_target` joined later still and have no column,
+    `book`, `depth`, `bar_resolution`, `period_target` and `members` joined later still and have
+    no column,
     and each joined with its key, so no file pinned before could state one: a pin without the
     key answers `None`. `costs`, `data_by_instrument` and `session_scope` joined after files
     could state them (`FROM_FILE`), so a pin without one answers from the file it pinned — the

@@ -1,6 +1,7 @@
 id: max_hold
 kind: gate
 stage: card
+books: true
 required: false
 meaningful_when: "Informative when the thesis bounds how long a position may be held, in calendar days or in trading days (daily period ends): fill to fill, an open one to the window's close."
 params: {days: int, trading_days: int}

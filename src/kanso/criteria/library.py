@@ -169,6 +169,25 @@ def plannable() -> dict[str, CriteriaItem]:
     }
 
 
+def plannable_for(hyp: Hypothesis) -> dict[str, CriteriaItem]:
+    """`plannable`, narrowed for a sleeve book to the card and cert gates whose library file
+    declares that they judge one (`books`), beside every paper and live gate: a stage runs
+    those, and no stage runs a book in this version, so they are planned and pinned as for any
+    hypothesis. Every gate `plannable` offers, for any other hypothesis."""
+    offered = plannable()
+    if hyp.members is None:
+        return offered
+    return {
+        gate_id: item
+        for gate_id, item in offered.items()
+        if item.stage in ("paper", "live") or bool(item.books)
+    }
+
+
+NOT_A_BOOK: Final = "its library file does not declare that it judges a sleeve book"
+"""Why a gate a book's plan names is refused, in the words the planner is retried with."""
+
+
 def pending_required() -> frozenset[str]:
     """Required gates this version cannot run, which a plan is therefore not held to.
 
@@ -464,7 +483,8 @@ def plan_complaints(
     one would let a certificate claim a test that never executed.
     """
     items = _catalogue()
-    offered = plannable()
+    offered = plannable_for(hyp)
+    runnable = plannable()
     complaints: list[str] = []
     named: list[str] = []
     for gate in included:
@@ -473,7 +493,8 @@ def plan_complaints(
             complaints.append(f"gates.{gate.id}: is not a gate in the toolbox")
             continue
         if gate.id not in offered:
-            complaints.append(f"gates.{gate.id}: {NO_IMPLEMENTATION}, so a plan cannot name it")
+            why = NOT_A_BOOK if gate.id in runnable else NO_IMPLEMENTATION
+            complaints.append(f"gates.{gate.id}: {why}, so a plan cannot name it")
             continue
         if item.stage != gate.stage:
             complaints.append(f"gates.{gate.id}: runs at the {item.stage} stage, not {gate.stage}")
@@ -529,9 +550,8 @@ def plan_complaints(
         if item is None or item.kind != "gate":
             complaints.append(f"excluded.{left.id}: is not a gate in the toolbox")
         elif left.id not in offered:
-            complaints.append(
-                f"excluded.{left.id}: {NO_IMPLEMENTATION}, so it was never yours to exclude"
-            )
+            why = NOT_A_BOOK if left.id in runnable else NO_IMPLEMENTATION
+            complaints.append(f"excluded.{left.id}: {why}, so it was never yours to exclude")
         elif item.required:
             complaints.append(f"excluded.{left.id}: is required and cannot be left out")
         elif left.id == correction:

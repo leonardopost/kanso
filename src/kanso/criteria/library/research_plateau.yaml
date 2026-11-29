@@ -1,6 +1,7 @@
 id: research_plateau
 kind: gate
 stage: cert
+books: true
 required: true
 together: true
 reads: research

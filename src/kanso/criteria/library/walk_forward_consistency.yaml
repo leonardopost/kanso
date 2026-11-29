@@ -1,6 +1,7 @@
 id: walk_forward_consistency
 kind: gate
 stage: cert
+books: true
 required: true
 together: true
 reads: research
