@@ -6,7 +6,6 @@ from dataclasses import replace
 from datetime import date, timedelta
 from math import nextafter
 from pathlib import Path
-from statistics import NormalDist
 from typing import Any
 
 import pytest
@@ -21,13 +20,14 @@ from kanso.criteria.gates import (
     cost_stress,
     deflated_sharpe,
     embargoed_window,
-    expected_maximum,
     intraday_drawdown,
     leg_edge,
     maintenance_margin,
     max_drawdown,
     max_hold,
     min_trades,
+    null_maximum,
+    null_quantile,
     position_size,
     positive_folds,
     publication_lag,
@@ -1410,13 +1410,37 @@ def test_deflated_sharpe_deflates_by_the_error_the_card_carried() -> None:
     result = deflated_sharpe.evaluate(sharpe_context())
     scale = periods_per_year(research) ** 0.5
     estimate, error = wf_sharpe_net.compute(research, 4)
-    expected = expected_maximum(variance((1.0, 1.2, 0.9, 1.1)) / scale**2, 4)
+    spread = variance((1.0, 1.2, 0.9, 1.1)) ** 0.5 / scale
     assert result.evidence["sharpe"] == pytest.approx(estimate / scale)
     assert result.evidence["standard_error"] == pytest.approx(error / scale)
-    assert result.evidence["expected_maximum"] == pytest.approx(expected)
+    assert result.evidence["trial_spread"] == pytest.approx(spread)
+    assert (result.evidence["readings"], result.evidence["priced_trials"]) == (1, 4.0)
     assert result.evidence["dsr"] == pytest.approx(
-        NormalDist().cdf((estimate / scale - expected) / (error / scale))
+        null_maximum(estimate / scale, error / scale, spread, 4)
     )
+    assert result.evidence["bar"] == pytest.approx(null_quantile(0.5, error / scale, spread, 4))
+    assert "expected_maximum" not in result.evidence, "the rule takes the maximum's quantile"
+
+
+def test_deflated_sharpe_passes_exactly_where_the_estimate_reaches_the_bar() -> None:
+    """The threshold and the bar are one rule: the Sharpe passes at the threshold its null
+    maximum's cdf reaches at the estimate, and fails a hair above it."""
+    reached = deflated_sharpe.evaluate(sharpe_context()).evidence["dsr"]
+    assert deflated_sharpe.evaluate(sharpe_context(params={"min_dsr": reached})).passed
+    above = nextafter(reached, 1.0)
+    assert not deflated_sharpe.evaluate(sharpe_context(params={"min_dsr": above})).passed
+
+
+def test_a_search_read_before_deflates_a_sharpe_for_its_earlier_readings() -> None:
+    """Earlier readings below this one's count price it at more draws; one at its count or
+    above read no draw it does not, and moves nothing."""
+    trials = (1.0, 1.2) * 50
+    alone = deflated_sharpe.evaluate(sharpe_context(trial_metrics=trials)).evidence
+    read = deflated_sharpe.evaluate(sharpe_context(trial_metrics=trials, readings=(25, 50)))
+    again = deflated_sharpe.evaluate(sharpe_context(trial_metrics=trials, readings=(100, 400)))
+    assert (read.evidence["readings"], read.evidence["priced_trials"]) == (3, 100 * (1 + 0.5 + 0.5))
+    assert read.evidence["dsr"] < alone["dsr"] and read.evidence["bar"] > alone["bar"]
+    assert again.evidence == alone
 
 
 def test_deflated_sharpe_judges_nothing_on_a_research_window_too_short_for_an_error() -> None:

@@ -267,10 +267,14 @@ def test_the_certify_skill_says_every_certificate_is_a_look_and_that_it_moves_no
     assert "held to the threshold the plan pins at every look" not in text
     assert "does so by the threshold the plan pins at every look" in text
     assert (
-        "up to the sum of each look's complement of the threshold its correction judged it by, "
-        "one for a look whose correction judged nothing, under a plan that carried none or "
-        "because it skipped — `L × (1 − threshold)` only where all `L` judged by one threshold"
+        "up to the sum, over the searches that looked, of each one's chance across its "
+        "readings — under `1 − threshold^(1 + ln S)` at one threshold"
     ) in text
+    assert (
+        "and one for a look whose correction judged nothing, under a plan that carried none or "
+        "because it skipped"
+    ) in text
+    assert "never the threshold alone, and not `L × (1 − threshold)`" in text
     assert "read the gate's `skipped` before its threshold" in text
     assert "up to `L × (1 − threshold)`, not the threshold" not in text
     assert "`hypotheses[].holdout_looks`" in text and "the `hold-out` line" in text

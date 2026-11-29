@@ -1,5 +1,6 @@
 """How many times a hypothesis's lineage has already looked at a hold-out window: at a
-certification window, and at its forward window.
+certification window, and at its forward window — and how many times its search correction has
+already read the research window's search.
 
 A certification window is the one sample research never saw, and every certificate reads it:
 pass or fail, the verdict is a look, and a lineage that looks again — a new best, a replan,
@@ -91,7 +92,19 @@ registered pin (`forward_start`) — and by `kanso replay`. A read is read back 
 (`ForwardRead.of_event`): a detail kanso did not write — a key missing, a value of another
 type, a day that does not parse — reads as an empty text, no day and no `shown`, never as an
 exception, so one corrupt event never ends the pass that counts it.
-"""
+
+**A reading of the search.** A search correction judges the research window's best against
+the null maximum of the search behind it, and it judges it again at every stall — a precheck
+in the lane and another in the certification child — and at every certificate, each time on
+a larger count of draws. A search with no edge re-read that way has another chance to pass
+at each reading, so the correction prices them: `readings` gives the counts of draws at which
+the correction judged the search before, read off the `stalled` events and the certificates
+of the hypothesis and of every hypothesis it derives from — the family whose cards it counts
+— and the correction strikes the reading in hand on the count they price
+(`kanso.criteria.gates.priced_trials`). Unlike the looks at a hold-out, which judge nothing,
+the readings are part of the correction's arithmetic, as its count of draws is; nothing about
+them is stored beside the records they are read from, so stalls and certificates written
+before kanso priced readings are priced at once."""
 
 from __future__ import annotations
 
@@ -105,6 +118,7 @@ import yaml
 
 from kanso.errors import ValidationError
 from kanso.research import records
+from kanso.research.scheduler import STALLED
 from kanso.schemas import DateWindow, Holdout, OpenWindow
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
@@ -130,6 +144,7 @@ __all__ = [
     "ran_on_stage",
     "read_no_window",
     "read_of",
+    "readings",
     "reads",
     "record_read",
     "stage_days",
@@ -242,6 +257,64 @@ def looks(
             )
         )
     return Looks(window=window, lineage=lineage, prior=tuple(prior))
+
+
+def readings(store: StateStore, hyp_id: str, gate: str) -> tuple[int, ...]:
+    """The counts of draws at which the search correction `gate` has already judged
+    `hyp_id`'s search: each distinct `trials` its evidence states at a reading that judged —
+    a stall's precheck, recorded on the `stalled` event of the hypothesis or of any it derives
+    from, or a certificate of theirs — smallest first.
+
+    The family is `records.family`, the set whose cards the correction counts, so a reading of
+    an ancestor's search, which read draws this one counts, is a reading of this search. A
+    reading that skipped judged nothing and is not one; a precheck recorded before stalls
+    listed every reading is read off the one reading its own keys state; a detail kanso did
+    not write — a key missing, a count that is not a whole number — reads as no reading,
+    never as an exception. The certificate a passing precheck leads to is struck at its
+    precheck's count, so the two are one reading."""
+    family = records.family(store, hyp_id)
+    marks = ", ".join("?" for _ in family)
+    entries: list[tuple[object, object, object]] = []
+    for row in store.connection.execute(
+        f"SELECT detail FROM events WHERE kind = ? AND subject IN ({marks})", (STALLED, *family)
+    ).fetchall():
+        checked = _object(row["detail"]).get("precheck")
+        if not isinstance(checked, dict):
+            continue
+        listed = checked.get("gates", [checked])
+        for entry in listed if isinstance(listed, list) else []:
+            if isinstance(entry, dict):
+                entries.append((entry.get("gate"), entry.get("judged"), entry.get("evidence")))
+    for row in store.connection.execute(
+        f"SELECT gates FROM certificates WHERE hyp_id IN ({marks})", family
+    ).fetchall():
+        listed = _parsed(row["gates"])
+        for entry in listed if isinstance(listed, list) else []:
+            if isinstance(entry, dict):
+                judged = "skipped" not in entry or entry["skipped"] is None
+                entries.append((entry.get("id"), judged, entry.get("evidence")))
+    counts = {
+        found
+        for named, judged, evidence in entries
+        if named == gate and judged is True and isinstance(evidence, dict)
+        for found in [evidence.get("trials")]
+        if isinstance(found, int) and not isinstance(found, bool) and found > 0
+    }
+    return tuple(sorted(counts))
+
+
+def _parsed(text: object) -> object:
+    """A JSON column as written, or `None` where it does not parse."""
+    try:
+        return json.loads(str(text))
+    except ValueError:
+        return None
+
+
+def _object(text: object) -> Mapping[str, object]:
+    """A JSON column that holds an object, or an empty one where it holds anything else."""
+    found = _parsed(text)
+    return found if isinstance(found, dict) else {}
 
 
 def subject_pin(store: StateStore, hyp_id: str, sha: object, pin: object) -> object:

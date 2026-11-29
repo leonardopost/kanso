@@ -630,7 +630,7 @@ def candidates(store: StateStore, hyp_id: str) -> int:
     The cards `trial_metrics` reads, before it narrows them to one objective: that set holds
     a spread, which must be in one objective's units, while this is a count of draws, which
     has none — of an edge measured in its own errors, which is what `edge_per_trade` holds a
-    card to, and of the candidates a deflation's expected maximum is taken over. A re-pin to
+    card to, and of the candidates a deflation's null maximum is taken over. A re-pin to
     another objective continues the search, so the cards before it still count.
     """
     return _traded(store, family(store, hyp_id))

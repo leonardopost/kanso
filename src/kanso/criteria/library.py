@@ -441,7 +441,7 @@ def plan_complaints(
     and with every parameter it declares set — because the result a certificate judges is
     then the best of a search, nothing else in a plan prices one, and a deflation gate with
     no threshold skips, which passes. The threshold's value stays the planner's. The gate
-    itself takes its expected maximum over every card that ran and traded and every setting
+    itself takes its null maximum over every card that ran and traded and every setting
     the family declares, and its spread from the narrower set of `trial_metrics`;
     certification refuses a subject behind two such draws — one card behind a declared grid
     among them — with fewer than two of these (`kanso.certify.run.unpriced`), since that

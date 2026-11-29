@@ -71,11 +71,11 @@ RESEARCH_RUN = build_run((3.0, -1.0, 4.0, 1.0, 5.0, -2.0, 6.0, 2.0))
 
 TIGHT = (1.0001, 0.9999)
 """Two trials beside a best that scored 1.0: a search whose candidates barely differ, so its
-expected maximum is next to nothing and an estimate clear of its own error passes."""
+null maximum is one draw of the estimate's own error and an estimate clear of that passes."""
 
 WIDE = (-40.0, 40.0, -20.0, 20.0)
-"""Four trials spread forty either side: a search whose expected maximum no estimate of this
-size reaches, so the correction refuses it."""
+"""Four trials spread forty either side: a search whose null maximum no estimate of this size
+reaches, so the correction refuses it."""
 
 FICKLE = build_run((3.0, -1.0, -4.0, -1.0, 5.0, -2.0, -6.0, -2.0))
 """A research run that earned in two of its four folds and lost in the other two."""
@@ -235,7 +235,7 @@ def test_a_declared_grid_is_among_the_draws_the_precheck_deflates_by(
     assert (alone.evidence["trials"], alone.evidence["prior_trials"]) == (5, 0)
     assert (checked.evidence["trials"], checked.evidence["prior_trials"]) == (45, 40)
     assert checked.evidence["scored_trials"] == alone.evidence["scored_trials"] == 5
-    assert checked.evidence["expected_maximum"] > alone.evidence["expected_maximum"]
+    assert checked.evidence["bar"] > alone.evidence["bar"]
     assert checked.evidence["dsr"] < alone.evidence["dsr"]
 
 

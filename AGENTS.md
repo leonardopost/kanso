@@ -119,12 +119,20 @@ certification window sharing a day with the one its subject is read on, which th
 run that carded the subject pinned declares, is a look, but one struck on a snapshot that
 cannot support a claim, which read no window. The looks are counted by `certify/looks.py`,
 recorded on the certificate and shown to the planner beside `n_trials` with what a threshold
-bounds across them — a false pass up to the sum of each look's complement of the threshold
-its correction judged it by, one for a look whose correction judged nothing, under a plan
-that carried none or because the gate skipped, which passes; `L × (1 − threshold)` only where
-all `L` judged by one, and never the threshold — and wherever the gate judges, at every look,
-it judges by the threshold the plan pins. `tests/certify/test_looks.py` fails when the count
-moves a verdict.
+bounds across them, and wherever the gate judges, at every look, it judges by the threshold
+the plan pins. `tests/certify/test_looks.py` fails when the count moves a verdict. What the
+threshold bounds is the null maximum's: the gate passes a best that reaches the
+threshold-quantile of the maximum of the search's draws with no edge — exact for normal
+candidates that are independent or share one common part — and it prices its own earlier
+readings of the search, every stall precheck and certificate of the family at which it
+judged, as more draws (`criteria/gates/__init__.py`, `priced_trials`), so the readings so
+far, each struck at this one's level, pass a search with no edge with the threshold's
+complement together. A look passes only on a reading its correction passed, so the lineage's
+false pass over its looks is up to the sum, over the searches that looked, of each one's
+chance across its readings — under `1 − threshold^(1 + ln S)` at one threshold — and one for
+a look whose correction judged nothing, under a plan that carried none or because the gate
+skipped, which passes; never the threshold alone, and not `L × (1 − threshold)`.
+`tests/criteria/test_null_maximum.py` fails when the gate's size at its threshold drifts.
 The objective itself is the classifying model's to name, from the set the toolbox's
 `applies` admits; the predicate bounds the set and picks nothing in it. Another invariant is
 that a contribution, which rewards trading less once every trade loses, is scored only

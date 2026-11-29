@@ -498,9 +498,15 @@ def test_a_stall_s_correction_is_the_certificate_s_own_to_the_last_bit(
     assert lane.judged and child["judged"] and deflation.skipped is None
     assert (lane.measured, child["measured"]) == (False, True)
     assert dict(lane.evidence) == child["evidence"] == dict(deflation.evidence)
-    assert {"probability", "expected_maximum_bps", "trials", "scored_trials"} <= set(
-        deflation.evidence
-    )
+    assert {
+        "probability",
+        "bar_bps",
+        "trials",
+        "scored_trials",
+        "readings",
+        "priced_trials",
+    } <= set(deflation.evidence)
+    assert deflation.evidence["readings"] == 1, "the certificate is its precheck's reading"
     assert lane.passed is child["pass"] is deflation.passed is True
 
 

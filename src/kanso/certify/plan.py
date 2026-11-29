@@ -58,10 +58,15 @@ pinned when it was made: its correction judged it by that plan's threshold where
 and by none where that plan carried no correction or the correction skipped — a skip judges
 nothing and passes, as the gate does while fewer than two cards are candidates. The
 threshold being set holds wherever the correction judges at a look the new plan judges, and
-holds nothing where it skips. A lineage's chance of a false pass at the window is therefore
-up to the sum of every look's complement of the threshold its correction judged it by — one
-for a look whose correction judged nothing — which is `L` times one threshold's complement
-only where every look's correction judged by that threshold. The planner is not shown the
+holds nothing where it skips. What it bounds is the readings of the search behind a look:
+the correction passes a best that reaches the threshold-quantile of the search's null
+maximum and prices its own earlier readings of the search (`kanso.criteria.gates`,
+`priced_trials`), and a look passes only on a reading its correction passed. A lineage's
+chance of a false pass at the window is therefore up to the sum, over the searches that
+looked, of each one's chance across its readings — under `1 − threshold^(1 + ln S)` at one
+threshold — and one for a look whose correction judged nothing; not `L` times one
+threshold's complement, since a later look by one search is a later reading of it. The
+planner is not shown the
 thresholds earlier looks were judged by, nor which of them skipped, and is told so. The
 count judges nothing, and whether it moves the threshold, at a plan or a replan, is the
 planner's answer like the threshold itself.
@@ -463,13 +468,27 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
             "that plan carried no correction or the correction skipped — a skip judges nothing "
             "and passes, as the correction does while fewer than two cards of the search ran and "
             "traded, among other cases. You are not shown those thresholds, nor which looks "
-            f"skipped. {gate} judges by the threshold you set at every look this plan judges where "
-            "it judges, and by none where it skips. So the lineage's chance of a false pass over "
-            "its looks at that window is at most the sum, over every look, of 1 − the threshold "
-            "its correction judged it by, counting 1 for a look whose correction judged nothing: "
-            "each look this plan judges adds 1 − threshold where the correction judges and up to "
-            "1 where it skips, and the sum is L × (1 − threshold) only where every look's "
-            "correction judged by the threshold you set",
+            f"skipped. {gate} judges by the threshold you set wherever this plan judges and it "
+            "judges, and by none where it skips. It judges the research best against the null "
+            "maximum of its search — the best a search of that many draws, with the trials' "
+            "spread, throws up when no candidate has an edge — and passes it where it reaches "
+            "that maximum's threshold-quantile, so a search with no edge passes its first "
+            "reading with a chance of 1 − threshold — exactly, where its candidates are normals "
+            "that are independent or share one common part — and any later one alone with "
+            "less. A search is read at every stall's precheck and every certificate, "
+            "each time on more draws, and the correction prices those readings itself: it "
+            "strikes each at the level at which every reading so far, each at that level, would "
+            "pass a search with no edge with a chance of 1 − threshold together. Earlier "
+            "readings sat lower, so over a search's life that chance runs above 1 − threshold, "
+            "slowly — at one threshold to at most 1 − threshold^(1 + ln S), S the count the last "
+            "reading priced over the draws it had: about 0.10 at 0.95 over ten readings evenly "
+            "spaced to a thousand draws. A look can pass only where its correction passed the "
+            "reading it was made on, or judged nothing. So the lineage's chance of a false pass "
+            "over its looks at that window is at most the sum, over each member whose search "
+            "made a look, of that search's chance of passing at one of its readings, and 1 for "
+            "each look whose correction judged nothing: a later look by the same search is a "
+            "later reading, priced there, so the sum grows with the searches that looked and "
+            "with how often each was read, not with L itself",
         ]
     )
     return {

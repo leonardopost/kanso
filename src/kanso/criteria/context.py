@@ -119,9 +119,14 @@ class GateContext:
       objective, and this one; at certification, every such card. Either way it includes
       `prior_trials`, the settings the hypothesis's family declared tried outside kanso in
       the grids that chose its seeds, which the evidence states beside it. A deflation takes
-      its expected maximum over this many draws and their spread from `trial_metrics`, since
+      its null maximum over this many draws and their spread from `trial_metrics`, since
       a count has no units to keep apart and a spread does. It is 1 — no search — wherever
       no caller counts one;
+    * `readings` are the counts of draws at which the search's correction judged it before —
+      at a stall's precheck or a certificate, of the hypothesis or of any it derives from
+      (`kanso.certify.looks.readings`) — which a deflation prices beside `trials`, since a
+      search read again at a larger count had another chance to pass
+      (`kanso.criteria.gates.priced_trials`). Empty wherever no caller counted them;
     * `trial_folds` reads the same search block by block: handed a block count, it returns
       every trial whose stored measurement shares the subject's grid and its reading, scored
       on that many equal blocks of it (`TrialFolds`), or `None` where the subject's card kept
@@ -178,6 +183,7 @@ class GateContext:
     trial_metrics: Sequence[float] = ()
     trials: int = 1
     prior_trials: int = 0
+    readings: Sequence[int] = ()
     trial_folds: Callable[[int], TrialFolds | None] | None = None
     lane_dir: Path | None = None
     pinned: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))

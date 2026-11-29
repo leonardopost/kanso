@@ -555,12 +555,13 @@ def test_the_planner_is_told_the_looks_its_lineage_has_taken_and_what_its_thresh
     """How many certificates the lineage made at the certification window is a dynamic
     input, beside the trial count; what the threshold bounds across them is an invariant,
     stated as the fact it is — no rule moves the threshold with the count, which stays the
-    planner's to weigh. The look taken here was judged under no correction at all, so the
-    bound is the sum of each look's own complement, never `L` times the one being set: the
-    planner is told the looks behind it were judged by their own plans' thresholds, which it
-    is not shown, where their corrections judged, and by none where a plan carried no
-    correction or its correction skipped, which passes — so a plan that carries the correction
-    is not told a look it held to nothing was held to its threshold."""
+    planner's to weigh. The planner is told the looks behind it were judged by their own plans'
+    thresholds, which it is not shown, where their corrections judged, and by none where a plan
+    carried no correction or its correction skipped, which passes — so a plan that carries the
+    correction is not told a look it held to nothing was held to its threshold — and that the
+    correction prices its own readings of the search: a look passes only on a reading its
+    correction passed, so the bound runs over the searches that looked and how often each was
+    read, never `L` times the threshold's complement."""
     pin = show(ws, store, HYP_ID).hypothesis_sha
     store.connection.execute(
         "INSERT INTO certificates (hyp_id, hypothesis_sha, strategy_sha, plan_version,"
@@ -591,14 +592,26 @@ def test_the_planner_is_told_the_looks_its_lineage_has_taken_and_what_its_thresh
         "that plan carried no correction or the correction skipped — a skip judges nothing "
         "and passes, as the correction does while fewer than two cards of the search ran and "
         "traded, among other cases. You are not shown those thresholds, nor which looks "
-        "skipped. deflated_edge judges by the threshold you set at every look this plan "
-        "judges where it judges, and by none where it skips. So the lineage's chance of a "
-        "false pass over its looks at that window is at most the sum, over every look, of "
-        "1 − the threshold its correction judged it by, counting 1 for a look whose "
-        "correction judged nothing: each look this plan judges adds 1 − threshold where the "
-        "correction judges and up to 1 where it skips, and the sum is L × (1 − threshold) "
-        "only where every look's correction judged by the threshold you set"
+        "skipped. deflated_edge judges by the threshold you set wherever this plan judges and "
+        "it judges, and by none where it skips."
     ) in seen[0].system
+    assert (
+        "and passes it where it reaches that maximum's threshold-quantile, so a search with no "
+        "edge passes its first reading with a chance of 1 − threshold"
+    ) in seen[0].system
+    assert (
+        "it strikes each at the level at which every reading so far, each at that level, would "
+        "pass a search with no edge with a chance of 1 − threshold together"
+    ) in seen[0].system
+    assert "at one threshold to at most 1 − threshold^(1 + ln S)" in seen[0].system
+    assert (
+        "So the lineage's chance of a false pass over its looks at that window is at most the "
+        "sum, over each member whose search made a look, of that search's chance of passing at "
+        "one of its readings, and 1 for each look whose correction judged nothing"
+    ) in seen[0].system
+    assert "the sum is L × (1 − threshold)" not in seen[0].system, (
+        "a later look by one search is a later reading, priced there"
+    )
     assert "held to the threshold you set at every look," not in seen[0].system
     assert "is held to the threshold you set at every look this plan judges" not in (
         seen[0].system

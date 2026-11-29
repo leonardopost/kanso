@@ -17,6 +17,7 @@ counted is the row it leaves; the certificates whose numbers are asserted are ce
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from typing import Any, cast
@@ -33,7 +34,7 @@ from kanso.certify.looks import Look, certification_window, looks, read_no_windo
 from kanso.certify.run import certify, certify_at_stall, precheck
 from kanso.cli import status
 from kanso.data import snapshot as snapshots
-from kanso.research import records
+from kanso.research import records, scheduler
 from kanso.schemas import Certificate, DateWindow, Holdout
 from kanso.state import StateStore
 from kanso.workspace import Workspace
@@ -53,9 +54,10 @@ WINDOW = CERTIFICATION
 
 THEN = datetime(2024, 3, 1, tzinfo=UTC)
 
-SPREAD = (14.0, -12.0)
-"""Two trials thirteen either side of a best that scored 1.0: measured on the demo's
-reverting best, a search whose deflated ratio comes to 0.924 — clear of the plan's 0.9."""
+SPREAD = (9.0, -7.0)
+"""Two trials eight either side of a best that scored 1.0: measured on the demo's reverting
+best, a search whose null maximum its estimate clears with a probability of 0.927 — clear of
+the plan's 0.9, short of 0.95."""
 
 CHILD, SIBLING, GRANDCHILD, STRANGER = "demo_child", "demo_sibling", "demo_grandchild", "demo_x"
 
@@ -466,7 +468,7 @@ def deflation(made: Certificate) -> dict[str, Any]:
 def test_a_certificate_records_its_look_and_its_correction_is_held_to_the_plan_at_every_look(
     ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The demo's best clears a deflated ratio of 0.9 at 0.924. The same bytes re-certified
+    """The demo's best clears the plan's 0.9 at 0.927. The same bytes re-certified
     after an engine upgrade are the second look at the same window, recorded as that, and
     judged on the same numbers against the same threshold: the count moves no verdict."""
     classify(ws, store, DOCUMENT, REVERTING)
@@ -592,7 +594,7 @@ def test_the_lane_s_precheck_is_held_to_the_plan_s_threshold_at_any_look(
 def test_the_child_certifies_a_best_its_correction_passes_whatever_look_it_is(
     ws: Workspace, store: StateStore
 ) -> None:
-    """A best the plan's 0.9 lets through at 0.924 is certified at the lineage's second look
+    """A best the plan's 0.9 lets through at 0.927 is certified at the lineage's second look
     as at its first, and the certificate is that look."""
     classify(ws, store, DOCUMENT, REVERTING)
     sha = a_card(ws, store, REVERTING)
@@ -722,3 +724,94 @@ def test_a_certification_that_plans_counts_at_the_window_of_the_card_it_names(
 
     assert named == 1, "the named card is read on the window its first look was taken at"
     assert planner_looks(ws, store, monkeypatch) == shown_looks(store) == 0
+
+
+# --- the readings of a search --------------------------------------------------------
+
+
+def a_reading(trials: object, *, gate: str = "deflated_sharpe", judged: bool = True) -> Any:
+    """One reading as a `stalled` event's precheck lists it."""
+    found: dict[str, Any] = {"gate": gate, "judged": judged, "pass": False, "evidence": {}}
+    if judged:
+        found["evidence"] = {"trials": trials}
+    else:
+        found["reason"] = "fewer than two trials, so the trial spread is unknown"
+    return found
+
+
+def a_certified_reading(store: StateStore, hyp_id: str, seq: int, gate: object) -> None:
+    """A certificate row of `hyp_id` whose gates column holds `gate` as written."""
+    store.connection.execute(
+        "INSERT INTO certificates (hyp_id, hypothesis_sha, strategy_sha, plan_version,"
+        " nautilus_version, snapshot_id, criteria_version, gates, n_trials, verdict, path,"
+        " created_at) VALUES (?, '', ?, 1, '1.231.0', 's1', '0.1.0', ?, 1, 'fail', 'p',"
+        " '2026-01-01T00:00:00+00:00')",
+        (hyp_id, f"{seq:064x}", gate if isinstance(gate, str) else json.dumps(gate)),
+    )
+
+
+def test_the_readings_of_a_search_are_the_counts_its_correction_judged_its_family_at(
+    ws: Workspace, store: StateStore
+) -> None:
+    """Every stall precheck and certificate of the hypothesis and those it derives from at
+    which the correction judged, once per count: a precheck recorded before stalls listed every
+    reading by its own keys; a reading that skipped, another gate's, another family's, and a
+    detail kanso did not write are no reading."""
+    classify(ws, store, DOCUMENT, REVERTING)
+    derived(ws, store, CHILD, HYP_ID)
+    derived(ws, store, STRANGER)
+    stalled = scheduler.STALLED
+    store.event(stalled, HYP_ID, {"precheck": {"gates": [a_reading(40), a_reading(9, gate="x")]}})
+    store.event(stalled, HYP_ID, {"precheck": a_reading(25)})
+    store.event(stalled, CHILD, {"precheck": {"gates": [a_reading(None, judged=False)]}})
+    store.event(stalled, CHILD, {"precheck": {"gates": [a_reading(60)]}})
+    store.event(stalled, CHILD, {"precheck": None})
+    store.event(stalled, CHILD, {"precheck": {"gates": "garbled"}})
+    store.event(stalled, CHILD, {"precheck": {"gates": ["garbled", a_reading(True)]}})
+    store.event(stalled, CHILD, {"precheck": {"gates": [a_reading(-3), a_reading(7.5)]}})
+    store.event(stalled, STRANGER, {"precheck": {"gates": [a_reading(70)]}})
+    broken = store.event(stalled, CHILD, {})
+    store.connection.execute("UPDATE events SET detail = 'not json' WHERE event_id = ?", (broken,))
+    a_certified_reading(store, CHILD, 1, [{"id": "deflated_sharpe", "evidence": {"trials": 60}}])
+    a_certified_reading(store, CHILD, 2, [{"id": "deflated_sharpe", "evidence": {"trials": 80}}])
+    skipped = {"id": "deflated_sharpe", "skipped": "no minimum was chosen", "evidence": {}}
+    a_certified_reading(store, CHILD, 3, [skipped, "garbled"])
+    a_certified_reading(store, CHILD, 4, "not json")
+    a_certified_reading(store, CHILD, 5, {"id": "deflated_sharpe"})
+
+    assert looks_module.readings(store, CHILD, "deflated_sharpe") == (25, 40, 60, 80)
+    assert looks_module.readings(store, HYP_ID, "deflated_sharpe") == (25, 40), (
+        "a descendant's reading is of a wider search than this one"
+    )
+    assert looks_module.readings(store, CHILD, "deflated_edge") == ()
+
+
+def test_a_later_stall_is_priced_for_the_reading_before_it_by_the_lane_and_the_child(
+    ws: Workspace, store: StateStore
+) -> None:
+    """The second stall of a search that grew from three draws to six is struck at the nine
+    the two readings price together — in the lane, in the child and on the certificate alike,
+    since none of them records a reading before the child has judged — and the certificate
+    is that reading, so a precheck after it at the same count prices the same nine. (The lane
+    reads the measurement built here and the child the research window it runs, so their
+    estimates differ; what they price is the same.)"""
+    sha = best_with(ws, store, *TIGHT)
+    first = precheck(ws, store, HYP_ID, sha, plan_of(ws))
+    store.event(scheduler.STALLED, HYP_ID, {"best_sha": sha, "precheck": first.payload()})
+    for seq in range(10, 13):
+        a_card(ws, store, FLAT + f"# later {seq}\n".encode(), seq=seq, metric=1.0, best=False)
+
+    lane = precheck(ws, store, HYP_ID, sha, plan_of(ws))
+    made, child = certify_at_stall(ws, store, HYP_ID, sha=sha)
+    after = precheck(ws, store, HYP_ID, sha, plan_of(ws))
+
+    assert (first.evidence["readings"], first.evidence["priced_trials"]) == (1, 3.0)
+    assert (lane.evidence["trials"], lane.evidence["readings"]) == (6, 2)
+    assert lane.evidence["priced_trials"] == 6 * (3 / 3 + 3 / 6)
+    assert lane.evidence["dsr"] < first.evidence["dsr"]
+    assert made is not None and child.evidence == deflation(made)
+    priced = ("trials", "readings", "priced_trials")
+    assert {key: child.evidence[key] for key in priced} == {
+        key: lane.evidence[key] for key in priced
+    }
+    assert after.evidence == lane.evidence

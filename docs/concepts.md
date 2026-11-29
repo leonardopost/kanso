@@ -1350,7 +1350,7 @@ is a card that ran to a result and traded, of the hypothesis or of any it derive
 **trial** is a candidate scored under the objective being deflated — the one the hypothesis
 file each card's run pinned names. A crash produced no metric to compare and a card that
 placed no order did not trade the hypothesis, so neither is a candidate the selection could
-have kept. The expected maximum a deflation measures the result against is that of as many
+have kept. The null maximum a deflation measures the result against is that of as many
 draws as there are candidates, under every objective, from the spread of the trials alone: a
 spread taken across a per-trade edge and a contribution is the spread of neither, but how
 many draws the selection was taken over has no units, and a strategy carried across a re-pin
@@ -1369,7 +1369,7 @@ A seed chosen as the best of a grid run outside kanso was chosen from draws no c
 `hypotheses/<id>/`). Every count by which kanso prices a search adds the settings the
 hypothesis's family declares — summed over the hypotheses `n_trials` counts, a grid two of
 them state counted once — to the cards it counts: the trials `edge_per_trade` holds a card's
-margin to, the candidates a deflation's expected maximum is taken over, the count of two
+margin to, the candidates a deflation's null maximum is taken over, the count of two
 from which a plan must carry its search correction, and the refusal of a search with no
 spread to read. It is a count with no units, so it widens the draws and never the spread: a
 deflation still reads its spread from the trials and is still refused until two of them
@@ -1437,7 +1437,11 @@ to the expected maximum of the cards drawn so far, when that is the larger, make
 that pass grow with the logarithm of the search instead of its length — over 500 cards at
 `k_se` 1, about 3.3 rather than 79, most of them among the first fifty, while the search is
 narrow and `k_se` is the bar. That count is a sum of each card's chance, so it holds however
-alike the cards are (`docs/backlog.md` row 190 says what it leaves open). A real edge pays for
+alike the cards are (`docs/backlog.md` row 190 says what it leaves open). It is the
+expectation on purpose, where the search correction takes the null maximum's quantile
+(*Certification*, below): a card gate screens what a run may keep, and bounding how many
+zero-edge cards it keeps is the screen's question, while whether the one a certificate judges
+cleared its search is the correction's, asked once more with a threshold the planner sets. A real edge pays for
 that bar: simulated on forty clips a session that share a session's luck, as the thousandth
 card, an edge of +1.5 bp a clip passed 0.44 of the time over 60 sessions and 0.88 over 122,
 and +1.0 bp 0.10 and 0.38. On a hypothesis scored on a contribution it is not a choice: the
@@ -2702,7 +2706,7 @@ remedy: run `kanso cert plan demo_mr --replan` to plan again
 ```
 
 The requirement counts cards and the gate counts candidates and trials. `n_trials` is what a
-certificate is stamped with, a baseline and a crash among it; the gate takes its expected
+certificate is stamped with, a baseline and a crash among it; the gate takes its null
 maximum over the candidates, under every objective, and its spread from the trials defined
 above. While fewer than two cards are candidates at all it skips, which passes — nothing has
 yet been chosen over anything. A subject behind two candidates or more with fewer than two
@@ -2721,7 +2725,7 @@ error: demo_mr has 3 cards that ran and traded behind it and 1 of them scored un
 remedy: research it further with `kanso research begin demo_mr` until two cards are scored under wf_contribution_bps
 ```
 
-From the second trial on, the carried strategy is deflated by the expected maximum of every
+From the second trial on, the carried strategy is deflated by the null maximum of every
 candidate behind it, the cards of the earlier objective among them. A daemon stall on such a
 best does not certify it either, and the run goes on. The other route is `cert run --sha` of
 a card scored under the objective before the re-pin: the plan was made for the objective
@@ -2814,8 +2818,8 @@ not made once another has refused (the certificate says so), and the certificati
 read regardless.
 
 The lane's reading is the certificate's exactly — measured on the research suite's
-synthetic workspace, a card the loop itself measured, the probability, the expected maximum
-and the trial counts agree to the last bit, and so do the folds — wherever nothing moved between
+synthetic workspace, a card the loop itself measured, the probability, the bar, the readings
+priced and the trial counts agree to the last bit, and so do the folds — wherever nothing moved between
 the card and the stall that those guards cannot see. Several things can, and these are the ones
 known. A run upgraded mid-way to a build that changed how a return is struck is carded by both
 builds under one criteria version, since an edit between two builds of one version moves no
@@ -2884,7 +2888,7 @@ gates      8 judged · 8 pass · 0 fail · 0 skipped
            pass  research_plateau          dropped=[], floor=2.4966824758492794, keep_fraction=0.25, n_backtests=8, n_fields=4, objective=net_edge_bps, perturb_pct=10.0, perturbations=[{'field': 'entry_z', 'direction': 'up', 'value': 2.2, 'metric': 11.416982463589926}, {'field': 'entry_z', 'direction': 'down', 'value': 1.8, 'metric': 8.965624926453094}, {'field': 'exit_z', 'direction': 'up', 'value': 0.55, 'metric': 9.267995951345217}, {'field': 'exit_z', 'direction': 'down', 'value': 0.45, 'metric': 10.436990288278363}, {'field': 'lookback', 'direction': 'up', 'value': 66, 'metric': 11.539589326698463}, {'field': 'lookback', 'direction': 'down', 'value': 54, 'metric': 8.807022144637795}, {'field': 'notional', 'direction': 'up', 'value': 11000.0, 'metric': 9.986729903397102}, {'field': 'notional', 'direction': 'down', 'value': 9000.0, 'metric': 9.98672990339708}], unperturbed=9.986729903397118
            pass  cost_stress               metric_a=5.146082462397, metric_b=0.14229404757398897, mult_a=2.0, mult_b=3.0, objective=net_edge_bps
            pass  bootstrap                 drawn_from=105, limit_pct=15.0, mdd_p95=0.36279330750000277, n=1000, objective=net_edge_bps, objective_ci90=[7.7637008358315, 12.235547163365215], resampled=sessions, statistic=edge_bps
-           pass  deflated_edge             edge_bps=9.986729903397118, expected_maximum_bps=1.8114901175757312, min_probability=0.95, prior_trials=0, probability=0.9999999999999918, scored_trials=2, standard_error_bps=1.0651735278786558, trades=1003, trial_spread_bps=3.485274634516859, trials=2
+           pass  deflated_edge             bar_bps=6.811998295790903, edge_bps=9.986729903397118, min_probability=0.95, priced_trials=2.0, prior_trials=0, probability=0.9958395987931672, readings=1, scored_trials=2, standard_error_bps=1.0651735278786558, trades=1003, trial_spread_bps=3.485274634516859, trials=2
 objective  net_edge_bps 10.149871 ± 1.322442
 power      resolves 4.202 at 80% · se 1.69 on the certification window from research's 9.987 ± 1.065 · embargoed_window passes 1.00 at the research estimate, 0.00 at zero
 per trade  net 10.16 bp ± 1.319 by session (t 7.7) · 425 trade(s) on 105 session(s)
@@ -3260,30 +3264,34 @@ save two of one subject under one pin, plan and engine, which collide (`docs/bac
 
 The count judges nothing. At every look each gate that judges, the search correction
 included, judges by the threshold of the plan its hypothesis has pinned when the look is
-made, and so does a stall's precheck, in the lane and in the child. A correction that judges
-by a threshold passes a search with no edge with a chance of about the threshold's complement
-at that look, so the lineage's chance of a false pass over its looks at one window is up to
-the sum of each look's own complement — not the threshold, and as good as the correction's
-own probability, which is a normal approximation. Over `L` looks whose corrections all judged
-by one threshold that sum is `L × (1 − threshold)`; it is more where an earlier plan, or a
-sibling's, sat lower, and a look whose correction judged nothing adds up to one: one judged
-under a plan that carried no correction, as one made before the search's second draw is,
-and one whose correction skipped, which passes — as the correction does while fewer than two
-cards are candidates (above), and on a research run too short to give an error or whose
-error is zero, among the reasons a skip names. Each certificate keeps its plan's threshold
-among its correction's `params`, and a correction that skipped records why under `skipped`
-with its `params` unchanged, so the sum is read off the lineage's certificates: the
-complement of the threshold in `params` for a correction that judged, and one for a
-correction that skipped or a plan that carried none. How high the bar should sit at a later
-look is therefore a decision, and it stays the planner's: it is shown the looks already taken
-(`looks`, beside `n_trials`), told that each was judged by its own plan's threshold where its
-correction judged and by none where it judged nothing — and shown neither those thresholds
-nor which looks skipped — and that the threshold it sets adds its complement at every look
-its plan judges where the correction judges, and up to one where it skips, and sets that
-threshold inside the gate's range at a plan or a replan, as it always does. The certificate
-records its look (`holdout`: the window, the look and the lineage), which `cert run` and
-`cert show` print on a `hold-out` line, and `kanso status` gives each hypothesis the looks
-its lineage has taken:
+made, and so does a stall's precheck, in the lane and in the child. What a correction's
+threshold bounds is the readings of the search behind the look (above), not the look: a look
+can pass only on a reading its correction passed, so the lineage's chance of a false pass
+over its looks at one window is up to the sum, over the searches that looked, of each
+search's chance of passing at one of its readings — under `1 − threshold^(1 + ln S)` for a
+search read at one threshold, more where an earlier plan, or a sibling's, sat lower, and as
+good as the correction's normal model of its candidates. It is not the threshold, and not
+`L × (1 − threshold)` either: a later look by a search that already looked is a later
+reading of it, priced there, so over one search's looks that product overstates the sum, and
+where readings that refused stood between two looks it can understate it. And a look whose
+correction judged nothing adds up to one: one judged under a plan that carried no correction,
+as one made before the search's second draw is, and one whose correction skipped, which
+passes — as the correction does while fewer than two cards are candidates (above), and on a
+research run too short to give an error or whose error is zero, among the reasons a skip
+names. Each certificate keeps its plan's threshold among its correction's `params`, a
+correction that skipped records why under `skipped` with its `params` unchanged, and one that
+judged records `readings` and `priced_trials` beside `trials`, so the sum is read off the
+lineage's certificates: each search's threshold in `params` and its `priced_trials` over
+`trials` at its last reading for a correction that judged, and one for a correction that
+skipped or a plan that carried none. How high the bar should sit at a
+later look is therefore a decision, and it stays the planner's: it is shown the looks already
+taken (`looks`, beside `n_trials`), told that each was judged by its own plan's threshold
+where its correction judged and by none where it judged nothing — and shown neither those
+thresholds nor which looks skipped — and that the correction prices its search's readings
+itself, and sets that threshold inside the gate's range at a plan or a replan, as it always
+does. The certificate records its look (`holdout`: the window, the look and the lineage),
+which `cert run` and `cert show` print on a `hold-out` line, and `kanso status` gives each
+hypothesis the looks its lineage has taken:
 
 ```
 $ kanso cert plan demo_mr --replan        # after one certificate; the plan's lines are elided
@@ -3396,16 +3404,54 @@ subject travels with the files even where `state.db` does not.
 Four gates read what the others cannot. `deflated_contribution` is the multiple-testing
 control for a run scored on a contribution, and `deflated_edge` for one scored on a per-trade
 edge, where `deflated_sharpe` skips: the research estimate in basis points per period or per
-trade, against the expected maximum of the search — as many draws as it had candidates and
-declared settings (`prior_trials`), from the spread of its trials in the same units — over
-the estimate's own error, the one its card carried, reported as a probability and held to
-`min_probability` — at a stall, on research data before the certification window is read
-(above). The trials' spread is read robustly, as
-1.4826 times the median absolute deviation of their metrics, so a few trials that blew up — a
-rule that traded itself to ruin, a seed that fired once — do not widen the search past any
-candidate the selection weighed; the spread it used is in the evidence as `trial_spread_bps`.
-`deflated_sharpe` deflates a Sharpe the same way, by the Sharpe's own error and the plain
-spread of its trials, all out of annualised units. Which of the three a plan carries is not
+trade, against the **null maximum** of the search — the best a search of as many draws as it
+had candidates and declared settings (`prior_trials`) throws up when no candidate has an
+edge — at a stall, on research data before the certification window is read (above). Each
+null draw carries the estimate's own error, the one its card carried; the part of it that
+differs from one draw to the next is as wide as the spread of the trials in the same units,
+and the rest is common to them all, as it is to clones of one book. So a search whose trials
+differ by as much as their error is that many independent draws, one whose trials do not
+differ is one draw however often it was drawn, and one whose trials differ by more than their
+error is read as independent draws of that spread. The gate reports, as `probability`, the
+chance that such a search has a best below the estimate, and passes when it reaches
+`min_probability` — which is the estimate reaching `bar_bps`, the null maximum's
+`min_probability`-quantile. A search with no edge therefore passes with the threshold's
+complement: simulated over 10 to 1,000 trials sharing none, half or nine tenths of their
+variance, with the spread read off the trials as the gate reads it, between 0.04 and 0.06
+of such searches pass at 0.95 (`tests/criteria/test_null_maximum.py`). The rule replaced the
+expected maximum of the search plus a whole normal quantile of the estimate's error, which at
+0.95 passed under 2% of searches of independent noise — three in ten thousand at 1,000
+trials — and 1% to 4% where their trials shared half their variance, near the complement only
+where they shared nine tenths: at a spread of one error the bar is now 3.47, 3.88 and 4.14
+errors at 200, 1,000 and 3,000 trials, where it was 4.41, 4.90 and 5.20, and a true edge
+whose research estimate sits 3.46 errors out — a Sharpe of two over three years — clears it
+at 1,000 trials 34% of the time rather than 8%. The trials' spread is read
+robustly, as 1.4826 times the median absolute deviation of their metrics, so a few trials
+that blew up — a rule that traded itself to ruin, a seed that fired once — do not widen the
+search past any candidate the selection weighed; the spread it used is in the evidence as
+`trial_spread_bps`. `deflated_sharpe` deflates a Sharpe the same way, by the Sharpe's own
+error and the plain spread of its trials, all out of annualised units, and reports `dsr`
+against `min_dsr` beside its `bar` and `trial_spread` in those units; over a few independent
+trials its plain spread, which the best itself widens, holds a search with no edge under the
+complement — about one in a hundred and thirty at 0.95 over ten.
+
+**A search read again is priced for its readings.** The correction reads a search at every
+stall's precheck and every certificate, each time on more draws, and a search with no edge
+read that way has another chance to pass each time: at the null maximum's 0.95-quantile of
+its own count, unpriced, ten readings a hundred draws apart pass one with 1 − 0.95 to the
+power 1 + 1/2 + … + 1/10, 0.14. So each reading is priced for the ones before it: the counts
+at which the correction judged the search before — on the `stalled` events and certificates
+of the hypothesis and every hypothesis it derives from — price it at `priced_trials` draws,
+the count times the sum, over the readings, of the share of the search each was the first to
+read, and the bar is the null maximum's quantile over those. It is the level at which every
+reading so far, each struck at it, would pass a search with no edge with the threshold's
+complement together; earlier readings were struck lower, so over a search's life the chance
+runs above the complement, slowly, to at most `1 − threshold^(1 + ln S)`, `S` being
+`priced_trials` over `trials` at the last reading — 0.096 over those ten readings at 0.95,
+where the bar this replaced passed 0.0054. A reading at the count a reading was already
+struck at reads no new draw and adds nothing, so the certificate a passing precheck leads to
+is that precheck's reading, and the evidence says how many readings it priced (`readings`).
+Which of the three a plan carries is not
 the planner's to choose once the hypothesis has two draws, cards and declared settings
 together (above). `min_event_days` is a card gate counting the distinct sessions any fill
 fell on, for a rule that fires on a regime or an

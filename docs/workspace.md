@@ -466,7 +466,7 @@ derived_from: [sox_main]     # this idea was chosen by sox_main's research, so i
 of a grid run outside kanso — a pre-registered sweep, a spreadsheet of settings — was chosen
 from that many draws before its first card ran. State the count, the evidence and its digest,
 and kanso adds the count to every number by which it prices the search: the trials
-`edge_per_trade` widens its margin for, the draws `deflated_*` take their expected maximum
+`edge_per_trade` widens its margin for, the draws `deflated_*` take their null maximum
 over, the count of two from which a plan must carry its search correction, and
 certification's refusal of a search it cannot read a spread for (`docs/concepts.md`, Card).
 It is summed over the family `derived_from` names, so a draft inherits its parent's grid as

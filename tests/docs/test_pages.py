@@ -477,12 +477,14 @@ def test_the_pages_say_a_stall_certifies_only_a_best_whose_research_gates_pass()
 def test_the_pages_say_how_hold_out_looks_are_counted_and_that_they_move_no_bar() -> None:
     """Every certificate is a look at its window, counted over the lineage and recorded
     (`kanso.certify.looks`), and the count judges nothing: each look's correction judges by the
-    threshold of the plan that judged it, where it judges, which bounds the lineage's false
-    passes by the sum of every look's complement, not by the threshold — `L` times one
-    complement only where every look judged by it, since a replan or a sibling's plan sets its
-    own — and every page that
-    states the count says so, so no reader takes a later look for a stricter test than it was,
-    or the planner's threshold for the lineage's level."""
+    threshold of the plan that judged it, where it judges. What that threshold bounds is the
+    readings of the search behind the look, which the correction prices itself, so the
+    lineage's false passes are bounded by the sum over the searches that looked of each one's
+    chance across its readings — not by the threshold, and not by `L` times its complement,
+    which over one search's looks counts one reading many times and misses the readings that
+    refused between them — and every page that states the count says so, so no reader takes a
+    later look for a stricter test than it was, or the planner's threshold for the lineage's
+    level."""
     from kanso.schemas import Holdout
 
     concepts = prose(page("concepts.md"))
@@ -490,22 +492,25 @@ def test_the_pages_say_how_hold_out_looks_are_counted_and_that_they_move_no_bar(
     workspace = prose(page("workspace.md"))
     agents = prose((ROOT / "AGENTS.md").read_text(encoding="utf-8"))
     changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
-    bound = "`L × (1 − threshold)`"
-    for text in (concepts, cli, changelog):
-        assert bound in text
-    assert "lineage's chance of a false pass over its looks at one window is up to the sum of" in (
+    skill = prose(
+        (ROOT / "src" / "kanso" / "skills" / "kanso-certify" / "SKILL.md").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert "`L × (1 − threshold)`" in changelog, "the releases that stated it keep their line"
+    for name, text in (("concepts", concepts), ("cli", cli), ("AGENTS", agents), ("skill", skill)):
+        assert "up to the sum, over the searches that looked, of each" in text, name
+        assert "`1 − threshold^(1 + ln S)`" in text, name
+        assert "not `L × (1 − threshold)`" in text, name
+        assert "only where all `L` judged by one" not in text, name
+    assert "the sum, over the searches that looked, of each one's chance across its readings" in (
+        changelog
+    )
+    assert "lineage's chance of a false pass over its looks at one window is up to the sum," in (
         concepts
     )
-    assert "it is more where an earlier plan, or a sibling's, sat lower" in concepts
-    for text in (cli, changelog, agents):
-        assert "up to the sum of each look's complement of the threshold its correction judged" in (
-            text
-        )
-    for text in (concepts, cli, changelog, agents):
-        assert "only where all `L` judged by one" in text or (
-            "Over `L` looks whose corrections all judged by one threshold that sum is "
-            "`L × (1 − threshold)`" in text
-        )
+    assert "more where an earlier plan, or a sibling's, sat lower" in concepts
+    assert "a later look by a search that already looked is a later reading of it" in concepts
     assert "over `L` looks at one window the lineage's chance of a false pass" not in concepts
     assert "chance of a false pass over `L` looks is up to" not in cli + changelog
     assert "a false pass up to `L × (1 − threshold)`, not the threshold" not in agents
