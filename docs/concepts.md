@@ -1128,6 +1128,71 @@ anchors are there again: a book judged under a second reading is stored beside t
 and not over it, so nothing an operator can edit and undo costs the loop what it has
 already measured.
 
+**A program already run is not run again.** A card is a deterministic function of the bytes it
+runs, the run's pins, the reading it is measured under and the code that runs it — the child
+is hash-seeded and its random state is seeded from the snapshot — and that is why bytes
+already carded under the pins are refused on the ladder. Bytes that differ from a strategy
+already run only in what the compiler drops are that strategy's program, and they are not run
+again either: before the backtest the card's file is read as its syntax tree with every bare
+string statement dropped, docstrings among them, and no comment or layout reaching it
+(`kanso.rerun.fingerprint`), and looked up among the cards replayed under the run's pins and
+this card's reading by the **runner** that would replay it now — a digest of every file of the
+installed kanso, every distribution installed beside it by name and version, the interpreter,
+the machine, and the files of the workspace extensions a card imports. A criteria version is
+not enough for that: it is the package version and a digest of the criteria library, which two
+development builds of one version share, and measured on a live store 24 of 331 pairs of
+cards of one program, scored under one criteria version and one reading, held runs that
+differed. A lane runs half of every card itself — it reads the window, builds the request and
+scores what comes back — with the code it loaded when it started, and it lives for a whole
+run, so the digest is of what the process loaded and is given only while the disk still holds
+it: after an upgrade, an editable install updated in place or an extension edited while it
+runs, a process judges no card on a stored run and vouches for none it replays, until it is
+started again. Nor does it while a dataset the snapshot pins carries another checksum than the
+snapshot recorded, which a load superseding a pinned dataset over its own span leaves under
+the same snapshot id (`docs/backlog.md` row 232). Every card replayed to a result records in
+`measured_by` its program, the runner that replayed it, its reading and how many cards its
+turn ran at once, unless the runner moved while it ran; the baseline is always replayed and
+is recorded the same way. When a match is found the card is judged on that card's stored run,
+scored again with this card's host-alone and benchmark runs — and a measurement that does not
+come back to the stored blob byte for byte is no match, nor is a run whose backtest, as a card
+alone, took longer than a card's budget or held more memory than this card may, since its
+replay could have been killed — through every step a replayed card takes: its gates under its
+own trial count and its own sha, the keep rule against the run's best and on its own lines,
+its signature, and the redundancy check. So it is the card a replay would have made, field
+for field but its cost: a trial, with the number a replay would have given it, so `n_trials`,
+the spread a deflation gate reads and the coverage move exactly as they would have; most often
+`redundant`, because the book it repeats is stored with its number, and a `keep` where it
+beats the run's best. It records the wall of the lookup and no memory, appends a
+`same_program` event naming the card whose run it was and the seconds that card's backtest
+took, and, as the run's first card that traded, strikes the card budget from that backtest's
+wall, as its replay would have.
+
+The rule is built to fail one way. Two files with one fingerprint compile to the same
+instructions on the same names and constants, and differ only in their docstrings, their
+line numbers, their text and the name the runner gives their module, which is the digest of
+their bytes. A strategy reads those through a dunder — `__doc__`, `__name__`, `__module__`,
+`__file__`, `__code__`, a class's `__firstlineno__` — through a frame or a code object, which a
+generator's, a coroutine's or a traceback's attributes reach, or through a module that reads
+source text, such as `inspect` or `traceback`. So a file that names any of those, or any dunder
+but the protocol methods a class defines — as a name, an attribute, a class pattern's keyword,
+an import, a keyword argument or a word in a string it keeps — has no fingerprint and is
+always replayed (`kanso.rerun.SELF_READING`, `kanso.rerun.PROTOCOL`); of the strategy files
+stored in two live workspaces, the only dunder named in more than four was `__init__`. The
+rule reads spellings, so a library function that reads a docstring or a module's name is a
+route only once it is named, and those found are: the builtin `help`, numpy's `info`,
+`source` and `lookfor`, and the engine's `fully_qualified_name` and `to_importable_config`.
+What stays open is the `repr` of a class or a function, which carries the module's name, and
+any such function under a name not yet found; nothing in the engine's fill path reads either. Every other kind of sameness is a miss and costs a
+replay, as before: a renamed variable, two assignments swapped, a threshold no point crosses —
+every program that is another program and holds the same book. Measured read-only on the two
+live stores of 2026-11-29, the rule reaches 338 of soxmr's 15,856 cards (12.2 of 668.4 card
+wall-hours, 1.8%) and 236 of scalp's 9,025 (6.7 of 265.4, 2.5%), and every one of those that ran
+to a result had earned its earlier card's metric to the bit. Renaming function-local
+variables as well would have added about a tenth of a percent of wall for a scope analysis
+whose every slip is a false match. The other redundant cards are other programs, and nothing
+short of their replay says so: matched on the first quarter of the window alone, books flag 34
+of 84 soxmr keeps and 10 of 66 scalp keeps as repeats.
+
 The search driven by a model has a **phase**, and the phase is a rule rather than a mood.
 Misses since the last keep set it: for the first `[research] local_cards` the proposer is
 asked for local changes — a parameter, a threshold, a window — and for the next
@@ -2122,7 +2187,9 @@ string; `__getstate__`, `__reduce__` and `__reduce_ex__`, which hand back an ins
 attributes all at once; `__builtins__`, and a builtin function's `__self__`, which is the
 builtins module and so `open`; and `__traceback__` with the frame attributes, which walk up
 into the harness's own frames. A denied attribute named in a format field —
-`"{0.cache}".format(self)` — is refused as the attribute is.
+`"{0.cache}".format(self)` — is refused as the attribute is, and so is one named as the
+keyword of a class pattern, `case object(__class__=c)`, which reads it as `.__class__`
+does.
 
 Two further denials are about corporate actions rather than about capability, both are
 listed in the same gate's output, and both name their reason there so a proposer can act on

@@ -24,8 +24,9 @@ module because a strategy names it — its only import is kanso's own strategy b
 module's import-time code runs in the card's child process, never in the process that gates
 it.
 
-**Identifiers** are refused wherever they appear — as a name, as an attribute or as an
-import alias — so that a denied capability cannot be reached by a second route. That
+**Identifiers** are refused wherever they appear — as a name, as an attribute, as the
+keyword of a class pattern (`case object(__class__=c)` reads `__class__`) or as an import
+alias — so that a denied capability cannot be reached by a second route. That
 covers the builtins that open files, evaluate strings or reach attributes by name; the
 modules that reach the filesystem, the process or the network; the introspection dunders
 that walk from any object to any other — to an attribute by a name held in a string, to an
@@ -765,20 +766,26 @@ def scan(
             problem = _identifier_problem(node.id, node.lineno, "a name")
             if problem is not None:
                 problems.append(problem)
-        elif isinstance(node, ast.Attribute) and node.attr in DENIED_ATTRIBUTES:
-            why = WHY.get(node.attr)
-            problems.append(
-                f"line {node.lineno}: attribute '.{node.attr}' is denied"
-                + ("" if why is None else f", because {why}")
-            )
-        elif isinstance(node, ast.Attribute) and depth and node.attr in DENIED_UNDER_DEPTH:
-            problems.append(
-                f"line {node.lineno}: attribute '.{node.attr}' is denied under depth, "
-                f"because {WHY_DEPTH}"
-            )
+        elif isinstance(node, ast.Attribute):
+            problems.extend(_attribute_problems(node.attr, node.lineno, depth=depth))
+        elif isinstance(node, ast.MatchClass):
+            # `case object(__class__=c)` reads the attribute a keyword names, as `.attr` does.
+            for attribute in node.kwd_attrs:
+                problems.extend(_attribute_problems(attribute, node.lineno, depth=depth))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             problems.extend(_format_problems(node.value, node.lineno, depth=depth))
     return sorted(set(problems), key=problems.index)
+
+
+def _attribute_problems(attribute: str, lineno: int, *, depth: bool) -> Iterator[str]:
+    """What reading `attribute` breaks: a denied attribute, or one denied under `depth`."""
+    if attribute in DENIED_ATTRIBUTES:
+        why = WHY.get(attribute)
+        yield f"line {lineno}: attribute '.{attribute}' is denied" + (
+            "" if why is None else f", because {why}"
+        )
+    elif depth and attribute in DENIED_UNDER_DEPTH:
+        yield f"line {lineno}: attribute '.{attribute}' is denied under depth, because {WHY_DEPTH}"
 
 
 def _format_fields(text: str) -> Iterator[str]:

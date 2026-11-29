@@ -58,6 +58,7 @@ TABLES: Final = (
     "escalations",
     "events",
     "hypotheses",
+    "measured_by",
     "plans",
     "queue",
     "runs",

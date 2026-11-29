@@ -316,6 +316,33 @@ def test_the_pages_say_a_card_budget_is_struck_from_the_first_card_that_traded()
     assert "**closed:**" in row
 
 
+def test_the_pages_say_a_program_already_run_is_judged_on_its_stored_run() -> None:
+    """A card skips its backtest only as the pages say: one program, one runner as the process
+    loaded it, the event it appends and the budget it strikes; and every word the concepts
+    page names as keeping a file replayed leaves a file naming it with no fingerprint."""
+    from kanso import rerun
+    from kanso.research import loop
+
+    card = next(
+        line for line in page("cli.md").splitlines() if line.startswith("| `kanso research card")
+    )
+    concepts = prose(section(page("concepts.md"), "Card"))
+    skill = prose((ROOT / "src/kanso/skills/kanso-research/SKILL.md").read_text("utf-8"))
+    for text in (card, concepts, skill):
+        assert f"`{loop.SAME_PROGRAM}` event" in text
+    for text in (card, concepts):
+        assert "every distribution installed beside it by name and version" in text
+        assert "first card that traded" in text and "row 232" in text
+    assert "strikes the budget from that backtest's wall" in card
+    assert "strikes the card budget from that backtest's wall" in concepts
+    assert "a lane started before an upgrade judges nothing on a stored run" in card
+    for word in ("__doc__", "__name__", "__module__", "__file__", "__code__", "inspect"):
+        assert f"`{word}`" in concepts
+        assert rerun.fingerprint(f"x = y.{word}\n".encode()) is None
+    assert rerun.fingerprint(b"class A:\n    def __init__(self):\n        pass\n") is not None
+    assert "`kanso.rerun.fingerprint`" in card
+
+
 def test_the_cli_page_says_stop_sees_the_cards_it_left_end() -> None:
     """`stop` once slept a second for the cards its kills left and called that their end; CI
     found one still running when it returned. The page says what it waits on now, what it
