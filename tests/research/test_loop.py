@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,7 @@ from kanso.errors import Exit, KansoError, PreconditionError, ValidationError
 from kanso.hyp import show
 from kanso.nautilus import backtest
 from kanso.research import lanes, loop, passages, records, scheduler
+from kanso.research.keep import UNMEASURED, UNPAIRED, UNREAD
 from kanso.research.results import results_file, results_tsv
 from kanso.schemas import Card, Hypothesis, InstrumentsFile, Resolved, RunRecord, write_yaml
 from kanso.state import StateStore
@@ -763,18 +765,16 @@ def compared(store: StateStore, hyp_id: str) -> list[dict[str, object]]:
     return [event.detail["keep"] for event in events if "keep" in event.detail]  # type: ignore[misc]
 
 
-def test_a_refinement_inside_the_card_s_own_error_is_not_kept_however_well_its_difference_is_known(
+def test_a_refinement_inside_the_card_s_own_error_is_kept_on_the_error_of_its_difference(
     ws: Workspace, store: StateStore
 ) -> None:
     """Two cards over the same sessions share their day-to-day noise, so the difference
-    between them is known far better than either, and the bar is still struck on the larger
-    of the two errors: the card's own.
+    between them is known far better than either, and the bar is struck on that.
 
     A tenth more on every trade earns about a tenth more each session the trough rule
     trades, so the gain is real and small against the card's own error, and the two cards'
     sessions move together, so the difference's own error is about a tenth of either card's.
-    A bar on that error alone would keep it; the rule does not, and it is then the same book
-    inside the same floor, a repeat."""
+    A bar floored by the card's own error refused it; the rule keeps it, and it is the best."""
     hyp_id = classify(ws, store, PAIRED)
     run = loop.begin(ws, store, hyp_id)
     edit(ws, run, REVERTING)
@@ -782,11 +782,9 @@ def test_a_refinement_inside_the_card_s_own_error_is_not_kept_however_well_its_d
     assert best.status == "keep" and compared(store, hyp_id) == [], "nothing to beat yet"
     edit(ws, run, LARGER)
 
-    with pytest.raises(loop.RedundantError):
-        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+    made = loop.card(ws, store, hyp_id, "a tenth more of the same trade")
 
-    made = records.cards_of(store, hyp_id)[-1]
-    assert made.status == "redundant"
+    assert made.status == "keep"
     gain = made.metric - best.metric
     assert 0.0 < gain < 0.5 * made.metric_se, "inside the card's own floor"
     (against,) = compared(store, hyp_id)
@@ -795,7 +793,7 @@ def test_a_refinement_inside_the_card_s_own_error_is_not_kept_however_well_its_d
     assert against["difference"] == pytest.approx(gain)
     assert 0.5 * float(against["se"]) < gain  # type: ignore[arg-type]
     assert float(against["se"]) < 0.2 * made.metric_se  # type: ignore[arg-type]
-    assert records.best_of(store, hyp_id) == (best.strategy_sha, best.metric)
+    assert records.best_of(store, hyp_id) == (made.strategy_sha, made.metric)
 
 
 def test_a_best_that_kept_no_measurement_is_compared_on_the_card_s_own_error_and_says_so(
@@ -824,8 +822,96 @@ def test_a_best_that_kept_no_measurement_is_compared_on_the_card_s_own_error_and
         "difference": made.metric - best.metric,
         "se": made.metric_se,
         "paired": False,
-        "unpaired": loop.UNMEASURED,
+        "unpaired": UNMEASURED,
     }
+    assert records.best_of(store, hyp_id) == (best.strategy_sha, best.metric)
+
+
+def test_a_difference_whose_error_is_not_a_number_is_compared_on_the_card_s_own_error(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bar struck on an error that is not a number would be `min_delta` alone, under any
+    `k_se`, so the comparison reads the card's own error, the one error there is, and the
+    record says why."""
+    hyp_id = classify(ws, store, PAIRED)
+    run = loop.begin(ws, store, hyp_id)
+    edit(ws, run, REVERTING)
+    best = loop.card(ws, store, hyp_id, "the trough rule")
+    paired = records.Measurement.against
+
+    def unread(self: records.Measurement, other: records.Measurement) -> tuple[float, float] | None:
+        found = paired(self, other)
+        return None if found is None else (found[0], math.nan)
+
+    monkeypatch.setattr(records.Measurement, "against", unread)
+    edit(ws, run, LARGER)
+
+    with pytest.raises(loop.RedundantError):
+        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+
+    made = records.cards_of(store, hyp_id)[-1]
+    assert made.status == "redundant", "not kept on its own error, then a repeat"
+    (against,) = compared(store, hyp_id)
+    assert against == {
+        "best": best.sha7,
+        "difference": made.metric - best.metric,
+        "se": made.metric_se,
+        "paired": False,
+        "unpaired": UNREAD,
+    }
+
+
+def test_a_best_whose_measurement_does_not_pair_is_compared_on_the_card_s_own_error(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two measurements struck under readings that moved between them do not pair, so the
+    comparison reads the card's own error and says so."""
+    hyp_id = classify(ws, store, PAIRED)
+    run = loop.begin(ws, store, hyp_id)
+    edit(ws, run, REVERTING)
+    best = loop.card(ws, store, hyp_id, "the trough rule")
+    monkeypatch.setattr(records.Measurement, "pairs", lambda self, other: False)
+    edit(ws, run, LARGER)
+
+    with pytest.raises(loop.RedundantError):
+        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+
+    made = records.cards_of(store, hyp_id)[-1]
+    (against,) = compared(store, hyp_id)
+    assert against == {
+        "best": best.sha7,
+        "difference": made.metric - best.metric,
+        "se": made.metric_se,
+        "paired": False,
+        "unpaired": UNPAIRED,
+    }
+
+
+def test_a_hypothesis_pinned_before_the_paired_rule_keeps_the_rule_its_k_se_was_chosen_for(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A pin that records no keep rule was made when the bar was the larger of the card's own
+    error and the difference's, and its `k_se` was chosen for that: the refinement the paired
+    rule keeps is judged on the card's own error, not kept, and the record says which rule
+    judged it."""
+    hyp_id = classify(ws, store, PAIRED)
+    store.connection.execute(
+        "UPDATE hypotheses SET pins = json_remove(pins, '$.keep_rule') WHERE hyp_id = ?",
+        (hyp_id,),
+    )
+    run = loop.begin(ws, store, hyp_id)
+    edit(ws, run, REVERTING)
+    best = loop.card(ws, store, hyp_id, "the trough rule")
+    edit(ws, run, LARGER)
+
+    with pytest.raises(loop.RedundantError):
+        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+
+    made = records.cards_of(store, hyp_id)[-1]
+    assert made.status == "redundant", "not kept under the floored rule, then a repeat"
+    (against,) = compared(store, hyp_id)
+    assert against["paired"] is True and against["floored"] is True
+    assert against["se"] == made.metric_se
     assert records.best_of(store, hyp_id) == (best.strategy_sha, best.metric)
 
 

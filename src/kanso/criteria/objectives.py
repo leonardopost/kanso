@@ -21,9 +21,9 @@ period's trades moved it, so the trades of one session that one regime moves tog
 priced as one session's worth and not as so many independent draws. Each is widened — never
 narrowed — for serial correlation across periods (`quantities.long_run_factor`). A fold
 whose value is the constant zero by construction contributes nothing. That one number
-is what a card's `metric_se`, the keep floor, the redundancy floor, a certificate's `±`,
-every deflation gate and the power a certification is stated at read; none of them
-computes an error of its own.
+is what a card's `metric_se`, the redundancy floor, a certificate's `±`, every deflation
+gate and the power a certification is stated at read; none of them computes an error of its
+own.
 
 A relative or benchmark objective's error is the paired one wherever the two runs share
 their periods, because the host's own variation is in both and is not what a marginal
@@ -299,12 +299,28 @@ def _influence(fold: CardRun, ratio: float) -> list[float] | None:
 
 
 def _sharpe_variances(
-    run: CardRun, own: Folds, against: CardRun | None, other: Folds
+    run: CardRun,
+    own: Folds,
+    against: CardRun | None,
+    other: Folds,
+    *,
+    influence: bool = False,
 ) -> list[float]:
-    """Each fold's Sharpe's variance by Mertens, or a paired difference's by Memmel.
+    """Each fold's Sharpe's variance by Mertens, or a paired difference's by Memmel, widened
+    for serial correlation by the larger of each run's factor.
 
     A fold where either run's Sharpe is the constant zero — a flat strategy, a hold that
     never moved — has nothing to pair, and its difference varies as the other Sharpe does.
+
+    Under `influence`, which only the keep rule's difference of two cards asks for
+    (`difference`), a paired difference is widened by the factor of its own period-by-period
+    influence too (`_sharpe_influence`), as a contribution's paired error is widened for its
+    differences': what two cards of one run share cancels in their difference, and what is
+    left can persist from one period to the next when neither run's returns do. Measured in
+    November 2026 on 250 synthetic sessions whose two runs shared their noise and each carried
+    an edit's own following an AR(1) at 0.5, the runs' factors alone left the error at 0.59 of
+    the spread the differences had, and 0.84 with it. An objective's own error — a Sharpe over
+    a hold, a marginal Sharpe — is not widened by it.
     """
     mine = long_run_factor(run.returns), moments(run.returns)
     if against is None:
@@ -313,6 +329,9 @@ def _sharpe_variances(
     paired = _paired(run, against)
     rho = correlation(run.returns, against.returns) if paired else None
     factor = max(mine[0], theirs[0])
+    if influence and rho is not None:
+        each = zip(_sharpe_influence(run.returns), _sharpe_influence(against.returns), strict=True)
+        factor = max(factor, long_run_factor([a - b for a, b in each]))
     return [
         sharpe_difference_variance(o.returns, h.returns, o.window, factor, rho)
         if rho is not None and stdev(o.returns) > 0 and stdev(h.returns) > 0
@@ -320,6 +339,16 @@ def _sharpe_variances(
         + sharpe_variance(h.returns, h.window, *theirs)
         for o, h in zip(own, other, strict=True)
     ]
+
+
+def _sharpe_influence(returns: Sequence[float]) -> list[float]:
+    """Each period's first-order contribution to the per-period Sharpe of `returns`:
+    `z − SR·(z² − 1)/2`, `z` the period's return standardised over the window and `SR` the
+    window's mean over its dispersion. Called only on returns that vary."""
+    centre, spread = mean(returns), stdev(returns)
+    ratio = centre / spread
+    standardised = [(r - centre) / spread for r in returns]
+    return [z - ratio * (z * z - 1) / 2 for z in standardised]
 
 
 VARIANCES: Final[Mapping[str, Variances]] = MappingProxyType(
@@ -469,8 +498,15 @@ def difference(
 
     Two runs scored against one host or one hold carry the same host's or hold's part in
     each number, which cancels, so this is the difference of their metrics in every mode.
+    A difference of two Sharpes is widened for the serial correlation of its own influence
+    as well as each run's (`_sharpe_variances`), as a contribution's and an edge's are for
+    their differences'.
     """
-    return _MARGINAL[objective.statistic].compute(run, folds, other)
+    marginal = _MARGINAL[objective.statistic]
+    if objective.statistic != "sharpe":
+        return marginal.compute(run, folds, other)
+    each = _sharpe_variances(run, run.folds(folds), other, other.folds(folds), influence=True)
+    return mean(marginal.fold_values(run, folds, other)), sqrt(fsum(each)) / folds
 
 
 def resolution_seconds(resolution: str) -> float:

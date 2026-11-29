@@ -297,6 +297,36 @@ def test_add_is_refused_while_a_run_is_active(runner: CliRunner, registered: Pat
     assert "active run" in payload(result)["error"]
 
 
+def test_show_and_add_say_which_keep_rule_judges_the_cards(
+    runner: CliRunner, registered: Path
+) -> None:
+    """A hypothesis pinned before pins recorded a keep rule is judged under the floored rule
+    its `k_se` was chosen for, and `hyp show` says so; `hyp add` moves it to the paired rule
+    and prints how often that `k_se` keeps a change worth nothing."""
+    import sqlite3
+
+    with sqlite3.connect(registered / "state.db") as connection:
+        connection.execute("UPDATE hypotheses SET pins = json_remove(pins, '$.keep_rule')")
+    shown = at(runner, registered, "hyp", "show", HYP_ID)
+    assert "own_floor · pinned before the bar was struck on the error of the difference" in (
+        shown.stdout
+    )
+    assert payload(at(runner, registered, "hyp", "show", HYP_ID, "--json"))["keep_rule"] == (
+        "own_floor"
+    )
+
+    added = at(
+        runner, registered, "hyp", "add", registered / "hypotheses" / HYP_ID / "hypothesis.yaml"
+    )
+
+    assert added.exit_code == Exit.OK
+    assert "paired · k_se 0.5 errors of the difference from the best" in added.stdout
+    assert "kept about 0.31 of the time" in added.stdout
+    assert payload(at(runner, registered, "hyp", "show", HYP_ID, "--json"))["keep_rule"] == (
+        "paired"
+    )
+
+
 def test_show_lists_every_registration(runner: CliRunner, registered: Path) -> None:
     result = at(runner, registered, "hyp", "show", "--json")
 
