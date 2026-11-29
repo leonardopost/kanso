@@ -67,10 +67,10 @@ from tests.research.conftest import (
     classify,
 )
 
-RESEARCH_RUN = build_run((3.0, -1.0, 4.0, 2.0, 5.0, -1.0, 6.0, 3.0))
+RESEARCH_RUN = build_run((3.0, -0.5, 4.0, 2.5, 5.0, -0.5, 6.0, 3.0))
 """A research run that earned on six days of eight and in every fold, its error read off all
-eight: a Sharpe 1.96 of its errors out, which the best of three draws of noise reaches with a
-probability of 0.927 and the best of five with 0.881."""
+eight: a Sharpe 2.27 of its errors out, on seven degrees of freedom, which the best of three
+such draws of noise stays under with a probability of 0.916 and the best of five 0.864."""
 
 TIGHT = (1.0001, 0.9999)
 """Two trials beside a best that scored 1.0: a search of three draws, which `RESEARCH_RUN`

@@ -118,12 +118,15 @@ def test_the_certify_skill_counts_a_declared_grid_where_kanso_does() -> None:
 
 def test_the_classify_skill_deflates_a_re_pin_over_a_declared_grid_too() -> None:
     """After a re-pin to another objective certification deflates over the cards behind it and
-    the settings of its family's declared grid, as `kanso.certify.run` counts them."""
+    the settings of its family's declared grid, as `kanso.certify.run` counts them, from the
+    first card scored under the new objective: nothing refuses it until a second."""
     text = skill(PACKAGED, "kanso-classify")
     assert (
-        "deflates by every card behind it and every setting of a grid its family declares in "
+        "`kanso cert run` deflates the first card scored under the new objective, and every one "
+        "after it, by every card behind it and every setting of a grid its family declares in "
         "`prior_trials`"
     ) in text
+    assert "refuses (exit 2) to certify until two cards are scored" not in text
 
 
 def test_the_promote_skill_names_the_one_cost_a_broker_does_not_supply() -> None:

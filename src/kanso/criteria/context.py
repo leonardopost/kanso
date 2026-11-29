@@ -122,6 +122,11 @@ class GateContext:
       its null maximum over this many draws — or over `trial_metrics`'s count where that is
       the larger — since a count has no units to keep apart. It is 1 — no search — wherever
       no caller counts one;
+    * `trial_errors` are the errors `trial_metrics`'s cards recorded beside their metrics,
+      where they recorded one above zero (`kanso.research.records.trial_errors`): a deflation
+      floors the subject's own error at their median, since the error read off the sample
+      selection chose is short of the truth on skewed returns. Empty wherever no caller
+      read them, and then no floor is applied;
     * `readings` are the counts of draws at which the search's correction judged it before —
       at a stall's precheck or a certificate, of the hypothesis or of any it derives from
       (`kanso.certify.looks.readings`) — which a deflation prices beside `trials`, since a
@@ -184,6 +189,7 @@ class GateContext:
     trials: int = 1
     prior_trials: int = 0
     readings: Sequence[int] = ()
+    trial_errors: Sequence[float] = ()
     trial_folds: Callable[[int], TrialFolds | None] | None = None
     lane_dir: Path | None = None
     pinned: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))

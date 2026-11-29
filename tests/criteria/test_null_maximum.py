@@ -3,11 +3,12 @@ the quantile that is its bar, and the price of the readings a search was judged 
 
 What is under test is that a threshold means what it says. A deflation passes a search with
 no edge with at most the threshold's complement — exactly that where its trials are
-independent, and less where they differ in error, move together or repeat one book — and the
-readings it prices hold that complement across every reading of a search so far. Each
-simulation is seeded, so it is deterministic: a search of noise drawn with each trial's own
-error, its best chosen by estimate as the keep rule chooses, and judged as a deflation
-judges it, on its own error and the count of draws. The bands allow for the draws made and
+independent and their errors known, less where they differ in error, move together or repeat
+one book, and at or under it where each error is read off the research window it selects on,
+as a card's is, on returns that skew — and the readings it prices hold that complement across
+every reading of a search so far. Each simulation is seeded, so it is deterministic: a search
+of noise, its best chosen by estimate as the keep rule chooses, and judged as a deflation
+judges it, on its error and the count of draws. The bands allow for the draws made and
 fail a gate laxer than its threshold, and the one for independent trials fails the
 construction this replaced, the expected maximum plus a whole normal quantile of the error,
 which at 0.95 passed such a search three times in ten thousand at a thousand trials.
@@ -16,13 +17,19 @@ which at 0.95 passed such a search three times in ten thousand at a thousand tri
 from __future__ import annotations
 
 from collections.abc import Callable
-from math import exp, log, log1p, sqrt
-from statistics import NormalDist
+from math import atan, exp, floor, log, log1p, pi, sqrt
+from statistics import NormalDist, median
 
 import numpy as np
 import pytest
 
 from kanso.criteria.gates import expected_maximum, null_maximum, null_quantile, priced_trials
+from kanso.criteria.quantities import (
+    long_run_factor,
+    student_t_quantile,
+    student_t_upper,
+    variance,
+)
 
 NORMAL = NormalDist()
 
@@ -164,6 +171,133 @@ def test_a_block_of_cards_repeating_one_book_never_passes_noise_above_the_comple
         1000, equal, block=block, copies_of_best=copies_of_best, seed=int(block * 100)
     )
     assert passed <= CEILING, passed
+
+
+# --- errors read off the window they select on -------------------------------------
+
+
+def a_skewed_draw(rng: np.random.Generator, skew: float, shape: tuple[int, ...]) -> np.ndarray:
+    """Returns of mean zero and spread one: normal, or a negated centred gamma of skewness
+    `skew`, below zero, as a book that collects small gains and takes rare large losses."""
+    if skew == 0.0:
+        return rng.standard_normal(shape)
+    k = 4.0 / skew**2
+    return -(rng.gamma(k, 1.0, shape) - k) / sqrt(k)
+
+
+def long_run_factors(series: np.ndarray) -> np.ndarray:
+    """`quantities.long_run_factor` of every row at once: one plus twice the Bartlett-weighted
+    autocovariances over the variance, at lag `floor(4 (n/100)^(2/9))`, floored at one."""
+    n = series.shape[-1]
+    deviations = series - series.mean(axis=-1, keepdims=True)
+    base = np.sum(deviations * deviations, axis=-1)
+    lags = min(n - 1, floor(4 * (n / 100) ** (2 / 9)))
+    weighted = np.zeros_like(base)
+    for lag in range(1, lags + 1):
+        weighted += (1 - lag / (lags + 1)) * np.sum(
+            deviations[..., lag:] * deviations[..., :-lag], axis=-1
+        )
+    return np.maximum(1.0, 1 + 2 * weighted / base)
+
+
+def read_errors(series: np.ndarray) -> np.ndarray:
+    """The error of each row's mean as a contribution reads it off its own periods: the
+    variance widened by the long-run factor, over the count."""
+    return np.sqrt(series.var(axis=-1, ddof=1) * long_run_factors(series) / series.shape[-1])
+
+
+def test_the_errors_simulated_are_the_ones_a_contribution_reads() -> None:
+    rng = np.random.default_rng(5)
+    for n in (44, 250):
+        rows = a_skewed_draw(rng, -0.6, (3, n)) + 0.2 * rng.standard_normal((3, 1))
+        for row, read in zip(rows, read_errors(rows), strict=True):
+            values = row.tolist()
+            assert read == pytest.approx(sqrt(variance(values) * long_run_factor(values) / n))
+
+
+def estimated(
+    periods: int, skew: float, *, scales: float = 0.0, block: float = 0.0, seed: int
+) -> tuple[float, float]:
+    """The share of simulated searches of 200 trials of noise passed at 0.95 — by a
+    deflation's own rule, the best's error floored at the median of every trial's and its t
+    held to a Student's t of `periods − 1` degrees of freedom, and by the max-test on the
+    best's own error alone. Each trial is `periods` returns of skewness `skew`, at a scale
+    drawn lognormal with spread `scales`; a `block` share of them repeats one book. Every
+    error is read off the trial's own periods, as a card's is: 4,000 searches over 44
+    periods, 2,000 over more."""
+    rng = np.random.default_rng(seed)
+    trials, reps = 200, 4_000 if periods <= 44 else 2_000
+    gate = alone = done = 0
+    while done < reps:
+        chunk = min(int(2e7 // (trials * periods)), reps - done)
+        series = a_skewed_draw(rng, skew, (chunk, trials, periods))
+        if scales:
+            series = series * np.exp(rng.normal(0.0, scales, (chunk, trials, 1)))
+        clones = int(block * trials)
+        if clones:
+            series[:, trials - clones :, :] = series[:, trials - clones : trials - clones + 1, :]
+        estimates, errors = series.mean(axis=-1), read_errors(series)
+        for row, best in enumerate(np.argmax(estimates, axis=1).tolist()):
+            estimate, error = float(estimates[row, best]), float(errors[row, best])
+            floored = max(error, median(errors[row].tolist()))
+            gate += null_maximum(estimate, floored, trials, periods - 1) >= 0.95
+            alone += null_maximum(estimate, error, trials) >= 0.95
+        done += chunk
+    return gate / reps, alone / reps
+
+
+ESTIMATED_CEILING = 0.05 + 3 * sqrt(0.05 * 0.95 / 4_000)
+"""The share a search of noise may pass at 0.95 before 4,000 draws call the gate lax."""
+
+
+@pytest.mark.parametrize(
+    ("periods", "skew", "scales", "block"),
+    [
+        (44, 0.0, 0.0, 0.0),
+        (44, -0.6, 0.0, 0.0),
+        (44, -1.0, 0.0, 0.0),
+        (44, -0.6, 0.5, 0.0),
+        (44, -1.0, 0.5, 0.0),
+        (44, -1.0, 0.5, 0.45),
+        (250, -1.0, 0.0, 0.0),
+        (250, 0.0, 0.5, 0.0),
+    ],
+)
+def test_errors_read_off_the_window_never_pass_skewed_noise_above_the_complement(
+    periods: int, skew: float, scales: float, block: float
+) -> None:
+    """On returns that skew left, the best of a search by estimate is the sample that missed
+    the left tail, so the error read off it is short, and on that error alone the max-test
+    passes noise more often than its threshold says — 0.06 to 0.31 of these at 0.95. Floored
+    at the median of the trials' errors and held to a Student's t of the error's degrees of
+    freedom, it passed 0.002 to 0.049, scales and repeated books included; either half
+    without the other let some of these through above 0.05."""
+    gate, alone = estimated(
+        periods, skew, scales=scales, block=block, seed=periods + int(-skew * 10) + int(scales * 10)
+    )
+    assert gate <= ESTIMATED_CEILING, gate
+    if skew <= -0.6 and not scales:
+        assert alone > ESTIMATED_CEILING, ("the best's own error alone is lax here", alone)
+
+
+@pytest.mark.parametrize("df", [1, 2, 7, 43, 249])
+def test_the_student_t_tail_is_the_quantile_s_inverse_and_the_cauchy_s_at_one(df: int) -> None:
+    for value in (-3.0, 0.0, 0.7, 4.2, 30.0):
+        tail = student_t_upper(value, df)
+        if df == 1:
+            assert tail == pytest.approx(0.5 - atan(value) / pi, abs=1e-12)
+        if 1e-14 < tail < 1 - 1e-14:
+            assert student_t_quantile(1.0 - tail, df) == pytest.approx(value, rel=1e-6, abs=1e-9)
+    assert student_t_upper(5.0, 10**5) == pytest.approx(NORMAL.cdf(-5.0), rel=3e-3)
+
+
+def test_the_null_maximum_on_a_read_error_is_the_maximum_of_student_s_t() -> None:
+    for freedom in (5, 43, 249):
+        for trials in (2, 200, 10**6):
+            bar = null_quantile(0.95, 2.0, trials, freedom)
+            assert null_maximum(bar, 2.0, trials, freedom) == pytest.approx(0.95, abs=1e-9)
+            assert bar > null_quantile(0.95, 2.0, trials), "a read error widens the bar"
+            assert null_maximum(-1e3, 2.0, trials, freedom) < 1e-20
 
 
 # --- the readings ----------------------------------------------------------------------

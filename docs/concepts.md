@@ -3392,33 +3392,45 @@ subject travels with the files even where `state.db` does not.
 Four gates read what the others cannot. `deflated_contribution` is the multiple-testing
 control for a run scored on a contribution, and `deflated_edge` for one scored on a per-trade
 edge, where `deflated_sharpe` skips: the research estimate in basis points per period or per
-trade, over its own error — the one its card carried — against the **null maximum** of the
-search, the best of as many independent standard normals as it had candidates and declared
-settings (`prior_trials`), at a stall, on research data before the certification window is
-read (above). The gate reports, as `probability`, the chance that the best of that many draws
-of noise falls below the estimate's t, and passes when it reaches `min_probability` — which
-is the estimate reaching `bar_bps`, the null maximum's `min_probability`-quantile times the
-error. With no edge, each candidate's estimate over its own error is a standard normal, so
-the subject's is one of them, and the gate passes a search of noise with at most the
-threshold's complement: exactly that where the trials are independent, and less where they
-differ in error — as cards that trade more or less often do — move together or repeat one
-book, since normals correlated at zero or above have a maximum no larger than independent
-ones (Slepian). Simulated at 0.95, 4,000 searches each, it passed 0.046 to 0.053 of searches
-of independent trials of one error from 10 to 1,000 trials, 0.007 to 0.031 where the trials'
-errors differed, 0.0003 to 0.016 where they shared half or nine tenths of their variance and
-0.013 to 0.044 where a tenth to seven tenths of them repeated one book
-(`tests/criteria/test_null_maximum.py`). It reads neither the trials' errors nor their
-spread, so it gives up the credit trials that move together would earn, which only their
-joint returns can measure (`docs/backlog.md` row 347). The rule replaced the expected maximum
-of the search, scaled by the trials' spread, plus a whole normal quantile of the estimate's
-error, which at 0.95 passed under 2% of searches of independent noise — three in ten thousand
-at 1,000 trials: at a spread of one error the bar is now 3.47, 3.88 and 4.14 errors at 200,
-1,000 and 3,000 trials, where it was 4.41, 4.90 and 5.20, and a true edge whose research
-estimate sits 3.46 errors out — a Sharpe of two over three years — clears it at 1,000 trials
-34% of the time rather than 8%. Where the trials barely differed the old bar sat lower, and
-the new one is the stricter of the two. `deflated_sharpe` deflates a Sharpe the same way, by
-the Sharpe's own error, both out of annualised units, and reports `dsr` against `min_dsr`
-beside its `bar` in those units.
+trade, over its error, against the **null maximum** of the search — the best of as many
+Student's t variates as it had candidates and declared settings (`prior_trials`), on the
+degrees of freedom the error was read with — at a stall, on research data before the
+certification window is read (above). The error is the one the estimate's card carried,
+floored at the median of the errors the search's trials recorded (`trial_error_bps`): on
+returns that skew left the best of a search by estimate is the sample that missed the left
+tail, so the error read off it is short — measured in November 2026 at a median of 0.78 to
+0.97 of the truth over 44 to 680 periods — and the other trials' errors were read off samples
+the selection did not choose. The degrees of freedom (`freedom`) are the periods less one, and
+for a per-trade edge, whose error is read period by period, the periods that closed a trade
+less one. The gate reports, as `probability`, the chance that the best of that many variates
+falls below the estimate's t, and passes when it reaches `min_probability` — which is the
+estimate reaching `bar_bps`, the null maximum's `min_probability`-quantile times the error.
+With no edge and its error known, a candidate's estimate over its error is a standard normal,
+and over an error a normal sample reads off itself a Student's t, so the subject's is one of
+the search's: the gate passes a search of noise with the threshold's complement where the
+trials are independent, and with less where they differ in error, move together at zero or
+above or repeat one book, since such normals have a maximum no larger than independent ones
+(Slepian); trials that move together below zero could lift it by up to `−ln threshold`, 0.051
+at 0.95. Simulated at 0.95, on errors known, it passed 0.046 to 0.053 of searches of
+independent trials from 10 to 1,000 and 0.0003 to 0.044 where the errors differed, the trials
+moved together or a tenth to seven tenths of them repeated one book; on errors read off 44 and
+250 periods of returns skewed as far as −1, at scales that differed or not, with or without a
+block of repeats, it passed 0.002 to 0.049 of searches of 200, where the best's own error alone
+passed up to 0.31 and the floor alone or the Student's t alone let some through above 0.05
+(`tests/criteria/test_null_maximum.py`). It reads neither the trials' values nor their spread,
+so it gives up the credit trials that move together would earn, which only their joint returns
+can measure (`docs/backlog.md` row 347). The rule replaced the expected maximum of the search,
+scaled by the trials' spread, plus a whole normal quantile of the estimate's error, which at
+0.95 passed under 2% of searches of independent noise — three in ten thousand at 1,000 trials.
+At a spread of one error and an error known the bar is now 3.47, 3.88 and 4.14 errors at 200,
+1,000 and 3,000 trials, where it was 4.41, 4.90 and 5.20 — 3.99 at 1,000 on 155 degrees of
+freedom and 4.28 on 43 — and a true edge whose research estimate sits 3.46 errors out, a
+Sharpe of two over three years of weeks, clears it at 1,000 trials 30% of the time rather than
+8%. Where the trials spread less than about 0.69 of the subject's error the old bar sat lower,
+and the new one is the stricter of the two. `deflated_sharpe` deflates a Sharpe the same way,
+by the Sharpe's error and the trials' recorded errors, all out of annualised units, on the
+returns less one as its degrees of freedom, and reports `dsr` against `min_dsr` beside its
+`bar` and `trial_error` in those units.
 
 **A search read again is priced for its readings.** The correction reads a search at every
 stall's precheck and every certificate, each time on more draws, and a search with no edge

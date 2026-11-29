@@ -4,7 +4,7 @@ stage: cert
 required: false
 reads: research
 deflates: [wf_sharpe_net, marginal_wf_sharpe, wf_sharpe_vs_hold]
-meaningful_when: "The search correction for a Sharpe: the research Sharpe against the threshold-quantile of the search's null maximum, readings priced. Required, threshold set, from the second card."
+meaningful_when: "The search correction for a Sharpe: its t, error floored at the trials' median, against the threshold-quantile of the search's null maximum, readings priced. Required from the second card."
 params: {min_dsr: float}
 ranges: {min_dsr: [0.9, 0.999]}
 impl: kanso.criteria.gates.deflated_sharpe

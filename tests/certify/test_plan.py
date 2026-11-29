@@ -597,7 +597,8 @@ def test_the_planner_is_told_the_looks_its_lineage_has_taken_and_what_its_thresh
     ) in seen[0].system
     assert (
         "and passes it where it reaches that maximum's threshold-quantile, so a search with no "
-        "edge passes its first reading with a chance of at most 1 − threshold"
+        "edge passes its first reading with a chance of 1 − threshold where its candidates are "
+        "independent normals and their errors known"
     ) in seen[0].system
     assert (
         "it strikes each at the level at which every reading so far, each at that level, would "

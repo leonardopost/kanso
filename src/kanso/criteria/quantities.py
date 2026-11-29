@@ -33,7 +33,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import date
-from math import cos, floor, fsum, pi, sin, sqrt, tan
+from math import atan, cos, floor, fsum, pi, sin, sqrt, tan
 
 import numpy as np
 
@@ -98,6 +98,16 @@ def student_t_quantile(probability: float, df: int) -> float:
         else:
             high = middle
     return sqrt(df) * tan(low)
+
+
+def student_t_upper(value: float, df: int) -> float:
+    """`P(T > value)` for a Student's t of `df` degrees of freedom, `df` at least one: half
+    of what `P(|T| ≤ value)` leaves (Abramowitz and Stegun 26.7.3 and 26.7.4, as
+    `student_t_quantile` reads it), taken as the upper tail itself so a tail of a billionth
+    keeps its digits; below zero, one less the tail of its mirror."""
+    if value < 0.0:
+        return 1.0 - student_t_upper(-value, df)
+    return (1.0 - _t_central(atan(value / sqrt(df)), df)) / 2.0
 
 
 def _t_central(theta: float, df: int) -> float:

@@ -1417,9 +1417,28 @@ def test_deflated_sharpe_deflates_by_the_error_the_card_carried() -> None:
     assert result.evidence["sharpe"] == pytest.approx(estimate / scale)
     assert result.evidence["standard_error"] == pytest.approx(error / scale)
     assert (result.evidence["readings"], result.evidence["priced_trials"]) == (1, 4.0)
-    assert result.evidence["dsr"] == pytest.approx(null_maximum(estimate / scale, error / scale, 4))
-    assert result.evidence["bar"] == pytest.approx(null_quantile(0.5, error / scale, 4))
+    assert (result.evidence["freedom"], result.evidence["trial_error"]) == (7, None)
+    assert result.evidence["dsr"] == pytest.approx(
+        null_maximum(estimate / scale, error / scale, 4, 7)
+    )
+    assert result.evidence["bar"] == pytest.approx(null_quantile(0.5, error / scale, 4, 7))
     assert "expected_maximum" not in result.evidence, "the rule takes the maximum's quantile"
+
+
+def test_deflated_sharpe_floors_its_error_at_the_median_the_trials_recorded() -> None:
+    """The trials' errors are recorded annualised, as the card's own is, and taken out of
+    annualised units with it; the Sharpe is judged on the larger of its own and their
+    median, which can only lower its t."""
+    alone = deflated_sharpe.evaluate(sharpe_context()).evidence
+    scale = periods_per_year(build_run((3.0, -1.0, 4.0, 1.0, 5.0, -2.0, 6.0, 2.0))) ** 0.5
+    wide = 3 * alone["standard_error"] * scale
+    floored = deflated_sharpe.evaluate(sharpe_context(trial_errors=(wide, wide, 0.1))).evidence
+    narrow = deflated_sharpe.evaluate(sharpe_context(trial_errors=(1e-9, 1e-9))).evidence
+
+    assert floored["trial_error"] == pytest.approx(3 * alone["standard_error"])
+    assert floored["standard_error"] == alone["standard_error"], "its own, as the card read it"
+    assert floored["dsr"] < alone["dsr"] and floored["bar"] == pytest.approx(3 * alone["bar"])
+    assert {**narrow, "trial_error": None} == alone, "a narrower median moves nothing"
 
 
 def test_deflated_sharpe_passes_exactly_where_the_estimate_reaches_the_bar() -> None:

@@ -110,24 +110,24 @@ before the window was read, so nothing the window shows spares or moves them.
 
 **A search is priced in full, or no certificate is written.** The deflation a plan must carry
 from the search's second draw takes its null maximum over every card of the hypothesis's family
-that ran and traded, under any objective, priced for every reading it made of the search
-before — each stall precheck and certificate of the family at which it judged
+that ran and traded, under any objective, priced for every reading it made of the search before
+— each stall precheck and certificate of the family at which it judged
 (`kanso.certify.looks.readings`, `kanso.criteria.gates.priced_trials`) — and holds the
-subject's own t to it (`kanso.criteria.gates.null_maximum`), so it needs the count and no
-spread: a hypothesis re-pinned to another objective carries across the strategy the earlier
-search selected, and the certificate prices that search from the first card scored under the
-new objective on. The settings the family declares tried outside kanso in the grids that
-chose its seeds (`kanso.research.records.prior_trials`) are draws of the same search, so they
-join the cards in every count here — the draws and the count of two from which a plan carries
-the correction — and the certificate's `n_trials` stays kanso's cards. One case is refused
-before anything runs, because it would otherwise be a certificate whose correction judged
-nothing and so passed: a subject scored under an objective whose correction the pinned plan
-does not carry, with its threshold, once the search has two draws — `cert run --sha` of a
-card from before the re-pin, whose plan was made for the objective the hypothesis has now.
-That route is refused too for a subject scored under an objective a cert gate guards —
-`entry_timing` on a contribution or a Sharpe — when the plan does not carry the gate with
-every parameter set, at any number of cards: its certificate would credit a drift held as
-timing.
+subject's t to it, on its error floored at the median of the errors the scored cards recorded
+(`kanso.criteria.gates.null_maximum`), so it needs the count and no spread: a hypothesis
+re-pinned to another objective carries across the strategy the earlier search selected, and the
+certificate prices that search from the first card scored under the new objective on. The
+settings the family declares tried outside kanso in the grids that chose its seeds
+(`kanso.research.records.prior_trials`) are draws of the same search, so they join the cards in
+every count here — the draws and the count of two from which a plan carries the correction —
+and the certificate's `n_trials` stays kanso's cards. One case is refused before anything runs,
+because it would otherwise be a certificate whose correction judged nothing and so passed: a
+subject scored under an objective whose correction the pinned plan does not carry, with its
+threshold, once the search has two draws — `cert run --sha` of a card from before the re-pin,
+whose plan was made for the objective the hypothesis has now. That route is refused too for a
+subject scored under an objective a cert gate guards — `entry_timing` on a contribution or a
+Sharpe — when the plan does not carry the gate with every parameter set, at any number of
+cards: its certificate would credit a drift held as timing.
 
 **Every certificate is a look at its window, and records which.** The certificates the
 subject's lineage has already made at a certification window intersecting the subject's
@@ -969,6 +969,7 @@ def _research_context(
         benchmark_run=researched.benchmark,
         benchmark_research_run=researched.benchmark,
         trial_metrics=records.trial_metrics(store, hyp.id, objective),
+        trial_errors=records.trial_errors(store, hyp.id, objective),
         trials=max(records.candidates(store, hyp.id) + prior, 1),
         prior_trials=prior,
         readings=readings_of(store, hyp.id, planned.id) if planned.id == correction else (),

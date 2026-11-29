@@ -127,6 +127,7 @@ import zlib
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, date, datetime
+from math import isfinite
 from typing import TYPE_CHECKING, Any, Final
 
 import yaml
@@ -189,6 +190,7 @@ __all__ = [
     "strike_budget",
     "superseded",
     "trial_folds",
+    "trial_errors",
     "trial_metrics",
     "unset_best",
 ]
@@ -595,16 +597,40 @@ def trial_metrics(store: StateStore, hyp_id: str, objective_id: str) -> list[flo
     ]
 
 
+def trial_errors(store: StateStore, hyp_id: str, objective_id: str) -> list[float]:
+    """The error each of `trial_metrics`'s cards recorded beside its metric, `metric_se`,
+    wherever it recorded one above zero: the errors a deflation floors the subject's own at
+    the median of (`kanso.criteria.gates`).
+
+    On left-skewed returns the best of a search by estimate is the sample that missed the
+    left tail, so the error read off that same sample is short of the truth — a median of
+    0.78 to 0.97 of it, measured in November 2026 at 44 to 680 periods — and a correction
+    that divides by it alone passed searches of noise up to 0.47 of the time at 0.95. The
+    errors the other trials recorded were read off samples the selection did not choose, and
+    their median is the floor. A card that recorded none, as a crash does, adds nothing.
+    """
+    rows = _trial_rows(store, hyp_id)
+    scored = _objectives_of(store, rows)
+    return [
+        float(row["metric_se"])
+        for row in rows
+        if scored[str(row["hypothesis_sha"])] == objective_id
+        and row["metric_se"] is not None
+        and isfinite(float(row["metric_se"]))
+        and float(row["metric_se"]) > 0.0
+    ]
+
+
 def _trial_rows(store: StateStore, hyp_id: str) -> list[sqlite3.Row]:
     """Every card of the hypothesis's family that ran to a result and traded, in the order
-    they were recorded: its `card_id`, `strategy_sha`, `measured_sha` and `metric`, and the
-    `hypothesis_sha` its run pinned. The one set `trial_metrics` and `trial_folds` read, so the
-    trials a deflation's spread is taken over and the trials a selection is ranked among are
-    the same cards."""
+    they were recorded: its `card_id`, `strategy_sha`, `measured_sha`, `metric` and
+    `metric_se`, and the `hypothesis_sha` its run pinned. The one set `trial_metrics`,
+    `trial_errors` and `trial_folds` read, so the trials a deflation counts and floors its
+    error by and the trials a selection is ranked among are the same cards."""
     ids = family(store, hyp_id)
     return store.connection.execute(
         "SELECT cards.card_id, cards.strategy_sha, cards.measured_sha, cards.metric,"
-        " runs.hypothesis_sha FROM cards JOIN runs USING (run_id)"
+        " cards.metric_se, runs.hypothesis_sha FROM cards JOIN runs USING (run_id)"
         f" WHERE cards.hyp_id IN ({_placeholders(ids)})"
         " AND cards.status != 'crash' AND cards.n_trades > 0"
         " ORDER BY cards.card_id",

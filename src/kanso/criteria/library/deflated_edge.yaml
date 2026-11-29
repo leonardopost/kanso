@@ -4,7 +4,7 @@ stage: cert
 required: false
 reads: research
 deflates: [net_edge_bps, marginal_net_edge_bps]
-meaningful_when: "The search correction for a per-trade edge: the research edge against the threshold-quantile of the search's null maximum, readings priced. Required, threshold set, from the second card."
+meaningful_when: "The search correction for a per-trade edge: its t, error floored at the trials' median, against the threshold-quantile of the search's null maximum, readings priced. Required from the second card."
 params: {min_probability: float}
 ranges: {min_probability: [0.9, 0.999]}
 impl: kanso.criteria.gates.deflated_edge

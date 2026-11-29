@@ -83,7 +83,7 @@ def test_the_search_is_counted_across_objectives() -> None:
     assert alone.evidence["trials"] == alone.evidence["scored_trials"] == 2
     assert carried.evidence["trials"] == 300 and carried.evidence["scored_trials"] == 2
     error = carried.evidence["standard_error_bps"]
-    assert carried.evidence["bar_bps"] == pytest.approx(null_quantile(0.5, error, 300))
+    assert carried.evidence["bar_bps"] == pytest.approx(null_quantile(0.5, error, 300, 7))
     assert carried.evidence["bar_bps"] > alone.evidence["bar_bps"]
     assert carried.evidence["probability"] < alone.evidence["probability"]
 
@@ -166,8 +166,9 @@ def test_deflated_contribution_deflates_by_the_error_the_card_carried() -> None:
     result = deflated_contribution.evaluate(contribution_context())
 
     assert result.evidence["standard_error_bps"] == pytest.approx(error)
-    assert result.evidence["probability"] == pytest.approx(null_maximum(estimate, error, 4))
-    assert result.evidence["bar_bps"] == pytest.approx(null_quantile(0.5, error, 4))
+    assert result.evidence["freedom"] == 7, "eight periods"
+    assert result.evidence["probability"] == pytest.approx(null_maximum(estimate, error, 4, 7))
+    assert result.evidence["bar_bps"] == pytest.approx(null_quantile(0.5, error, 4, 7))
     assert (result.evidence["readings"], result.evidence["priced_trials"]) == (1, 4.0)
     assert "expected_maximum_bps" not in result.evidence
 
@@ -196,6 +197,7 @@ def test_a_mean_s_deflation_prices_the_readings_of_its_search_before_this_one(
             read.get("contribution_bps", read.get("edge_bps")),
             read["standard_error_bps"],
             800.0,
+            read["freedom"],
         )
     )
     assert again == alone
@@ -222,9 +224,10 @@ def edge_context(**overrides: Any) -> Any:
 
 
 def test_deflated_edge_deflates_the_research_edge_by_its_per_trade_error() -> None:
-    """20 bp a trade over eight trades of variance 800/7 is known to 3.78 bp. The best t of
-    three draws of noise reaches 2.12 one time in twenty, so the bar is 8.02 bp, and 20 bp
-    clears it by more than three of its errors."""
+    """20 bp a trade over eight trades of variance 800/7, one a session, is read as 3.78 bp
+    on seven degrees of freedom. The best of three Student's t variates of seven reaches 2.63
+    one time in twenty, so the bar is 9.94 bp, and 20 bp clears it by more than two and a
+    half of its errors."""
     error = (800 / 7) ** 0.5 / 8**0.5
 
     result = deflated_edge.evaluate(edge_context())
@@ -232,9 +235,10 @@ def test_deflated_edge_deflates_the_research_edge_by_its_per_trade_error() -> No
     assert result.passed and result.skipped is None
     assert result.evidence["edge_bps"] == pytest.approx(20.0)
     assert result.evidence["standard_error_bps"] == pytest.approx(error)
-    assert result.evidence["bar_bps"] == pytest.approx(8.017, abs=1e-3)
-    assert result.evidence["bar_bps"] == pytest.approx(null_quantile(0.95, error, 3))
-    assert result.evidence["probability"] == pytest.approx(null_maximum(20.0, error, 3))
+    assert result.evidence["freedom"] == 7, "eight sessions closed a trade"
+    assert result.evidence["bar_bps"] == pytest.approx(9.941, abs=1e-3)
+    assert result.evidence["bar_bps"] == pytest.approx(null_quantile(0.95, error, 3, 7))
+    assert result.evidence["probability"] == pytest.approx(null_maximum(20.0, error, 3, 7))
     assert (result.evidence["trials"], result.evidence["trades"]) == (3, 8)
 
 
@@ -258,15 +262,32 @@ def test_a_mean_s_deflation_states_how_many_of_its_draws_a_grid_declared(
 
 
 def test_deflated_edge_fails_an_edge_a_wide_search_would_have_found_by_chance() -> None:
-    """20 bp a trade is 5.29 of its errors: clear of the 0.95-quantile of the best of 600
-    draws of noise, 3.76, and short of a million's, 5.32 — a search that wide finds that much
-    by chance."""
-    cleared = deflated_edge.evaluate(edge_context(trial_metrics=(-60.0, 0.0, 60.0) * 200))
-    result = deflated_edge.evaluate(edge_context(trials=1_000_000))
+    """20 bp a trade is 5.29 of its errors over seven degrees of freedom: clear of the
+    0.95-quantile of the best of three such draws of noise, 2.63, and short of the best of
+    600, 7.24 — a search that wide finds that much by chance."""
+    cleared = deflated_edge.evaluate(edge_context())
+    result = deflated_edge.evaluate(edge_context(trials=600))
 
     assert cleared.passed and cleared.evidence["bar_bps"] < 20.0
     assert not result.passed and result.skipped is None
     assert result.evidence["bar_bps"] > 20.0
+
+
+def test_a_mean_s_deflation_floors_its_error_at_the_median_the_trials_recorded() -> None:
+    """The best by estimate is the sample whose own error reads short where returns skew left;
+    the median of the errors the trials recorded floors it, and a narrower median moves
+    nothing."""
+    alone = deflated_edge.evaluate(edge_context()).evidence
+    floored = deflated_edge.evaluate(edge_context(trial_errors=(8.0, 9.0, 10.0))).evidence
+    narrow = deflated_edge.evaluate(edge_context(trial_errors=(0.5, 1.0))).evidence
+
+    assert (floored["trial_error_bps"], floored["standard_error_bps"]) == (
+        9.0,
+        alone["standard_error_bps"],
+    )
+    assert floored["bar_bps"] == pytest.approx(null_quantile(0.95, 9.0, 3, 7))
+    assert not floored["probability"] > alone["probability"]
+    assert {**narrow, "trial_error_bps": None} == alone
 
 
 def test_the_marginal_edge_is_deflated_against_the_host_paired_by_period() -> None:
