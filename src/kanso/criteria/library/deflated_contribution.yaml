@@ -5,7 +5,7 @@ books: true
 required: false
 reads: research
 deflates: [wf_contribution_bps, marginal_wf_contribution_bps]
-meaningful_when: "The search correction for a contribution: its research t against the trials' resampled maximum t with no edge anywhere, unstored trials priced. Required, threshold set, from the second card."
+meaningful_when: "The search correction for a contribution: its research t against the trials' resampled maximum t, each later reading held to threshold^(1/S). Required, threshold set, from the second card."
 params: {min_probability: float}
 ranges: {min_probability: [0.9, 0.999]}
 impl: kanso.criteria.gates.deflated_contribution

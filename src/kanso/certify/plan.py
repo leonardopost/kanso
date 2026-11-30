@@ -83,7 +83,9 @@ at the threshold raised for those before it (`kanso.criteria.gates.priced`), and
 records how many there have been and the chance a search with no edge passed one of them, each
 at the level it was struck at (`PlanInputs.readings`, `PlanInputs.readings_bound`), shown
 beside `looks` with the rule that over `S` readings that chance stays under
-`1 − threshold ** (1 + ln S)`. Where the threshold sits given it is the planner's answer.
+`1 − threshold ** (1 + ln S)` where every reading was struck so — readings struck before kanso
+priced them were held to the threshold, and `readings_bound`, struck from the level each was
+held to, says what they cost. Where the threshold sits given it is the planner's answer.
 
 **The plan is pinned and changes only by replanning.** It lives at
 `certificates/<hyp>/plan.yaml`; reading it again returns it rather than paying for a
@@ -479,11 +481,19 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
             "store kept the trials' per-period series on the subject's grid it resamples them "
             "jointly, a studentized reality check, and prices every draw no series stands for — "
             "a card that kept none, a card of another objective, a declared setting — as one "
-            "more draw of that null; measured on searches of noise its false pass at one look is "
-            "at or under 1 − threshold. Where no series was kept it falls back to the expected "
-            "maximum of the search from the trials' spread, which holds no such size: measured "
-            "at 0.95 on 200 trials of noise it passed 0.003 of searches whose trials shared one "
-            "scale and 0.20 of those where a tenth of the trials were five times as volatile",
+            "more draw of that null. Its false pass at one look is measured at or under "
+            "1 − threshold on the searches of noise it was tested on — trials independent, "
+            "correlated, cloned, of unequal scale, mostly in cash, skewed, few stored among "
+            "many unstored, and returns that persist as an AR(1) up to 0.8, alone and beside a "
+            "factor every trial shares — and on nothing else. Where no series was kept, where "
+            "the stored rows cannot price the draws they do not hold, or where the research "
+            "window or the "
+            "trials' persistence leaves fewer than fifteen independent periods to resample, it "
+            "falls back to the expected maximum of the search from the trials' spread, which "
+            "holds no such size: "
+            "measured at 0.95 on 200 trials of noise it passed 0.003 of searches whose trials "
+            "shared one scale and 0.20 of those where a tenth of the trials were five times as "
+            "volatile",
             "looks is how many certificates this hypothesis's lineage — every registered "
             "hypothesis joined to it by derived_from, either way — has already made that read a "
             "window sharing a day with the certification window its subject is read on — the one "
@@ -515,9 +525,12 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
             "threshold^(1/S), S the sum over every reading so far, this one among them, of the "
             "share of the draws it was the first to read: as if each reading were the last, "
             "every reading so far passes a search with no edge with 1 − threshold together. "
-            "Struck as each was, at its own level, the chance runs above that, and over S "
-            "readings stays under 1 − threshold^(1 + ln S): about 0.10 at 0.95 over ten "
-            "readings evenly spaced, where one reading is 0.05. That is the search's chance "
+            "Struck as each was, at its own level, the chance runs above that: over S readings "
+            "all struck this way it stays under 1 − threshold^(1 + ln S), about 0.10 at 0.95 "
+            "over ten readings evenly spaced, where one reading is 0.05. Readings struck before "
+            "kanso priced them were held to the threshold itself, so they add their whole "
+            "share: readings_bound, struck from the level each reading was held to, is the "
+            "chance across them all and can exceed that bound. That is the search's chance "
             "across its readings, beside the lineage's across its looks above",
         ]
     )

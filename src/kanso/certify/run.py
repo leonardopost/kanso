@@ -109,9 +109,10 @@ plateau then refuses a loss itself before moving anything. The research gates we
 before the window was read, so nothing the window shows spares or moves them.
 
 **A search is priced in full, or no certificate is written.** The deflation a plan must carry
-from the search's second draw takes its expected maximum over every card of the hypothesis's family
-that ran and traded, under any objective, and its spread from the cards scored under the
-subject's own (`kanso.criteria.gates._searched`): a hypothesis re-pinned to another
+from the search's second draw prices the selection over every card of the hypothesis's family
+that ran and traded, under any objective (`kanso.criteria.gates._searched`), against the null
+the stored series of the cards scored under the subject's own resample, or the expected
+maximum from those cards' spread where they cannot price it: a hypothesis re-pinned to another
 objective carries across the strategy the earlier search selected, and it is that search
 the certificate prices. The settings the family declares tried outside kanso in the grids
 that chose its seeds (`kanso.research.records.prior_trials`) are draws of the same search,

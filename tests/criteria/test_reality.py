@@ -16,14 +16,22 @@ or under the threshold's complement within the draws' error.
 from __future__ import annotations
 
 import random
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import timedelta
 from math import sqrt
+from statistics import NormalDist, variance
 
 import numpy as np
 import pytest
 
+from kanso.criteria.gates import expected_maximum, robust_variance
 from kanso.criteria.objectives import REGISTRY
 from kanso.criteria.reality import (
+    EFFECTIVE,
+    TAIL,
+    Layout,
     atoms,
     block_length,
     layout,
@@ -156,6 +164,22 @@ def test_a_check_reproduces_and_its_bar_is_where_its_probability_reaches_the_lev
     assert priced.bar > first.bar, "fifty more draws raise the bar"
 
 
+def test_a_row_whose_fold_closed_no_trade_is_read_without_a_warning() -> None:
+    """A trial that traded in one fold of four has no periods of trades in the other three, and
+    the error of each of those folds' edges is read over no lag at all, without dividing by
+    nothing on the way."""
+    grid = layout(build_run((0.0,) * 40), 4)
+    assert grid is not None
+    rng = np.random.default_rng(4)
+    own = np.zeros((2, 2, 40))
+    own[:, 1, :] = rng.poisson(1.5, (2, 40))
+    own[1, 1, 10:] = 0.0
+    own[:, 0, :] = rng.standard_normal((2, 40)) * np.sqrt(own[:, 1, :])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        reality_check("edge_bps", own, None, grid, 2.0, 0, 0.95, seed=3, resamples=99)
+
+
 def test_a_row_that_reads_little_or_no_error_on_a_resample_does_not_set_the_bar() -> None:
     """Two trials of a recorded search that traded on a handful of periods of seven hundred
     and twenty and lost on them overall. The first, drawn without either of its two periods —
@@ -199,9 +223,15 @@ def a_search(
     trials: int,
     periods: int,
 ) -> np.ndarray:
-    """`trials` series of noise over `periods` periods, shaped as a review shaped them."""
+    """`trials` series of noise over `periods` periods, shaped as a review shaped them: `arN`
+    makes each trial's own series an AR(1) at φ 0.N, before any factor joins it."""
     x = a_draw(rng, skew, (trials, periods))
-    if design == "factor":
+    if "ar" in design:
+        phi = int(design[design.index("ar") + 2]) / 10
+        shock = x.copy()
+        for period in range(1, periods):
+            x[:, period] = phi * x[:, period - 1] + sqrt(1 - phi * phi) * shock[:, period]
+    if design.startswith("factor"):
         x = sqrt(0.5) * x + sqrt(0.5) * a_draw(rng, skew, (1, periods))
     elif design == "cash":
         x = x * (rng.random((trials, periods)) < 0.3)
@@ -215,99 +245,204 @@ def a_search(
     return x
 
 
-SEARCHES = 400
-CEILING = 0.05 + 3 * sqrt(0.05 * 0.95 / SEARCHES)
-"""The share of searches of noise the check may pass at 0.95 before 400 of them call it lax."""
+def gate_passes(
+    statistic: str, series: np.ndarray, grid: Layout, *, stored: int, seed: int, resamples: int
+) -> bool:
+    """Whether the correction passes the best of a search at 0.95, decided as the gate decides
+    it: every trial of `series` a draw of the search, `stored` of them — the best among them —
+    the rows the store kept and the rest priced by their count; the reality check, or, where
+    the rows' windows hold too few independent periods or cannot price the rest, the expected
+    maximum of the search from
+    the spread of every trial's estimate (`variance` for a Sharpe, `robust_variance` else)."""
+    estimates, errors = measure(statistic, series, None, grid)
+    best = int(np.argmax(estimates))
+    if not errors[best] > 0:
+        return False
+    order = np.concatenate(([best], np.setdiff1d(np.arange(len(series)), [best])))
+    unstored = len(series) - stored
+    found = reality_check(
+        statistic,
+        series[order[:stored]],
+        None,
+        grid,
+        float(estimates[best] / errors[best]),
+        unstored,
+        0.95,
+        seed=seed,
+        resamples=resamples,
+    )
+    if found.effective < EFFECTIVE or (unstored and found.tail < TAIL):
+        spread = (variance if statistic == "sharpe" else robust_variance)(estimates.tolist())
+        bar = expected_maximum(spread, len(series))
+        return NormalDist().cdf((float(estimates[best]) - bar) / float(errors[best])) >= 0.95
+    return found.probability >= 0.95
 
 
-def passed(
-    statistic: str,
-    design: str,
-    skew: float,
-    periods: int,
-    folds: int,
-    *,
-    trials: int = 60,
-    unstored: int = 0,
-    seed: int,
-) -> float:
-    """The share of seeded searches of noise whose best the check passes at 0.95, on 199
-    resamples. The best is the largest estimate among every trial, stored or not: `unstored`
-    more are drawn and judged only through their count, as a trial the store never kept is."""
+@dataclass(frozen=True)
+class Cell:
+    """One design of search: its objective, its shape and how many of its trials are stored."""
+
+    statistic: str
+    design: str
+    skew: float
+    periods: int
+    folds: int = 4
+    trials: int = 60
+    stored: int = 0
+    resamples: int = 199
+
+
+def passes(cell: Cell, searches: int, seed: int) -> int:
+    """How many of `searches` seeded searches of noise shaped as `cell` the gate passes."""
     rng = np.random.default_rng(seed)
-    grid = layout(build_run((0.0,) * periods), folds)
+    grid = layout(build_run((0.0,) * cell.periods), cell.folds)
     assert grid is not None
     hits = 0
-    for search in range(SEARCHES):
-        if statistic == "edge_bps":
-            count = rng.poisson(1.2, (trials + unstored, periods)).astype(np.float64)
-            edges = a_draw(rng, skew, (trials + unstored, periods)) * np.sqrt(count) * 10.0
+    for search in range(searches):
+        if cell.statistic == "edge_bps":
+            count = rng.poisson(1.2, (cell.trials, cell.periods)).astype(np.float64)
+            edges = a_draw(rng, cell.skew, (cell.trials, cell.periods)) * np.sqrt(count) * 10.0
             series = np.stack([edges, count], axis=1)
         else:
-            series = a_search(rng, design, skew, trials + unstored, periods)[:, None, :] * 10.0
-        estimates, errors = measure(statistic, series, None, grid)
-        best = int(np.argmax(estimates))
-        stored = np.concatenate(([best], np.setdiff1d(np.arange(trials + unstored), [best])))
-        rows = series[stored[:trials]]
-        if errors[best] <= 0:
-            continue
-        found = reality_check(
-            statistic,
-            rows,
-            None,
+            drawn = a_search(rng, cell.design, cell.skew, cell.trials, cell.periods)
+            series = drawn[:, None, :] * 10.0
+        hits += gate_passes(
+            cell.statistic,
+            series,
             grid,
-            float(estimates[best] / errors[best]),
-            unstored,
-            0.95,
+            stored=cell.stored or cell.trials,
             seed=search,
-            resamples=199,
+            resamples=cell.resamples,
         )
-        hits += found.probability >= 0.95
-    return hits / SEARCHES
+    return hits
 
+
+def held(cells: Sequence[Cell], searches: int) -> None:
+    """Every cell passes noise at or under 0.05 within three of its draws' errors, and all of
+    them together at or under it within 2.33 of the pooled error — one-sided at 0.99."""
+    counts = [passes(cell, searches, seed=index) for index, cell in enumerate(cells)]
+    for cell, count in zip(cells, counts, strict=True):
+        assert count / searches <= 0.05 + 3 * sqrt(0.05 * 0.95 / searches), (cell, count)
+    total = searches * len(cells)
+    pooled = sum(counts) / total
+    assert pooled <= 0.05 + 2.33 * sqrt(0.05 * 0.95 / total), (pooled, counts)
+
+
+SEARCHES = 400
+"""Searches of noise per cell of the designs the reviews built."""
 
 CONTRIBUTIONS = [
     *(
-        (design, skew, 44)
+        Cell("contribution_bps", design, skew, 44)
         for design in ("independent", "twice", "clones", "factor", "scales", "cash")
         for skew in (0.0, -1.0)
     ),
-    *((design, -1.0, 250) for design in ("independent", "clones", "factor")),
+    *(
+        Cell("contribution_bps", design, -1.0, 250)
+        for design in ("independent", "clones", "factor")
+    ),
 ]
 """Every review's design over 44 periods, normal and skewed; the three that bore longest on
 the rules before, skewed, over 250."""
 
 
-@pytest.mark.parametrize(("design", "skew", "periods"), CONTRIBUTIONS)
-def test_a_contribution_search_of_noise_passes_at_or_under_the_complement(
-    design: str, skew: float, periods: int
-) -> None:
-    """A contribution over four folds, sixty trials, every one stored."""
-    share = passed("contribution_bps", design, skew, periods, 4, seed=periods + len(design))
-    assert share <= CEILING, share
+def test_contribution_searches_of_noise_pass_at_or_under_the_complement() -> None:
+    """A contribution over four folds, sixty trials, every one stored: fifteen designs, each
+    at or under 0.083 of 400 searches and all 6,000 together at or under 0.057."""
+    held(CONTRIBUTIONS, SEARCHES)
 
 
-@pytest.mark.parametrize("design", ["independent", "twice"])
-@pytest.mark.parametrize("skew", [0.0, -1.0])
-def test_a_twelve_fold_sharpe_search_of_noise_passes_at_or_under_the_complement(
-    design: str, skew: float
-) -> None:
+def test_twelve_fold_sharpe_searches_of_noise_pass_at_or_under_the_complement() -> None:
     """A Sharpe over twelve folds of three years of weeks, where a mean of fold Sharpes on the
     window's degrees of freedom passed noise 0.063 to 0.079 of the time."""
-    share = passed("sharpe", design, skew, 156, 12, seed=12 + len(design))
-    assert share <= CEILING, share
+    held(
+        [
+            Cell("sharpe", design, skew, 156, 12)
+            for design in ("independent", "twice")
+            for skew in (0.0, -1.0)
+        ],
+        SEARCHES,
+    )
 
 
-@pytest.mark.parametrize("skew", [0.0, -1.0])
-def test_a_per_trade_edge_search_of_noise_passes_at_or_under_the_complement(skew: float) -> None:
+def test_per_trade_edge_searches_of_noise_pass_at_or_under_the_complement() -> None:
     """A per-trade edge over periods holding a Poisson count of trades each, some none."""
-    share = passed("edge_bps", "independent", skew, 120, 4, seed=5)
-    assert share <= CEILING, share
+    held([Cell("edge_bps", "independent", skew, 120) for skew in (0.0, -1.0)], SEARCHES)
 
 
-@pytest.mark.parametrize("skew", [0.0, -1.0])
-def test_trials_the_store_never_kept_are_priced_at_or_under_the_complement(skew: float) -> None:
+def test_trials_the_store_never_kept_are_priced_at_or_under_the_complement() -> None:
     """Half of a search of a hundred stored nowhere: the best of all of them is judged on
     the fifty rows the store kept and the count of the rest."""
-    share = passed("contribution_bps", "independent", skew, 44, 4, trials=50, unstored=50, seed=9)
-    assert share <= CEILING, share
+    held(
+        [
+            Cell("contribution_bps", "independent", skew, 44, trials=100, stored=50)
+            for skew in (0.0, -1.0)
+        ],
+        SEARCHES,
+    )
+
+
+FEW = [
+    Cell(
+        "contribution_bps",
+        "independent",
+        skew,
+        periods,
+        trials=trials,
+        stored=stored,
+        resamples=999,
+    )
+    for stored in (1, 2, 5, 20)
+    for trials in (200, 1000)
+    for periods in (44, 250)
+    for skew in (0.0, -1.0)
+]
+"""A best stored among a few rows and many draws the store never kept, at the resamples the
+gate draws: where the rows' pooled t cannot reach the bar the rest set, the gate falls back."""
+
+
+def test_a_search_the_store_kept_few_rows_of_passes_at_or_under_the_complement() -> None:
+    """With one stored row of 200 trials over 44 skewed periods, the normal's tail priced the
+    rest and noise passed 0.22; with five, 0.096. Each of 32 cells at or under 0.115 of 100
+    searches, all 3,200 at or under 0.059."""
+    held(FEW, 100)
+
+
+EDGE_OF_TAIL = [
+    Cell(
+        "contribution_bps",
+        "independent",
+        -1.0,
+        44,
+        trials=stored + rest,
+        stored=stored,
+        resamples=999,
+    )
+    for stored, rest in ((1, 4), (5, 25), (20, 100))
+]
+"""Stored rows whose pooled resamples just reach the bar the unstored draws set: priced by
+the rows, not the fallback."""
+
+
+def test_unstored_draws_the_rows_can_just_price_pass_at_or_under_the_complement() -> None:
+    held(EDGE_OF_TAIL, 300)
+
+
+PERSISTING = [
+    *(
+        Cell("contribution_bps", f"ar{phi}", 0.0, periods)
+        for phi in (3, 5, 8)
+        for periods in (44, 250)
+    ),
+    Cell("contribution_bps", "factor_ar3", 0.0, 44),
+    Cell("contribution_bps", "factor_ar2", 0.0, 250),
+    *(Cell("sharpe", f"ar{phi}", 0.0, 156, 12) for phi in (3, 5)),
+]
+"""Trials whose returns persist — AR(1) at φ 0.3, 0.5 and 0.8 — alone, and beside a factor
+every trial shares, where each trial's own dependence is diluted out of sight."""
+
+
+def test_searches_whose_returns_persist_pass_at_or_under_the_complement() -> None:
+    """Resampled in blocks of the cube root of the window, an AR(1) at φ 0.5 passed noise 0.08
+    over 44 periods and at φ 0.8 0.21 to 0.27; beside a shared factor, at φ 0.5, 0.098."""
+    held(PERSISTING, 300)

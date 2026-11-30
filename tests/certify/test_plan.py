@@ -603,13 +603,17 @@ def test_the_planner_is_told_the_looks_its_lineage_has_taken_and_what_its_thresh
         "only where every look's correction judged by the threshold you set"
     ) in seen[0].system
     assert (
-        "Where no series was kept it falls back to the expected maximum of the search from the "
-        "trials' spread, which holds no such size"
+        "it falls back to the expected maximum of the search from the trials' spread, which "
+        "holds no such size"
     ) in seen[0].system, "the planner is told the fallback holds no size"
     assert (
-        "Struck as each was, at its own level, the chance runs above that, and over S "
-        "readings stays under 1 − threshold^(1 + ln S)"
+        "Struck as each was, at its own level, the chance runs above that: over S readings "
+        "all struck this way it stays under 1 − threshold^(1 + ln S)"
     ) in seen[0].system, "the planner is told what its threshold bounds across readings"
+    assert (
+        "Readings struck before kanso priced them were held to the threshold itself, so they "
+        "add their whole share"
+    ) in seen[0].system, "and that readings recorded before the rule can exceed that bound"
     assert '"readings": 0' in seen[0].user and '"readings_bound": 0.0' in seen[0].user
     assert "held to the threshold you set at every look," not in seen[0].system
     assert "is held to the threshold you set at every look this plan judges" not in (

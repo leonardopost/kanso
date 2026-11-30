@@ -311,6 +311,42 @@ def raising_at(moved: dict[str, float], otherwise: Rerun) -> Any:
             "deflated_contribution 0.792 < 0.950",
         ),
         (
+            Precheck(
+                [
+                    verdict(
+                        "deflated_contribution",
+                        False,
+                        {
+                            "probability": 0.975,
+                            "min_probability": 0.95,
+                            "level": 0.98159,
+                            "readings": 10,
+                        },
+                    )
+                ],
+                measured=False,
+            ).payload(),
+            "deflated_contribution 0.975 < 0.982, 0.950 raised for 10 readings",
+        ),
+        (
+            Precheck(
+                [
+                    verdict(
+                        "deflated_contribution",
+                        False,
+                        {
+                            "probability": 0.9815,
+                            "min_probability": 0.95,
+                            "level": 0.98159,
+                            "readings": 10,
+                        },
+                    )
+                ],
+                measured=False,
+            ).payload(),
+            "deflated_contribution 0.9815 < 0.9816, 0.950 raised for 10 readings",
+        ),
+        (
             {
                 "gate": "deflated_sharpe",
                 "judged": True,
@@ -388,6 +424,8 @@ def raising_at(moved: dict[str, float], otherwise: Rerun) -> Any:
     ],
     ids=[
         "contribution",
+        "contribution-raised-for-readings",
+        "contribution-raised-close",
         "sharpe-recorded-before-gates",
         "folds",
         "selection",

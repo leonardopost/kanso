@@ -238,8 +238,8 @@ def test_a_declared_grid_is_among_the_draws_the_precheck_deflates_by(
     ws: Workspace, store: StateStore
 ) -> None:
     """The stall's correction counts the search the certificate's would: the cards that ran
-    and traded and the settings the family declared — the settings, which no card measured,
-    each priced as one more draw of the stored rows' null."""
+    and traded and the settings the family declared, from the same spread. The research
+    window here holds eight periods, too few to resample, so the expected maximum judges."""
     sha = best_with(ws, store, *WIDE)
     alone = precheck(ws, store, HYP_ID, sha, plan_of(ws))
     classify(ws, store, {**DOCUMENT, "prior_trials": a_grid(ws, 40)}, REVERTING)
@@ -249,9 +249,9 @@ def test_a_declared_grid_is_among_the_draws_the_precheck_deflates_by(
     assert (alone.evidence["trials"], alone.evidence["prior_trials"]) == (5, 0)
     assert (checked.evidence["trials"], checked.evidence["prior_trials"]) == (45, 40)
     assert checked.evidence["scored_trials"] == alone.evidence["scored_trials"] == 5
-    assert (alone.evidence["method"], checked.evidence["method"]) == ("reality_check",) * 2
-    assert (alone.evidence["unstored"], checked.evidence["unstored"]) == (4, 44)
-    assert checked.evidence["stored_probability"] == alone.evidence["stored_probability"]
+    assert (alone.evidence["method"], checked.evidence["method"]) == ("expected_maximum",) * 2
+    assert "8 periods, fewer than 15" in str(checked.evidence["resampled"])
+    assert checked.evidence["expected_maximum"] > alone.evidence["expected_maximum"]
     assert checked.evidence["dsr"] < alone.evidence["dsr"]
 
 

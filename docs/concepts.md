@@ -3048,7 +3048,7 @@ gates      8 judged · 8 pass · 0 fail · 0 skipped
            pass  research_plateau          dropped=[], floor=2.4966824758492794, keep_fraction=0.25, n_backtests=8, n_fields=4, objective=net_edge_bps, perturb_pct=10.0, perturbations=[{'field': 'entry_z', 'direction': 'up', 'value': 2.2, 'metric': 11.416982463589926}, {'field': 'entry_z', 'direction': 'down', 'value': 1.8, 'metric': 8.965624926453094}, {'field': 'exit_z', 'direction': 'up', 'value': 0.55, 'metric': 9.267995951345217}, {'field': 'exit_z', 'direction': 'down', 'value': 0.45, 'metric': 10.436990288278363}, {'field': 'lookback', 'direction': 'up', 'value': 66, 'metric': 11.539589326698463}, {'field': 'lookback', 'direction': 'down', 'value': 54, 'metric': 8.807022144637795}, {'field': 'notional', 'direction': 'up', 'value': 11000.0, 'metric': 9.986729903397102}, {'field': 'notional', 'direction': 'down', 'value': 9000.0, 'metric': 9.98672990339708}], unperturbed=9.986729903397118
            pass  cost_stress               metric_a=5.146082462397, metric_b=0.14229404757398897, mult_a=2.0, mult_b=3.0, objective=net_edge_bps
            pass  bootstrap                 drawn_from=105, limit_pct=15.0, mdd_p95=0.36279330750000277, n=1000, objective=net_edge_bps, objective_ci90=[7.7637008358315, 12.235547163365215], resampled=sessions, statistic=edge_bps
-           pass  deflated_edge             bar_bps=1.984124198941591, block=7, edge_bps=9.986729903397118, excluded={'unmeasured': 0, 'other_objective': 0, 'off_grid': 0, 'other_reading': 0, 'unreadable': 0}, family_wise=0.050000000000000044, level=0.95, method=reality_check, min_probability=0.95, prior_trials=0, probability=1.0, reading_share=1.0, readings=1, resamples=999, rows=2, scored_trials=2, seed=2ba8827bc689baa5, standard_error_bps=1.0651735278786558, stored_probability=1.0, subject_row=0, t=9.37568353138307, trades=1003, trials=2, unstored=0, unstored_probability=1.0
+           pass  deflated_edge             bar_bps=2.0079178823818356, block=7, edge_bps=9.986729903397118, effective_periods=223.16813530832218, excluded={'unmeasured': 0, 'other_objective': 0, 'off_grid': 0, 'other_reading': 0, 'unreadable': 0}, family_wise=0.050000000000000044, level=0.95, method=reality_check, min_probability=0.95, prior_trials=0, probability=1.0, reading_share=1.0, readings=1, resamples=999, rows=2, scored_trials=2, seed=2ba8827bc689baa5, standard_error_bps=1.0651735278786558, stored_probability=1.0, subject_row=0, t=9.37568353138307, tail=65, trades=1003, trials=2, unstored=0, unstored_probability=1.0, widest=1.0115457240153072
 objective  net_edge_bps 10.149871 ± 1.322442
 power      resolves 4.202 at 80% · se 1.69 on the certification window from research's 9.987 ± 1.065 · embargoed_window passes 1.00 at the research estimate, 0.00 at zero
 per trade  net 10.16 bp ± 1.319 by session (t 7.7) · 425 trade(s) on 105 session(s)
@@ -3457,9 +3457,14 @@ each at `threshold ** (1 / S)`, `S` the sum over every reading so far, this one 
 the share of the draws it was the first to read, `(nⱼ − nⱼ₋₁) / nⱼ`: struck there as if each
 were the last, every reading so far passes a search of independent noise with the threshold's
 complement together. Struck as each was, at its own level, they pass it with
-`1 − Π levelⱼ ** aⱼ`, which runs above the complement and stays under
-`1 − threshold ** (1 + ln S)` — at 0.95, 0.085 over five readings evenly spaced, 0.096 over
-ten, 0.112 over thirty, where one is 0.05 (`tests/criteria/test_readings.py`). The expected
+`1 − Π levelⱼ ** aⱼ`, which runs above the complement and, where every reading was struck so,
+stays under `1 − threshold ** (1 + ln S)` — at 0.95, 0.085 over five readings evenly spaced,
+0.096 over ten, 0.112 over thirty, where one is 0.05 (`tests/criteria/test_readings.py`). A
+reading recorded before readings were priced was held to the threshold itself and adds its
+whole share, so over a first `S₀` of share struck that way the chance stays under
+`1 − threshold ** (S₀ + ln (S / S₀))` instead: on soxmr's recorded searches 0.149 over
+`smr_daily_ext`'s readings, 0.118 over `smr_relval`'s. `family_wise` and `readings_bound` are
+struck from the level each reading was held to, so they are the chance, not a bound on it. The expected
 maximum this replaced was measured passing a search of noise 0.0054 of the time over ten
 prechecks at 0.95: across readings this is looser, by design, and the planner is shown how
 much — `readings` and `readings_bound`, the realised chance over the readings already taken,
@@ -3613,7 +3618,17 @@ no error on a resample has no t there, as a card that reads none is never a subj
 that drew under a sixteenth of its variance — a trial that traded on four periods, drawn with
 its small loss and without its large one — would read as a steady earner no window of it could
 be: on soxmr's recorded searches such rows set the bar at 9.7 and 43 errors, and the floor and
-the rule set it at 3.4. On searches of dense noise the floor changes no verdict.
+the rule set it at 3.4. On searches of dense noise the floor changes no verdict. A row whose
+own returns persist, which blocks of the cube root of the window do not carry whole, has its
+resampled deviations widened by the root of its flat-top long-run variance over the stationary
+bootstrap's own variance of its mean, both over the lags Politis and White's rule reads
+dependence at, where the second falls short — never narrowed, and not at all where no
+dependence is read (`widest` in the evidence). The row is first split into the rows' common
+part, their mean, at its own loading, and its own part, each widened by its own ratio: a factor
+every trial shares dilutes each trial's own dependence out of what the whole row shows. Each
+part is also read as an AR(1) at its first autocorrelation less Kendall's bias — the rows' own
+parts at their mean, since a window of 44 periods shows none of a dependence 200 rows show
+together — and widened by the larger ratio.
 The null is the maximum of those t over the rows, resample by resample, 999 of them; the
 probability is the share of resamples whose maximum fell below the subject's own t, and the
 gate passes when it reaches the threshold, which is the estimate reaching `bar_bps` (`bar`),
@@ -3634,13 +3649,25 @@ the rows' own null, independent of them: the probability is multiplied, once per
 share of every row's resampled t below the subject's, never more than the normal's. The two
 parts are in the evidence as `stored_probability` and `unstored_probability`.
 
-**Where no grid of series can be read, the expected maximum judges, unchanged.** A subject
+**Where no grid of series can be read, the expected maximum judges.** A subject
 whose newest card kept no measurement — every card of a store from before cards kept them, and
 every one of a workspace that has none — a relative objective whose run against closes its
 periods at other instants, a fold holding no period, or a trade closing outside every fold:
 the gate takes the expected maximum of the search, as many draws as it had candidates and
 declared settings, from the spread of its trials in the same units, over the estimate's own
-error, as it did before; `method` says `expected_maximum` and `resampled` why. There the
+error, as it did before this rule, held to the level the readings raise the threshold to
+(below), as the reality check is; `method` says `expected_maximum` and `resampled` why. So does
+a search whose stored rows cannot price the draws they do not hold: where fewer than ten of
+the rows' pooled resampled t lie at or beyond the bar those draws set (`tail`), the bar would
+sit in the normal's tail, which a t of a short skewed window outruns — measured at 0.95 with
+one stored row among 200 trials over 44 periods of skew −1, noise passed 0.22, with five 0.096
+— so the expected maximum prices every draw instead. And so does a search whose trials'
+returns persist past what the widening carries: where the windows hold fewer than fifteen
+independent periods (`effective_periods`) — the periods over the ratio of long-run variance to
+variance, of the rows' common part or of the median row's own — or a research window holds
+fewer than fifteen periods at all. Resampled in blocks of the cube root of the window an AR(1)
+at φ 0.8 over 44 periods passed noise up to 0.27, where the expected maximum held 0.044. There
+the
 trials' spread is read robustly, as 1.4826 times the median absolute deviation of their
 metrics, so a few trials that blew up — a rule that traded itself to ruin, a seed that fired
 once — do not widen the search past any candidate the selection weighed; the spread it used is

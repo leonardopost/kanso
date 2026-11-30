@@ -159,10 +159,11 @@ class GateContext:
       on a card, the hypothesis's cards that ran to a result and traded under any
       objective, and this one; at certification, every such card. Either way it includes
       `prior_trials`, the settings the hypothesis's family declared tried outside kanso in
-      the grids that chose its seeds, which the evidence states beside it. A deflation takes
-      its expected maximum over this many draws and their spread from `trial_metrics`, since
-      a count has no units to keep apart and a spread does. It is 1 — no search — wherever
-      no caller counts one;
+      the grids that chose its seeds, which the evidence states beside it. A deflation prices
+      the selection as the best of this many draws — those `trial_series` holds no row of as
+      draws of its resampled null, or all of them at the expected maximum from the spread of
+      `trial_metrics` — since a count has no units to keep apart and a spread does. It is 1
+      — no search — wherever no caller counts one;
     * `trial_folds` reads the same search block by block: handed a block count, it returns
       every trial whose stored measurement shares the subject's grid and its reading, scored
       on that many equal blocks of it (`TrialFolds`), or `None` where the subject's card kept

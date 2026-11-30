@@ -77,7 +77,15 @@ from kanso.criteria.quantities import (
     variance,
     years,
 )
-from kanso.criteria.reality import RESAMPLES, Checked, block_length, reality_check, seed_of
+from kanso.criteria.reality import (
+    EFFECTIVE,
+    RESAMPLES,
+    TAIL,
+    Checked,
+    block_length,
+    reality_check,
+    seed_of,
+)
 from kanso.criteria.run import BPS, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
 from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.schemas import GateResult, parse_duration
@@ -972,12 +980,18 @@ def _resampled(
 ) -> tuple[Checked, dict[str, object]] | str:
     """The reality check of a subject whose t is `observed` over the trials' stored series
     (`kanso.criteria.reality`), with the evidence it records beside the probability, or why it
-    could not be drawn: no reader, or no grid the subject's card kept.
+    could not be drawn: no reader, no grid the subject's card kept, or too few rows to price the
+    draws they do not hold.
 
     Every draw of the search the rows do not stand for is priced as one more draw of their
     null: the count a deflation prices the search by (`_searched`) less the family's cards whose
     bytes a row holds (`TrialSeries.covered`) — a card of another objective, another grid or
-    reading, one that kept no measurement, a declared grid's settings.
+    reading, one that kept no measurement, a declared grid's settings. Each is held to the
+    rows' pooled resampled t at the bar, so the pooled t must reach past it: where fewer than
+    `TAIL` of them lie at or beyond the bar the bar sits in the normal's tail, which a t of a
+    short skewed window outruns — measured at 0.95 with one stored row among 200 trials over 44
+    periods of skew −1, noise passed 0.22, and with five 0.096 — and the expected maximum, which
+    prices every draw from the trials' spread alone, judges instead.
     """
     if ctx.trial_series is None:
         return NO_READER
@@ -998,6 +1012,24 @@ def _resampled(
         level,
         seed,
     )
+    periods = series.own.shape[-1]
+    if periods < EFFECTIVE:
+        return (
+            f"the research window holds {periods} periods, fewer than {EFFECTIVE:.0f}, too few "
+            "to resample"
+        )
+    if checked.effective < EFFECTIVE:
+        return (
+            f"the trials' returns persist: their windows hold {checked.effective:.1f} "
+            f"independent periods, fewer than {EFFECTIVE:.0f}, too few for a resample of blocks "
+            f"of {checked.block} periods to carry"
+        )
+    if unstored and checked.tail < TAIL:
+        return (
+            f"the {len(series.keys)} stored rows' {checked.resamples} resamples hold "
+            f"{checked.tail} t at or beyond the bar {unstored} unstored draws are priced at, "
+            f"fewer than {TAIL}, so the rows cannot price them"
+        )
     return checked, {
         "rows": len(series.keys),
         "subject_row": series.subject,
@@ -1010,6 +1042,9 @@ def _resampled(
         "resamples": checked.resamples,
         "block": checked.block,
         "seed": f"{checked.seed:016x}",
+        "tail": checked.tail,
+        "effective_periods": checked.effective,
+        "widest": checked.widest,
         "excluded": dict(series.excluded),
     }
 
@@ -1039,7 +1074,11 @@ def priced(trials: int, readings: Sequence[Reading], threshold: float) -> Priced
     together the chance is less. Struck as each was, at its own level `λⱼ`, they pass it with
     `1 − Π λⱼ ** aⱼ` (`family_wise`, `realised`), which over readings struck at
     `threshold ** (1 / Sⱼ)` is `1 − threshold ** Σ (aⱼ / Sⱼ)`, under
-    `1 − threshold ** (1 + ln S)`: about 0.10 at 0.95 over ten readings evenly spaced.
+    `1 − threshold ** (1 + ln S)`: about 0.10 at 0.95 over ten readings evenly spaced. A
+    reading struck before readings were priced was held to the threshold itself and adds its
+    whole share: over readings whose first `S₀` of share were struck so, the chance stays under
+    `1 − threshold ** (S₀ + ln (S / S₀))`, and `family_wise`, from the levels recorded, is the
+    chance itself.
 
     The readings are taken to be reads of one growing sequence of draws, each count's among
     the next's; that holds for a hypothesis's own readings, and an ancestor that keeps
@@ -1247,17 +1286,17 @@ class _DeflatedContribution:
     The contribution's sampling error is the objective's own — the error of a mean of the
     per-period net returns in basis points of the capital over the research window, of the
     paired per-period differences against the host's for the marginal form, widened for
-    serial correlation — and the expected maximum it is measured against is that of as many
-    draws as the selection took the maximum over (`_searched`, every card that ran and traded
-    under any objective and every setting a declared grid adds), from the distribution of
-    the trials' own metrics in the same units (`trial_metrics`, the same set
-    `deflated_sharpe` reads), read robustly as 1.4826 times
+    serial correlation — and its t is held to the search's null maximum over as many draws as
+    the selection took the maximum over (`_searched`, every card that ran and traded under
+    any objective and every setting a declared grid adds): the reality check of the trials'
+    stored series where they can price the search (`_resampled`), and otherwise the expected
+    maximum from the distribution of the trials' own metrics in the same units
+    (`trial_metrics`, the same set `deflated_sharpe` reads), read robustly as 1.4826 times
     their median absolute deviation (`robust_variance`), so a few trials that blew up do not
     widen the search past any candidate the selection weighed. The probability reported is
-    that of the estimate exceeding that maximum by its own error, and the gate passes when it
-    clears the floor chosen for it. A t-statistic on the contribution deflated for the
-    search, in short — the multiple-testing control a per-period objective has where a
-    Sharpe has its deflated ratio.
+    held to the level its readings raise the plan's threshold to (`priced`). A t-statistic on
+    the contribution deflated for the search, in short — the multiple-testing control a
+    per-period objective has where a Sharpe has its deflated ratio.
     """
 
     id: ClassVar[str] = "deflated_contribution"
@@ -1275,11 +1314,12 @@ class _DeflatedEdge:
     research edge in basis points per trade, its error the objective's own — the edge
     linearised period by period, so trades of one session that move together count as one
     session's worth, widened for serial correlation across periods, and for the marginal form
-    the two runs' linearisations differenced period by period — and the bar the expected
-    maximum of the search, from the count of its candidates — the cards and the settings a
-    declared grid adds — and the robust spread of its
-    trials scored under the same objective. Until it existed a run scored on a per-trade edge
-    reached a certificate with nothing pricing the search behind it: both other deflations
+    the two runs' linearisations differenced period by period — and the bar the search's null
+    maximum over the count of its candidates — the cards and the settings a declared grid adds
+    — resampled from the trials' stored series, or the expected maximum from the robust spread
+    of its trials scored under the same objective where those cannot price it. Until it existed
+    a run scored on a per-trade edge reached a certificate with nothing pricing the search
+    behind it: both other deflations
     skip it, and the embargo's fraction of a selected maximum is only an implicit, partial
     correction, gone altogether when the research number is at or below zero.
     """

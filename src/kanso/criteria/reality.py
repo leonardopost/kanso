@@ -56,7 +56,30 @@ of the stored rows' own null, independent of them: the probability is multiplied
 once per such draw, `G` the share of every stored row's resampled t below the subject's — the
 rows' skew and scale carried with it — and never more than the normal's `Φ(t)`, which carries
 the tail beyond the draws the resamples made. Independence of the unstored draws from the
-stored is the conservative assumption for draws that move together at zero or above.
+stored is the conservative assumption for draws that move together at zero or above. The rows
+must reach as far as the bar the unstored draws set: a short skewed window's t has a far
+heavier right tail than the normal's — `P(t > 4)` 7.3e-4 over 44 periods of skew −1, against
+3.2e-5 — so where the bar lies past every pooled resample the cap prices the rest too lightly,
+and one stored row among 200 trials passed noise 0.22 at 0.95. `tail` counts the pooled t at or
+beyond the bar, or as many as a normal tail would put there where that is more — a pooled
+sample that large would have shown a heavier tail had there been one — and below `TAIL` the
+gate does not price the unstored draws here (`kanso.criteria.gates`).
+
+**Returns that persist.** Blocks of the cube root of the window carry little of a dependence
+that outlasts them, and a bootstrap-t whose resampled means vary less than the window's do
+passes noise: an AR(1) at φ 0.5 over 44 periods passed 0.08 at 0.95, at φ 0.8 up to 0.27, and
+beside a factor every trial shares, which dilutes each trial's own dependence out of what one
+row shows, φ 0.5 passed 0.098. So each row's first-order series is split into the rows' common
+part and its own (`persistence`), and each part's resampled deviations are widened by the root
+of its long-run variance over the stationary bootstrap's own variance of its mean where the
+second falls short — never narrowed. Each part is read both by the flat-top window over the
+lags Politis and White's rule finds dependence at and as an AR(1) at its first autocorrelation
+less Kendall's bias, the rows' own parts at their mean, since a short window shows none of a
+dependence two hundred rows show together; a search of independent trials is widened by under
+a hundredth. Where the windows hold fewer than
+`EFFECTIVE` independent periods — of the common part, or of the median row's own — no
+widening carries the dependence, and the gate does not resample them (`effective`); nor a
+window of fewer periods than that.
 
 The draws are seeded from the subject and the rows (`seed_of`), so the lane's precheck, the
 certification child and the certificate read one null to the last bit, and the evidence
@@ -69,7 +92,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
-from math import ceil
+from math import ceil, log10, sqrt
 from statistics import NormalDist
 from typing import Final
 
@@ -98,6 +121,18 @@ number at every threshold the toolbox admits to three places, from 0.9 to 0.999.
 
 FLOOR: Final = 0.25
 """The least share of a row's own error a resample's t is struck over (module docstring)."""
+
+TAIL: Final = 10
+"""The fewest pooled resampled t at or beyond the bar — found there, or that a normal tail would
+put there — that unstored draws may be priced off (module docstring)."""
+
+EFFECTIVE: Final = 15.0
+"""The fewest independent periods a search's windows may hold to be resampled: of the common
+part of its rows and the median row's own part, the fewer (module docstring)."""
+
+BATCH: Final = 1 << 22
+"""The most atoms one batch of resamples holds: where the rows are few and the objective is
+absolute, resamples are measured together, the same draws in the same order."""
 
 Array = NDArray[np.float64]
 
@@ -219,7 +254,9 @@ def _long_run(d: Array, lengths: NDArray[np.intp]) -> Array:
     """`quantities.long_run_factor` of each row, from its deviations `d` — zero past the row's
     own length `lengths`, its periods packed first — at the row's own Newey–West lag."""
     base = np.einsum("...i,...i->...", d, d)
-    lags = np.minimum(lengths - 1, np.floor(4 * (lengths / 100) ** (2 / 9))).astype(np.intp)
+    lags = np.maximum(np.minimum(lengths - 1, np.floor(4 * (lengths / 100) ** (2 / 9))), 0).astype(
+        np.intp
+    )
     weighted = np.zeros_like(base)
     for lag in range(1, int(lags.max(initial=0)) + 1):
         weight = np.where(lag <= lags, 1 - lag / (lags + 1), 0.0)
@@ -449,6 +486,9 @@ class Checked:
     resamples: int
     block: int
     seed: int
+    tail: int
+    effective: float
+    widest: float
 
 
 def reality_check(
@@ -467,15 +507,9 @@ def reality_check(
     """
     periods = own.shape[-1]
     block = block_length(periods)
-    rng = np.random.default_rng(seed)
-    estimates = np.empty((resamples, own.shape[0]))
-    errors = np.empty((resamples, own.shape[0]))
-    for draw in range(resamples):
-        at = stationary(rng, periods, block)
-        estimates[draw], errors[draw] = measure(
-            statistic, own[..., at], None if against is None else against[..., at], grid
-        )
-    deviations = estimates - PLUGINS[statistic](own, against, grid)
+    estimates, errors, drawn = _resampled(statistic, own, against, grid, block, seed, resamples)
+    held = persistence(statistic, own, against, block)
+    deviations = held.widened(estimates - PLUGINS[statistic](own, against, grid), drawn)
     _, whole = measure(statistic, own, against, grid)
     errors = np.where(errors > 0, np.maximum(errors, FLOOR * whole), errors)
     read = (errors > 0) & np.isfinite(deviations)
@@ -489,15 +523,229 @@ def reality_check(
         return stored, each**unstored if unstored else 1.0
 
     stored, rest = chance(observed)
+    bar = _bar(chance, level, maxima)
     return Checked(
         probability=stored * rest,
         stored=stored,
         unstored=rest,
-        bar=_bar(chance, level, maxima),
+        bar=bar,
         resamples=resamples,
         block=block,
         seed=seed,
+        tail=max(
+            int(len(pooled) - np.searchsorted(pooled, bar, side="left")),
+            int(len(pooled) * (1.0 - _NORMAL.cdf(bar))),
+        ),
+        effective=held.effective,
+        widest=held.widest,
     )
+
+
+# --- serial dependence ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Persistence:
+    """How a search's rows persist: their common part — the mean of their first-order series —
+    each row's loading on it, how far the common part's and each row's own part's resampled
+    deviations are widened, and how many independent periods the windows hold."""
+
+    common: Array
+    loading: Array
+    common_widen: float
+    own_widen: Array
+    effective: float
+
+    @property
+    def widest(self) -> float:
+        """The most any part of any row is widened."""
+        return max(self.common_widen, float(self.own_widen.max(initial=1.0)))
+
+    def widened(self, deviations: Array, drawn: NDArray[np.intp]) -> Array:
+        """Resampled deviations, resample by row, each split into the part that moves with the
+        common part's resampled mean — its regression on it across the resamples — and the rest,
+        each widened by its own factor."""
+        moved = self.common[drawn].mean(axis=-1)
+        spread = float(moved @ moved)
+        share = deviations.T @ moved / spread if spread > 0 else np.zeros(deviations.shape[1])
+        common = moved[:, None] * share[None, :]
+        return np.asarray(
+            self.common_widen * common + self.own_widen[None, :] * (deviations - common)
+        )
+
+
+def persistence(statistic: str, own: Array, against: Array | None, block: int) -> Persistence:
+    """How a search's rows persist, for the serial dependence the stationary bootstrap at
+    `block` does not carry (module docstring).
+
+    Each row is read as the per-period series its statistic is a mean of, to first order — its
+    atoms, its returns over their spread, or its edges less its edge on each period's trades —
+    differenced against the shared run where the objective is relative, and split into the
+    rows' common part, their mean, at the row's own loading on it, and the row's own part, the
+    rest: a factor every trial shares dilutes each trial's own dependence out of what the whole
+    row shows, and the split reads the two apart. Each part is widened, never narrowed, by the
+    root of its long-run variance over the stationary bootstrap's own variance of its mean
+    (`_widening`), and its independent periods are its periods times its variance over the
+    larger of the two; the search's are the fewer of the common part's and the median row's.
+    """
+    z = _first_order(statistic, own, against)
+    z = z - z.mean(axis=-1, keepdims=True)
+    periods = z.shape[-1]
+    common = z.mean(axis=0)
+    weight = float(common @ common)
+    loading = z @ common / weight if weight > 0 else np.zeros(z.shape[0])
+    rest = z - loading[:, None] * common[None, :]
+    own_widen, own_effective = _widening(rest, block, _kendall(rest, pooled=True))
+    common_widen, common_effective = _widening(common[None, :], block, _kendall(common[None, :]))
+    effective = min(float(common_effective[0]), float(np.median(own_effective)), float(periods))
+    return Persistence(common, loading, float(common_widen[0]), own_widen, effective)
+
+
+def _kendall(z: Array, *, pooled: bool = False) -> Array:
+    """Each centred series' first autocorrelation less Kendall's bias, `ρ̂ + (1 + 4ρ̂)/n`, at
+    least nought and at most 0.99 — or, `pooled`, the mean over the series that vary, the same
+    for each: what many rows show together that a short window shows none of alone."""
+    periods = z.shape[-1]
+    base = np.einsum("ij,ij->i", z, z)
+    varies = base > 1e-12 * max(float(base.max(initial=0.0)), 1e-300)
+    first = np.einsum("ij,ij->i", z[:, 1:], z[:, :-1]) / np.where(varies, base, 1.0)
+    if pooled:
+        first = np.full(z.shape[0], float(first[varies].mean()) if varies.any() else 0.0)
+    return np.asarray(np.where(varies, np.clip(first + (1 + 4 * first) / periods, 0.0, 0.99), 0.0))
+
+
+def _widening(z: Array, block: int, rho: Array) -> tuple[Array, Array]:
+    """Each centred series' widening and independent periods.
+
+    Its autocovariances `γ(k)` give the lag window Politis and White (2004) choose: `M = 2m̂`,
+    `m̂` the least lag after which `max(5, ⌈√log₁₀ n⌉)` autocorrelations all lie within
+    `2√(log₁₀ n / n)`. Over those lags the long-run variance is the flat-top window's,
+    `γ(0) + 2 Σ λ(k/M) γ(k)`, and the stationary bootstrap's own variance of the mean is Politis
+    and Romano's, `γ(0) + 2 Σ [(1 − k/n)(1 − q)^k + (k/n)(1 − q)^(n−k)] γ(k)` at `q = 1/block`.
+    Over a short window the lag window is short and the flat-top variance low, so each series is
+    read as an AR(1) too, at `rho` (`_kendall`): long-run `(1 + ρ)/(1 − ρ)`, resampled
+    `1 + 2 Σ w(k) ρ^k` at the same weights. The widening is the root of the larger ratio where
+    the bootstrap's falls short, one where it does not or no dependence is read; the independent
+    periods are the periods over the larger long-run variance, in units of the variance. A
+    series that does not vary has every one of its periods.
+    """
+    periods = z.shape[-1]
+    gamma = _autocovariances(z)
+    window = 2 * _politis_white(gamma)
+    lags = np.arange(1, periods)
+    ratio = lags[None, :] / np.maximum(window, 1)[:, None]
+    flat = np.where(ratio <= 0.5, 1.0, np.where(ratio <= 1.0, 2 * (1 - ratio), 0.0))
+    flat = np.where(window[:, None] > 0, flat, 0.0)
+    q = 1.0 / block
+    held = (1 - lags / periods) * (1 - q) ** lags + (lags / periods) * (1 - q) ** (periods - lags)
+    inside = lags[None, :] <= window[:, None]
+    base = gamma[:, 0]
+    varies = base > 1e-12 * max(float(base.max(initial=0.0)), 1e-300)
+    scale = np.where(varies, base, 1.0)
+    long_run = (base + 2 * np.sum(flat * gamma[:, 1:], axis=-1)) / scale
+    resampled = (
+        base + 2 * np.sum(np.where(inside, held[None, :], 0.0) * gamma[:, 1:], axis=-1)
+    ) / scale
+    model = (1 + rho) / (1 - rho)
+    drawn = 1 + 2 * np.sum(held[None, :] * rho[:, None] ** lags[None, :], axis=-1)
+    ratio = np.maximum(
+        np.where(resampled > 0, long_run / np.where(resampled > 0, resampled, 1.0), 1.0),
+        model / drawn,
+    )
+    widen = np.sqrt(np.where(varies, np.maximum(ratio, 1.0), 1.0))
+    effective = np.where(varies, periods / np.maximum(np.maximum(long_run, model), 1.0), periods)
+    return widen, np.asarray(effective, dtype=np.float64)
+
+
+def _first_order(statistic: str, own: Array, against: Array | None) -> Array:
+    """Each row's per-period series its statistic is a mean of, to first order."""
+    if statistic == "edge_bps":
+        return _edge_influence(own[:, 0, :], own[:, 1, :]) - (
+            0.0 if against is None else _edge_influence(against[0:1], against[1:2])
+        )
+    series = own[:, 0, :]
+    if statistic == "sharpe":
+        series = _standardised(series)
+        return series if against is None else series - _standardised(against[0:1])
+    return series if against is None else series - against[0:1]
+
+
+def _edge_influence(edges: Array, trades: Array) -> Array:
+    """Each period's edges less the row's edge on that period's trades, over its mean trades."""
+    count = trades.sum(axis=-1, keepdims=True)
+    edge = edges.sum(axis=-1, keepdims=True) / np.where(count > 0, count, 1.0)
+    mean = count / trades.shape[-1]
+    return np.asarray((edges - edge * trades) / np.where(mean > 0, mean, 1.0))
+
+
+def _standardised(series: Array) -> Array:
+    """Each row over its own spread, a row that does not vary left as it is."""
+    spread = series.std(axis=-1, keepdims=True)
+    return np.asarray(series / np.where(spread > 0, spread, 1.0))
+
+
+def _autocovariances(z: Array) -> Array:
+    """`Σ z_t z_(t+k) / n` of each row at every lag `k` from 0 to `n − 1`, by the FFT."""
+    periods = z.shape[-1]
+    size = 1 << (2 * periods - 1).bit_length()
+    spectrum = np.fft.rfft(z, size, axis=-1)
+    return np.asarray(
+        np.fft.irfft(spectrum * np.conj(spectrum), size, axis=-1)[:, :periods] / periods
+    )
+
+
+def _politis_white(gamma: Array) -> NDArray[np.intp]:
+    """Each row's `m̂`: the least lag after which `K` autocorrelations in a row are
+    insignificant, at most the lag window's cap."""
+    periods = gamma.shape[-1]
+    if periods < 3:
+        return np.zeros(gamma.shape[0], dtype=np.intp)
+    run = max(5, ceil(sqrt(log10(periods))))
+    bound = 2 * sqrt(log10(periods) / periods)
+    base = gamma[:, :1]
+    rho = gamma / np.where(base > 0, base, 1.0)
+    small = np.abs(rho[:, 1:]) < bound
+    counted = np.concatenate([np.zeros((gamma.shape[0], 1)), np.cumsum(small, axis=-1)], axis=-1)
+    if counted.shape[-1] <= run:
+        return np.zeros(gamma.shape[0], dtype=np.intp)
+    quiet = (counted[:, run:] - counted[:, :-run]) == run
+    cap = min(quiet.shape[-1] - 1, ceil(min(3 * sqrt(periods), periods / 3)))
+    quiet = quiet[:, : cap + 1]
+    return np.asarray(np.where(quiet.any(axis=-1), quiet.argmax(axis=-1), cap), dtype=np.intp)
+
+
+def _resampled(
+    statistic: str,
+    own: Array,
+    against: Array | None,
+    grid: Layout,
+    block: int,
+    seed: int,
+    resamples: int,
+) -> tuple[Array, Array, NDArray[np.intp]]:
+    """Every row's estimate and error on each of `resamples` stationary-bootstrap draws of the
+    period positions, seeded by `seed`, and the positions drawn: resample by resample, or, where
+    the rows are few and nothing is differenced against, in batches of the same draws
+    (`BATCH`)."""
+    rows, width, periods = own.shape
+    rng = np.random.default_rng(seed)
+    drawn = [stationary(rng, periods, block) for _ in range(resamples)]
+    estimates = np.empty((resamples, rows))
+    errors = np.empty((resamples, rows))
+    batch = BATCH // max(rows * width * periods, 1) if against is None else 1
+    if batch > 1:
+        for start in range(0, resamples, batch):
+            at = np.stack(drawn[start : start + batch])
+            stacked = np.moveaxis(own[:, :, at], 2, 0).reshape(-1, width, periods)
+            found, spread = measure(statistic, stacked, None, grid)
+            estimates[start : start + len(at)] = found.reshape(len(at), rows)
+            errors[start : start + len(at)] = spread.reshape(len(at), rows)
+        return estimates, errors, np.stack(drawn)
+    for draw, at in enumerate(drawn):
+        estimates[draw], errors[draw] = measure(
+            statistic, own[..., at], None if against is None else against[..., at], grid
+        )
+    return estimates, errors, np.stack(drawn)
 
 
 _NORMAL: Final = NormalDist()
