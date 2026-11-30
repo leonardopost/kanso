@@ -104,7 +104,7 @@ before any hold-out is read, and is carded from the measurements its members' ca
 certification would run it. Its `derived_from` names every lineage it was chosen from, so every
 count of trials and every look holds its members' searches, and its search correction judges
 it on a joint selection null struck from those searches' stored trials rather than on their
-expected maximum, of which a book is no draw.
+maximum, of which a book is no draw.
 
 ## Objective, and why a constraint is never one
 
@@ -2884,8 +2884,8 @@ remedy: research it further with `kanso research begin demo_mr` until two cards 
 
 From the second trial on, the carried strategy is deflated by every candidate behind it, the
 cards of the earlier objective among them — draws no row of its own objective holds, each
-priced as one more draw of the rows' null where the store kept series, and among the draws of
-the expected maximum where it did not. A daemon stall on such a
+priced as one more draw of the rows' null where the stored series price the search, and among
+the draws of the expected maximum where they do not. A daemon stall on such a
 best does not certify it either, and the run goes on. The other route is `cert run --sha` of
 a card scored under the objective before the re-pin: the plan was made for the objective
 the hypothesis has now, and carries that one's correction, which skips on a number in other
@@ -3657,11 +3657,14 @@ the gate takes the expected maximum of the search, as many draws as it had candi
 declared settings, from the spread of its trials in the same units, over the estimate's own
 error, as it did before this rule, held to the level the readings raise the threshold to
 (below), as the reality check is; `method` says `expected_maximum` and `resampled` why. So does
-a search whose stored rows cannot price the draws they do not hold: where fewer than ten of
-the rows' pooled resampled t lie at or beyond the bar those draws set (`tail`), the bar would
-sit in the normal's tail, which a t of a short skewed window outruns — measured at 0.95 with
-one stored row among 200 trials over 44 periods of skew −1, noise passed 0.22, with five 0.096
-— so the expected maximum prices every draw instead. And so does a search whose trials'
+a search whose stored rows cannot price the draws they do not hold: where unstored draws stand
+beside fewer than twenty stored rows — on a short skewed window, the subject selected into a
+handful of rows thins their pooled right tail (one stored row of five passed noise 0.084 over
+44 periods of skew −1 at 0.95, five of twenty-five 0.075, where twenty of a hundred held 0.050)
+— or fewer than ten of the rows' pooled resampled t lie at or beyond the bar those draws set
+(`tail`), where the bar would sit in the normal's tail, which a t of a short skewed window
+outruns — with one stored row among 200 trials noise passed 0.22, with five 0.096 — so the
+expected maximum prices every draw instead. And so does a search whose trials'
 returns persist past what the widening carries: where the windows hold fewer than fifteen
 independent periods (`effective_periods`) — the periods over the ratio of long-run variance to
 variance, of the rows' common part or of the median row's own — or a research window holds

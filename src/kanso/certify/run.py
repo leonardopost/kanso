@@ -1007,11 +1007,11 @@ def _research_context(
     keeps, on the grid of the subject's newest card (`records.trial_folds`) — never off the
     research run in hand, so the lane and the certification child read one matrix. The search
     correction is handed the readings it judged the search at before
-    (`kanso.certify.looks.readings`) — read from the store as it stands, so the lane's precheck,
-    the child's and the certificate the child writes, none of which records a reading before
-    the child has judged, are handed the same, while another certification of the family judged
-    at the same time is not seen (`docs/backlog.md` row 353). Nothing the
-    certification window yields is set: no dataset facts, no volume, no cost re-run, no
+    (`kanso.certify.looks.readings`), none on a sleeve book — read from the store as it stands,
+    so the lane's precheck, the child's and the certificate the child writes, none of which
+    records a reading before the child has judged, are handed the same, while another
+    certification of the family judged at the same time is not seen (`docs/backlog.md` row 353).
+    Nothing the certification window yields is set: no dataset facts, no volume, no cost re-run, no
     session prices and no replay. `rerun`, where given, runs the subject over the research
     window again with parameters moved.
     """
@@ -1039,7 +1039,11 @@ def _research_context(
         prior_trials=prior,
         trial_folds=lambda blocks: records.trial_folds(store, hyp.id, strategy_sha, blocks),
         trial_series=lambda folds: records.trial_series(store, hyp.id, strategy_sha, folds),
-        readings=readings_of(store, hyp.id, planned.id) if planned.id == correction else (),
+        readings=(
+            readings_of(store, hyp.id, planned.id)
+            if planned.id == correction and hyp.members is None
+            else ()
+        ),
         tunable=dict(tunable or {}),
         rerun=rerun,
         selection=selection,

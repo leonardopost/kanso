@@ -22,15 +22,23 @@ from dataclasses import dataclass
 from datetime import timedelta
 from math import sqrt
 from statistics import NormalDist, variance
+from typing import Any
 
 import numpy as np
 import pytest
 
-from kanso.criteria.gates import expected_maximum, robust_variance
+from kanso.criteria.context import TrialSeries
+from kanso.criteria.gates import (
+    deflated_contribution,
+    deflated_sharpe,
+    expected_maximum,
+    robust_variance,
+)
 from kanso.criteria.objectives import REGISTRY
 from kanso.criteria.reality import (
     EFFECTIVE,
     TAIL,
+    UNSTORED_ROWS,
     Layout,
     atoms,
     block_length,
@@ -41,7 +49,7 @@ from kanso.criteria.reality import (
     stationary,
 )
 from kanso.criteria.run import CardRun
-from tests.criteria.builders import START, at, build_run, trade
+from tests.criteria.builders import START, at, build_run, context, make_hyp, trade
 
 # --- the objective's arithmetic ------------------------------------------------------------
 
@@ -94,11 +102,19 @@ def test_a_grid_a_resample_cannot_keep_has_no_layout_or_atoms() -> None:
     grid."""
     short = build_run((1.0, 2.0, 3.0), days=40)
     assert layout(short, 4) is None, "four folds of forty days, three periods in the first"
+    outside = build_run((1.0, 2.0), ends=(at(START - timedelta(days=1), 10), at(START, 10)))
+    assert layout(outside, 1) is None, "a period ending outside the window's bounds"
     run = build_run((1.0,) * 8)
     grid = layout(run, 4)
     assert grid is not None and grid.counts == (2, 2, 2, 2)
     late = build_run((1.0,) * 8, trades=(trade(START + timedelta(days=9), pnl=1.0),))
     assert atoms("edge_bps", late, grid) is None
+    zero_notional = build_run(
+        (1.0,) * 8,
+        trades=(trade(START + timedelta(days=1), pnl=1.0, notional=0.0),),
+    )
+    empty_edges = atoms("edge_bps", zero_notional, grid)
+    assert empty_edges is not None and float(empty_edges.sum()) == 0.0
     assert atoms("sharpe", build_run((1.0,) * 9), grid) is None
     assert atoms("contribution_bps", run, grid) is not None
 
@@ -178,6 +194,14 @@ def test_a_row_whose_fold_closed_no_trade_is_read_without_a_warning() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         reality_check("edge_bps", own, None, grid, 2.0, 0, 0.95, seed=3, resamples=99)
+        reality_check("edge_bps", own, own[0], grid, 2.0, 0, 0.95, seed=3, resamples=19)
+    for periods, folds in ((2, 1), (4, 2)):
+        tiny = layout(build_run((0.0,) * periods), folds)
+        assert tiny is not None
+        checked = reality_check(
+            "contribution_bps", noise(2, periods, 1), None, tiny, 1.0, 0, 0.95, seed=1, resamples=19
+        )
+        assert checked.effective < EFFECTIVE
 
 
 def test_a_row_that_reads_little_or_no_error_on_a_resample_does_not_set_the_bar() -> None:
@@ -202,6 +226,164 @@ def test_a_row_that_reads_little_or_no_error_on_a_resample_does_not_set_the_bar(
 
     assert beside.bar < 4.0 and abs(beside.bar - alone.bar) < 0.3
     assert beside.probability >= 0.95
+
+
+def test_the_deflation_gate_falls_back_where_the_rows_or_the_window_cannot_price_the_search() -> (
+    None
+):
+    """The gate resamples at any row count when `unstored == 0` and at twenty or more rows with
+    `tail >= 10` when `unstored > 0`; it falls back to `expected_maximum` with `resampled`
+    naming why on no reader, no series, `< 15` periods, `< 20` rows beside unstored draws,
+    `< 15` independent periods under persistence, or `tail < 10`."""
+    rng = np.random.default_rng(7)
+    hyp = make_hyp(
+        objective={"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 1.0}}
+    )
+    runs = [
+        build_run(
+            tuple(float(v) * 20.0 + (6.0 if row == 0 else 0.0) for v in rng.standard_normal(44))
+        )
+        for row in range(25)
+    ]
+    subject = runs[0]
+    grid = layout(subject, 4)
+    assert grid is not None
+    stacked = np.concatenate([atoms("contribution_bps", r, grid)[None] for r in runs], axis=0)
+    metrics = measure("contribution_bps", stacked, None, grid)[0].tolist()
+
+    def series_of(own: np.ndarray, *, covered: int | None = None) -> TrialSeries:
+        keys = tuple(f"sha_{i}" for i in range(len(own)))
+        return TrialSeries(
+            statistic="contribution_bps",
+            own=own,
+            against=None,
+            layout=grid,
+            subject=0,
+            keys=keys,
+            covered=len(own) if covered is None else covered,
+            excluded={},
+        )
+
+    def evaluate(**overrides: Any) -> Any:
+        defaults: dict[str, Any] = {
+            "hyp": hyp,
+            "stage": "cert",
+            "params": {"min_probability": 0.95},
+            "research_run": subject,
+            "research_folds": 4,
+            "trial_metrics": metrics,
+        }
+        return deflated_contribution.evaluate(context(subject, **{**defaults, **overrides}))
+
+    no_reader = evaluate(trials=25)
+    assert no_reader.evidence["method"] == "expected_maximum"
+    assert "no reader" in str(no_reader.evidence["resampled"])
+
+    no_series = evaluate(trials=25, trial_series=lambda _f: None)
+    assert no_series.evidence["method"] == "expected_maximum"
+    assert "kept no measurement" in str(no_series.evidence["resampled"])
+
+    short_run = build_run(tuple(float(v) * 20.0 + 6.0 for v in rng.standard_normal(12)))
+    short_grid = layout(short_run, 4)
+    assert short_grid is not None
+    short_atoms = atoms("contribution_bps", short_run, short_grid)
+    assert short_atoms is not None
+    short_ts = TrialSeries(
+        statistic="contribution_bps",
+        own=np.stack([short_atoms, short_atoms * 0.5]),
+        against=None,
+        layout=short_grid,
+        subject=0,
+        keys=("s0", "s1"),
+        covered=2,
+        excluded={},
+    )
+    too_short = deflated_contribution.evaluate(
+        context(
+            short_run,
+            hyp=hyp,
+            stage="cert",
+            params={"min_probability": 0.95},
+            research_run=short_run,
+            research_folds=4,
+            trial_metrics=metrics[:2],
+            trials=2,
+            trial_series=lambda _f: short_ts,
+        )
+    )
+    assert too_short.evidence["method"] == "expected_maximum"
+    assert "12 periods, fewer than 15" in str(too_short.evidence["resampled"])
+
+    two_stored_all_covered = evaluate(
+        trial_metrics=metrics[:2],
+        trials=2,
+        trial_series=lambda _f: series_of(stacked[:2]),
+    )
+    assert two_stored_all_covered.evidence["method"] == "reality_check"
+    assert two_stored_all_covered.evidence["unstored"] == 0
+
+    few_rows_unstored = evaluate(
+        trial_metrics=metrics[:5],
+        trials=9,
+        trial_series=lambda _f: series_of(stacked[:5]),
+    )
+    assert few_rows_unstored.evidence["method"] == "expected_maximum"
+    assert "5 stored rows, fewer than 20" in str(few_rows_unstored.evidence["resampled"])
+
+    thin_tail = evaluate(
+        trial_metrics=metrics[:20],
+        trials=500,
+        trial_series=lambda _f: series_of(stacked[:20]),
+    )
+    assert thin_tail.evidence["method"] == "expected_maximum"
+    assert "fewer than 10" in str(thin_tail.evidence["resampled"])
+
+    backed_unstored = evaluate(
+        trials=30,
+        trial_series=lambda _f: series_of(stacked),
+    )
+    assert backed_unstored.evidence["method"] == "reality_check"
+    assert backed_unstored.evidence["unstored"] == 5
+    assert float(str(backed_unstored.evidence["unstored_probability"])) < 1.0
+
+    persistent = a_search(np.random.default_rng(9), "ar9", 0.0, 20, 44)[:, None, :] * 20.0
+    persistent_ts = series_of(persistent)
+    persisting = evaluate(
+        trial_metrics=measure("contribution_bps", persistent, None, grid)[0].tolist(),
+        trials=20,
+        trial_series=lambda _f: persistent_ts,
+    )
+    assert persisting.evidence["method"] == "expected_maximum"
+    assert "independent periods, fewer than 15" in str(persisting.evidence["resampled"])
+
+    sharpe_hyp = make_hyp(
+        horizon="1d", objective={"id": "wf_sharpe_net", "params": {"min_delta": 0.0, "k_se": 1.0}}
+    )
+    sharpe_own = np.concatenate([atoms("sharpe", r, grid)[None] for r in runs[:4]], axis=0)
+    sharpe_ts = TrialSeries(
+        statistic="sharpe",
+        own=sharpe_own,
+        against=None,
+        layout=grid,
+        subject=0,
+        keys=("k0", "k1", "k2", "k3"),
+        covered=4,
+        excluded={},
+    )
+    sharpe_checked = deflated_sharpe.evaluate(
+        context(
+            subject,
+            hyp=sharpe_hyp,
+            stage="cert",
+            params={"min_dsr": 0.95},
+            research_run=subject,
+            research_folds=4,
+            trial_metrics=measure("sharpe", sharpe_own, None, grid)[0].tolist(),
+            trials=4,
+            trial_series=lambda _f: sharpe_ts,
+        )
+    )
+    assert sharpe_checked.evidence["method"] == "reality_check"
 
 
 # --- the level ------------------------------------------------------------------------------
@@ -247,19 +429,24 @@ def a_search(
 
 def gate_passes(
     statistic: str, series: np.ndarray, grid: Layout, *, stored: int, seed: int, resamples: int
-) -> bool:
-    """Whether the correction passes the best of a search at 0.95, decided as the gate decides
-    it: every trial of `series` a draw of the search, `stored` of them — the best among them —
-    the rows the store kept and the rest priced by their count; the reality check, or, where
-    the rows' windows hold too few independent periods or cannot price the rest, the expected
-    maximum of the search from
-    the spread of every trial's estimate (`variance` for a Sharpe, `robust_variance` else)."""
+) -> tuple[bool, bool]:
+    """Whether the correction passes the best of a search at 0.95, and whether it judged by
+    the reality check rather than the fallback, decided as the gate decides it: every trial of
+    `series` a draw of the search, `stored` of them — the best among them — the rows the store
+    kept and the rest priced by their count; the reality check, or, where the rows' windows
+    hold too few independent periods or cannot price the rest, the expected maximum of the
+    search from the spread of every trial's estimate (`variance` for a Sharpe,
+    `robust_variance` else)."""
     estimates, errors = measure(statistic, series, None, grid)
     best = int(np.argmax(estimates))
     if not errors[best] > 0:
-        return False
+        return False, False
     order = np.concatenate(([best], np.setdiff1d(np.arange(len(series)), [best])))
     unstored = len(series) - stored
+    if unstored and stored < UNSTORED_ROWS:
+        spread = (variance if statistic == "sharpe" else robust_variance)(estimates.tolist())
+        bar = expected_maximum(spread, len(series))
+        return NormalDist().cdf((float(estimates[best]) - bar) / float(errors[best])) >= 0.95, False
     found = reality_check(
         statistic,
         series[order[:stored]],
@@ -274,8 +461,8 @@ def gate_passes(
     if found.effective < EFFECTIVE or (unstored and found.tail < TAIL):
         spread = (variance if statistic == "sharpe" else robust_variance)(estimates.tolist())
         bar = expected_maximum(spread, len(series))
-        return NormalDist().cdf((float(estimates[best]) - bar) / float(errors[best])) >= 0.95
-    return found.probability >= 0.95
+        return NormalDist().cdf((float(estimates[best]) - bar) / float(errors[best])) >= 0.95, False
+    return found.probability >= 0.95, True
 
 
 @dataclass(frozen=True)
@@ -292,12 +479,13 @@ class Cell:
     resamples: int = 199
 
 
-def passes(cell: Cell, searches: int, seed: int) -> int:
-    """How many of `searches` seeded searches of noise shaped as `cell` the gate passes."""
+def passes(cell: Cell, searches: int, seed: int) -> tuple[int, int]:
+    """How many of `searches` seeded searches of noise shaped as `cell` the gate passes, and
+    how many of them the reality check judged rather than the fallback."""
     rng = np.random.default_rng(seed)
     grid = layout(build_run((0.0,) * cell.periods), cell.folds)
     assert grid is not None
-    hits = 0
+    hits = resampled = 0
     for search in range(searches):
         if cell.statistic == "edge_bps":
             count = rng.poisson(1.2, (cell.trials, cell.periods)).astype(np.float64)
@@ -306,7 +494,7 @@ def passes(cell: Cell, searches: int, seed: int) -> int:
         else:
             drawn = a_search(rng, cell.design, cell.skew, cell.trials, cell.periods)
             series = drawn[:, None, :] * 10.0
-        hits += gate_passes(
+        passed, by_rows = gate_passes(
             cell.statistic,
             series,
             grid,
@@ -314,15 +502,25 @@ def passes(cell: Cell, searches: int, seed: int) -> int:
             seed=search,
             resamples=cell.resamples,
         )
-    return hits
+        hits += passed
+        resampled += by_rows
+    return hits, resampled
 
 
-def held(cells: Sequence[Cell], searches: int) -> None:
+def held(
+    cells: Sequence[Cell],
+    searches: int,
+    *,
+    min_resampled: float = 0.0,
+    max_resampled: float = 1.0,
+) -> None:
     """Every cell passes noise at or under 0.05 within three of its draws' errors, and all of
     them together at or under it within 2.33 of the pooled error — one-sided at 0.99."""
-    counts = [passes(cell, searches, seed=index) for index, cell in enumerate(cells)]
-    for cell, count in zip(cells, counts, strict=True):
+    outcomes = [passes(cell, searches, seed=index) for index, cell in enumerate(cells)]
+    for cell, (count, resampled) in zip(cells, outcomes, strict=True):
+        assert min_resampled <= resampled / searches <= max_resampled, (cell, resampled)
         assert count / searches <= 0.05 + 3 * sqrt(0.05 * 0.95 / searches), (cell, count)
+    counts = [count for count, _ in outcomes]
     total = searches * len(cells)
     pooled = sum(counts) / total
     assert pooled <= 0.05 + 2.33 * sqrt(0.05 * 0.95 / total), (pooled, counts)
@@ -383,29 +581,44 @@ def test_trials_the_store_never_kept_are_priced_at_or_under_the_complement() -> 
 
 
 FEW = [
-    Cell(
-        "contribution_bps",
-        "independent",
-        skew,
-        periods,
-        trials=trials,
-        stored=stored,
-        resamples=999,
-    )
-    for stored in (1, 2, 5, 20)
-    for trials in (200, 1000)
-    for periods in (44, 250)
-    for skew in (0.0, -1.0)
+    *(
+        Cell(
+            "contribution_bps",
+            "independent",
+            skew,
+            periods,
+            trials=trials,
+            stored=stored,
+            resamples=999,
+        )
+        for stored in (1, 2, 5, 20)
+        for trials in (200, 1000)
+        for periods in (44, 250)
+        for skew in (0.0, -1.0)
+    ),
+    *(
+        Cell(
+            "contribution_bps",
+            "independent",
+            -1.0,
+            44,
+            trials=stored + rest,
+            stored=stored,
+            resamples=999,
+        )
+        for stored, rest in ((1, 4), (5, 20))
+    ),
 ]
-"""A best stored among a few rows and many draws the store never kept, at the resamples the
-gate draws: where the rows' pooled t cannot reach the bar the rest set, the gate falls back."""
+"""A best stored among too few rows (`< 20`), or among rows whose pooled t cannot reach the bar
+the unstored draws set, at the resamples the gate draws: every cell falls back."""
 
 
 def test_a_search_the_store_kept_few_rows_of_passes_at_or_under_the_complement() -> None:
     """With one stored row of 200 trials over 44 skewed periods, the normal's tail priced the
-    rest and noise passed 0.22; with five, 0.096. Each of 32 cells at or under 0.115 of 100
-    searches, all 3,200 at or under 0.059."""
-    held(FEW, 100)
+    rest and noise passed 0.22; with five, 0.096; with one of five or five of twenty-five, the
+    selected best thinned the pooled right tail (0.084 and 0.075). Each of 34 cells falls back
+    and stays at or under 0.115 of 100 searches, all 3,400 at or under 0.059."""
+    held(FEW, 100, max_resampled=0.0)
 
 
 EDGE_OF_TAIL = [
@@ -418,14 +631,14 @@ EDGE_OF_TAIL = [
         stored=stored,
         resamples=999,
     )
-    for stored, rest in ((1, 4), (5, 25), (20, 100))
+    for stored, rest in ((20, 80), (30, 120), (40, 160))
 ]
-"""Stored rows whose pooled resamples just reach the bar the unstored draws set: priced by
-the rows, not the fallback."""
+"""Twenty or more stored rows whose pooled resamples just reach the bar the unstored draws set:
+priced by the rows, not the fallback."""
 
 
 def test_unstored_draws_the_rows_can_just_price_pass_at_or_under_the_complement() -> None:
-    held(EDGE_OF_TAIL, 300)
+    held(EDGE_OF_TAIL, 300, min_resampled=0.8)
 
 
 PERSISTING = [

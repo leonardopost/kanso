@@ -57,13 +57,18 @@ once per such draw, `G` the share of every stored row's resampled t below the su
 rows' skew and scale carried with it — and never more than the normal's `Φ(t)`, which carries
 the tail beyond the draws the resamples made. Independence of the unstored draws from the
 stored is the conservative assumption for draws that move together at zero or above. The rows
-must reach as far as the bar the unstored draws set: a short skewed window's t has a far
-heavier right tail than the normal's — `P(t > 4)` 7.3e-4 over 44 periods of skew −1, against
-3.2e-5 — so where the bar lies past every pooled resample the cap prices the rest too lightly,
-and one stored row among 200 trials passed noise 0.22 at 0.95. `tail` counts the pooled t at or
-beyond the bar, or as many as a normal tail would put there where that is more — a pooled
-sample that large would have shown a heavier tail had there been one — and below `TAIL` the
-gate does not price the unstored draws here (`kanso.criteria.gates`).
+must be enough, and must reach as far as the bar the unstored draws set: on a short skewed
+window, the subject — selected as the search's largest estimate, and always one of the stored
+rows — makes up enough of a handful of rows to thin their pooled resamples' right tail (one
+stored row of five passed noise 0.084 over 44 periods of skew −1 at 0.95, five of twenty-five
+0.075, where twenty of a hundred and forty of two hundred held 0.050), and a short skewed
+window's t has a far heavier right tail than the normal's — `P(t > 4)` 7.3e-4 over 44 periods
+of skew −1, against 3.2e-5 — so where the bar lies past every pooled resample the cap prices
+the rest too lightly, and one stored row among 200 trials passed noise 0.22 at 0.95. `tail`
+counts the pooled t at or beyond the bar, or as many as a normal tail would put there where
+that is more — a pooled sample that large would have shown a heavier tail had there been one —
+and with fewer than `UNSTORED_ROWS` stored rows or `tail` below `TAIL` the gate does not price
+the unstored draws here (`kanso.criteria.gates`).
 
 **Returns that persist.** Blocks of the cube root of the window carry little of a dependence
 that outlasts them, and a bootstrap-t whose resampled means vary less than the window's do
@@ -103,7 +108,10 @@ from kanso.criteria.quantities import years
 from kanso.criteria.run import BPS, CardRun, day_of
 
 __all__ = [
+    "EFFECTIVE",
     "RESAMPLES",
+    "TAIL",
+    "UNSTORED_ROWS",
     "Checked",
     "Layout",
     "atoms",
@@ -121,6 +129,11 @@ number at every threshold the toolbox admits to three places, from 0.9 to 0.999.
 
 FLOOR: Final = 0.25
 """The least share of a row's own error a resample's t is struck over (module docstring)."""
+
+UNSTORED_ROWS: Final = 20
+"""The fewest stored rows unstored draws may be priced off: with fewer on a short skewed
+window, the subject selected into the stored set makes up enough of the pooled resamples to
+thin their right tail (module docstring)."""
 
 TAIL: Final = 10
 """The fewest pooled resampled t at or beyond the bar — found there, or that a normal tail would

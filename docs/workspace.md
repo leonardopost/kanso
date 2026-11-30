@@ -493,7 +493,8 @@ from that many draws before its first card ran. State the count, the evidence an
 and kanso adds the count to every number by which it prices the search: the trials
 `edge_per_trade` widens its margin for, the draws `deflated_*` price the selection over —
 each declared setting a draw no card kept, priced as one more of the null the stored trials'
-series give, or among the draws of the expected maximum where none was kept — the count of two from which a plan must carry its search correction, and
+series give where they price the search, or among the draws of the expected maximum where they
+do not — the count of two from which a plan must carry its search correction, and
 certification's refusal of a search it cannot read a spread for (`docs/concepts.md`, Card).
 It is summed over the family `derived_from` names, so a draft inherits its parent's grid as
 it inherits its cards; a block two members state from one evidence file — the same

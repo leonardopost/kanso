@@ -650,6 +650,193 @@ def test_the_planner_is_shown_the_readings_its_correction_made_and_the_chance_th
     assert f'"readings_bound": {written.inputs.readings_bound}' in seen[0].user
 
 
+def test_a_sleeve_book_records_no_member_readings_and_is_told_only_its_own_selection_null(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A book's `derived_from` names every member's lineage, so `looks.readings` over it
+    interleaves unrelated sleeves' stalls and certificates, while `_deflated_book` prices the
+    book's draws directly in `selection_null` and holds `1 − p` to the unraised threshold: a
+    book's plan records `readings = 0` and `readings_bound = 0.0`, and its invariants state the
+    joint selection null rather than a sleeve's reality check, fallback or `threshold^(1/S)`."""
+    from kanso.certify import run as cert_run
+    from kanso.certify.looks import STALLED
+    from kanso.certify.looks import readings as readings_of
+    from kanso.schemas import PlannedGate
+    from tests.criteria.builders import build_run
+
+    base = yaml.safe_load(ws.path("hypotheses", HYP_ID, "hypothesis.yaml").read_text("utf-8"))
+    contribution = {
+        "objective": {"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 0.5}},
+        "constraints": [
+            {"id": "strategy_integrity", "params": {}},
+            {"id": "edge_per_trade", "params": {"min_bps": 0.0, "k_se": 0.0}},
+        ],
+    }
+    for seq, member_id in enumerate(("demo_one", "demo_two"), start=1):
+        directory = ws.path("hypotheses", member_id)
+        directory.mkdir(parents=True)
+        path = directory / "hypothesis.yaml"
+        path.write_text(
+            yaml.safe_dump({**base, **contribution, "id": member_id}, sort_keys=False),
+            encoding="utf-8",
+        )
+        add(ws, store, path)
+        pin = str(show(ws, store, member_id).hypothesis_sha)
+        run = records.insert(
+            store,
+            RunRecord.model_validate(
+                {
+                    "run_id": f"run-member-{seq}",
+                    "hyp_id": member_id,
+                    "tag": f"20240102-{seq}",
+                    "lane": "op",
+                    "dir": f"runs/op/{member_id}",
+                    "base_sha": "a" * 64,
+                    "hypothesis_sha": pin,
+                    "program_sha": "a" * 64,
+                    "snapshot_id": "snap1",
+                    "criteria_version": "0.1.0",
+                    "card_budget_s": 60.0,
+                    "baseline_wall_s": 1.0,
+                    "baseline_peak_mem_gb": 0.5,
+                    "started_at": datetime(2024, 1, 2, tzinfo=UTC),
+                }
+            ),
+        )
+        sha = store.put_blob(f"# member {seq}\n".encode())
+        records.record_card(
+            store,
+            run,
+            Card.model_validate(
+                {
+                    "run_id": run.run_id,
+                    "lane": "op",
+                    "strategy_sha": sha,
+                    "metric": 2.0,
+                    "metric_se": 0.5,
+                    "n_trials": 1,
+                    "n_trades": 40,
+                    "wall_s": 1.0,
+                    "peak_mem_gb": 0.5,
+                    "status": "keep",
+                    "desc": "member",
+                    "venue_model": resolve_venue_model("SIM", max_leverage=1.0),
+                    "created_at": datetime(2024, 1, 2, tzinfo=UTC),
+                }
+            ),
+        )
+        records.set_best(store, run, sha, 2.0)
+        records.close(store, run)
+        store.event(
+            STALLED,
+            member_id,
+            {
+                "precheck": {
+                    "gate": "deflated_contribution",
+                    "judged": True,
+                    "evidence": {"trials": 3 * seq, "level": 0.95},
+                }
+            },
+        )
+    member_pin = str(show(ws, store, "demo_one").hypothesis_sha)
+    cert_gates = (
+        '[{"id": "deflated_contribution", "stage": "cert", "pass": false, '
+        '"params": {"min_probability": 0.95}, "evidence": {"trials": 4, "level": 0.96}}]'
+    )
+    store.connection.execute(
+        "INSERT INTO certificates (hyp_id, hypothesis_sha, strategy_sha, plan_version,"
+        " nautilus_version, snapshot_id, criteria_version, gates, n_trials, verdict, path,"
+        " created_at) VALUES ('demo_one', ?, ?, 1, '1.231.0', 's1', '0.1.0', ?, 4, 'fail', 'p',"
+        " '2026-01-01T00:00:00+00:00')",
+        (member_pin, "b" * 64, cert_gates),
+    )
+    assert len(readings_of(store, "demo_one", "deflated_contribution")) == 2
+
+    evidence = b"# fixed before reading member research\n"
+    (ws.root / "evidence").mkdir(exist_ok=True)
+    (ws.root / "evidence" / "book.md").write_bytes(evidence)
+    book_doc = {
+        **{key: value for key, value in base.items() if key != "costs"},
+        **contribution,
+        "id": "demo_book",
+        "members": ["demo_one", "demo_two"],
+        "derived_from": ["demo_one", "demo_two"],
+        "construct": {"id": "sleeve_book", "params": {"weighting": "inverse_vol"}},
+        "prior_trials": {
+            "count": 1,
+            "source": "evidence/book.md",
+            "sha256": sha256(evidence).hexdigest(),
+        },
+    }
+    book_dir = ws.path("hypotheses", "demo_book")
+    book_dir.mkdir(parents=True)
+    book_path = book_dir / "hypothesis.yaml"
+    book_path.write_text(yaml.safe_dump(book_doc, sort_keys=False), encoding="utf-8")
+    add(ws, store, book_path)
+    book_gates = gates_of(
+        {
+            "id": "deflated_contribution",
+            "stage": "cert",
+            "params": pairs({"min_probability": 0.95}),
+            "rationale": "book selection null",
+        },
+        {
+            "id": "entry_timing",
+            "stage": "cert",
+            "params": pairs({"max_p": 0.05}),
+            "rationale": "required on a contribution",
+        },
+    )
+    script(ws, certify_plan=[answer(gates=book_gates)])
+    seen = prompts(monkeypatch)
+
+    written = plan(ws, store, "demo_book")
+
+    assert (written.inputs.n_trials, written.inputs.prior_trials, written.inputs.looks) == (2, 1, 1)
+    assert (written.inputs.readings, written.inputs.readings_bound) == (0, 0.0)
+    assert '"readings": 0' in seen[0].user and '"readings_bound": 0.0' in seen[0].user
+    book_hyp = load_yaml(Hypothesis, book_path)
+    stated = plan_module._invariants(book_hyp)
+    assert plan_module.BOOK in stated["rules"]
+    for sleeve_only in (
+        "studentized reality check",
+        "expected maximum",
+        "threshold^(1/S)",
+        "1 − threshold^(1 + ln S)",
+        "raised for its own readings",
+    ):
+        assert not any(sleeve_only in rule for rule in stated["rules"]), sleeve_only
+    for absent in (
+        "studentized reality check",
+        "expected maximum",
+        "1 − threshold^(1 + ln S)",
+        "raised for its own readings",
+    ):
+        assert absent not in seen[0].system, absent
+    assert (
+        "readings and readings_bound are 0 on a book, and the threshold is not raised across "
+        "readings"
+    ) in seen[0].system
+    assert "against a joint selection null" in seen[0].system
+
+    planned = PlannedGate(
+        id="deflated_contribution",
+        stage="cert",
+        params={"min_probability": 0.95},
+        rationale="book selection null",
+    )
+    researched = cert_run._Researched(build_run((1.0, 2.0, 3.0, 4.0)), None, None)
+    book_ctx = cert_run._research_context(
+        store, book_hyp, planned, "snap1", "c" * 64, researched, 4
+    )
+    member_hyp = load_yaml(Hypothesis, ws.path("hypotheses", "demo_one", "hypothesis.yaml"))
+    member_ctx = cert_run._research_context(
+        store, member_hyp, planned, "snap1", "c" * 64, researched, 4
+    )
+    assert book_ctx.readings == ()
+    assert len(member_ctx.readings) == 2
+
+
 def a_forward_read(store: StateStore, of: str, last: date, *, via: str = "replay") -> None:
     """A read of the demo's forward window from its start to `last`, as a replay or a stage
     records one."""

@@ -81,6 +81,7 @@ from kanso.criteria.reality import (
     EFFECTIVE,
     RESAMPLES,
     TAIL,
+    UNSTORED_ROWS,
     Checked,
     block_length,
     reality_check,
@@ -987,11 +988,14 @@ def _resampled(
     null: the count a deflation prices the search by (`_searched`) less the family's cards whose
     bytes a row holds (`TrialSeries.covered`) — a card of another objective, another grid or
     reading, one that kept no measurement, a declared grid's settings. Each is held to the
-    rows' pooled resampled t at the bar, so the pooled t must reach past it: where fewer than
-    `TAIL` of them lie at or beyond the bar the bar sits in the normal's tail, which a t of a
-    short skewed window outruns — measured at 0.95 with one stored row among 200 trials over 44
-    periods of skew −1, noise passed 0.22, and with five 0.096 — and the expected maximum, which
-    prices every draw from the trials' spread alone, judges instead.
+    rows' pooled resampled t at the bar, so enough unselected rows must stand behind it and the
+    pooled t must reach past it: where fewer than `UNSTORED_ROWS` rows are stored — on a short
+    skewed window, the subject selected into a handful of rows thins their pooled right tail
+    (one row of five passed noise 0.084 over 44 periods of skew −1 at 0.95, five of twenty-five
+    0.075) — or fewer than `TAIL` pooled t lie at or beyond the bar, where the bar sits in the
+    normal's tail, which a t of a short skewed window outruns (one stored row among 200 trials
+    passed noise 0.22, five 0.096), the expected maximum, which prices every draw from the
+    trials' spread alone, judges instead.
     """
     if ctx.trial_series is None:
         return NO_READER
@@ -1000,7 +1004,18 @@ def _resampled(
         return NO_SERIES
     searched = _searched(ctx, metrics)
     unstored = max(searched - series.covered, 0)
-    block = block_length(series.own.shape[-1])
+    periods = series.own.shape[-1]
+    if periods < EFFECTIVE:
+        return (
+            f"the research window holds {periods} periods, fewer than {EFFECTIVE:.0f}, too few "
+            "to resample"
+        )
+    if unstored and len(series.keys) < UNSTORED_ROWS:
+        return (
+            f"the {len(series.keys)} stored rows, fewer than {UNSTORED_ROWS}, are too few to "
+            f"price {unstored} unstored draws"
+        )
+    block = block_length(periods)
     seed = seed_of(series.keys, series.statistic, RESAMPLES, block)
     checked = reality_check(
         series.statistic,
@@ -1012,12 +1027,6 @@ def _resampled(
         level,
         seed,
     )
-    periods = series.own.shape[-1]
-    if periods < EFFECTIVE:
-        return (
-            f"the research window holds {periods} periods, fewer than {EFFECTIVE:.0f}, too few "
-            "to resample"
-        )
     if checked.effective < EFFECTIVE:
         return (
             f"the trials' returns persist: their windows hold {checked.effective:.1f} "
