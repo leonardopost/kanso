@@ -750,6 +750,110 @@ def test_a_subject_with_no_grid_to_read_has_no_trial_folds(
     assert records.trial_folds(store, registered, "0" * 64, 4) is None
 
 
+def test_the_search_is_read_period_by_period_on_the_subject_s_grid(
+    store: StateStore, registered: str
+) -> None:
+    """`trial_series` makes a row of every trial `trial_folds` does, in the same order and
+    excluding the same strategies for the same reasons, each row the trial's own per-period
+    contribution in basis points of the capital; and it counts the candidate cards whose bytes a
+    row holds, which the rows stand for, so every other card is priced as a draw the store never
+    kept."""
+    contribution = pinned_run(store, registered, 1, b"objective: {id: wf_contribution_bps}\n")
+    edge = pinned_run(store, registered, 2, b"objective: {id: net_edge_bps}\n")
+    later = pinned_run(store, registered, 3, b"id: x\nobjective: {id: wf_contribution_bps}\n")
+    shas = {name: store.put_blob(f"# {name}\n".encode()) for name in "SABCDH"}
+    shifted = replace(GRID, period_ends_ns=tuple(t + 1 for t in GRID.period_ends_ns))
+    cards = [
+        (contribution, "A", grid_measurement(store, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0)),
+        (contribution, "B", None),
+        (edge, "C", grid_measurement(store, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0)),
+        (contribution, "D", grid_measurement(store, run=shifted)),
+        (contribution, "S", grid_measurement(store)),
+        (later, "A", grid_measurement(store, run=shifted)),
+        (later, "H", grid_measurement(store, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0)),
+    ]
+    for run, name, measured in cards:
+        records.record_card(store, run, a_card(run, shas[name], 1.0, measured))
+
+    found = records.trial_series(store, registered, shas["S"], 4)
+    blocks = records.trial_folds(store, registered, shas["S"], 4)
+
+    assert found is not None and blocks is not None
+    assert found.keys == (shas["A"], shas["S"], shas["H"])
+    assert found.subject == blocks.subject == 1
+    assert dict(found.excluded) == dict(blocks.excluded)
+    assert found.statistic == "contribution_bps" and found.against is None
+    capital = GRID.capital
+    assert found.own[:, 0, :].tolist() == [
+        [v / capital * 10_000 for v in (1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0)],
+        [v / capital * 10_000 for v in GRID.returns],
+        [2.0 / capital * 10_000] * 8,
+    ]
+    assert found.layout.counts == (2, 2, 2, 2)
+    assert found.covered == 4, "A's two cards, S's and H's; B, C and D are draws no row holds"
+
+
+def test_a_grid_a_resample_cannot_stand_on_gives_no_series(
+    store: StateStore, registered: str
+) -> None:
+    """The subject's own grid decides: no card, no measurement, a fold no period falls in, or
+    a run against that closes its periods at other instants leave nothing to resample, and a
+    trial whose own atoms cannot be read makes no row."""
+    run = pinned_run(store, registered, 1, b"objective: {id: wf_contribution_bps}\n")
+    marginal = ObjectiveRef.model_validate(
+        {"id": "marginal_wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 1.0}}
+    )
+    edge_obj = ObjectiveRef.model_validate(
+        {"id": "net_edge_bps", "params": {"min_delta": 0.0, "k_se": 1.0}}
+    )
+    shifted = replace(GRID, period_ends_ns=tuple(t + 1 for t in GRID.period_ends_ns))
+    sparse = build_run((1.0, 2.0, 3.0), days=40)
+    outside_run = replace(GRID, trades=(a_trade("DEMO", 1.0, GRID.bounds[0], GRID.bounds[1]),))
+    names = ("kept", "unkept", "sparse", "unpaired", "paired", "outside", "garbled")
+    kept, unkept, sparse_sha, unpaired, paired, outside, garbled = (
+        store.put_blob(f"# {n}\n".encode()) for n in names
+    )
+    records.record_card(store, run, a_card(run, kept, 1.0, grid_measurement(store)))
+    records.record_card(store, run, a_card(run, unkept, 1.0, None))
+    records.record_card(store, run, a_card(run, garbled, 1.0, store.put_blob(b"garbled")))
+    records.record_card(
+        store,
+        run,
+        a_card(run, sparse_sha, 1.0, records.record_measurement(store, on_grid(run=sparse))),
+    )
+    records.record_card(
+        store,
+        run,
+        a_card(run, unpaired, 1.0, grid_measurement(store, objective=marginal, host=shifted)),
+    )
+    records.record_card(
+        store, run, a_card(run, paired, 1.0, grid_measurement(store, objective=marginal, host=GRID))
+    )
+    edge_run = pinned_run(store, registered, 2, b"objective: {id: net_edge_bps}\n")
+    records.record_card(
+        store,
+        edge_run,
+        a_card(
+            edge_run,
+            outside,
+            1.0,
+            grid_measurement(store, objective=edge_obj, run=outside_run),
+        ),
+    )
+
+    assert records.trial_series(store, registered, unkept, 4) is None
+    assert records.trial_series(store, registered, garbled, 4) is None
+    assert records.trial_series(store, registered, "0" * 64, 4) is None
+    assert records.trial_series(store, registered, sparse_sha, 4) is None, "a fold holds none"
+    assert records.trial_series(store, registered, unpaired, 4) is None, "the host is off grid"
+    assert records.trial_series(store, registered, outside, 4) is None, "a trade closed past bounds"
+    found = records.trial_series(store, registered, paired, 4)
+    assert found is not None and found.against is not None
+    assert found.keys == (paired,)
+    assert found.excluded["other_objective"] == 5, "their pins name other objectives"
+    assert records.trial_series(store, registered, kept, 1) is not None
+
+
 def a_run(held: tuple[Held, ...] = (), trades: tuple[Trade, ...] = (), days: int = 3) -> CardRun:
     """A run over `days` sessions whose holdings and trades are given, the rest empty."""
     ends = tuple(midnight_ns(date(2024, 1, 1 + i)) + 16 * 3_600 * 10**9 for i in range(days))

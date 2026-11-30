@@ -76,6 +76,19 @@ every plan, since `forward_holdout` is in every plan. It judges nothing: what th
 `resolve` and `min_fraction` is the planner's answer at a plan or a replan, and a pinned plan
 is not asked again as looks accrue.
 
+**The planner is told how many readings the correction has made of the search, and what they
+bound.** Each stall's precheck and each certificate of the family is a reading of its search,
+one per count of draws (`kanso.certify.looks.readings`); the correction strikes each later one
+at the threshold raised for those before it (`kanso.criteria.gates.priced`), and the plan
+records how many there have been and the chance a search with no edge passed one of them, each
+at the level it was struck at (`PlanInputs.readings`, `PlanInputs.readings_bound`), shown
+beside `looks` with the rule that over `S` readings that chance stays under
+`1 − threshold ** (1 + ln S)` where every reading was struck so — readings struck before kanso
+priced them were held to the threshold, and `readings_bound`, struck from the level each was
+held to, says what they cost. Where the threshold sits given it is the planner's answer. A
+sleeve book, whose correction prices its own draws in its selection null instead, records
+neither (`0` and `0.0`).
+
 **The plan is pinned and changes only by replanning.** It lives at
 `certificates/<hyp>/plan.yaml`; reading it again returns it rather than paying for a
 second opinion, and a pinned plan this version can no longer run is refused with the
@@ -97,10 +110,12 @@ from typing import TYPE_CHECKING, Any, Final, TypeGuard, cast
 
 from kanso.certify.looks import forward_looks as forward_looks_at
 from kanso.certify.looks import looks as looks_at
+from kanso.certify.looks import readings as readings_of
 from kanso.certify.looks import subject_pin, window_of
 from kanso.certify.power import power, window_days, window_params
 from kanso.criteria import plan_complaints, plannable, plannable_for, resolve_bound
 from kanso.criteria.band import SHARPE_FOLD, to_resolve
+from kanso.criteria.gates import realised
 from kanso.criteria.library import SEARCH_TRIALS, as_pinned, deflation_gate, required_cert_gates
 from kanso.criteria.objectives import REGISTRY
 from kanso.data.manifest import manifests
@@ -271,6 +286,7 @@ def plan(
         prior_trials=prior,
         looks=len(looks_at(store, hyp_id, window).prior),
         forward_looks=len(forward_looks_at(store, hyp_id, hyp.windows.forward.start).taken),
+        **_readings(store, hyp),
     )
     accepted: list[Answered] = []
 
@@ -346,9 +362,26 @@ def _call_inputs(hyp: Hypothesis, inputs: PlanInputs, folds: int, check: Check) 
             "prior_trials": inputs.prior_trials,
             "looks": inputs.looks,
             "forward_looks": inputs.forward_looks,
+            "readings": inputs.readings,
+            "readings_bound": inputs.readings_bound,
         },
         check=check,
     )
+
+
+def _readings(store: StateStore, hyp: Hypothesis) -> dict[str, Any]:
+    """The readings the hypothesis's search correction has already made of its search, and the
+    chance a search with no edge passed one of them (`PlanInputs.readings`); none on a sleeve
+    book, whose correction prices its own draws directly."""
+    gate = (
+        None
+        if hyp.members is not None or hyp.objective is None
+        else deflation_gate(hyp.objective.id)
+    )
+    if gate is None:
+        return {}
+    taken = readings_of(store, hyp.id, gate)
+    return {"readings": len(taken), "readings_bound": realised(taken) if taken else 0.0}
 
 
 def _document(hyp: Hypothesis) -> dict[str, Any]:
@@ -438,6 +471,7 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
         for found in guarding
         if hyp.objective is not None
     ]
+    raised = " — raised for its own readings of the search, below —" if hyp.members is None else ""
     correction = (
         []
         if gate is None or hyp.objective is None
@@ -450,6 +484,30 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
             "the correction counts them among its draws beside the cards, so where the toolbox "
             "says a deflation gate is required from the second card, the second card is the "
             "second of n_trials + prior_trials",
+            *(
+                []
+                if hyp.members is not None
+                else [
+                    f"{gate} holds the subject's research t — its estimate over its own error — "
+                    "against the maximum t the search's trials reach with no edge anywhere: where "
+                    "the store kept the trials' per-period series on the subject's grid it "
+                    "resamples them jointly, a studentized reality check, and prices every draw "
+                    "no series stands for — a card that kept none, a card of another objective, "
+                    "a declared setting — as one more draw of that null. Its false pass at one "
+                    "look is measured at or under 1 − threshold on the searches of noise it was "
+                    "tested on — trials independent, correlated, cloned, of unequal scale, "
+                    "mostly in cash, skewed, few stored among many unstored, and returns that "
+                    "persist as an AR(1) up to 0.8, alone and beside a factor every trial "
+                    "shares — and on nothing else. Where no series was kept, where the stored "
+                    "rows cannot price the draws they do not hold (fewer than twenty stored rows, "
+                    "or fewer than ten pooled resampled t at the bar), or where the research "
+                    "window or the trials' persistence leaves fewer than fifteen independent "
+                    "periods to resample, it falls back to the expected maximum of the search "
+                    "from the trials' spread, which holds no such size: measured at 0.95 on 200 "
+                    "trials of noise it passed 0.003 of searches whose trials shared one scale "
+                    "and 0.20 of those where a tenth of the trials were five times as volatile",
+                ]
+            ),
             "looks is how many certificates this hypothesis's lineage — every registered "
             "hypothesis joined to it by derived_from, either way — has already made that read a "
             "window sharing a day with the certification window its subject is read on — the one "
@@ -464,13 +522,37 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
             "that plan carried no correction or the correction skipped — a skip judges nothing "
             "and passes, as the correction does while fewer than two cards of the search ran and "
             "traded, among other cases. You are not shown those thresholds, nor which looks "
-            f"skipped. {gate} judges by the threshold you set at every look this plan judges where "
-            "it judges, and by none where it skips. So the lineage's chance of a false pass over "
+            f"skipped. {gate} judges by the threshold you set{raised} at every look this plan "
+            "judges where it judges, and by none where it skips. So where every look's correction "
+            "resampled the trials' series, the lineage's chance of a false pass over "
             "its looks at that window is at most the sum, over every look, of 1 − the threshold "
             "its correction judged it by, counting 1 for a look whose correction judged nothing: "
             "each look this plan judges adds 1 − threshold where the correction judges and up to "
             "1 where it skips, and the sum is L × (1 − threshold) only where every look's "
             "correction judged by the threshold you set",
+            *(
+                []
+                if hyp.members is not None
+                else [
+                    f"readings is how many times {gate} has already judged this hypothesis's "
+                    "search — at a stall's precheck or on a certificate, of the hypothesis or of "
+                    "any it derives from, one per count of draws — and readings_bound is the "
+                    "chance a search with no edge passed at least one of them, each at the level "
+                    "it was struck at. A search read again on more draws has another chance to "
+                    "pass, so the correction strikes each reading at threshold^(1/S), S the sum "
+                    "over every reading so far, this one among them, of the share of the draws "
+                    "it was the first to read: as if each reading were the last, every reading "
+                    "so far passes a search with no edge with 1 − threshold together. Struck as "
+                    "each was, at its own level, the chance runs above that: over S readings all "
+                    "struck this way it stays under 1 − threshold^(1 + ln S), about 0.10 at 0.95 "
+                    "over ten readings evenly spaced, where one reading is 0.05. Readings struck "
+                    "before kanso priced them were held to the threshold itself, so they add "
+                    "their whole share: readings_bound, struck from the level each reading was "
+                    "held to, is the chance across them all and can exceed that bound. That is "
+                    "the search's chance across its readings, beside the lineage's across its "
+                    "looks above",
+                ]
+            ),
         ]
     )
     return {
@@ -522,8 +604,10 @@ BOOK: Final = (
     "any certification window was read. The toolbox above holds only the card and cert gates "
     "that judge a book, and every paper and live gate, which no stage runs on a book yet. Its "
     "n_trials and prior_trials hold every member's search, and its looks every certificate of "
-    "a member at this window. The search correction judges it not against the expected "
-    "maximum of its trials but against a joint selection null: the same book built, in each "
+    "a member at this window; readings and readings_bound are 0 on a book, and the threshold is "
+    "not raised across readings. The search correction judges it not as one trial's research t "
+    "against its search's maximum t, as the toolbox states for a sleeve, but against a joint "
+    "selection null: the same book built, in each "
     "of 1999 block resamples of every trial of every member's search under no edge, from each "
     "search's best by the rule its objective keeps a best by, the draws that kept no "
     "measurement standing in as independent normal draws, and compared by its mean return per "

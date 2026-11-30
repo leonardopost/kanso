@@ -36,6 +36,7 @@ from kanso.certify.plan import (
 )
 from kanso.criteria import library as lib
 from kanso.criteria.band import to_resolve
+from kanso.criteria.context import Reading
 from kanso.data.manifest import Manifest, dataset_id, write_manifest
 from kanso.errors import PreconditionError, ValidationError
 from kanso.hyp import add, hypothesis_dir, show
@@ -591,20 +592,249 @@ def test_the_planner_is_told_the_looks_its_lineage_has_taken_and_what_its_thresh
         "that plan carried no correction or the correction skipped — a skip judges nothing "
         "and passes, as the correction does while fewer than two cards of the search ran and "
         "traded, among other cases. You are not shown those thresholds, nor which looks "
-        "skipped. deflated_edge judges by the threshold you set at every look this plan "
-        "judges where it judges, and by none where it skips. So the lineage's chance of a "
+        "skipped. deflated_edge judges by the threshold you set — raised for its own readings "
+        "of the search, below — at every look this plan "
+        "judges where it judges, and by none where it skips. So where every look's correction "
+        "resampled the trials' series, the lineage's chance of a "
         "false pass over its looks at that window is at most the sum, over every look, of "
         "1 − the threshold its correction judged it by, counting 1 for a look whose "
         "correction judged nothing: each look this plan judges adds 1 − threshold where the "
         "correction judges and up to 1 where it skips, and the sum is L × (1 − threshold) "
         "only where every look's correction judged by the threshold you set"
     ) in seen[0].system
+    assert (
+        "it falls back to the expected maximum of the search from the trials' spread, which "
+        "holds no such size"
+    ) in seen[0].system, "the planner is told the fallback holds no size"
+    assert (
+        "Struck as each was, at its own level, the chance runs above that: over S readings "
+        "all struck this way it stays under 1 − threshold^(1 + ln S)"
+    ) in seen[0].system, "the planner is told what its threshold bounds across readings"
+    assert (
+        "Readings struck before kanso priced them were held to the threshold itself, so they "
+        "add their whole share"
+    ) in seen[0].system, "and that readings recorded before the rule can exceed that bound"
+    assert '"readings": 0' in seen[0].user and '"readings_bound": 0.0' in seen[0].user
     assert "held to the threshold you set at every look," not in seen[0].system
     assert "is held to the threshold you set at every look this plan judges" not in (
         seen[0].system
     ), "a correction that skips holds a look to no threshold"
     assert "or to none where that plan carried no correction;" not in seen[0].system
     assert "over L looks at that window is at most L × (1 − threshold)" not in seen[0].system
+
+
+def test_the_planner_is_shown_the_readings_its_correction_made_and_the_chance_they_bound(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two readings of the search at five and ten draws, struck at 0.95 and at the level the
+    second was raised to: the plan records them and the chance a search of noise passed either,
+    and the planner is shown both beside the looks."""
+    from kanso.certify.looks import STALLED
+    from kanso.criteria.gates import priced
+
+    second = priced(10, [Reading(5, 0.95)], 0.95)
+    for trials, level in ((5, 0.95), (10, second.level)):
+        evidence = {"trials": trials, "level": level}
+        store.event(
+            STALLED,
+            HYP_ID,
+            {"precheck": {"gate": "deflated_edge", "judged": True, "evidence": evidence}},
+        )
+    script(ws, certify_plan=[answer()])
+    seen = prompts(monkeypatch)
+
+    written = plan(ws, store, HYP_ID)
+
+    assert written.inputs.readings == 2
+    assert written.inputs.readings_bound == pytest.approx(second.family_wise)
+    assert f'"readings_bound": {written.inputs.readings_bound}' in seen[0].user
+
+
+def test_a_sleeve_book_records_no_member_readings_and_is_told_only_its_own_selection_null(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A book's `derived_from` names every member's lineage, so `looks.readings` over it
+    interleaves unrelated sleeves' stalls and certificates, while `_deflated_book` prices the
+    book's draws directly in `selection_null` and holds `1 − p` to the unraised threshold: a
+    book's plan records `readings = 0` and `readings_bound = 0.0`, and its invariants state the
+    joint selection null rather than a sleeve's reality check, fallback or `threshold^(1/S)`."""
+    from kanso.certify import run as cert_run
+    from kanso.certify.looks import STALLED
+    from kanso.certify.looks import readings as readings_of
+    from kanso.schemas import PlannedGate
+    from tests.criteria.builders import build_run
+
+    base = yaml.safe_load(ws.path("hypotheses", HYP_ID, "hypothesis.yaml").read_text("utf-8"))
+    contribution = {
+        "objective": {"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 0.5}},
+        "constraints": [
+            {"id": "strategy_integrity", "params": {}},
+            {"id": "edge_per_trade", "params": {"min_bps": 0.0, "k_se": 0.0}},
+        ],
+    }
+    for seq, member_id in enumerate(("demo_one", "demo_two"), start=1):
+        directory = ws.path("hypotheses", member_id)
+        directory.mkdir(parents=True)
+        path = directory / "hypothesis.yaml"
+        path.write_text(
+            yaml.safe_dump({**base, **contribution, "id": member_id}, sort_keys=False),
+            encoding="utf-8",
+        )
+        add(ws, store, path)
+        pin = str(show(ws, store, member_id).hypothesis_sha)
+        run = records.insert(
+            store,
+            RunRecord.model_validate(
+                {
+                    "run_id": f"run-member-{seq}",
+                    "hyp_id": member_id,
+                    "tag": f"20240102-{seq}",
+                    "lane": "op",
+                    "dir": f"runs/op/{member_id}",
+                    "base_sha": "a" * 64,
+                    "hypothesis_sha": pin,
+                    "program_sha": "a" * 64,
+                    "snapshot_id": "snap1",
+                    "criteria_version": "0.1.0",
+                    "card_budget_s": 60.0,
+                    "baseline_wall_s": 1.0,
+                    "baseline_peak_mem_gb": 0.5,
+                    "started_at": datetime(2024, 1, 2, tzinfo=UTC),
+                }
+            ),
+        )
+        sha = store.put_blob(f"# member {seq}\n".encode())
+        records.record_card(
+            store,
+            run,
+            Card.model_validate(
+                {
+                    "run_id": run.run_id,
+                    "lane": "op",
+                    "strategy_sha": sha,
+                    "metric": 2.0,
+                    "metric_se": 0.5,
+                    "n_trials": 1,
+                    "n_trades": 40,
+                    "wall_s": 1.0,
+                    "peak_mem_gb": 0.5,
+                    "status": "keep",
+                    "desc": "member",
+                    "venue_model": resolve_venue_model("SIM", max_leverage=1.0),
+                    "created_at": datetime(2024, 1, 2, tzinfo=UTC),
+                }
+            ),
+        )
+        records.set_best(store, run, sha, 2.0)
+        records.close(store, run)
+        store.event(
+            STALLED,
+            member_id,
+            {
+                "precheck": {
+                    "gate": "deflated_contribution",
+                    "judged": True,
+                    "evidence": {"trials": 3 * seq, "level": 0.95},
+                }
+            },
+        )
+    member_pin = str(show(ws, store, "demo_one").hypothesis_sha)
+    cert_gates = (
+        '[{"id": "deflated_contribution", "stage": "cert", "pass": false, '
+        '"params": {"min_probability": 0.95}, "evidence": {"trials": 4, "level": 0.96}}]'
+    )
+    store.connection.execute(
+        "INSERT INTO certificates (hyp_id, hypothesis_sha, strategy_sha, plan_version,"
+        " nautilus_version, snapshot_id, criteria_version, gates, n_trials, verdict, path,"
+        " created_at) VALUES ('demo_one', ?, ?, 1, '1.231.0', 's1', '0.1.0', ?, 4, 'fail', 'p',"
+        " '2026-01-01T00:00:00+00:00')",
+        (member_pin, "b" * 64, cert_gates),
+    )
+    assert len(readings_of(store, "demo_one", "deflated_contribution")) == 2
+
+    evidence = b"# fixed before reading member research\n"
+    (ws.root / "evidence").mkdir(exist_ok=True)
+    (ws.root / "evidence" / "book.md").write_bytes(evidence)
+    book_doc = {
+        **{key: value for key, value in base.items() if key != "costs"},
+        **contribution,
+        "id": "demo_book",
+        "members": ["demo_one", "demo_two"],
+        "derived_from": ["demo_one", "demo_two"],
+        "construct": {"id": "sleeve_book", "params": {"weighting": "inverse_vol"}},
+        "prior_trials": {
+            "count": 1,
+            "source": "evidence/book.md",
+            "sha256": sha256(evidence).hexdigest(),
+        },
+    }
+    book_dir = ws.path("hypotheses", "demo_book")
+    book_dir.mkdir(parents=True)
+    book_path = book_dir / "hypothesis.yaml"
+    book_path.write_text(yaml.safe_dump(book_doc, sort_keys=False), encoding="utf-8")
+    add(ws, store, book_path)
+    book_gates = gates_of(
+        {
+            "id": "deflated_contribution",
+            "stage": "cert",
+            "params": pairs({"min_probability": 0.95}),
+            "rationale": "book selection null",
+        },
+        {
+            "id": "entry_timing",
+            "stage": "cert",
+            "params": pairs({"max_p": 0.05}),
+            "rationale": "required on a contribution",
+        },
+    )
+    script(ws, certify_plan=[answer(gates=book_gates)])
+    seen = prompts(monkeypatch)
+
+    written = plan(ws, store, "demo_book")
+
+    assert (written.inputs.n_trials, written.inputs.prior_trials, written.inputs.looks) == (2, 1, 1)
+    assert (written.inputs.readings, written.inputs.readings_bound) == (0, 0.0)
+    assert '"readings": 0' in seen[0].user and '"readings_bound": 0.0' in seen[0].user
+    book_hyp = load_yaml(Hypothesis, book_path)
+    stated = plan_module._invariants(book_hyp)
+    assert plan_module.BOOK in stated["rules"]
+    for sleeve_only in (
+        "studentized reality check",
+        "expected maximum",
+        "threshold^(1/S)",
+        "1 − threshold^(1 + ln S)",
+        "raised for its own readings",
+    ):
+        assert not any(sleeve_only in rule for rule in stated["rules"]), sleeve_only
+    for absent in (
+        "studentized reality check",
+        "expected maximum",
+        "1 − threshold^(1 + ln S)",
+        "raised for its own readings",
+    ):
+        assert absent not in seen[0].system, absent
+    assert (
+        "readings and readings_bound are 0 on a book, and the threshold is not raised across "
+        "readings"
+    ) in seen[0].system
+    assert "against a joint selection null" in seen[0].system
+
+    planned = PlannedGate(
+        id="deflated_contribution",
+        stage="cert",
+        params={"min_probability": 0.95},
+        rationale="book selection null",
+    )
+    researched = cert_run._Researched(build_run((1.0, 2.0, 3.0, 4.0)), None, None)
+    book_ctx = cert_run._research_context(
+        store, book_hyp, planned, "snap1", "c" * 64, researched, 4
+    )
+    member_hyp = load_yaml(Hypothesis, ws.path("hypotheses", "demo_one", "hypothesis.yaml"))
+    member_ctx = cert_run._research_context(
+        store, member_hyp, planned, "snap1", "c" * 64, researched, 4
+    )
+    assert book_ctx.readings == ()
+    assert len(member_ctx.readings) == 2
 
 
 def a_forward_read(store: StateStore, of: str, last: date, *, via: str = "replay") -> None:

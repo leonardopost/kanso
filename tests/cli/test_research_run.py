@@ -8,6 +8,8 @@ or an agent branches on, and that every model call it made is in the ledger.
 
 from __future__ import annotations
 
+import dataclasses
+import importlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -47,10 +49,24 @@ WIDE_EDGES = (-400.0, 400.0, -200.0, 200.0, 0.0, 300.0, -300.0)
 search's expected maximum is out of its best's reach."""
 
 
-def searched_wide(root: Path) -> None:
+def searched_wide(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Cards of the hypothesis from a search before this one, under its registered file and
     another criteria version, one trial of each of `WIDE_EDGES`: the spread the deflation
-    reads, and nothing the next proposal is shown as a number."""
+    reads, and nothing the next proposal is shown as a number.
+
+    The scripted cycle's best stands twelve of its errors out, which no honest null refuses:
+    the reality check, which the stored measurements reach, clears it behind any search. What
+    these tests drive is the command around a spared stall, so the resampled null is held to
+    refuse it — the real check runs and keeps its rows, block and seed, and only its
+    probability is set to nought. The arithmetic is proved in `tests/criteria/test_reality.py`
+    and the precheck's equality to the certificate in `tests/certify/test_precheck.py`."""
+    module = importlib.import_module("kanso.criteria.gates")
+    real = module.reality_check
+
+    def refusing(*args: Any, **kwargs: Any) -> Any:
+        return dataclasses.replace(real(*args, **kwargs), probability=0.0, stored=0.0)
+
+    monkeypatch.setattr(module, "reality_check", refusing)
     ws = find(root)
     with StateStore(ws.path("state.db")) as store:
         pin = str(show(ws, store, HYP_ID).hypothesis_sha)  # type: ignore[union-attr]
@@ -295,6 +311,42 @@ def raising_at(moved: dict[str, float], otherwise: Rerun) -> Any:
             "deflated_contribution 0.792 < 0.950",
         ),
         (
+            Precheck(
+                [
+                    verdict(
+                        "deflated_contribution",
+                        False,
+                        {
+                            "probability": 0.975,
+                            "min_probability": 0.95,
+                            "level": 0.98159,
+                            "readings": 10,
+                        },
+                    )
+                ],
+                measured=False,
+            ).payload(),
+            "deflated_contribution 0.975 < 0.982, 0.950 raised for 10 readings",
+        ),
+        (
+            Precheck(
+                [
+                    verdict(
+                        "deflated_contribution",
+                        False,
+                        {
+                            "probability": 0.9815,
+                            "min_probability": 0.95,
+                            "level": 0.98159,
+                            "readings": 10,
+                        },
+                    )
+                ],
+                measured=False,
+            ).payload(),
+            "deflated_contribution 0.9815 < 0.9816, 0.950 raised for 10 readings",
+        ),
+        (
             {
                 "gate": "deflated_sharpe",
                 "judged": True,
@@ -372,6 +424,8 @@ def raising_at(moved: dict[str, float], otherwise: Rerun) -> Any:
     ],
     ids=[
         "contribution",
+        "contribution-raised-for-readings",
+        "contribution-raised-close",
         "sharpe-recorded-before-gates",
         "folds",
         "selection",
@@ -395,11 +449,11 @@ def test_a_spared_stall_is_said_in_the_terms_of_the_gate_that_spared_it(
 
 
 def test_a_stall_its_search_correction_refuses_is_spared_and_says_so(
-    runner: CliRunner, mocked_ws: Path
+    runner: CliRunner, mocked_ws: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The best clears no search this wide on research data, so certifying it would read the
     certification window for a verdict already known: the stall certifies nothing."""
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
     mocked.tuned(mocked_ws, stall_k=1)
 
     result = at(runner, mocked_ws, "research", "run", HYP_ID)
@@ -413,7 +467,7 @@ def test_a_stall_its_search_correction_refuses_is_spared_and_says_so(
 
 @pytest.mark.parametrize("as_json", [True, False])
 def test_a_spared_stall_reports_no_certificate_an_earlier_plan_made(
-    runner: CliRunner, mocked_ws: Path, as_json: bool
+    runner: CliRunner, mocked_ws: Path, monkeypatch: pytest.MonkeyPatch, as_json: bool
 ) -> None:
     """The best was certified under the first plan; after a replan its search is priced wider,
     and the next stall on the same bytes is spared. The first plan's certificate is still the
@@ -424,7 +478,7 @@ def test_a_spared_stall_reports_no_certificate_an_earlier_plan_made(
     assert first["certificate"] is not None and first["stall"]["certifiable"] is True
     replanned = at(runner, mocked_ws, "cert", "plan", HYP_ID, "--replan", "--json")
     assert replanned.exit_code == Exit.OK, replanned.stdout
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
 
     second = at(runner, mocked_ws, "research", "run", HYP_ID, *(("--json",) if as_json else ()))
 
@@ -445,7 +499,7 @@ def test_a_spared_stall_reports_no_certificate_an_earlier_plan_made(
 
 @pytest.mark.parametrize("as_json", [True, False])
 def test_a_spared_stall_reports_no_certificate_an_earlier_pin_made(
-    runner: CliRunner, mocked_ws: Path, as_json: bool
+    runner: CliRunner, mocked_ws: Path, monkeypatch: pytest.MonkeyPatch, as_json: bool
 ) -> None:
     """The best was certified under the first `hypothesis.yaml`; the operator re-pins an edited
     one, the same bytes are carded under it, the search is priced wider, and the next stall on
@@ -458,7 +512,7 @@ def test_a_spared_stall_reports_no_certificate_an_earlier_pin_made(
     edited = write_hypothesis(mocked_ws, mocked.SEED, thesis=f"{HYPOTHESIS['thesis']} Edited.")
     added = at(runner, mocked_ws, "hyp", "add", str(edited), "--json")
     assert added.exit_code == Exit.OK, added.stdout
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
 
     second = at(runner, mocked_ws, "research", "run", HYP_ID, *(("--json",) if as_json else ()))
 
@@ -498,9 +552,10 @@ def test_a_stall_s_correction_is_the_certificate_s_own_to_the_last_bit(
     assert lane.judged and child["judged"] and deflation.skipped is None
     assert (lane.measured, child["measured"]) == (False, True)
     assert dict(lane.evidence) == child["evidence"] == dict(deflation.evidence)
-    assert {"probability", "expected_maximum_bps", "trials", "scored_trials"} <= set(
+    assert {"probability", "bar_bps", "rows", "unstored", "seed", "trials"} <= set(
         deflation.evidence
     )
+    assert deflation.evidence["method"] == "reality_check"
     assert lane.passed is child["pass"] is deflation.passed is True
 
 
@@ -510,7 +565,7 @@ def test_a_stall_that_wrote_nothing_reports_no_earlier_stall_as_its_own(
     """A retire that lands as the run ends leaves the stall nothing to decide and nothing to
     record; the hypothesis's newest `stalled` event is then an earlier run's, and what this
     invocation reports is its own stall, which certified nothing and judged nothing."""
-    searched_wide(mocked_ws)
+    searched_wide(mocked_ws, monkeypatch)
     mocked.tuned(mocked_ws, stall_k=1)
     first = payload(at(runner, mocked_ws, "research", "run", HYP_ID, "--json"))
     assert first["stall"]["precheck"]["pass"] is False, "the first stall was spared"

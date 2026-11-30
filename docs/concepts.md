@@ -104,7 +104,7 @@ before any hold-out is read, and is carded from the measurements its members' ca
 certification would run it. Its `derived_from` names every lineage it was chosen from, so every
 count of trials and every look holds its members' searches, and its search correction judges
 it on a joint selection null struck from those searches' stored trials rather than on their
-expected maximum, of which a book is no draw.
+maximum, of which a book is no draw.
 
 ## Objective, and why a constraint is never one
 
@@ -1424,11 +1424,13 @@ is a card that ran to a result and traded, of the hypothesis or of any it derive
 **trial** is a candidate scored under the objective being deflated — the one the hypothesis
 file each card's run pinned names. A crash produced no metric to compare and a card that
 placed no order did not trade the hypothesis, so neither is a candidate the selection could
-have kept. The expected maximum a deflation measures the result against is that of as many
-draws as there are candidates, under every objective, from the spread of the trials alone: a
-spread taken across a per-trade edge and a contribution is the spread of neither, but how
-many draws the selection was taken over has no units, and a strategy carried across a re-pin
-to another objective was chosen by the cards before it. Nothing else about the pins narrows
+have kept. A deflation prices the result as the best of as many draws as there are
+candidates, under every objective, and reads what a draw with no edge does from the trials
+alone — resampled from the series the store kept of them where it kept any, and otherwise from
+their spread (*The certificate*, below): a series or a spread taken across a per-trade edge
+and a contribution is of neither, but how many draws the selection was taken over has no
+units, and a strategy carried across a re-pin to another objective was chosen by the cards
+before it. Nothing else about the pins narrows
 either set — a re-pin under the same objective, a newer snapshot or a kanso upgrade is the
 same search going on. A redundant card is a trial — it ran, it traded, and the keep rule
 was asked before the signature, so it would have been kept had it beaten the best. That
@@ -1443,11 +1445,12 @@ A seed chosen as the best of a grid run outside kanso was chosen from draws no c
 `hypotheses/<id>/`). Every count by which kanso prices a search adds the settings the
 hypothesis's family declares — summed over the hypotheses `n_trials` counts, a grid two of
 them state counted once — to the cards it counts: the trials `edge_per_trade` holds a card's
-margin to, the candidates a deflation's expected maximum is taken over, the count of two
+margin to, the draws a deflation prices the selection over, the count of two
 from which a plan must carry its search correction, and the refusal of a search with no
-spread to read. It is a count with no units, so it widens the draws and never the spread: a
-deflation still reads its spread from the trials and is still refused until two of them
-exist. `n_trials` stays kanso's cards, since a card and a certificate are stamped with it
+spread to read. It is a count with no units, so it widens the draws and never what a draw
+with no edge does: a deflation reads that from the trials alone — a declared setting is a
+draw no card kept, priced like the rest the store holds no series of — and is still refused
+until two of them exist. `n_trials` stays kanso's cards, since a card and a certificate are stamped with it
 and the certificate's filename carries it; each gate's evidence carries `trials`, the whole
 count, and `prior_trials`, the declared part of it, and a plan records `inputs.n_trials` and
 `inputs.prior_trials` apart.
@@ -2860,9 +2863,9 @@ remedy: run `kanso cert plan demo_mr --replan` to plan again
 ```
 
 The requirement counts cards and the gate counts candidates and trials. `n_trials` is what a
-certificate is stamped with, a baseline and a crash among it; the gate takes its expected
-maximum over the candidates, under every objective, and its spread from the trials defined
-above. While fewer than two cards are candidates at all it skips, which passes — nothing has
+certificate is stamped with, a baseline and a crash among it; the gate prices the
+candidates, under every objective, as draws, and reads what a draw with no edge does from the
+trials defined above. While fewer than two cards are candidates at all it skips, which passes — nothing has
 yet been chosen over anything. A subject behind two candidates or more with fewer than two
 trials of its objective is refused before anything runs (exit 2): that search has a spread
 nobody can read, and a deflation that cannot read it skips. A grid the family declares
@@ -2879,8 +2882,10 @@ error: demo_mr has 3 cards that ran and traded behind it and 1 of them scored un
 remedy: research it further with `kanso research begin demo_mr` until two cards are scored under wf_contribution_bps
 ```
 
-From the second trial on, the carried strategy is deflated by the expected maximum of every
-candidate behind it, the cards of the earlier objective among them. A daemon stall on such a
+From the second trial on, the carried strategy is deflated by every candidate behind it, the
+cards of the earlier objective among them — draws no row of its own objective holds, each
+priced as one more draw of the rows' null where the stored series price the search, and among
+the draws of the expected maximum where they do not. A daemon stall on such a
 best does not certify it either, and the run goes on. The other route is `cert run --sha` of
 a card scored under the objective before the re-pin: the plan was made for the objective
 the hypothesis has now, and carries that one's correction, which skips on a number in other
@@ -2972,8 +2977,9 @@ not made once another has refused (the certificate says so), and the certificati
 read regardless.
 
 The lane's reading is the certificate's exactly — measured on the research suite's
-synthetic workspace, a card the loop itself measured, the probability, the expected maximum
-and the trial counts agree to the last bit, and so do the folds — wherever nothing moved between
+synthetic workspace, a card the loop itself measured, the probability, the resampled null's
+rows, block and seed and the bar they strike, and the trial counts agree to the last bit —
+where that null decides and where it clears, since its draws are seeded from the rows — and so do the folds — wherever nothing moved between
 the card and the stall that those guards cannot see. Several things can, and these are the ones
 known. A run upgraded mid-way to a build that changed how a return is struck is carded by both
 builds under one criteria version, since an edit between two builds of one version moves no
@@ -3042,7 +3048,7 @@ gates      8 judged · 8 pass · 0 fail · 0 skipped
            pass  research_plateau          dropped=[], floor=2.4966824758492794, keep_fraction=0.25, n_backtests=8, n_fields=4, objective=net_edge_bps, perturb_pct=10.0, perturbations=[{'field': 'entry_z', 'direction': 'up', 'value': 2.2, 'metric': 11.416982463589926}, {'field': 'entry_z', 'direction': 'down', 'value': 1.8, 'metric': 8.965624926453094}, {'field': 'exit_z', 'direction': 'up', 'value': 0.55, 'metric': 9.267995951345217}, {'field': 'exit_z', 'direction': 'down', 'value': 0.45, 'metric': 10.436990288278363}, {'field': 'lookback', 'direction': 'up', 'value': 66, 'metric': 11.539589326698463}, {'field': 'lookback', 'direction': 'down', 'value': 54, 'metric': 8.807022144637795}, {'field': 'notional', 'direction': 'up', 'value': 11000.0, 'metric': 9.986729903397102}, {'field': 'notional', 'direction': 'down', 'value': 9000.0, 'metric': 9.98672990339708}], unperturbed=9.986729903397118
            pass  cost_stress               metric_a=5.146082462397, metric_b=0.14229404757398897, mult_a=2.0, mult_b=3.0, objective=net_edge_bps
            pass  bootstrap                 drawn_from=105, limit_pct=15.0, mdd_p95=0.36279330750000277, n=1000, objective=net_edge_bps, objective_ci90=[7.7637008358315, 12.235547163365215], resampled=sessions, statistic=edge_bps
-           pass  deflated_edge             edge_bps=9.986729903397118, expected_maximum_bps=1.8114901175757312, min_probability=0.95, prior_trials=0, probability=0.9999999999999918, scored_trials=2, standard_error_bps=1.0651735278786558, trades=1003, trial_spread_bps=3.485274634516859, trials=2
+           pass  deflated_edge             bar_bps=2.0079178823818356, block=7, edge_bps=9.986729903397118, effective_periods=223.16813530832218, excluded={'unmeasured': 0, 'other_objective': 0, 'off_grid': 0, 'other_reading': 0, 'unreadable': 0}, family_wise=0.050000000000000044, level=0.95, method=reality_check, min_probability=0.95, prior_trials=0, probability=1.0, reading_share=1.0, readings=1, resamples=999, rows=2, scored_trials=2, seed=2ba8827bc689baa5, standard_error_bps=1.0651735278786558, stored_probability=1.0, subject_row=0, t=9.37568353138307, tail=65, trades=1003, trials=2, unstored=0, unstored_probability=1.0, widest=1.0115457240153072
 objective  net_edge_bps 10.149871 ± 1.322442
 power      resolves 4.202 at 80% · se 1.69 on the certification window from research's 9.987 ± 1.065 · embargoed_window passes 1.00 at the research estimate, 0.00 at zero
 per trade  net 10.16 bp ± 1.319 by session (t 7.7) · 425 trade(s) on 105 session(s)
@@ -3418,11 +3424,13 @@ save two of one subject under one pin, plan and engine, which collide (`docs/bac
 
 The count judges nothing. At every look each gate that judges, the search correction
 included, judges by the threshold of the plan its hypothesis has pinned when the look is
-made, and so does a stall's precheck, in the lane and in the child. A correction that judges
-by a threshold passes a search with no edge with a chance of about the threshold's complement
-at that look, so the lineage's chance of a false pass over its looks at one window is up to
-the sum of each look's own complement — not the threshold, and as good as the correction's
-own probability, which is a normal approximation. Over `L` looks whose corrections all judged
+made — the correction raised for its own earlier readings of the search, below — and so does
+a stall's precheck, in the lane and in the child. A correction that judges by a threshold
+passes a search with no edge with a chance of at most the threshold's complement at that
+look, so the lineage's chance of a false pass over its looks at one window is up to the sum
+of each look's own complement — not the threshold, and as good as the correction's own
+probability: the reality check's, measured at or under the complement, where the trials kept
+their series, and the expected maximum's where they did not, which holds no such size. Over `L` looks whose corrections all judged
 by one threshold that sum is `L × (1 − threshold)`; it is more where an earlier plan, or a
 sibling's, sat lower, and a look whose correction judged nothing adds up to one: one judged
 under a plan that carried no correction, as one made before the search's second draw is,
@@ -3438,7 +3446,36 @@ look is therefore a decision, and it stays the planner's: it is shown the looks 
 correction judged and by none where it judged nothing — and shown neither those thresholds
 nor which looks skipped — and that the threshold it sets adds its complement at every look
 its plan judges where the correction judges, and up to one where it skips, and sets that
-threshold inside the gate's range at a plan or a replan, as it always does. The certificate
+threshold inside the gate's range at a plan or a replan, as it always does.
+
+**A search read again is priced for its readings.** The correction judges the search behind a
+best at every stall's precheck and on every certificate, each time on the draws it had then,
+and a search read again on more draws has another chance to pass. Each judgement is a reading
+— one per count of draws, of the hypothesis or of any it derives from, read off the stalls'
+prechecks and the certificates (`kanso.certify.looks.readings`) — and the correction strikes
+each at `threshold ** (1 / S)`, `S` the sum over every reading so far, this one among them, of
+the share of the draws it was the first to read, `(nⱼ − nⱼ₋₁) / nⱼ`: struck there as if each
+were the last, every reading so far passes a search of independent noise with the threshold's
+complement together. Struck as each was, at its own level, they pass it with
+`1 − Π levelⱼ ** aⱼ`, which runs above the complement and, where every reading was struck so,
+stays under `1 − threshold ** (1 + ln S)` — at 0.95, 0.085 over five readings evenly spaced,
+0.096 over ten, 0.112 over thirty, where one is 0.05 (`tests/criteria/test_readings.py`). A
+reading recorded before readings were priced was held to the threshold itself and adds its
+whole share, so over a first `S₀` of share struck that way the chance stays under
+`1 − threshold ** (S₀ + ln (S / S₀))` instead: on soxmr's recorded searches 0.149 over
+`smr_daily_ext`'s readings, 0.118 over `smr_relval`'s. `family_wise` and `readings_bound` are
+struck from the level each reading was held to, so they are the chance, not a bound on it. The expected
+maximum this replaced was measured passing a search of noise 0.0054 of the time over ten
+prechecks at 0.95: across readings this is looser, by design, and the planner is shown how
+much — `readings` and `readings_bound`, the realised chance over the readings already taken,
+beside `looks`. The evidence records `readings`, `reading_share` (`S`), `level` and
+`family_wise`, that chance with this reading among them; `min_probability` (`min_dsr`) stays
+the plan's threshold. A reading at the count already read — a certificate after its own
+precheck — is that reading, and a reading recorded before readings were priced is taken at its
+threshold. The readings are taken as reads of one growing set of draws, and the store as it
+stands when each is made (`docs/backlog.md` row 353).
+
+The certificate
 records its look (`holdout`: the window, the look and the lineage), which `cert run` and
 `cert show` print on a `hold-out` line, and `kanso status` gives each hypothesis the looks
 its lineage has taken:
@@ -3551,25 +3588,99 @@ the embargo has no exception for feedback.
 The certified bytes are written beside the certificate as `<sha7>.py`, so a certified
 subject travels with the files even where `state.db` does not.
 
-Four gates read what the others cannot. `deflated_contribution` is the multiple-testing
-control for a run scored on a contribution, and `deflated_edge` for one scored on a per-trade
-edge, where `deflated_sharpe` skips: the research estimate in basis points per period or per
-trade, against the expected maximum of the search — as many draws as it had candidates and
-declared settings (`prior_trials`), from the spread of its trials in the same units — over
-the estimate's own error, the one its card carried, reported as a probability and held to
-`min_probability` — at a stall, on research data before the certification window is read
-(above). The trials' spread is read robustly, as
-1.4826 times the median absolute deviation of their metrics, so a few trials that blew up — a
-rule that traded itself to ruin, a seed that fired once — do not widen the search past any
-candidate the selection weighed; the spread it used is in the evidence as `trial_spread_bps`.
-`deflated_sharpe` deflates a Sharpe the same way, by the Sharpe's own error and the plain
-spread of its trials, all out of annualised units. Which of the three a plan carries is not
-the planner's to choose once the hypothesis has two draws, cards and declared settings
-together (above). `min_event_days` is a card gate counting the distinct sessions any fill
-fell on, for a rule that fires on a regime or an
-event and could put its whole sample into a handful of days that `min_trades` would count as
-many. `cost_scenario` re-prices the
-recorded fills under another cost model stated key for key as `costs:` is — a per-share
+The search correction is one gate per objective. `deflated_contribution` is the
+multiple-testing control for a run scored on a contribution, `deflated_edge` for one scored on
+a per-trade edge, and `deflated_sharpe` for one scored on a Sharpe, each skipping on the
+others: the
+research estimate — in basis points per period or per trade, or the annualised Sharpe — over
+the error its card carried, held against the best the search behind it throws up when none of
+its trials has an edge, reported as a probability (`dsr` under `deflated_sharpe`) and held to
+the threshold the plan pins — at a stall, on research data before the certification window is
+read (above). Which of the three a plan carries is not the planner's to choose once the
+hypothesis has two draws, cards and declared settings together (above).
+
+**Where the store kept the trials' series, the null is resampled from them: a reality
+check** (White 2000, studentized as Hansen 2005). Every trial whose newest card kept a
+measurement on the subject's grid and its reading — the rows `overfit_probability` reads, with
+the cards it excludes and why — is a row of per-period atoms: each period's return on the
+capital, its return, or the summed edges and count of the trades closing in it, beside the
+host's or the hold's run every row is differenced against. One resample draws period positions
+by the stationary bootstrap — blocks of consecutive periods of mean length the cube root of
+the window's periods, rounded up, wrapping at its end — the same positions for every row and
+for the run against, so what the trials and the market share period by period is drawn with
+them, and each position keeps its fold. On it every row's estimate and error are the
+objective's own arithmetic (`objective.compute`'s, which a test holds them to on the identity
+resample), the estimate recentred at the value the resampling's own population gives it — the
+window's mean, its Sharpe, its trade-weighted edge, so no row has an edge there while a short
+fold's skewed Sharpe keeps the bias a real one has — and divided by that resample's own error,
+held to no less than a quarter of the error the row reads on the whole window. A row that reads
+no error on a resample has no t there, as a card that reads none is never a subject; and one
+that drew under a sixteenth of its variance — a trial that traded on four periods, drawn with
+its small loss and without its large one — would read as a steady earner no window of it could
+be: on soxmr's recorded searches such rows set the bar at 9.7 and 43 errors, and the floor and
+the rule set it at 3.4. On searches of dense noise the floor changes no verdict. A row whose
+own returns persist, which blocks of the cube root of the window do not carry whole, has its
+resampled deviations widened by the root of its flat-top long-run variance over the stationary
+bootstrap's own variance of its mean, both over the lags Politis and White's rule reads
+dependence at, where the second falls short — never narrowed, and not at all where no
+dependence is read (`widest` in the evidence). The row is first split into the rows' common
+part, their mean, at its own loading, and its own part, each widened by its own ratio: a factor
+every trial shares dilutes each trial's own dependence out of what the whole row shows. Each
+part is also read as an AR(1) at its first autocorrelation less Kendall's bias — the rows' own
+parts at their mean, since a window of 44 periods shows none of a dependence 200 rows show
+together — and widened by the larger ratio.
+The null is the maximum of those t over the rows, resample by resample, 999 of them; the
+probability is the share of resamples whose maximum fell below the subject's own t, and the
+gate passes when it reaches the threshold, which is the estimate reaching `bar_bps` (`bar`),
+the t at which it would, times the error. The draws are seeded from the statistic, the block
+and the rows, so the lane's precheck, the certification child and the certificate read one
+null to the last bit; the evidence records `method` `reality_check`, `resamples`, `block`,
+`seed`, `rows`, `subject_row` and `excluded`. Searches of noise — independent trials, trials
+that are one another twice over, clones of one, a shared factor, trials of unequal scale, cash
+beside them, skew from nought to −1, four folds to twelve, 44 periods to 680, sixty trials to a
+thousand — pass at or under the complement of the threshold within the draws' error, which
+`tests/criteria/test_reality.py` holds for each objective.
+
+**Every trial the rows do not hold is still priced.** A card that kept no measurement, one on
+another grid or reading, one scored under another objective, and the settings a declared grid
+adds are draws of the search the store never kept: their count — the search's draws less the
+family's cards whose bytes a row holds — is `unstored`, and each is priced as one more draw of
+the rows' own null, independent of them: the probability is multiplied, once per draw, by the
+share of every row's resampled t below the subject's, never more than the normal's. The two
+parts are in the evidence as `stored_probability` and `unstored_probability`.
+
+**Where no grid of series can be read, the expected maximum judges.** A subject
+whose newest card kept no measurement — every card of a store from before cards kept them, and
+every one of a workspace that has none — a relative objective whose run against closes its
+periods at other instants, a fold holding no period, or a trade closing outside every fold:
+the gate takes the expected maximum of the search, as many draws as it had candidates and
+declared settings, from the spread of its trials in the same units, over the estimate's own
+error, as it did before this rule, held to the level the readings raise the threshold to
+(below), as the reality check is; `method` says `expected_maximum` and `resampled` why. So does
+a search whose stored rows cannot price the draws they do not hold: where unstored draws stand
+beside fewer than twenty stored rows — on a short skewed window, the subject selected into a
+handful of rows thins their pooled right tail (one stored row of five passed noise 0.084 over
+44 periods of skew −1 at 0.95, five of twenty-five 0.075, where twenty of a hundred held 0.050)
+— or fewer than ten of the rows' pooled resampled t lie at or beyond the bar those draws set
+(`tail`), where the bar would sit in the normal's tail, which a t of a short skewed window
+outruns — with one stored row among 200 trials noise passed 0.22, with five 0.096 — so the
+expected maximum prices every draw instead. And so does a search whose trials'
+returns persist past what the widening carries: where the windows hold fewer than fifteen
+independent periods (`effective_periods`) — the periods over the ratio of long-run variance to
+variance, of the rows' common part or of the median row's own — or a research window holds
+fewer than fifteen periods at all. Resampled in blocks of the cube root of the window an AR(1)
+at φ 0.8 over 44 periods passed noise up to 0.27, where the expected maximum held 0.044. There
+the
+trials' spread is read robustly, as 1.4826 times the median absolute deviation of their
+metrics, so a few trials that blew up — a rule that traded itself to ruin, a seed that fired
+once — do not widen the search past any candidate the selection weighed; the spread it used is
+in the evidence as `trial_spread_bps`. `deflated_sharpe` deflates a Sharpe the same way there,
+by the Sharpe's own error and the plain spread of its trials, all out of annualised units.
+
+Two gates read what the others cannot. `min_event_days` is a card gate counting the distinct
+sessions any fill fell on, for a rule that fires on a regime or an event and could put its
+whole sample into a handful of days that `min_trades` would count as many. `cost_scenario`
+re-prices the recorded fills under another cost model stated key for key as `costs:` is — a per-share
 commission, a flat rate, a maker's rate or per-share charge, a slippage in ticks, a fixed
 width, the sell-side fees — through the runner's own per-fill
 arithmetic on each fill's recorded notional, quantity, price and multiplier, recomputes the

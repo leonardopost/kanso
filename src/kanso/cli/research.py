@@ -491,9 +491,12 @@ def spared_by(precheck: object) -> str | None:
     """The research gate that spared a stall, in the terms of its own evidence, or `None` when
     the precheck spared nothing — it passed, it judged nothing, or the stall recorded none.
 
-    A search correction gives its probability and the planner's threshold
-    (`deflated_contribution 0.792 < 0.950`); `walk_forward_consistency` its count of positive
-    folds and the planner's (`walk_forward_consistency 2 < 4 positive folds`);
+    A search correction gives its probability and the level it was held to — the planner's
+    threshold (`deflated_contribution 0.792 < 0.950`), or that threshold raised for the
+    correction's earlier readings of the search, which it names
+    (`deflated_contribution 0.975 < 0.982, 0.950 raised for 10 readings`);
+    `walk_forward_consistency` its count of positive folds and the planner's
+    (`walk_forward_consistency 2 < 4 positive folds`);
     `overfit_probability` its probability of backtest overfitting above the planner's ceiling
     (`overfit_probability 0.667 > 0.250`); `research_plateau`
     how many of its moves fell under the floor (`research_plateau 3 of 8 moves under 1.234`),
@@ -508,7 +511,12 @@ def spared_by(precheck: object) -> str | None:
     if "probability" in evidence or "dsr" in evidence:
         value = evidence.get("probability", evidence.get("dsr"))
         floor = evidence.get("min_probability", evidence.get("min_dsr"))
-        return f"{gate} {value:.3f} < {floor:.3f}"
+        level = evidence.get("level", floor)
+        places = 3 if f"{value:.3f}" != f"{level:.3f}" else 4
+        line = f"{gate} {value:.{places}f} < {level:.{places}f}"
+        if level > floor:
+            line += f", {floor:.3f} raised for {evidence.get('readings')} readings"
+        return line
     if "positive_folds" in evidence:
         return (
             f"{gate} {evidence['positive_folds']} < {evidence['min_positive_folds']} positive folds"

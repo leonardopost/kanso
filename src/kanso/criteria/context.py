@@ -25,6 +25,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Protocol
 
+import numpy as np
+from numpy.typing import NDArray
+
+from kanso.criteria.reality import Layout
 from kanso.criteria.run import CardRun
 from kanso.errors import PreconditionError
 from kanso.schemas import GateResult, Hypothesis, ParamValue
@@ -94,6 +98,42 @@ class TrialFolds:
     periods: int
 
 
+@dataclass(frozen=True, order=True)
+class Reading:
+    """One reading of a search by its correction: how many draws it judged (`trials` in its
+    evidence) and the level it was struck at — the `level` it recorded, or, for a reading
+    recorded before readings were priced, its plan's threshold, the level it was struck at
+    then (`kanso.certify.looks.readings`)."""
+
+    trials: int
+    level: float
+
+
+@dataclass(frozen=True)
+class TrialSeries:
+    """The trials of a search as per-period atoms on one grid, as the gate's caller read them
+    off the cards the store keeps (`kanso.research.records.trial_series`): what a search
+    correction resamples (`kanso.criteria.reality`).
+
+    `own` holds one row per trial, the atoms of `statistic` by period — a contribution's
+    returns on the capital, a Sharpe's returns, a per-trade edge's summed edges and trade count
+    — and `against` the atoms of the run every row on the grid is differenced against, `None`
+    for an absolute objective. `layout` is how the grid's periods fall into its folds,
+    `subject` the row of the card being judged and `keys` each row's strategy, in row order.
+    `covered` is how many of the family's candidate cards are cards of a row's bytes, which
+    the rows stand for, and `excluded` how many strategies made no row, by why. Plain data, so
+    a gate reads it without reaching the store."""
+
+    statistic: str
+    own: NDArray[np.float64]
+    against: NDArray[np.float64] | None
+    layout: Layout
+    subject: int
+    keys: tuple[str, ...]
+    covered: int
+    excluded: Mapping[str, int]
+
+
 @dataclass(frozen=True)
 class GateContext:
     """Everything one gate evaluation may read.
@@ -119,15 +159,26 @@ class GateContext:
       on a card, the hypothesis's cards that ran to a result and traded under any
       objective, and this one; at certification, every such card. Either way it includes
       `prior_trials`, the settings the hypothesis's family declared tried outside kanso in
-      the grids that chose its seeds, which the evidence states beside it. A deflation takes
-      its expected maximum over this many draws and their spread from `trial_metrics`, since
-      a count has no units to keep apart and a spread does. It is 1 — no search — wherever
-      no caller counts one;
+      the grids that chose its seeds, which the evidence states beside it. A deflation prices
+      the selection as the best of this many draws — those `trial_series` holds no row of as
+      draws of its resampled null, or all of them at the expected maximum from the spread of
+      `trial_metrics` — since a count has no units to keep apart and a spread does. It is 1
+      — no search — wherever no caller counts one;
     * `trial_folds` reads the same search block by block: handed a block count, it returns
       every trial whose stored measurement shares the subject's grid and its reading, scored
       on that many equal blocks of it (`TrialFolds`), or `None` where the subject's card kept
       no measurement to be the grid — what a gate that asks how the search's selection ranks
       out of sample needs, read off stored measurements, so it runs nothing;
+    * `trial_series` reads the same search as per-period atoms: handed the fold count, it
+      returns every trial whose stored measurement shares the subject's grid and its reading
+      (`TrialSeries`), or `None` where the subject's card kept none a resample could stand on
+      — what a search correction resamples its null from, read off stored measurements, so it
+      runs nothing;
+    * `readings` are the readings at which the search's correction judged it before — at a
+      stall's precheck or a certificate, of the hypothesis or of any it derives from
+      (`kanso.certify.looks.readings`) — which a deflation prices beside `trials`, since a
+      search read again at a larger count had another chance to pass
+      (`kanso.criteria.gates.priced`). Empty wherever no caller counted them;
     * `lane_dir` and `pinned` are the lane directory and the sha256 of each blob the run
       pinned, which is what the scope rule is checked against;
     * `datasets` are the pinned snapshot's datasets with their observed and documented
@@ -184,6 +235,8 @@ class GateContext:
     trials: int = 1
     prior_trials: int = 0
     trial_folds: Callable[[int], TrialFolds | None] | None = None
+    trial_series: Callable[[int], TrialSeries | None] | None = None
+    readings: Sequence[Reading] = ()
     lane_dir: Path | None = None
     pinned: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     datasets: Sequence[DatasetFacts] = ()

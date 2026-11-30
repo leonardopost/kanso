@@ -540,3 +540,38 @@ def test_the_certify_skill_names_the_forward_looks_and_that_they_move_no_bar() -
     assert "`inputs.forward_looks` counts the looks at the hypothesis's **forward window**" in text
     assert "a pinned plan is not asked again as looks accrue" in text
     assert "is the planner's answer at a plan or a replan" in text
+
+
+def test_the_certify_skill_and_cli_page_qualify_the_readings_bound_and_fallback_rules() -> None:
+    """`family_wise` and `readings_bound` stay under `1 − threshold ** (1 + ln S)` only where
+    every reading was struck under `threshold ** (1 / S)` — pre-existing readings struck at
+    `threshold` carry their whole share and can exceed it — and `cert run` states all three
+    fallback causes, the raised `level` under either method, and the reality check's evidence."""
+    text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
+    assert (
+        "under `1 − threshold ** (1 + ln S)` where every reading was struck under this rule, "
+        "while pre-existing readings struck at `threshold` carry their whole share and can exceed "
+        "it"
+    ) in text
+    assert "both 0 on a sleeve book" in text
+    assert "fewer than 20 `rows`, or `tail` under 10 on `unstored` draws" in text
+    for key in ("`tail`", "`effective_periods`", "`widest`"):
+        assert key in text, key
+
+    cli_lines = page("cli.md").splitlines()
+    plan_row = next(line for line in cli_lines if line.startswith("| `kanso cert plan"))
+    run_row = next(line for line in cli_lines if line.startswith("| `kanso cert run"))
+    assert (
+        "under `1 − threshold ** (1 + ln S)` where every reading was struck under this rule, "
+        "while pre-existing readings struck at `threshold` carry their whole share and can exceed "
+        "it"
+    ) in plan_row
+    assert "on a `sleeve_book`" in plan_row
+    for stated in (
+        "`rows` is under 20 or `tail` under 10 on unstored draws",
+        "`effective_periods` is under 15",
+        "held under either method to `level = threshold ** (1 / S)`",
+        "`widest`",
+        "pre-existing readings struck at `threshold` carry their whole share",
+    ):
+        assert stated in run_row, stated

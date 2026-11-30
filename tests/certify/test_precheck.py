@@ -19,6 +19,7 @@ certificate measures its card with the loop itself.
 from __future__ import annotations
 
 import json
+import zlib
 from dataclasses import replace
 from datetime import date
 from typing import Any
@@ -76,6 +77,18 @@ expected maximum is next to nothing and an estimate clear of its own error passe
 WIDE = (-40.0, 40.0, -20.0, 20.0)
 """Four trials spread forty either side: a search whose expected maximum no estimate of this
 size reaches, so the correction refuses it."""
+
+STRONG = build_run((5.0, 4.0, 6.0, 5.0, 7.0, 4.0, 6.0, 5.0))
+"""A research run five of its errors out, which the reality check clears behind two trials:
+`RESEARCH_RUN`, 1.46 out, it does not."""
+
+VAST = 1_000_000
+"""Settings of a grid declared behind the demo: a search wide enough that the demo's own
+best, run again by certification, does not clear it at the plan's 0.9."""
+
+CRASHES = 3
+"""Crashes of the trial that makes the binding case: few enough that some resamples miss them
+all, enough that the best clears its plan's threshold."""
 
 FICKLE = build_run((3.0, -1.0, -4.0, -1.0, 5.0, -2.0, -6.0, -2.0))
 """A research run that earned in two of its four folds and lost in the other two."""
@@ -162,7 +175,7 @@ def test_a_search_wider_than_the_best_s_edge_is_refused_from_the_measurement_it_
 
 
 def test_a_search_whose_trials_barely_differ_passes(ws: Workspace, store: StateStore) -> None:
-    sha = best_with(ws, store, *TIGHT)
+    sha = best_with(ws, store, *TIGHT, run=STRONG)
 
     checked = precheck(ws, store, HYP_ID, sha, plan_of(ws))
 
@@ -175,7 +188,7 @@ def test_the_lane_leaves_the_research_plateau_to_the_child(
 ) -> None:
     """The plateau re-runs the research window once per move, and the lane runs nothing: it is
     recorded as left to the child, after every research gate the lane could judge."""
-    sha = best_with(ws, store, *TIGHT)
+    sha = best_with(ws, store, *TIGHT, run=STRONG)
 
     checked = precheck(ws, store, HYP_ID, sha, plan_of(ws))
 
@@ -225,7 +238,8 @@ def test_a_declared_grid_is_among_the_draws_the_precheck_deflates_by(
     ws: Workspace, store: StateStore
 ) -> None:
     """The stall's correction counts the search the certificate's would: the cards that ran
-    and traded and the settings the family declared, from the same spread."""
+    and traded and the settings the family declared, from the same spread. The research
+    window here holds eight periods, too few to resample, so the expected maximum judges."""
     sha = best_with(ws, store, *WIDE)
     alone = precheck(ws, store, HYP_ID, sha, plan_of(ws))
     classify(ws, store, {**DOCUMENT, "prior_trials": a_grid(ws, 40)}, REVERTING)
@@ -235,6 +249,8 @@ def test_a_declared_grid_is_among_the_draws_the_precheck_deflates_by(
     assert (alone.evidence["trials"], alone.evidence["prior_trials"]) == (5, 0)
     assert (checked.evidence["trials"], checked.evidence["prior_trials"]) == (45, 40)
     assert checked.evidence["scored_trials"] == alone.evidence["scored_trials"] == 5
+    assert (alone.evidence["method"], checked.evidence["method"]) == ("expected_maximum",) * 2
+    assert "8 periods, fewer than 15" in str(checked.evidence["resampled"])
     assert checked.evidence["expected_maximum"] > alone.evidence["expected_maximum"]
     assert checked.evidence["dsr"] < alone.evidence["dsr"]
 
@@ -504,6 +520,63 @@ def test_the_precheck_is_the_certificate_s_own_correction_to_the_last_bit(
     assert certifiable.detail == {"strategy_sha": sha}, "a candidate once the research gates held"
 
 
+def crashing(store: StateStore, hyp_id: str, sha: str, crashes: int) -> str:
+    """A measurement on the best's own grid of a rule that earns a steady sliver every period
+    but `crashes` of them, where it gives back more than it made: resampled without those
+    periods its Sharpe reads far above its window's, as a short-volatility rule's does over the
+    years it misses its crash, so the resampled null's maximum straddles the best's t."""
+    row = store.connection.execute(
+        "SELECT measured_sha FROM cards WHERE hyp_id = ? AND strategy_sha = ? "
+        "ORDER BY card_id DESC LIMIT 1",
+        (hyp_id, sha),
+    ).fetchone()
+    blob = zlib.decompress(store.get_blob(str(row["measured_sha"])))
+    subject = records.read_measurement(json.loads(blob))
+    periods = len(subject.run.returns)
+    steady = [10.0 + 0.1 * (index * 7 % 5) for index in range(periods)]
+    for crash in range(crashes):
+        steady[(crash + 1) * periods // (crashes + 1)] = -10.0 * periods
+    return records.record_measurement(
+        store, replace(subject, run=replace(subject.run, returns=tuple(steady)))
+    )
+
+
+def test_where_the_resampled_null_binds_the_lane_the_child_and_the_certificate_agree(
+    ws: Workspace, store: StateStore
+) -> None:
+    """The same equality where the seeded draws decide rather than clear: a trial on the best's
+    own grid whose resamples reach past the best's t in some draws and not in others, read by
+    the lane off the card the loop measured, by the child off the window it ran again, and on
+    the certificate — one seeded null, to the last bit."""
+    hyp_id = classify(ws, store, DOCUMENT, REVERTING)
+    loop.begin(ws, store, hyp_id)
+    loop.end(ws, store, hyp_id)
+    sha, metric = records.best_of(store, hyp_id)
+    assert sha is not None and metric is not None and metric > 0
+    a_card(
+        ws,
+        store,
+        FLAT + b"# a crashing trial\n",
+        hyp_id=hyp_id,
+        seq=7,
+        metric=metric - 0.01,
+        best=False,
+        measured_sha=crashing(store, hyp_id, sha, CRASHES),
+    )
+    plan = write_plan(ws, gates=[*CERT_GATES, SEARCHED])
+
+    lane = precheck(ws, store, hyp_id, sha, plan)
+    made, child = certify_at_stall(ws, store, hyp_id, sha=sha)
+
+    assert lane.evidence["method"] == "reality_check" and lane.evidence["rows"] == 2
+    assert 0.0 < float(str(lane.evidence["stored_probability"])) < 1.0, "the draws decide"
+    assert lane.evidence == child.evidence
+    assert lane.passed is child.passed is True
+    assert made is not None
+    (deflation,) = [gate for gate in made.gates if gate.id == SEARCHED["id"]]
+    assert deflation.evidence == lane.evidence and deflation.passed is True
+
+
 OVERFIT: dict[str, Any] = {
     "id": "overfit_probability",
     "stage": "cert",
@@ -540,8 +613,8 @@ def test_the_lane_refuses_a_selection_its_trials_tie_without_running_anything(
     from kanso.cli.research import spared_by
 
     classify(ws, store, DOCUMENT, REVERTING)
-    sha = a_card(ws, store, REVERTING, measured_sha=measurement(ws, store))
-    measured_trials(ws, store, RESEARCH_RUN, *TIGHT)
+    sha = a_card(ws, store, REVERTING, measured_sha=measurement(ws, store, run=STRONG))
+    measured_trials(ws, store, STRONG, *TIGHT)
     plan = write_plan(ws, gates=[*CERT_GATES, SEARCHED, OVERFIT])
 
     def unread(*_: object, **__: object) -> Any:
@@ -588,8 +661,10 @@ def test_the_lane_s_reading_of_the_selection_is_the_certificate_s_to_the_last_bi
     on the grid of the best's newest card — never the research run the child makes, so the
     certificate's reading, which is the child's, is the lane's bit for bit."""
     hyp_id = classify(ws, store, DOCUMENT, REVERTING)
-    sha = a_card(ws, store, REVERTING, measured_sha=measurement(ws, store))
-    measured_trials(ws, store, BELOW, *TIGHT)
+    sha = a_card(ws, store, REVERTING, measured_sha=measurement(ws, store, run=STRONG))
+    measured_trials(
+        ws, store, replace(STRONG, returns=tuple(v - 10.0 for v in STRONG.returns)), *TIGHT
+    )
     plan = write_plan(ws, gates=[*CERT_GATES, SEARCHED, OVERFIT])
 
     lane = precheck(ws, store, hyp_id, sha, plan)

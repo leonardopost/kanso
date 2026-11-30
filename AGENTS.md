@@ -123,8 +123,21 @@ bounds across them — a false pass up to the sum of each look's complement of t
 its correction judged it by, one for a look whose correction judged nothing, under a plan
 that carried none or because the gate skipped, which passes; `L × (1 − threshold)` only where
 all `L` judged by one, and never the threshold — and wherever the gate judges, at every look,
-it judges by the threshold the plan pins. `tests/certify/test_looks.py` fails when the count
-moves a verdict.
+it judges by the threshold the plan pins, raised for the correction's own earlier readings of
+the search to `threshold ** (1 / S)` (`criteria/gates`, `priced`), so that its readings so far,
+each struck there, pass noise with the threshold's complement together; struck as each was,
+over `S` they pass it under `1 − threshold ** (1 + ln S)` where every reading was struck so — a
+reading recorded before readings were priced was held to the threshold and adds its whole
+share, `1 − threshold ** (S₀ + ln (S / S₀))` over a first `S₀` struck that way — and the planner
+is shown the chance realised from the level each reading was held to (`readings_bound`) beside
+the looks. A look's complement is its size only where the
+correction resampled the trials' stored series (`criteria/reality.py`, a studentized reality
+check whose size `tests/criteria/test_reality.py` holds at or under it on the searches of noise
+it builds — independent, correlated, cloned, unequal-scale, sparse and skewed trials, a few
+stored among many unstored, and returns that persist as an AR(1) up to 0.8, alone and beside a
+shared factor — and on nothing it does not build); the expected maximum it falls back to — no series kept, too few
+stored rows to price the rest, or fewer than fifteen independent periods to resample — holds
+no size, and the planner is told so. `tests/certify/test_looks.py` fails when the count moves a verdict.
 The objective itself is the classifying model's to name, from the set the toolbox's
 `applies` admits; the predicate bounds the set and picks nothing in it. Another invariant is
 that a contribution, which rewards trading less once every trade loses, is scored only

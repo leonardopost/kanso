@@ -357,7 +357,7 @@ things price it.
   lineage of the ones it carded, and a certificate it took over them stays one of their looks.
   The count only grows, and judges nothing.
 * **The correction judges a book on a joint selection null.** The objective's deflation gate,
-  on a book, does not compare the book's number with the expected maximum of its trials' —
+  on a book, does not hold the book's number against the maximum of its trials —
   the book is not one of those draws, and a book at full capital would clear any of them while
   the same book split would clear none. It asks instead how large the same book's mean return
   per period would be if every trial of every member's search had zero mean. From the
@@ -391,7 +391,9 @@ things price it.
   measurement and stood in; on four searches of thirty trials, a t on the book with no
   correction passed 90–93% of such books.
   `p = (1 + #{m* ≥ m}) / (1 + 1999)`, multiplied by the book-level draws below, and the gate
-  passes when `1 − p` reaches the plan's threshold. The evidence states every family's columns
+  passes when `1 − p` reaches the plan's threshold (unraised: a book prices its own draws here
+  rather than through `readings`, so `PlanInputs.readings` and `readings_bound` stay 0). The
+  evidence states every family's columns
   and stand-in draws, the observed book's mean and t, the null's mean, 95th percentile and
   maximum, and both p's.
 * **The book's own choices are draws.** The member choice is declared (`prior_trials`, above),
@@ -549,9 +551,9 @@ remedy: add `{id: edge_per_trade, params: {min_bps: <0.0..50.0>, k_se: <0.0..3.0
 
 The `deflated_sharpe` gate skips a run scored on a contribution, as it does the per-trade
 edge, since no card computed a Sharpe to deflate; `deflated_contribution` is its
-multiple-testing control instead — the research contribution against the expected maximum
-of the search, over the error of the per-period returns it is the mean of, passed at
-`min_probability` — as `deflated_edge` is the per-trade edge's, and from the search's second
+multiple-testing control instead — the research contribution over the error of the
+per-period returns it is the mean of, against the best the search's trials reach when none has
+an edge, resampled from their stored series, passed at `min_probability` — as `deflated_edge` is the per-trade edge's, and from the search's second
 draw — card, or setting of a declared `prior_trials` grid — a plan carries whichever of the
 three its objective names (`docs/concepts.md`, Certification); the bootstrap, cost-stress,
 cost-scenario, walk-forward and plateau gates read it as they read any objective.

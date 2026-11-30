@@ -35,11 +35,12 @@ from kanso.research.loop import BEGUN
 from kanso.schemas import RunRecord
 from kanso.state import StateStore, usable
 from kanso.workspace import Workspace
-from tests.certify.test_precheck import TIGHT, WIDE, measurement, searched
+from tests.certify.test_precheck import STRONG, TIGHT, VAST, WIDE, measurement, searched
 from tests.certify.test_run import (
     CERT_GATES,
     SEARCHED,
     a_card,
+    a_grid,
     a_manifest,
     snapshot_id,
     write_plan,
@@ -536,7 +537,7 @@ def test_a_stall_whose_best_passes_its_search_correction_is_certified_as_before(
     ws: Workspace, store: StateStore
 ) -> None:
     hyp_id = classify(ws, store, DOCUMENT, REVERTING)
-    a_card(ws, store, REVERTING, measured_sha=measurement(ws, store))
+    a_card(ws, store, REVERTING, measured_sha=measurement(ws, store, run=STRONG))
     searched(ws, store, *TIGHT)
     write_plan(ws, gates=[*CERT_GATES, SEARCHED])
 
@@ -667,7 +668,7 @@ def test_a_stall_reads_kanso_toml_as_the_certification_child_it_would_start_read
     judged on its own start's folds, it spared the stall on a reading the child never makes
     and withheld whatever the child would have certified — and the child judges the
     correction on the research run it makes under the file's folds."""
-    hyp_id = classify(ws, store, DOCUMENT, REVERTING)
+    hyp_id = classify(ws, store, {**DOCUMENT, "prior_trials": a_grid(ws, VAST)}, REVERTING)
     set_status(store, hyp_id, "researching")
     sha = a_card(ws, store, REVERTING, measured_sha=measurement(ws, store))
     searched(ws, store, *WIDE)

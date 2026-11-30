@@ -45,7 +45,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
-from math import e, fsum, inf, sqrt
+from math import e, expm1, fsum, inf, log, sqrt
 from statistics import NormalDist, median
 from typing import ClassVar, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -55,6 +55,7 @@ import numpy as np
 from kanso.criteria.context import (
     Gate,
     GateContext,
+    Reading,
     count,
     number,
     skipped,
@@ -75,6 +76,16 @@ from kanso.criteria.quantities import (
     student_t_quantile,
     variance,
     years,
+)
+from kanso.criteria.reality import (
+    EFFECTIVE,
+    RESAMPLES,
+    TAIL,
+    UNSTORED_ROWS,
+    Checked,
+    block_length,
+    reality_check,
+    seed_of,
 )
 from kanso.criteria.run import BPS, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
 from kanso.errors import KansoError, PreconditionError, ValidationError
@@ -815,8 +826,12 @@ class _DeflatedSharpe:
     """The research Sharpe, deflated by how many trials went into selecting it.
 
     The estimate deflated is the one selection acted on — the research-window metric the
-    keep rule compared. The expected maximum it is measured against is the maximum of as many
-    draws as the selection was taken over, from the distribution of the trials' own metrics.
+    keep rule compared. Where the store kept the trials' series on its grid, its t is held to
+    the reality check of `_resampled` (`kanso.criteria.reality`): the maximum t the trials
+    reach, resampled jointly with no edge in any of them, every draw no series stands for
+    priced as one more. Where it kept none, the expected maximum it is measured against is the
+    maximum of as many draws as the selection was taken over, from the distribution of the
+    trials' own metrics.
     The spread is read off `trial_metrics`, which excludes a crash, a card that placed no
     order and a card scored under another objective — the first two are edits that failed
     rather than candidates the selection could have chosen, the third a number in other
@@ -850,13 +865,35 @@ class _DeflatedSharpe:
         expected = expected_maximum(variance(metrics) / periods_per_year(research), searched)
         if error <= 0:
             return skipped(self.id, "the research return series does not vary")
+        read = priced(searched, ctx.readings, floor)
+        resampled = _resampled(ctx, metrics, estimate / error, read.level)
+        if not isinstance(resampled, str):
+            checked, evidence = resampled
+            return verdict(
+                self.id,
+                checked.probability >= read.level,
+                {
+                    "method": REALITY_CHECK,
+                    "dsr": checked.probability,
+                    "min_dsr": floor,
+                    **_reading(read),
+                    "sharpe": estimate / scale,
+                    "standard_error": error / scale,
+                    "t": estimate / error,
+                    "bar": checked.bar * error / scale,
+                    **evidence,
+                },
+            )
         dsr = NormalDist().cdf((estimate / scale - expected) / (error / scale))
         return verdict(
             self.id,
-            dsr >= floor,
+            dsr >= read.level,
             {
+                "method": EXPECTED_MAXIMUM,
+                "resampled": resampled,
                 "dsr": dsr,
                 "min_dsr": floor,
+                **_reading(read),
                 "sharpe": estimate / scale,
                 "standard_error": error / scale,
                 "expected_maximum": expected,
@@ -915,6 +952,178 @@ def _searched(ctx: GateContext, metrics: Sequence[float]) -> int:
     return max(ctx.trials, len(metrics))
 
 
+REALITY_CHECK: Final = "reality_check"
+EXPECTED_MAXIMUM: Final = "expected_maximum"
+"""How a deflation judged: by the reality check over the trials' stored series, or — where no
+grid of them could be resampled — by the expected maximum of the search over its spread."""
+
+NO_READER: Final = "no reader of the trials' stored series was supplied"
+NO_SERIES: Final = (
+    "the subject's newest card kept no measurement a resample could stand on, so the search's "
+    "trials could not be resampled"
+)
+
+
+def _reading(read: Priced) -> dict[str, object]:
+    """What a correction records of how its reading was priced: how many readings of the search
+    there have been, this one among them, their share sum `S`, the level this one was struck
+    at, and the chance a search with no edge passed at least one of them (`priced`)."""
+    return {
+        "readings": read.readings,
+        "reading_share": read.share,
+        "level": read.level,
+        "family_wise": read.family_wise,
+    }
+
+
+def _resampled(
+    ctx: GateContext, metrics: Sequence[float], observed: float, level: float
+) -> tuple[Checked, dict[str, object]] | str:
+    """The reality check of a subject whose t is `observed` over the trials' stored series
+    (`kanso.criteria.reality`), with the evidence it records beside the probability, or why it
+    could not be drawn: no reader, no grid the subject's card kept, or too few rows to price the
+    draws they do not hold.
+
+    Every draw of the search the rows do not stand for is priced as one more draw of their
+    null: the count a deflation prices the search by (`_searched`) less the family's cards whose
+    bytes a row holds (`TrialSeries.covered`) — a card of another objective, another grid or
+    reading, one that kept no measurement, a declared grid's settings. Each is held to the
+    rows' pooled resampled t at the bar, so enough unselected rows must stand behind it and the
+    pooled t must reach past it: where fewer than `UNSTORED_ROWS` rows are stored — on a short
+    skewed window, the subject selected into a handful of rows thins their pooled right tail
+    (one row of five passed noise 0.084 over 44 periods of skew −1 at 0.95, five of twenty-five
+    0.075) — or fewer than `TAIL` pooled t lie at or beyond the bar, where the bar sits in the
+    normal's tail, which a t of a short skewed window outruns (one stored row among 200 trials
+    passed noise 0.22, five 0.096), the expected maximum, which prices every draw from the
+    trials' spread alone, judges instead.
+    """
+    if ctx.trial_series is None:
+        return NO_READER
+    series = ctx.trial_series(ctx.research_folds)
+    if series is None:
+        return NO_SERIES
+    searched = _searched(ctx, metrics)
+    unstored = max(searched - series.covered, 0)
+    periods = series.own.shape[-1]
+    if periods < EFFECTIVE:
+        return (
+            f"the research window holds {periods} periods, fewer than {EFFECTIVE:.0f}, too few "
+            "to resample"
+        )
+    if unstored and len(series.keys) < UNSTORED_ROWS:
+        return (
+            f"the {len(series.keys)} stored rows, fewer than {UNSTORED_ROWS}, are too few to "
+            f"price {unstored} unstored draws"
+        )
+    block = block_length(periods)
+    seed = seed_of(series.keys, series.statistic, RESAMPLES, block)
+    checked = reality_check(
+        series.statistic,
+        series.own,
+        series.against,
+        series.layout,
+        observed,
+        unstored,
+        level,
+        seed,
+    )
+    if checked.effective < EFFECTIVE:
+        return (
+            f"the trials' returns persist: their windows hold {checked.effective:.1f} "
+            f"independent periods, fewer than {EFFECTIVE:.0f}, too few for a resample of blocks "
+            f"of {checked.block} periods to carry"
+        )
+    if unstored and checked.tail < TAIL:
+        return (
+            f"the {len(series.keys)} stored rows' {checked.resamples} resamples hold "
+            f"{checked.tail} t at or beyond the bar {unstored} unstored draws are priced at, "
+            f"fewer than {TAIL}, so the rows cannot price them"
+        )
+    return checked, {
+        "rows": len(series.keys),
+        "subject_row": series.subject,
+        "unstored": unstored,
+        "stored_probability": checked.stored,
+        "unstored_probability": checked.unstored,
+        "trials": searched,
+        "prior_trials": ctx.prior_trials,
+        "scored_trials": len(metrics),
+        "resamples": checked.resamples,
+        "block": checked.block,
+        "seed": f"{checked.seed:016x}",
+        "tail": checked.tail,
+        "effective_periods": checked.effective,
+        "widest": checked.widest,
+        "excluded": dict(series.excluded),
+    }
+
+
+@dataclass(frozen=True)
+class Priced:
+    """How a reading of a search is priced against the readings before it (`priced`)."""
+
+    readings: int
+    share: float
+    level: float
+    family_wise: float
+
+
+def priced(trials: int, readings: Sequence[Reading], threshold: float) -> Priced:
+    """The level a correction strikes this reading of a search at, given the readings of it
+    before: `threshold ** (1 / S)`, `S` the sum over every reading so far, this one among them,
+    of the share of the draws it was the first to read, `(nⱼ − nⱼ₋₁) / nⱼ`.
+
+    A search is read again at every stall and every certificate, each time on more draws, and
+    a correction at one level re-read that way passes a search with no edge more than once:
+    under independent draws, readings at `n₁ < n₂ < … < n_k` each struck at the level `λ`
+    pass none with probability `λ ** S` — a draw is held, at the first reading to read it, to
+    that reading's bar, and every later bar is higher. So `threshold ** (1 / S)` is the level
+    at which every reading so far, struck there as if this one were the last, would pass a
+    search with no edge with the threshold's complement together; where the draws move
+    together the chance is less. Struck as each was, at its own level `λⱼ`, they pass it with
+    `1 − Π λⱼ ** aⱼ` (`family_wise`, `realised`), which over readings struck at
+    `threshold ** (1 / Sⱼ)` is `1 − threshold ** Σ (aⱼ / Sⱼ)`, under
+    `1 − threshold ** (1 + ln S)`: about 0.10 at 0.95 over ten readings evenly spaced. A
+    reading struck before readings were priced was held to the threshold itself and adds its
+    whole share: over readings whose first `S₀` of share were struck so, the chance stays under
+    `1 − threshold ** (S₀ + ln (S / S₀))`, and `family_wise`, from the levels recorded, is the
+    chance itself.
+
+    The readings are taken to be reads of one growing sequence of draws, each count's among
+    the next's; that holds for a hypothesis's own readings, and an ancestor that keeps
+    searching after a descendant was drafted from it reads draws the descendant's earlier
+    readings did not (`docs/backlog.md` row 353). A reading at this count or above read no
+    draw this one does not, so it adds nothing: a certificate is the same reading as its
+    precheck, and with none before, the level is the threshold.
+    """
+    earlier = [read for read in readings if 0 < read.trials < trials]
+    share = fsum(a for a, _ in _shares([*earlier, Reading(trials, threshold)]))
+    level = threshold ** (1 / share)
+    return Priced(
+        readings=len(earlier) + 1,
+        share=share,
+        level=level,
+        family_wise=realised([*earlier, Reading(trials, level)]),
+    )
+
+
+def realised(readings: Sequence[Reading]) -> float:
+    """The chance a search with no edge passed at least one of `readings`, each struck at its
+    own level, under independent draws: `1 − Π λⱼ ** aⱼ` (`priced`)."""
+    return -expm1(fsum(a * log(level) for a, level in _shares(readings)))
+
+
+def _shares(readings: Sequence[Reading]) -> list[tuple[float, float]]:
+    """Each reading's share of the draws it was the first to read, beside its level, in the
+    order of their counts."""
+    shares, before = [], 0
+    for read in sorted(readings):
+        if read.trials > before:
+            shares.append(((read.trials - before) / read.trials, read.level))
+            before = read.trials
+    return shares
+
+
 def expected_maximum(trial_variance: float, n_trials: int) -> float:
     """The statistic a search of this width is expected to produce from pure noise: the
     expected maximum of `n_trials` draws from a normal of this variance (Bailey and Lopez de
@@ -966,7 +1175,9 @@ def _deflated_mean(
     units: tuple[str, str],
 ) -> GateResult:
     """A mean objective's research estimate, deflated by how many trials went into selecting
-    it: the probability it exceeds the expected maximum of the search by its own error.
+    it: the probability its t exceeds the maximum the search's trials reach with no edge —
+    resampled from their stored series (`_resampled`), or, where none was kept, the probability
+    it exceeds the expected maximum of the search by its own error.
 
     `units` names the estimate's evidence key and what its error was read off — periods or
     trades — which is all that differs between a contribution and a per-trade edge.
@@ -986,16 +1197,39 @@ def _deflated_mean(
         return skipped(gate, f"the research window holds too few {counted} to give an error")
     if error <= 0:
         return skipped(gate, "the research estimate's error is zero, so nothing deflates it")
-    spread = robust_variance(metrics)
     searched = _searched(ctx, metrics)
+    read = priced(searched, ctx.readings, floor)
+    resampled = _resampled(ctx, metrics, estimate / error, read.level)
+    if not isinstance(resampled, str):
+        checked, evidence = resampled
+        return verdict(
+            gate,
+            checked.probability >= read.level,
+            {
+                "method": REALITY_CHECK,
+                "probability": checked.probability,
+                "min_probability": floor,
+                **_reading(read),
+                name: estimate,
+                "standard_error_bps": error,
+                "t": estimate / error,
+                "bar_bps": checked.bar * error,
+                **evidence,
+                counted: count_of,
+            },
+        )
+    spread = robust_variance(metrics)
     expected = expected_maximum(spread, searched)
     probability = NormalDist().cdf((estimate - expected) / error)
     return verdict(
         gate,
-        probability >= floor,
+        probability >= read.level,
         {
+            "method": EXPECTED_MAXIMUM,
+            "resampled": resampled,
             "probability": probability,
             "min_probability": floor,
+            **_reading(read),
             name: estimate,
             "standard_error_bps": error,
             "expected_maximum_bps": expected,
@@ -1061,17 +1295,17 @@ class _DeflatedContribution:
     The contribution's sampling error is the objective's own — the error of a mean of the
     per-period net returns in basis points of the capital over the research window, of the
     paired per-period differences against the host's for the marginal form, widened for
-    serial correlation — and the expected maximum it is measured against is that of as many
-    draws as the selection took the maximum over (`_searched`, every card that ran and traded
-    under any objective and every setting a declared grid adds), from the distribution of
-    the trials' own metrics in the same units (`trial_metrics`, the same set
-    `deflated_sharpe` reads), read robustly as 1.4826 times
+    serial correlation — and its t is held to the search's null maximum over as many draws as
+    the selection took the maximum over (`_searched`, every card that ran and traded under
+    any objective and every setting a declared grid adds): the reality check of the trials'
+    stored series where they can price the search (`_resampled`), and otherwise the expected
+    maximum from the distribution of the trials' own metrics in the same units
+    (`trial_metrics`, the same set `deflated_sharpe` reads), read robustly as 1.4826 times
     their median absolute deviation (`robust_variance`), so a few trials that blew up do not
     widen the search past any candidate the selection weighed. The probability reported is
-    that of the estimate exceeding that maximum by its own error, and the gate passes when it
-    clears the floor chosen for it. A t-statistic on the contribution deflated for the
-    search, in short — the multiple-testing control a per-period objective has where a
-    Sharpe has its deflated ratio.
+    held to the level its readings raise the plan's threshold to (`priced`). A t-statistic on
+    the contribution deflated for the search, in short — the multiple-testing control a
+    per-period objective has where a Sharpe has its deflated ratio.
     """
 
     id: ClassVar[str] = "deflated_contribution"
@@ -1089,11 +1323,12 @@ class _DeflatedEdge:
     research edge in basis points per trade, its error the objective's own — the edge
     linearised period by period, so trades of one session that move together count as one
     session's worth, widened for serial correlation across periods, and for the marginal form
-    the two runs' linearisations differenced period by period — and the bar the expected
-    maximum of the search, from the count of its candidates — the cards and the settings a
-    declared grid adds — and the robust spread of its
-    trials scored under the same objective. Until it existed a run scored on a per-trade edge
-    reached a certificate with nothing pricing the search behind it: both other deflations
+    the two runs' linearisations differenced period by period — and the bar the search's null
+    maximum over the count of its candidates — the cards and the settings a declared grid adds
+    — resampled from the trials' stored series, or the expected maximum from the robust spread
+    of its trials scored under the same objective where those cannot price it. Until it existed
+    a run scored on a per-trade edge reached a certificate with nothing pricing the search
+    behind it: both other deflations
     skip it, and the embargo's fraction of a selected maximum is only an implicit, partial
     correction, gone altogether when the research number is at or below zero.
     """
