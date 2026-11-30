@@ -803,14 +803,19 @@ def test_a_grid_a_resample_cannot_stand_on_gives_no_series(
     marginal = ObjectiveRef.model_validate(
         {"id": "marginal_wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 1.0}}
     )
+    edge_obj = ObjectiveRef.model_validate(
+        {"id": "net_edge_bps", "params": {"min_delta": 0.0, "k_se": 1.0}}
+    )
     shifted = replace(GRID, period_ends_ns=tuple(t + 1 for t in GRID.period_ends_ns))
     sparse = build_run((1.0, 2.0, 3.0), days=40)
-    names = ("kept", "unkept", "sparse", "unpaired", "paired")
-    kept, unkept, sparse_sha, unpaired, paired = (
+    outside_run = replace(GRID, trades=(a_trade("DEMO", 1.0, GRID.bounds[0], GRID.bounds[1]),))
+    names = ("kept", "unkept", "sparse", "unpaired", "paired", "outside", "garbled")
+    kept, unkept, sparse_sha, unpaired, paired, outside, garbled = (
         store.put_blob(f"# {n}\n".encode()) for n in names
     )
     records.record_card(store, run, a_card(run, kept, 1.0, grid_measurement(store)))
     records.record_card(store, run, a_card(run, unkept, 1.0, None))
+    records.record_card(store, run, a_card(run, garbled, 1.0, store.put_blob(b"garbled")))
     records.record_card(
         store,
         run,
@@ -824,15 +829,28 @@ def test_a_grid_a_resample_cannot_stand_on_gives_no_series(
     records.record_card(
         store, run, a_card(run, paired, 1.0, grid_measurement(store, objective=marginal, host=GRID))
     )
+    edge_run = pinned_run(store, registered, 2, b"objective: {id: net_edge_bps}\n")
+    records.record_card(
+        store,
+        edge_run,
+        a_card(
+            edge_run,
+            outside,
+            1.0,
+            grid_measurement(store, objective=edge_obj, run=outside_run),
+        ),
+    )
 
     assert records.trial_series(store, registered, unkept, 4) is None
+    assert records.trial_series(store, registered, garbled, 4) is None
     assert records.trial_series(store, registered, "0" * 64, 4) is None
     assert records.trial_series(store, registered, sparse_sha, 4) is None, "a fold holds none"
     assert records.trial_series(store, registered, unpaired, 4) is None, "the host is off grid"
+    assert records.trial_series(store, registered, outside, 4) is None, "a trade closed past bounds"
     found = records.trial_series(store, registered, paired, 4)
     assert found is not None and found.against is not None
     assert found.keys == (paired,)
-    assert found.excluded["other_objective"] == 3, "their pins name the absolute contribution"
+    assert found.excluded["other_objective"] == 5, "their pins name other objectives"
     assert records.trial_series(store, registered, kept, 1) is not None
 
 

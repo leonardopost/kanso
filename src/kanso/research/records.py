@@ -1121,10 +1121,7 @@ def _on_grid(
     found = _paired_on_grid(store, sha, grid)
     if isinstance(found, str):
         return found
-    try:
-        return found.fold_values(blocks)
-    except Exception:
-        return UNREADABLE
+    return found.fold_values(blocks)
 
 
 def _paired_on_grid(store: StateStore, sha: str, grid: Measurement) -> Measurement | str:

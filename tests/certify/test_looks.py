@@ -643,6 +643,10 @@ def test_a_reading_is_each_count_the_correction_judged_at_by_the_lowest_level_st
     )
     store.event(looks_module.STALLED, HYP_ID, {"precheck": {**judged, "evidence": {"trials": "x"}}})
     store.event(looks_module.STALLED, HYP_ID, {"precheck": "not an object"})
+    store.connection.execute(
+        "INSERT INTO events (ts, kind, subject, detail) VALUES ('2026-01-01T00:00:00Z', ?, ?, '{')",
+        (looks_module.STALLED, HYP_ID),
+    )
     made = looked(ws, store, HYP_ID, 1)
     certificate.write(
         ws,
