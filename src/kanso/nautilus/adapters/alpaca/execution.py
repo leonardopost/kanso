@@ -588,14 +588,10 @@ class AlpacaExecutionClient(LiveExecutionClient):
         """
         wanted = getattr(command, "venue_order_id", None)
         rows = await self._orders(command, open_only=False)
-        found: list[FillReport] = []
-        for row in rows:
-            if wanted is not None and str(row.get("id")) != wanted.value:
-                continue
-            report = self._fill(row)
-            if report is not None:
-                found.append(report)
-        return found
+        found = [
+            self._fill(row) for row in rows if wanted is None or str(row.get("id")) == wanted.value
+        ]
+        return [report for report in found if report is not None]
 
     async def generate_position_status_reports(self, command: Any) -> list[PositionStatusReport]:
         """Every position the broker holds, as position status reports.

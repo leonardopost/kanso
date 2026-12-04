@@ -103,7 +103,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from math import ceil, isfinite, sqrt
 from typing import TYPE_CHECKING, Any, Final, TypeGuard, cast
@@ -113,7 +113,7 @@ from kanso.certify.looks import looks as looks_at
 from kanso.certify.looks import readings as readings_of
 from kanso.certify.looks import subject_pin, window_of
 from kanso.certify.power import power, window_days, window_params
-from kanso.criteria import plan_complaints, plannable, plannable_for, resolve_bound
+from kanso.criteria import plan_complaints, plannable, plannable_for, resolved_ranges
 from kanso.criteria.band import SHARPE_FOLD, to_resolve
 from kanso.criteria.gates import realised
 from kanso.criteria.library import SEARCH_TRIALS, as_pinned, deflation_gate, required_cert_gates
@@ -126,7 +126,6 @@ from kanso.research import records
 from kanso.research.lanes import DEFAULT_LANE
 from kanso.schemas import (
     CertificationPlan,
-    CriteriaItem,
     DataAvailability,
     ExcludedGate,
     Hypothesis,
@@ -195,14 +194,6 @@ lost its edge lands inside it too unless the edge was certified that many errors
 zero. The line is drawn on a continuum, so it is drawn generously: it warns about the plans
 that are certainly mis-sized rather than about the borderline ones.
 """
-
-CERT_STAGE: Final = "cert"
-"""The one plan stage certification itself runs, and so the one that needs an implementation."""
-
-NO_IMPLEMENTATION: Final = (
-    "this version of kanso has no implementation for it and it is not in the toolbox you "
-    "were given, so leave it out"
-)
 
 _INSERT_PLAN: Final = """
 INSERT INTO plans (hyp_id, plan_version, planned_at, planned_by, inputs, gates, excluded)
@@ -410,29 +401,10 @@ def _toolbox(hyp: Hypothesis, folds: int) -> list[dict[str, Any]]:
             "reads": item.reads,
             "meaningful_when": item.meaningful_when,
             "params": dict(item.params),
-            "ranges": _ranges(item, hyp, folds),
+            "ranges": resolved_ranges(item, hyp, folds),
         }
         for item in plannable_for(hyp).values()
     ]
-
-
-def _ranges(item: CriteriaItem, hyp: Hypothesis, folds: int) -> dict[str, dict[str, float | None]]:
-    """Each declared range as two numbers on this hypothesis's own scale.
-
-    An unbounded end arrives as `null`, because a prompt is JSON and JSON has no
-    infinity: emitting one would make the whole call unparseable rather than generous.
-    """
-    return {
-        name: {
-            "min": _finite(resolve_bound(low, hyp, folds)),
-            "max": _finite(resolve_bound(high, hyp, folds)),
-        }
-        for name, (low, high) in item.ranges.items()
-    }
-
-
-def _finite(value: float) -> float | None:
-    return value if isfinite(value) else None
 
 
 def _invariants(hyp: Hypothesis) -> dict[str, Any]:
@@ -748,13 +720,7 @@ class Forward:
 
     def payload(self) -> dict[str, object]:
         """The note as one JSON object."""
-        return {
-            "resolve": self.resolve,
-            "period": self.period,
-            "days_to_judge": self.days_to_judge,
-            "periods_to_judge": self.periods_to_judge,
-            "se_after_one_year": self.se_after_one_year,
-        }
+        return asdict(self)
 
 
 def forward_note(ws: Workspace, store: StateStore, pinned: CertificationPlan) -> Forward | None:

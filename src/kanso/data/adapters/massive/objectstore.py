@@ -124,9 +124,6 @@ CONTENT_SHA256: Final = "x-amz-content-sha256"
 AUTHORIZATION: Final = "Authorization"
 HOST: Final = "Host"
 
-EMPTY_SHA256: Final = hashlib.sha256(b"").hexdigest()
-"""The payload hash of a body-less request, which every GET here has."""
-
 UNRESERVED: Final = "-_.~"
 """What percent-encoding leaves alone, per RFC 3986. Python's `quote` already keeps
 letters, digits and these four, so naming them is documentation rather than an argument."""
@@ -141,8 +138,6 @@ asks for, and a cheap guard against a continuation token that never terminates."
 LIST_TYPE: Final = "2"
 """`ListObjectsV2`. Version 1 pages on the last key returned, which silently skips keys
 when one is deleted mid-walk; version 2 pages on an opaque continuation token."""
-
-S3_NAMESPACE: Final = "http://s3.amazonaws.com/doc/2006-03-01/"
 
 Clock = Callable[[], datetime]
 """Where the signer's `x-amz-date` comes from. Injectable so a vector is reproducible."""

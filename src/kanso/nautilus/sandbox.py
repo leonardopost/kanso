@@ -292,88 +292,45 @@ def relay(kernel: Any) -> MessageBus:
     return bus
 
 
+_RESTAMPED: Final[tuple[tuple[Any, tuple[str, ...]], ...]] = (
+    (SubmitOrder, ("order", "position_id")),
+    (SubmitOrderList, ("order_list", "position_id")),
+    (
+        ModifyOrder,
+        (
+            "instrument_id",
+            "client_order_id",
+            "venue_order_id",
+            "quantity",
+            "price",
+            "trigger_price",
+        ),
+    ),
+    (CancelOrder, ("instrument_id", "client_order_id", "venue_order_id")),
+    (CancelAllOrders, ("instrument_id", "order_side")),
+    (BatchCancelOrders, ("instrument_id", "cancels")),
+)
+"""Each command a sleeve sends, and the fields of its own it is built with beside the ones
+every command takes."""
+
+
 def _restamped(command: Any, ts_init: int) -> Any:
     """The same command stamped `ts_init`, every other field copied: the order objects, every
     id — the correlation id included — and the params are the original's, so the events the
     exchange generates land on the orders the node's cache holds. NautilusTrader 1.231: each
     of these six classes takes `params` and `correlation_id` beside its own fields."""
-    if isinstance(command, SubmitOrder):
-        return SubmitOrder(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            order=command.order,
-            command_id=command.id,
-            ts_init=ts_init,
-            position_id=command.position_id,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, SubmitOrderList):
-        return SubmitOrderList(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            order_list=command.order_list,
-            command_id=command.id,
-            ts_init=ts_init,
-            position_id=command.position_id,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, ModifyOrder):
-        return ModifyOrder(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            instrument_id=command.instrument_id,
-            client_order_id=command.client_order_id,
-            venue_order_id=command.venue_order_id,
-            quantity=command.quantity,
-            price=command.price,
-            trigger_price=command.trigger_price,
-            command_id=command.id,
-            ts_init=ts_init,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, CancelOrder):
-        return CancelOrder(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            instrument_id=command.instrument_id,
-            client_order_id=command.client_order_id,
-            venue_order_id=command.venue_order_id,
-            command_id=command.id,
-            ts_init=ts_init,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, CancelAllOrders):
-        return CancelAllOrders(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            instrument_id=command.instrument_id,
-            order_side=command.order_side,
-            command_id=command.id,
-            ts_init=ts_init,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, BatchCancelOrders):
-        return BatchCancelOrders(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            instrument_id=command.instrument_id,
-            cancels=command.cancels,
-            command_id=command.id,
-            ts_init=ts_init,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
+    for kind, fields in _RESTAMPED:
+        if isinstance(command, kind):
+            return kind(
+                trader_id=command.trader_id,
+                strategy_id=command.strategy_id,
+                command_id=command.id,
+                ts_init=ts_init,
+                client_id=command.client_id,
+                params=command.params,
+                correlation_id=command.correlation_id,
+                **{name: getattr(command, name) for name in fields},
+            )
     raise ValidationError(
         f"{type(command).__name__}: not a command a sleeve sends, so its flight cannot be timed"
     )

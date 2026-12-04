@@ -162,8 +162,7 @@ ORDER_SIDES: Final[dict[str, OrderSide]] = {
 }
 
 BROKER_SIDES: Final[dict[OrderSide, str]] = {
-    OrderSide.BUY: "buy",
-    OrderSide.SELL: "sell",
+    engine: broker for broker, engine in ORDER_SIDES.items()
 }
 
 ORDER_TYPES: Final[dict[str, OrderType]] = {

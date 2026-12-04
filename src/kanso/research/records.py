@@ -134,7 +134,7 @@ import hashlib
 import json
 import sqlite3
 import zlib
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Final
@@ -149,7 +149,7 @@ from kanso.criteria.context import TrialFolds, TrialSeries
 from kanso.criteria.library import objectives
 from kanso.criteria.objectives import ABSOLUTE, BENCHMARK, difference
 from kanso.criteria.run import NS_PER_DAY, CardRun, day_of
-from kanso.errors import PreconditionError
+from kanso.errors import PreconditionError, ValidationError
 from kanso.schemas import (
     Card,
     CardDigest,
@@ -224,6 +224,8 @@ row carries the metric the book earned, and `matched_book` reads it."""
 
 NS_PER_HOUR: Final = NS_PER_DAY // 24
 
+_HEX: Final = frozenset("0123456789abcdef")
+
 _RUN_COLUMNS = (
     "run_id",
     "hyp_id",
@@ -287,23 +289,7 @@ def now() -> datetime:
 def insert(store: StateStore, record: RunRecord) -> RunRecord:
     """Write a run record, refusing a second active run for the same hypothesis."""
     values = (
-        record.run_id,
-        record.hyp_id,
-        record.tag,
-        record.lane,
-        record.dir,
-        record.base_sha,
-        record.hypothesis_sha,
-        record.program_sha,
-        record.snapshot_id,
-        record.criteria_version,
-        record.host_version,
-        record.card_budget_s,
-        record.baseline_wall_s,
-        record.baseline_peak_mem_gb,
-        record.budget_sha,
-        record.best_sha,
-        record.best_metric,
+        *(getattr(record, name) for name in _RUN_COLUMNS[:-2]),
         record.started_at.isoformat(),
         None if record.ended_at is None else record.ended_at.isoformat(),
     )
@@ -425,6 +411,39 @@ def best_of(store: StateStore, hyp_id: str) -> tuple[str | None, float | None]:
     sha = None if row["best_sha"] is None else str(row["best_sha"])
     metric = None if row["best_metric"] is None else float(row["best_metric"])
     return sha, metric
+
+
+def card_sha(store: StateStore, hyp_id: str, sha: str) -> str:
+    """The one card sha of this hypothesis that `sha`, a hex prefix, names.
+
+    A prefix is resolved among this hypothesis's own cards, so a prefix that is unique here is
+    accepted however many other blobs the store holds, and one naming a card of another
+    hypothesis is refused.
+    """
+    prefix = sha.strip().lower()
+    if not prefix or not set(prefix) <= _HEX:
+        raise ValidationError(
+            f"sha: {sha!r} is not a strategy sha or a prefix of one",
+            remedy=f"pass the hex prefix of a card's sha, as `kanso research show {hyp_id}` "
+            "prints it",
+        )
+    rows = store.connection.execute(
+        "SELECT DISTINCT strategy_sha FROM cards WHERE hyp_id = ? AND strategy_sha >= ?"
+        " AND strategy_sha < ? ORDER BY strategy_sha LIMIT 2",
+        (hyp_id, prefix, prefix + "g"),
+    ).fetchall()
+    if not rows:
+        raise ValidationError(
+            f"sha: no card of {hyp_id} starts with {prefix!r}",
+            remedy=f"run `kanso research show {hyp_id}` to list its cards",
+        )
+    if len(rows) > 1:
+        raise ValidationError(
+            f"sha: {prefix!r} is ambiguous within {hyp_id}: "
+            f"{', '.join(str(row[0])[:12] for row in rows)}",
+            remedy="pass more characters of the sha",
+        )
+    return str(rows[0][0])
 
 
 def family(store: StateStore, hyp_id: str) -> tuple[str, ...]:
@@ -1059,11 +1078,7 @@ def trial_folds(store: StateStore, hyp_id: str, subject_sha: str, blocks: int) -
     at once, so what is held at a time is the grid's measurement and one trial's, however many
     cards the search has.
     """
-    newest = store.connection.execute(
-        "SELECT card_id, measured_sha FROM cards WHERE hyp_id = ? AND strategy_sha = ?"
-        " ORDER BY card_id DESC LIMIT 1",
-        (hyp_id, subject_sha),
-    ).fetchone()
+    newest = _newest(store, hyp_id, subject_sha)
     if newest is None or newest["measured_sha"] is None:
         return None
     try:
@@ -1071,45 +1086,79 @@ def trial_folds(store: StateStore, hyp_id: str, subject_sha: str, blocks: int) -
         own = grid.fold_values(blocks)
     except Exception:
         return None
+    _, rows, excluded = _per_strategy(
+        store,
+        hyp_id,
+        (int(newest["card_id"]), subject_sha, own),
+        grid,
+        lambda sha: _on_grid(store, sha, grid, blocks),
+    )
+    return TrialFolds(
+        values=tuple(values for _, _, values in rows),
+        subject=[key for _, key, _ in rows].index(subject_sha),
+        excluded=excluded,
+        periods=len(grid.run.period_ends_ns),
+    )
+
+
+def _newest(store: StateStore, hyp_id: str, subject_sha: str) -> sqlite3.Row | None:
+    """The newest card of `subject_sha` among the hypothesis's own cards: its `card_id` and
+    `measured_sha`, the grid `trial_folds` and `trial_series` read the search on."""
+    found: sqlite3.Row | None = store.connection.execute(
+        "SELECT card_id, measured_sha FROM cards WHERE hyp_id = ? AND strategy_sha = ?"
+        " ORDER BY card_id DESC LIMIT 1",
+        (hyp_id, subject_sha),
+    ).fetchone()
+    return found
+
+
+def _per_strategy[V](
+    store: StateStore,
+    hyp_id: str,
+    own: tuple[int, str, V],
+    grid: Measurement,
+    value: Callable[[str], V | str],
+) -> tuple[list[sqlite3.Row], list[tuple[int, str, V]], dict[str, int]]:
+    """The trials `trial_folds` and `trial_series` read (`_trial_rows`), the subject's row
+    `own` with one row for each other strategy of them — its newest card whose stored
+    measurement `value` reads on the grid, as `(card_id, strategy_sha, value)` — in the order
+    those cards were recorded, and each strategy that made no row counted by why its newest
+    card did not. `value` is asked once for each stored measurement, and only of a card whose
+    run pinned the grid's objective."""
     trials = _trial_rows(store, hyp_id)
     scored = _objectives_of(store, trials)
-    read: dict[str, tuple[float, ...] | str] = {}
+    read: dict[str, V | str] = {}
 
-    def reading(row: sqlite3.Row) -> tuple[float, ...] | str:
-        """The block values of one card on the grid, or why it has none."""
+    def reading(row: sqlite3.Row) -> V | str:
+        """The value of one card on the grid, or why it has none."""
         if row["measured_sha"] is None:
             return UNMEASURED
         if scored[str(row["hypothesis_sha"])] != grid.objective.id:
             return OTHER_OBJECTIVE
         sha = str(row["measured_sha"])
         if sha not in read:
-            read[sha] = _on_grid(store, sha, grid, blocks)
+            read[sha] = value(sha)
         return read[sha]
 
     by_strategy: dict[str, list[sqlite3.Row]] = {}
     for row in trials:
-        if row["strategy_sha"] != subject_sha:
+        if row["strategy_sha"] != own[1]:
             by_strategy.setdefault(str(row["strategy_sha"]), []).append(row)
-    rows: list[tuple[int, bool, tuple[float, ...]]] = [(int(newest["card_id"]), True, own)]
+    rows = [own]
     excluded = dict.fromkeys(EXCLUSIONS, 0)
-    for cards in by_strategy.values():
+    for strategy, cards in by_strategy.items():
         reasons: list[str] = []
         for row in reversed(cards):
-            values = reading(row)
-            if isinstance(values, str):
-                reasons.append(values)
+            found = reading(row)
+            if isinstance(found, str):
+                reasons.append(found)
                 continue
-            rows.append((int(row["card_id"]), False, values))
+            rows.append((int(row["card_id"]), strategy, found))
             break
         else:
             excluded[reasons[0]] += 1
     rows.sort(key=lambda row: row[0])
-    return TrialFolds(
-        values=tuple(values for _, _, values in rows),
-        subject=next(index for index, (_, own_row, _) in enumerate(rows) if own_row),
-        excluded=excluded,
-        periods=len(grid.run.period_ends_ns),
-    )
+    return trials, rows, excluded
 
 
 def _on_grid(
@@ -1172,11 +1221,7 @@ def trial_series(
     Each trial's measurement is decoded only once it is wanted and reduced to its atoms at
     once, so what is held at a time is the rows' atoms and one trial's measurement.
     """
-    newest = store.connection.execute(
-        "SELECT card_id, measured_sha FROM cards WHERE hyp_id = ? AND strategy_sha = ?"
-        " ORDER BY card_id DESC LIMIT 1",
-        (hyp_id, subject_sha),
-    ).fetchone()
+    newest = _newest(store, hyp_id, subject_sha)
     if newest is None or newest["measured_sha"] is None:
         return None
     try:
@@ -1205,44 +1250,18 @@ def trial_series(
     except Exception:
         return None
     statistic = objective.statistic
-    trials = _trial_rows(store, hyp_id)
-    scored = _objectives_of(store, trials)
-    read: dict[str, NDArray[np.float64] | str] = {}
 
-    def reading(row: sqlite3.Row) -> NDArray[np.float64] | str:
-        """The atoms of one card on the grid, or why it has none."""
-        if row["measured_sha"] is None:
-            return UNMEASURED
-        if scored[str(row["hypothesis_sha"])] != grid.objective.id:
-            return OTHER_OBJECTIVE
-        sha = str(row["measured_sha"])
-        if sha not in read:
-            found = _paired_on_grid(store, sha, grid)
-            if isinstance(found, str):
-                read[sha] = found
-            else:
-                values = reality.atoms(statistic, found.run, shape)
-                read[sha] = UNREADABLE if values is None else values
-        return read[sha]
+    def atoms(sha: str) -> NDArray[np.float64] | str:
+        """The atoms of one stored measurement on the grid, or why it has none."""
+        found = _paired_on_grid(store, sha, grid)
+        if isinstance(found, str):
+            return found
+        values = reality.atoms(statistic, found.run, shape)
+        return UNREADABLE if values is None else values
 
-    by_strategy: dict[str, list[sqlite3.Row]] = {}
-    for row in trials:
-        if row["strategy_sha"] != subject_sha:
-            by_strategy.setdefault(str(row["strategy_sha"]), []).append(row)
-    rows: list[tuple[int, str, NDArray[np.float64]]] = [(int(newest["card_id"]), subject_sha, own)]
-    excluded = dict.fromkeys(EXCLUSIONS, 0)
-    for strategy, cards in by_strategy.items():
-        reasons: list[str] = []
-        for row in reversed(cards):
-            values = reading(row)
-            if isinstance(values, str):
-                reasons.append(values)
-                continue
-            rows.append((int(row["card_id"]), strategy, values))
-            break
-        else:
-            excluded[reasons[0]] += 1
-    rows.sort(key=lambda row: row[0])
+    trials, rows, excluded = _per_strategy(
+        store, hyp_id, (int(newest["card_id"]), subject_sha, own), grid, atoms
+    )
     keys = tuple(key for _, key, _ in rows)
     held = set(keys)
     return TrialSeries(
@@ -1489,16 +1508,9 @@ def matched_book(
     carries, which is the reading that column's migration states.
     """
     rows = store.connection.execute(
-        "SELECT strategy_sha, signature, metric FROM signatures WHERE hyp_id = ?"
-        " AND hypothesis_sha = ? AND snapshot_id = ? AND criteria_version = ?"
-        " AND measured_under = ? ORDER BY created_at, rowid",
-        (
-            run.hyp_id,
-            run.hypothesis_sha,
-            run.snapshot_id,
-            run.criteria_version,
-            measured,
-        ),
+        f"SELECT strategy_sha, signature, metric FROM signatures WHERE{_UNDER_PINS}"
+        " ORDER BY created_at, rowid",
+        _under(run, measured),
     ).fetchall()
     within: list[sqlite3.Row] = []
     beyond: list[sqlite3.Row] = []

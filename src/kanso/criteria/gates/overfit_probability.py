@@ -93,12 +93,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from kanso.criteria.context import Gate, GateContext, count, number, skipped, verdict
-from kanso.criteria.gates import BLOCK
+from kanso.criteria.gates import BLOCK, NO_OBJECTIVE
 from kanso.criteria.objectives import REGISTRY
 from kanso.schemas import GateResult
 
 NO_CHOICE: Final = "no block count or ceiling was chosen, so no selection was priced"
-NO_OBJECTIVE: Final = "the hypothesis carries no objective to measure"
 NO_READER: Final = "no reader of the trials' stored measurements was supplied"
 NO_GRID: Final = (
     "the subject's newest card kept no measurement that could be read, so there is no grid to "

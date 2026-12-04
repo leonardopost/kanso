@@ -132,7 +132,7 @@ from kanso.nautilus.adapters.alpaca.factory import EXEC_CLIENT_FACTORY, AlpacaEx
 from kanso.nautilus.adapters.alpaca.parsing import ISSUER, trade_id
 from kanso.workspace import Workspace, init
 
-from . import ACCOUNT_NUMBER, LIVE_KEY, PAPER_KEY, SECRET, order, position
+from . import ACCOUNT_NUMBER, LIVE_KEY, PAPER_KEY, SECRET, body, order, position
 
 TRADER = TraderId("KANSO-LIVE")
 STRATEGY = StrategyId("Sleeve-demo-1")
@@ -238,11 +238,6 @@ class Wire:
     def paths(self, method: str | None = None) -> list[str]:
         """The paths that were actually asked for."""
         return [one.path for one in self.sent if method is None or one.method == method]
-
-
-def body(payload: Any, status: int = 200) -> Response:
-    """A response carrying `payload` as JSON."""
-    return Response(status=status, body=json.dumps(payload).encode())
 
 
 def wire(*, host: str = PAPER_HOST, account_row_: Mapping[str, Any] | None = None) -> Wire:

@@ -18,7 +18,6 @@ away work no other copy holds until the first card stores it.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -29,6 +28,7 @@ from pydantic import ValidationError as PydanticValidationError
 from kanso.classify.construct import MODIFIER_TEMPLATE, SLEEVE_TEMPLATE
 from kanso.errors import PreconditionError, ValidationError
 from kanso.schemas import HypId
+from kanso.workspace import utc_today
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.workspace import Workspace
@@ -107,7 +107,7 @@ def scaffold(ws: Workspace, hyp_id: str) -> Path:
     _write(directory / HYPOTHESIS_FILE, render(HYPOTHESIS_FILE, hyp_id=identity))
     _write(
         directory / PROGRAM_FILE,
-        render(PROGRAM_FILE, hyp_id=identity, today=_today()),
+        render(PROGRAM_FILE, hyp_id=identity, today=utc_today()),
     )
     _write(directory / STRATEGY_FILE, stub(identity))
     return directory
@@ -125,15 +125,3 @@ def render(name: str, **values: str) -> str:
 
 def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
-
-
-def _today() -> str:
-    """Today in UTC as eight digits.
-
-    UTC because every other date kanso writes is a UTC day — windows, spans, run tags —
-    so a workspace scaffolded either side of local midnight reads the same everywhere.
-    The fields are formatted rather than `strftime`'d: `%Y` does not zero-pad a year
-    below 1000 on glibc while it does on BSD.
-    """
-    day = datetime.now(tz=UTC).date()
-    return f"{day.year:04d}{day.month:02d}{day.day:02d}"

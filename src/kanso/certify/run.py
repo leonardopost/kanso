@@ -213,7 +213,7 @@ from kanso.data.snapshot import Snapshot
 from kanso.data.snapshot import read as read_snapshot
 from kanso.data.types import type_id_of
 from kanso.env.envelope import engine_version
-from kanso.errors import Exit, KansoError, PreconditionError, ValidationError
+from kanso.errors import Exit, KansoError, PreconditionError
 from kanso.hyp import HYPOTHESIS_FILE, Registration, host_resolution, host_sizing, set_status
 from kanso.hyp import show as registration_of
 from kanso.inbox import escalate
@@ -365,9 +365,6 @@ TIMING_SPARED: Final = (
 )
 """Why `entry_timing` is skipped after a failed window, in words of its own: it re-runs no
 backtest, so `WINDOW_FAILED` would say what it did not spare."""
-
-_HEX: Final = frozenset("0123456789abcdef")
-
 
 # --- what is being certified --------------------------------------------------
 
@@ -1323,30 +1320,7 @@ def _chosen_sha(store: StateStore, hyp_id: str, sha: str | None) -> str:
                 remedy=f"research it with `kanso research begin {hyp_id}` until a card keeps",
             )
         return best
-    prefix = sha.strip().lower()
-    if not prefix or not set(prefix) <= _HEX:
-        raise ValidationError(
-            f"sha: {sha!r} is not a strategy sha or a prefix of one",
-            remedy=f"pass the hex prefix of a card's sha, as `kanso research show {hyp_id}` "
-            "prints it",
-        )
-    rows = store.connection.execute(
-        "SELECT DISTINCT strategy_sha FROM cards WHERE hyp_id = ? AND strategy_sha >= ?"
-        " AND strategy_sha < ? ORDER BY strategy_sha LIMIT 2",
-        (hyp_id, prefix, prefix + "g"),
-    ).fetchall()
-    if not rows:
-        raise ValidationError(
-            f"sha: no card of {hyp_id} starts with {prefix!r}",
-            remedy=f"run `kanso research show {hyp_id}` to list its cards",
-        )
-    if len(rows) > 1:
-        raise ValidationError(
-            f"sha: {prefix!r} is ambiguous within {hyp_id}: "
-            f"{', '.join(str(row[0])[:12] for row in rows)}",
-            remedy="pass more characters of the sha",
-        )
-    return str(rows[0][0])
+    return records.card_sha(store, hyp_id, sha)
 
 
 def pinned_sha(store: StateStore, hyp_id: str, sha: str) -> str:
@@ -1513,21 +1487,7 @@ def _research(subject: Subject) -> _Researched:
         )
     request = _request(subject, subject.research)
     research = _ran(subject, lambda: backtest.run(request, subject.catalog))
-    benchmark = (
-        _ran(subject, lambda: backtest.run(backtest.benchmark(request), subject.catalog))
-        if measures_benchmark(subject.hyp)
-        else None
-    )
-    host = (
-        _ran(
-            subject,
-            lambda: backtest.run(
-                _request(subject, subject.research, host_only=True), subject.catalog
-            ),
-        )
-        if subject.harness.relative
-        else None
-    )
+    benchmark, host = _beside(subject, request, subject.research)
     return _Researched(research, host, benchmark)
 
 
@@ -1586,19 +1546,7 @@ def _measure(subject: Subject, researched: _Researched | None = None) -> Measure
         subject,
         lambda: backtest.execute_chunked(request, instruments, map(evidence.take, chunks)),
     )
-    benchmark_certification: CardRun | None = None
-    if measures_benchmark(subject.hyp):
-        benchmark_certification = _ran(
-            subject, lambda: backtest.run(backtest.benchmark(request), subject.catalog)
-        )
-    host_certification: CardRun | None = None
-    if subject.harness.relative:
-        host_certification = _ran(
-            subject,
-            lambda: backtest.run(
-                _request(subject, subject.certification, host_only=True), subject.catalog
-            ),
-        )
+    benchmark_certification, host_certification = _beside(subject, request, subject.certification)
     return Measured(
         certification=certification,
         research=research.research,
@@ -1608,6 +1556,27 @@ def _measure(subject: Subject, researched: _Researched | None = None) -> Measure
         benchmark_certification=benchmark_certification,
         benchmark_research=research.benchmark,
     )
+
+
+def _beside(
+    subject: Subject, request: backtest.RunRequest, window: tuple[date, date]
+) -> tuple[CardRun | None, CardRun | None]:
+    """The benchmark's run over a window where the subject's objective is measured against
+    one, then the host's for a relative construct."""
+    benchmark = (
+        _ran(subject, lambda: backtest.run(backtest.benchmark(request), subject.catalog))
+        if measures_benchmark(subject.hyp)
+        else None
+    )
+    host = (
+        _ran(
+            subject,
+            lambda: backtest.run(_request(subject, window, host_only=True), subject.catalog),
+        )
+        if subject.harness.relative
+        else None
+    )
+    return benchmark, host
 
 
 def _ran(
@@ -2359,14 +2328,12 @@ def _apply(ws: Workspace, store: StateStore, made: Certificate) -> None:
             "nautilus_version": made.nautilus_version,
         },
     )
-    if made.verdict == "pass" and made.construct.id == BOOK:
-        _set_failures(store, hyp_id, 0)
-        set_status(store, hyp_id, CERTIFIED)
-        store.event(BOOK_CERTIFIED, hyp_id, {"sha": made.sha7, "composed": None})
-        return
     if made.verdict == "pass":
         _set_failures(store, hyp_id, 0)
         set_status(store, hyp_id, CERTIFIED)
+        if made.construct.id == BOOK:
+            store.event(BOOK_CERTIFIED, hyp_id, {"sha": made.sha7, "composed": None})
+            return
         # Composition reads certificates; this is the one call back the other way, so the
         # import is deferred and the cycle exists only while a verdict is being applied.
         from kanso.portfolio.lifecycle import on_certified

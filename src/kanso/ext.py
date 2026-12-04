@@ -43,13 +43,7 @@ from pathlib import Path
 from kanso import rerun
 from kanso.workspace import Workspace
 
-KINDS = (
-    "constructs",
-    "loaders",
-    "adapters",
-    "data_types",
-    "exec_clients",
-)
+KINDS = ("constructs", "loaders", "adapters", "data_types", "exec_clients")
 """The kinds of thing an extension may declare in `PROVIDES`.
 
 Each is a kind some registry reads from an extension. `exec_clients` is declared like any

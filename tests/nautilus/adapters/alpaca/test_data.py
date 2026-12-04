@@ -33,7 +33,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -49,7 +49,7 @@ from nautilus_trader.model.identifiers import ClientId, InstrumentId, TraderId, 
 
 from kanso.data.instruments import build, conventions_for, write_store
 from kanso.errors import Exit, KansoError
-from kanso.nautilus.adapters.alpaca import BROKER, CREDENTIALS, ID
+from kanso.nautilus.adapters.alpaca import BROKER, CREDENTIALS
 from kanso.nautilus.adapters.alpaca import data as feed
 from kanso.nautilus.adapters.alpaca import provider as instruments
 from kanso.nautilus.adapters.alpaca.config import (
@@ -85,7 +85,7 @@ from kanso.nautilus.session import SHUTDOWN_TOPIC
 from kanso.schemas import InstrumentEntry
 from kanso.workspace import Workspace, init
 
-from . import IEX_BAR, PAPER_KEY, SECRET, SIP_BAR, Replay, body
+from . import IEX_BAR, PAPER_KEY, SECRET, SIP_BAR, Replay, body, configured
 
 SYMBOL = "AAPL"
 INSTRUMENT = "AAPL.XNAS"
@@ -995,11 +995,6 @@ def test_a_historical_request_keeps_no_bar_past_the_window_it_asked_for(make: An
 
 
 # --- the builder --------------------------------------------------------------
-
-
-def configured(ws: Workspace, **table: object) -> Workspace:
-    """The same workspace with an `[adapters.alpaca]` table."""
-    return replace(ws, config=ws.config.model_copy(update={"adapters": {ID: table}}))
 
 
 def with_credentials(ws: Workspace, client_id: str = PAPER_CLIENT) -> Workspace:

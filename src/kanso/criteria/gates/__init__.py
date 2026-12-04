@@ -87,15 +87,13 @@ from kanso.criteria.reality import (
     reality_check,
     seed_of,
 )
-from kanso.criteria.run import BPS, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
+from kanso.criteria.run import BPS, NS_PER_DAY, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
 from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.schemas import GateResult, parse_duration
 from kanso.schemas.screen import hours_minutes
 
 PERCENT: Final = 100.0
 """A share of capital is reported the way a risk limit states one."""
-
-NS_PER_DAY: Final = 86_400 * NS_PER_SECOND
 
 MINUTES_PER_DAY: Final = 1440
 

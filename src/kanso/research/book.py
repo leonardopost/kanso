@@ -330,7 +330,7 @@ def _graph(store: StateStore, *, exclude: str | None = None) -> dict[str, set[st
     }
     for book_id, members in books.items():
         for child in linked.get(book_id, ()):
-            if child in books or book_id not in _parents(store, child):
+            if child in books or book_id not in records._derived_from(store, _pin_of(store, child)):
                 continue
             for member in members or ():
                 if member in graph:
@@ -351,10 +351,6 @@ def _book_members(store: StateStore, hyp_id: str) -> list[str] | None:
     composition's (`records.held_members`) — or `None` for one that never was one."""
     held = records.held_members(store, hyp_id)
     return list(held) if held else None
-
-
-def _parents(store: StateStore, hyp_id: str) -> tuple[str, ...]:
-    return records._derived_from(store, _pin_of(store, hyp_id))
 
 
 def _one_per_lineage(members: Sequence[str], lines: Mapping[str, Sequence[str]]) -> None:

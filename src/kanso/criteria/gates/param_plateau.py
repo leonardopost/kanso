@@ -63,17 +63,15 @@ from collections.abc import Callable, Mapping
 from typing import ClassVar, Final
 
 from kanso.criteria.context import Gate, GateContext, MovedRunError, number, skipped, verdict
-from kanso.criteria.objectives import REGISTRY, Objective
+from kanso.criteria.gates import NO_OBJECTIVE, PERCENT, _objective
+from kanso.criteria.objectives import Objective
 from kanso.criteria.run import CardRun
 from kanso.schemas import GateResult
-
-PERCENT: Final = 100.0
 
 DIRECTIONS: Final = (("up", 1.0), ("down", -1.0))
 """Both moves of every parameter, in the order the evidence lists them."""
 
 NO_CHOICE: Final = "no perturbation was chosen, so no parameter was moved"
-NO_OBJECTIVE: Final = "the hypothesis carries no objective to measure"
 NO_RERUN: Final = "no re-run of the subject was supplied, so nothing could be scored again"
 NO_PARAMETERS: Final = (
     "the strategy configuration declares no numeric parameter of its own, so nothing moved"
@@ -210,11 +208,6 @@ def _score(
         # The host and the benchmark stay fixed: a perturbation moves the subject alone.
         scored.append((name, way, value, objective.compute(moved, folds, host, benchmark)[0], None))
     return tuple(scored)
-
-
-def _objective(ctx: GateContext) -> Objective | None:
-    ref = ctx.hyp.objective
-    return None if ref is None else REGISTRY.get(ref.id)
 
 
 class _ResearchPlateau(_ParamPlateau):

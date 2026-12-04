@@ -19,7 +19,7 @@ from typing import Annotated, Any, cast
 
 import typer
 
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent, verdict
 from kanso.errors import PreconditionError
 from kanso.hyp import Registration
@@ -33,7 +33,6 @@ app = typer.Typer(
     help="A sleeve book's research: a card struck from its members.", no_args_is_help=True
 )
 
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The sleeve book's id.")]
 
 MARK, GATE = 6, 26

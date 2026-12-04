@@ -20,7 +20,7 @@ from typing import Annotated, Any
 import typer
 
 from kanso import screen
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.errors import ValidationError
 from kanso.schemas.screen import (
@@ -40,7 +40,6 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The screen id.")]
 PathArgument = Annotated[Path, typer.Argument(metavar="PATH", help="A `screen.yaml`.")]
 

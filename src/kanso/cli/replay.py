@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 import typer
 
 from kanso.certify.looks import forward_looks, read_of
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.data import as_date
 from kanso.cli.render import Report, emit, field, indent, stopped
 from kanso.cli.strat import target
@@ -47,7 +47,6 @@ app = typer.Typer(
     help="Replaying a target, and comparing the two code paths.", no_args_is_help=True
 )
 
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 StrategyOption = Annotated[
     str | None,
     typer.Option(

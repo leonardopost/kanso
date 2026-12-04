@@ -334,7 +334,8 @@ def show(
 ) -> Registration | list[Registration]:
     """One registration, or every one of them in id order when no id is given."""
     if hyp_id is None:
-        return [_registration(ws, store, held) for held in _rows(store)]
+        rows = store.connection.execute("SELECT * FROM hypotheses ORDER BY hyp_id").fetchall()
+        return [_registration(ws, store, held) for held in rows]
     held = _row(store, hyp_id)
     if held is None:
         raise PreconditionError(
@@ -472,10 +473,6 @@ def refuse_active_run(store: StateStore, hyp_id: str, action: str) -> None:
             f"{hyp_id} has an active run ({run_id}), so it cannot {action}",
             remedy=f"end the run with `kanso research end {hyp_id}` first",
         )
-
-
-def _rows(store: StateStore) -> list[sqlite3.Row]:
-    return list(store.connection.execute("SELECT * FROM hypotheses ORDER BY hyp_id").fetchall())
 
 
 def _registration(ws: Workspace, store: StateStore, held: sqlite3.Row) -> Registration:

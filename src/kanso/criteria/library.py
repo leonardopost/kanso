@@ -53,6 +53,7 @@ from collections.abc import Mapping, Sequence
 from functools import cache
 from hashlib import sha256
 from importlib import import_module
+from math import isfinite
 from pathlib import Path
 from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -291,6 +292,27 @@ def resolve_bound(bound: RangeBound, hyp: Hypothesis, folds: int) -> float:
             return coefficient * history_days(hyp)
         case _:
             return coefficient * folds
+
+
+def resolved_ranges(
+    item: CriteriaItem, hyp: Hypothesis, folds: int
+) -> dict[str, dict[str, float | None]]:
+    """Each range `item` declares as two numbers on this hypothesis's own scale.
+
+    An unbounded end arrives as `None`, because a prompt is JSON and JSON has no infinity:
+    emitting one would make the whole call unparseable rather than generous.
+    """
+    return {
+        name: {
+            "min": _finite(resolve_bound(low, hyp, folds)),
+            "max": _finite(resolve_bound(high, hyp, folds)),
+        }
+        for name, (low, high) in item.ranges.items()
+    }
+
+
+def _finite(value: float) -> float | None:
+    return value if isfinite(value) else None
 
 
 def _typed(kind: str, value: ParamValue) -> bool:

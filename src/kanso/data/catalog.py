@@ -298,16 +298,7 @@ def write(
             "dataset would claim coverage it does not have",
             remedy="narrow the request, or check the source's history floor",
         )
-    publication.check_availability(ordered)
-    if ref.publication == "delayed":
-        publication.check_delayed(ordered, ref.publication_rule)
-
-    data_cls, identifier, instrument = _identify(ordered)
-    if instrument is not None and instrument != ref.instrument:
-        raise ValidationError(
-            f"instrument: the dataset declares {ref.instrument!r} but its points carry "
-            f"{instrument!r}"
-        )
+    data_cls, identifier, _ = _checked(ordered, ref)
 
     served = served_span(ordered)
     dataset = dataset_id(ref.instrument, ref.type, ref.resolution, ref.adjusted, served[1])

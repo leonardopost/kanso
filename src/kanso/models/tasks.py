@@ -597,13 +597,11 @@ def build(task: TaskClass, route: Route, inputs: CallInputs) -> Call:
             "Answer with a JSON object matching this schema exactly, and nothing else:\n"
             + canonical(schema),
             f"These facts do not change while you work on {inputs.subject}:\n"
-            + canonical(_plain(inputs.stable)),
+            + canonical(dict(inputs.stable)),
         )
     )
     user = (
-        canonical(_plain(inputs.dynamic))
-        if inputs.dynamic
-        else "Answer for the facts already given."
+        canonical(dict(inputs.dynamic)) if inputs.dynamic else "Answer for the facts already given."
     )
     return Call(
         task_class=task,
@@ -690,7 +688,3 @@ def _sub(schema: Mapping[str, object], name: str) -> Mapping[str, object]:
         if isinstance(found, Mapping):
             return found
     return {}
-
-
-def _plain(value: Mapping[str, object]) -> dict[str, object]:
-    return dict(value)

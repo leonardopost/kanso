@@ -21,7 +21,7 @@ from kanso.nautilus.sizing import UNFUNDED_ORDER, SizingError, full_book_quantit
 from kanso.nautilus.strategy import KansoStrategy
 from kanso.schemas import InstrumentEntry
 
-from .conftest import DEEP, VENUE, flat
+from .conftest import DEEP, VENUE, flat, intents
 from .test_sleeve import FREE, config
 
 FUT = InstrumentId(Symbol("FUT"), VENUE)
@@ -71,10 +71,6 @@ def contract_config(**overrides: object):
 
 def series() -> list[object]:
     return list(flat(FUT, close=PRICE, volume=DEEP))
-
-
-def intents(run) -> list[tuple[str, str, float]]:
-    return [(i.instrument_id, i.side, i.qty) for i in run.strategy.intents]
 
 
 class OnThird(KansoStrategy):

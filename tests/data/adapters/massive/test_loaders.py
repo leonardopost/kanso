@@ -67,11 +67,20 @@ from kanso.data.publication import check_delayed
 from kanso.errors import PreconditionError, ValidationError
 from kanso.workspace import Workspace, init
 
-from . import WARNING, Replay, bar, definition, encoded, nothing, refused, rejected, window_of
+from . import (
+    FUTURES,
+    WARNING,
+    Replay,
+    bar,
+    definition,
+    encoded,
+    futures_answer,
+    nothing,
+    refused,
+    rejected,
+    window_of,
+)
 from . import served as served_rows
-
-FUTURES = Path(__file__).parent / "fixtures" / "futures"
-"""Futures answers recorded from the live source on 2026-10-29 (`provenance.json` there)."""
 
 TODAY = date(2024, 3, 10)
 """The frozen probe day. Every window in this module is stated against it."""
@@ -320,17 +329,11 @@ def test_a_futures_row_becomes_a_bar_stamped_at_its_close() -> None:
     assert (float(made.open), float(made.close), float(made.volume)) == (5992.5, 5992.5, 1.0)
 
 
-def recorded(name: str) -> Response:
-    """One recorded futures answer, its body as served and its status as recorded."""
-    files = json.loads((FUTURES / "provenance.json").read_text("utf-8"))["files"]
-    return Response(status=int(files[name]["status"]), body=(FUTURES / name).read_bytes())
-
-
 def test_a_date_bound_is_its_midnight_so_a_load_widened_a_day_covers_its_last() -> None:
     """Measured: asked to `window_start.lte=2025-06-03`, newest first, the last minute served
     opened at 2025-06-02 23:49 — a date bound is the UTC midnight it begins. A load asks a
     day past its span (`vendor_window`), so every minute of the span's last day is asked."""
-    rows = json.loads(recorded("aggs_ESZ5_1min_lte_desc.json").body)["results"]
+    rows = json.loads(futures_answer("aggs_ESZ5_1min_lte_desc.json").body)["results"]
     newest = datetime.fromtimestamp(rows[0]["window_start"] / NS, UTC)
 
     assert newest == datetime(2025, 6, 2, 23, 49, tzinfo=UTC)
@@ -340,11 +343,13 @@ def test_a_date_bound_is_its_midnight_so_a_load_widened_a_day_covers_its_last() 
 def test_a_futures_cursor_carries_the_whole_request_it_continues() -> None:
     """The second page asked by its `next_url` alone, as served, continues the first: the
     same resolution, the same order and the next minutes."""
-    first = recorded("aggs_ESZ5_1min_2025-06-02.json")
+    first = futures_answer("aggs_ESZ5_1min_2025-06-02.json")
     following = json.loads(first.body)["next_url"]
 
     def answer(url: str, params: Mapping[str, str]) -> Response:
-        return recorded("aggs_ESZ5_1min_2025-06-02_page_2.json") if "cursor=" in url else first
+        return (
+            futures_answer("aggs_ESZ5_1min_2025-06-02_page_2.json") if "cursor=" in url else first
+        )
 
     client, replay = client_of(answer)
     path, params = bars_endpoint(futures_request()).request(
@@ -360,7 +365,7 @@ def test_a_futures_cursor_carries_the_whole_request_it_continues() -> None:
 
 
 def test_an_hour_of_futures_is_asked_and_served_on_the_hour() -> None:
-    rows = json.loads(recorded("aggs_ESZ5_1hour_2025-06-02.json").body)["results"]
+    rows = json.loads(futures_answer("aggs_ESZ5_1hour_2025-06-02.json").body)["results"]
 
     assert futures_resolution("1h") == "1hour"
     assert all(row["window_start"] % (3_600 * NS) == 0 for row in rows)
@@ -381,7 +386,7 @@ def test_a_futures_contract_is_discovered_and_loaded_off_the_answers_the_source_
             "2026-10-14": "aggs_ESH5_1min_fortnight.json",
             "2025-01-01": "aggs_ESH5_1min_2025-01-01_2025-01-04.json",
         }[gte]
-        return recorded(name)
+        return futures_answer(name)
 
     client, replay = client_of(answer)
     loader = MassiveBarsLoader(client=client, as_of=date(2026, 10, 29))

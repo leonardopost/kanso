@@ -25,7 +25,7 @@ from typing import Annotated, Any, cast
 import typer
 
 from kanso import hyp
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.hyp import Registration
 from kanso.hyp.registry import PAIRED
@@ -42,8 +42,6 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
 PathArgument = Annotated[Path, typer.Argument(metavar="PATH", help="A `hypothesis.yaml`.")]
 
 

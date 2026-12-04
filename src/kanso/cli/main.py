@@ -40,7 +40,7 @@ from kanso.cli import screen as screen_commands
 from kanso.cli import state as state_commands
 from kanso.cli import status as status_commands
 from kanso.cli import strat as strat_commands
-from kanso.cli.context import STATE_DB, global_json, open_workspace, workspace_option
+from kanso.cli.context import STATE_DB, JsonOption, global_json, open_workspace, workspace_option
 from kanso.cli.render import Report, emit, field, indent
 from kanso.env import envelope as envelope_module
 from kanso.errors import Exit
@@ -54,7 +54,6 @@ WorkspaceOption = Annotated[
     Path | None,
     typer.Option("--workspace", "-w", metavar="PATH", help="Workspace directory (default: cwd)."),
 ]
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 
 app = typer.Typer(
     name="kanso",

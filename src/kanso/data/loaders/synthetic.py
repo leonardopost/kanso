@@ -99,10 +99,6 @@ from kanso.errors import ValidationError
 from kanso.schemas.base import KansoModel, NonEmpty
 from kanso.schemas.duration import Duration, parse_duration
 
-TYPES: Final = ("bar", "quote", "trade", "funding")
-"""What this loader can generate: the three market types and a perpetual's funding; any
-other custom type is somebody else's to produce."""
-
 FUNDING: Final = "funding"
 SETTLEMENT: Final = timedelta(hours=8)
 """A perpetual's funding period: settlements at 00:00, 08:00 and 16:00 UTC."""
@@ -309,8 +305,7 @@ class SyntheticLoader:
         index = _index_of(spec, ref)
         stamps = _stamps(spec)
         path = _path(spec, index, len(stamps))
-        emit = _EMITTERS[ref.type]
-        yield from emit(spec, ref, index, stamps, path, window)
+        yield from _EMITTERS[ref.type](spec, ref, index, stamps, path, window)
 
 
 def _index_of(spec: SyntheticSpec, ref: DatasetRef) -> int:

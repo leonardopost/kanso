@@ -89,7 +89,7 @@ from kanso.models import CallInputs, route
 from kanso.models.tasks import classify_schema
 from kanso.research import records
 from kanso.research.book import BOOK, PERIOD_OBJECTIVES, judges_books
-from kanso.research.lanes import DEFAULT_LANE
+from kanso.research.lanes import DEFAULT_LANE, write_atomic
 from kanso.schemas import (
     ConstraintRef,
     ConstructRef,
@@ -207,7 +207,7 @@ def classify(
 
     document = _written(text, chosen)
     updated = validate(ws, path, document.encode("utf-8"))
-    _replace(path, document)
+    write_atomic(path, document.encode("utf-8"))
     pin(store, updated, document.encode("utf-8"))
     set_status(store, hyp_id, CLASSIFIED)
     if chosen.stated is not None and not chosen.stated.kept:
@@ -697,13 +697,6 @@ def _written(text: str, chosen: Classification) -> str:
     return _without(text, CLASSIFICATION) + block
 
 
-def _replace(path: Path, text: str) -> None:
-    """Write the file in one step, so a reader never sees half a hypothesis."""
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(path)
-
-
 def _render_stub(
     ws: Workspace,
     hyp: Hypothesis,
@@ -725,7 +718,7 @@ def _render_stub(
         current = _address(path.read_text(encoding="utf-8"))
         if current == _address(wanted) or current not in _renderable(ws, hyp.id, certified):
             return False
-    _replace(path, wanted)
+    write_atomic(path, wanted.encode("utf-8"))
     return True
 
 

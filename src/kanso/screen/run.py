@@ -30,8 +30,6 @@ No model is called anywhere here.
 
 from __future__ import annotations
 
-import resource
-import sys
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -44,6 +42,7 @@ import numpy as np
 from kanso.data.catalog import open_catalog
 from kanso.data.types import BUILTIN_TYPES
 from kanso.errors import PreconditionError
+from kanso.nautilus import backtest
 from kanso.schemas import DateWindow
 from kanso.schemas.screen import (
     CatchUp,
@@ -87,10 +86,6 @@ ASSUMPTION: Final = "sessions are roughly independent of each other"
 null's own (`kanso.screen.condition.assumption`)."""
 
 NS_PER_SECOND: Final = 1_000_000_000
-
-GIB: Final = 1024**3
-_MAXRSS_BYTES: Final = 1 if sys.platform == "darwin" else 1024
-"""`ru_maxrss` is bytes on macOS and kibibytes on Linux."""
 
 
 @dataclass(frozen=True)
@@ -155,7 +150,7 @@ def run(ws: Workspace, store: StateStore, path: Path) -> Outcome:
         assumptions=stated,
         created_at=datetime.now(tz=UTC),
         wall_s=round(time.monotonic() - started, 3),
-        peak_mem_gb=round(_peak_gb(), 3),
+        peak_mem_gb=round(backtest._own_peak_gb(), 3),
         series=read,
         cells=cells,
         summary=_summary(screen.verdict, cells),
@@ -672,8 +667,3 @@ def _pinned_sha(store: StateStore, hyp_id: str | None) -> str | None:
         "SELECT hypothesis_sha FROM hypotheses WHERE hyp_id = ?", (hyp_id,)
     ).fetchone()
     return str(row[0])
-
-
-def _peak_gb() -> float:
-    """The peak resident size of this process, in gibibytes."""
-    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * _MAXRSS_BYTES / GIB

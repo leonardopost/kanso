@@ -46,7 +46,8 @@ from typing import ClassVar, Final
 
 from kanso.criteria.band import Band, prediction
 from kanso.criteria.context import Gate, GateContext, skipped, verdict
-from kanso.criteria.objectives import REGISTRY, Objective
+from kanso.criteria.gates import NO_OBJECTIVE, _objective
+from kanso.criteria.objectives import Objective
 from kanso.criteria.run import CardRun
 from kanso.monitor.stage import NS_PER_SECOND, StageRecord
 from kanso.schemas import GateResult
@@ -54,7 +55,6 @@ from kanso.schemas import GateResult
 NO_STAGE: Final = "no stage record was supplied, so there is no clock to roll against"
 NO_PAPER_WINDOW: Final = "the paper window that set the expectation is unknown"
 NO_EXPECTATION: Final = "the version carries no expectation, so there is no floor to hold"
-NO_OBJECTIVE: Final = "the hypothesis carries no objective to measure"
 NO_DISPERSION: Final = (
     "the version's expectation records no error, period count or interval, so no floor can "
     "be struck for the rolling window; the stage's next deploy measures it again"
@@ -162,11 +162,6 @@ def _realised(
     difference is only paired over one span."""
     against = None if ctx.benchmark_run is None else ctx.benchmark_run.between(opens, closes)
     return objective.compute(rolling, ctx.research_folds, ctx.host_run, against)[0]
-
-
-def _objective(ctx: GateContext) -> Objective | None:
-    ref = ctx.hyp.objective
-    return None if ref is None else REGISTRY.get(ref.id)
 
 
 gate: Final[Gate] = _LiveDrift()

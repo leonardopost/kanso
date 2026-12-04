@@ -399,27 +399,34 @@ def run(
             reason = STOPPED
             break
         source = align.lane_strategy(store, active, directory)
-        if settings.cards_per_turn > 1 and _repair(store, active, source) is None:
+        batched = settings.cards_per_turn > 1 and _repair(store, active, source) is None
+        if batched:
             research_loop.mem_cap(ws, active, slots=settings.cards_per_turn)
-            try:
+        try:
+            if batched:
                 batch = _propose_batch(ws, store, active, source, previous, lane, misses)
-            except NothingNewError as exc:
-                store.event(
-                    REPEATED,
-                    hyp_id,
-                    {"run_id": active.run_id, "lane": lane, "because": exc.remedy},
+            else:
+                desc, patch, candidate, tags = _propose(
+                    ws, store, active, source, previous, lane, misses
                 )
-                proposed += 1
-                missed += 1
-                misses += 1
-                if misses >= settings.stall_k:
-                    reason = STALLED
-                    break
-                continue
-            if stop():
-                reason = STOPPED
+        except NothingNewError as exc:
+            store.event(
+                REPEATED,
+                hyp_id,
+                {"run_id": active.run_id, "lane": lane, "because": exc.remedy},
+            )
+            proposed += 1
+            missed += 1
+            misses += 1
+            if misses >= settings.stall_k:
+                reason = STALLED
                 break
-            research_loop.ongoing(store, active)
+            continue
+        if stop():
+            reason = STOPPED
+            break
+        research_loop.ongoing(store, active)  # nothing is written into a directory `end` removed
+        if batched:
             made_batch = research_loop.run_batch(
                 ws,
                 store,
@@ -461,54 +468,24 @@ def run(
                 },
             )
             misses = 0 if kept else misses + 1
-            due = kept or waiting >= settings.align_every
-            if due and stop():
-                reason = STOPPED
-            elif due:
-                judge()
-            if misses >= settings.stall_k:
-                reason = STALLED
-            if reason != CARDS:
-                break
-            active = research_loop.ongoing(store, active)
-            continue
-        try:
-            desc, patch, candidate, tags = _propose(
-                ws, store, active, source, previous, lane, misses
-            )
-        except NothingNewError as exc:
-            store.event(
-                REPEATED,
-                hyp_id,
-                {"run_id": active.run_id, "lane": lane, "because": exc.remedy},
-            )
-            proposed += 1
-            missed += 1
-            misses += 1
-            if misses >= settings.stall_k:
-                reason = STALLED
-                break
-            continue
-        if stop():
-            reason = STOPPED
-            break
-        research_loop.ongoing(store, active)  # nothing is written into a directory `end` removed
-        lanes.write_atomic(directory / STRATEGY_FILE, candidate)
-        made: Card | None
-        try:
-            made = research_loop.card(ws, store, hyp_id, desc, lane=lane, tags=tags)
-        except research_loop.RedundantError:
-            made = None
-        proposed += 1
-        waiting += 1
-        previous = patch
-        if made is None:
-            redundant += 1
-            misses += 1
         else:
-            tally[made.status] += 1
-            misses = 0 if made.status == "keep" else misses + 1
-        due = (made is not None and made.status == "keep") or waiting >= settings.align_every
+            lanes.write_atomic(directory / STRATEGY_FILE, candidate)
+            made: Card | None
+            try:
+                made = research_loop.card(ws, store, hyp_id, desc, lane=lane, tags=tags)
+            except research_loop.RedundantError:
+                made = None
+            proposed += 1
+            waiting += 1
+            previous = patch
+            if made is None:
+                redundant += 1
+                misses += 1
+            else:
+                tally[made.status] += 1
+                misses = 0 if made.status == "keep" else misses + 1
+            kept = made is not None and made.status == "keep"
+        due = kept or waiting >= settings.align_every
         if due and stop():
             reason = STOPPED
         elif due:
@@ -569,37 +546,17 @@ def _propose(
     """
     applied: dict[str, bytes] = {}
     repeat: dict[str, str] = {}
-    current = phase(ws.config.research, misses)
-    skeleton = _skeleton(source) if current == STRUCTURAL else None
+    applies = _applies(ws, store, active, source, misses, repeat)
 
     def judge(data: Mapping[str, object]) -> list[str]:
         complaints: list[str] = []
         if any(character in str(data["desc"]) for character in "\t\r\n"):
             complaints.append(_ONE_LINE)
-        try:
-            candidate = diffs.apply(source, str(data["diff"]))
-        except ValidationError as exc:
-            complaints.append(exc.message)
-            return complaints
-        if candidate == source:
-            complaints.append(_UNCHANGED)
-            return complaints
-        if skeleton is not None and _skeleton(candidate) == skeleton:
-            said = _NO_STRUCTURE.format(misses=misses)
-            repeat.setdefault("complaint", said)
-            complaints.append(said)
-            return complaints
-        seen = _carded(store, active, candidate)
-        if seen is not None:
-            said = _ALREADY_CARDED.format(
-                sha7=str(seen["strategy_sha"])[:7],
-                status=str(seen["status"]),
-                metric=float(seen["metric"]),
-            )
-            repeat.setdefault("complaint", said)
-            complaints.append(said)
-            return complaints
-        applied["source"] = candidate
+        candidate = applies(str(data["diff"]))
+        if isinstance(candidate, str):
+            complaints.append(candidate)
+        else:
+            applied["source"] = candidate
         return complaints
 
     inputs = CallInputs(
@@ -636,8 +593,7 @@ def _propose_batch(
     """
     collected: list[tuple[str, str, bytes, list[Tag]]] = []
     repeat: dict[str, str] = {}
-    current = phase(ws.config.research, misses)
-    skeleton = _skeleton(source) if current == STRUCTURAL else None
+    applies = _applies(ws, store, active, source, misses, repeat)
     width = ws.config.research.cards_per_turn
 
     def judge(data: Mapping[str, object]) -> list[str]:
@@ -649,28 +605,9 @@ def _propose_batch(
             if any(character in str(item.get("desc", "")) for character in "\t\r\n"):
                 complaints.append(_ONE_LINE)
                 continue
-            try:
-                candidate = diffs.apply(source, str(item.get("diff", "")))
-            except ValidationError as exc:
-                complaints.append(exc.message)
-                continue
-            if candidate == source:
-                complaints.append(_UNCHANGED)
-                continue
-            if skeleton is not None and _skeleton(candidate) == skeleton:
-                said = _NO_STRUCTURE.format(misses=misses)
-                repeat.setdefault("complaint", said)
-                complaints.append(said)
-                continue
-            seen_card = _carded(store, active, candidate)
-            if seen_card is not None:
-                said = _ALREADY_CARDED.format(
-                    sha7=str(seen_card["strategy_sha"])[:7],
-                    status=str(seen_card["status"]),
-                    metric=float(seen_card["metric"]),
-                )
-                repeat.setdefault("complaint", said)
-                complaints.append(said)
+            candidate = applies(str(item.get("diff", "")))
+            if isinstance(candidate, str):
+                complaints.append(candidate)
                 continue
             if candidate in seen:
                 continue
@@ -698,6 +635,46 @@ def _propose_batch(
             raise NothingNewError(exc.message, remedy=said) from exc
         raise
     return collected
+
+
+def _applies(
+    ws: Workspace,
+    store: StateStore,
+    active: RunRecord,
+    source: bytes,
+    misses: int,
+    repeat: dict[str, str],
+) -> Callable[[str], bytes | str]:
+    """What a proposed diff makes of `source`: the new bytes, or the complaint that refuses
+    them — a diff that does not apply, changes nothing, moves no structure in the structural
+    phase, or reproduces bytes already carded under the run's pins. The first complaint of the
+    last two kinds is kept in `repeat`, since a ladder that runs out having made one is a miss.
+    """
+    skeleton = _skeleton(source) if phase(ws.config.research, misses) == STRUCTURAL else None
+
+    def applies(diff: str) -> bytes | str:
+        try:
+            candidate = diffs.apply(source, diff)
+        except ValidationError as exc:
+            return exc.message
+        if candidate == source:
+            return _UNCHANGED
+        if skeleton is not None and _skeleton(candidate) == skeleton:
+            said = _NO_STRUCTURE.format(misses=misses)
+            repeat.setdefault("complaint", said)
+            return said
+        seen = _carded(store, active, candidate)
+        if seen is None:
+            return candidate
+        said = _ALREADY_CARDED.format(
+            sha7=str(seen["strategy_sha"])[:7],
+            status=str(seen["status"]),
+            metric=float(seen["metric"]),
+        )
+        repeat.setdefault("complaint", said)
+        return said
+
+    return applies
 
 
 def _max_seq(store: StateStore, run_id: str) -> int:
@@ -1017,13 +994,6 @@ def _repairable(card: Card) -> bool:
     )
 
 
-def _failed_edge(raw: object) -> bool:
-    """Whether `raw` gate results include a failed `edge_per_trade`."""
-    return any(
-        gate.get("id") == "edge_per_trade" and not gate.get("pass", True) for gate in _gates(raw)
-    )
-
-
 def _objective(hyp: Hypothesis) -> dict[str, object]:
     """The objective a run optimises, with the keep rule and the definition behind it."""
     ref = hyp.objective
@@ -1188,15 +1158,7 @@ def _redundant_in(store: StateStore, active: RunRecord) -> list[dict[str, object
         " WHERE events.kind IN (?, ?) AND events.subject = ? AND runs.hypothesis_sha = ?"
         " AND runs.snapshot_id = ? AND runs.criteria_version = ?"
         " ORDER BY events.event_id DESC LIMIT ?",
-        (
-            research_loop.REDUNDANT,
-            research_loop.SAME_BOOK,
-            active.hyp_id,
-            active.hypothesis_sha,
-            active.snapshot_id,
-            active.criteria_version,
-            REDUNDANT_LINES,
-        ),
+        (research_loop.REDUNDANT, research_loop.SAME_BOOK, *_pins(active), REDUNDANT_LINES),
     ).fetchall()
     found: list[dict[str, object]] = []
     for row in rows:
@@ -1317,7 +1279,10 @@ def coverage(store: StateStore, active: RunRecord) -> dict[str, dict[str, object
             str(row["status"]),
             str(row["strategy_sha"])[:7],
         )
-        admissible = not _failed_edge(row["gate_results"])
+        admissible = not any(
+            gate.get("id") == "edge_per_trade" and not gate.get("pass", True)
+            for gate in _gates(row["gate_results"])
+        )
         for tag in json.loads(str(row["tags"])):
             counts[tag] = counts.get(tag, 0) + 1
             if admissible and (tag not in best or metric > best[tag][0]):

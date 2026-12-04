@@ -24,11 +24,9 @@ fixture here answers as the source was measured answering, so the case bites.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -81,7 +79,18 @@ from kanso.data.adapters.massive.errors import (
 )
 from kanso.errors import Exit, ValidationError
 
-from . import Answer, Replay, bar, definition, nothing, refused, rejected, served, window_of
+from . import (
+    Answer,
+    Replay,
+    bar,
+    definition,
+    futures_answer,
+    nothing,
+    refused,
+    rejected,
+    served,
+    window_of,
+)
 
 TODAY = date(2026, 9, 4)
 """The day every probe here runs on. Frozen, because a rolling window makes a floor a
@@ -711,15 +720,6 @@ def test_the_control_endpoint_is_chosen_by_asset_class() -> None:
         FUTURES_CONTRACTS,
         {"ticker": "ESZ6", "limit": "1"},
     )
-
-
-FUTURES = Path(__file__).parent / "fixtures" / "futures"
-"""Futures answers recorded from the live source on 2026-10-29 (`provenance.json` there)."""
-
-
-def futures_answer(name: str) -> Response:
-    files = json.loads((FUTURES / "provenance.json").read_text("utf-8"))["files"]
-    return Response(status=int(files[name]["status"]), body=(FUTURES / name).read_bytes())
 
 
 def test_a_futures_refusal_is_put_to_the_futures_reference_which_knows_the_key() -> None:
