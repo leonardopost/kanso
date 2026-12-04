@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from kanso import ext, strategy
 from kanso.classify.construct import HostRef
@@ -40,8 +40,6 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.workspace import Workspace
 
 __all__ = ["Target", "resolve"]
-
-_HEX: Final = frozenset("0123456789abcdef")
 
 Modifiers = tuple[tuple[str, bytes, Mapping[str, Any]], ...]
 
@@ -283,27 +281,4 @@ def _card_sha(store: StateStore, hyp_id: str, sha: str | None) -> str:
                 remedy=f"research it with `kanso research begin {hyp_id}`",
             )
         return best
-    prefix = sha.strip().lower()
-    if not prefix or not set(prefix) <= _HEX:
-        raise ValidationError(
-            f"sha: {sha!r} is not a strategy sha or a prefix of one",
-            remedy=f"pass the hex prefix of a card's sha, as `kanso research show {hyp_id}` "
-            "prints it",
-        )
-    rows = store.connection.execute(
-        "SELECT DISTINCT strategy_sha FROM cards WHERE hyp_id = ? AND strategy_sha >= ?"
-        " AND strategy_sha < ? ORDER BY strategy_sha LIMIT 2",
-        (hyp_id, prefix, prefix + "g"),
-    ).fetchall()
-    if not rows:
-        raise ValidationError(
-            f"sha: no card of {hyp_id} starts with {prefix!r}",
-            remedy=f"run `kanso research show {hyp_id}` to list its cards",
-        )
-    if len(rows) > 1:
-        raise ValidationError(
-            f"sha: {prefix!r} is ambiguous within {hyp_id}: "
-            f"{', '.join(str(row[0])[:12] for row in rows)}",
-            remedy="pass more characters of the sha",
-        )
-    return str(rows[0][0])
+    return records.card_sha(store, hyp_id, sha)

@@ -86,21 +86,6 @@ sending another in its place measures the strategy that sent it. An exit `submit
 owed instead, and an entry or a modify past the rate dropped and counted
 (`kanso.schemas.Commands`)."""
 
-RULES: Final = (
-    SIZE_ARGUMENT,
-    ONE_POSITION,
-    ONE_CLIP,
-    CLIP_DIRECTION,
-    HEDGE_UNDER_SIZING,
-    CLIP_WITHOUT_BUDGET,
-    SCALE_UNDER_SIZING,
-    HAND_BUILT_ORDER,
-    BUDGET_BELOW_LOT,
-    UNFUNDED_ORDER,
-    BOOK_ENTRY,
-    ORDER_RATE,
-)
-
 GATE: Final = "sizing"
 """The gate id a refusal is recorded under on the card; no plan names it, the runner does."""
 

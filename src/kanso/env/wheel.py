@@ -60,13 +60,7 @@ def platform_tags(wheel_text: str) -> list[str]:
     return found
 
 
-def tag_fits(
-    tag: str,
-    *,
-    os_name: str,
-    arch: str,
-    os_version: tuple[int, int] | None,
-) -> bool:
+def tag_fits(tag: str, *, os_name: str, arch: str, os_version: tuple[int, int] | None) -> bool:
     """Does one wheel platform tag fit a host?
 
     `os_version` is the host's macOS product version on macOS and its glibc version on
@@ -82,13 +76,7 @@ def tag_fits(
     return False
 
 
-def _macos_fits(
-    tag: str,
-    *,
-    os_name: str,
-    arch: str,
-    os_version: tuple[int, int] | None,
-) -> bool:
+def _macos_fits(tag: str, *, os_name: str, arch: str, os_version: tuple[int, int] | None) -> bool:
     if os_name != "macos":
         return False
     fields = tag.removeprefix("macosx_").split("_")
@@ -102,13 +90,7 @@ def _macos_fits(
     return os_version is None or minimum <= os_version
 
 
-def _linux_fits(
-    tag: str,
-    *,
-    os_name: str,
-    arch: str,
-    os_version: tuple[int, int] | None,
-) -> bool:
+def _linux_fits(tag: str, *, os_name: str, arch: str, os_version: tuple[int, int] | None) -> bool:
     if os_name != "linux":
         return False
     if tag.startswith("linux_"):

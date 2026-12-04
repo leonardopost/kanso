@@ -24,7 +24,6 @@ import yaml
 from kanso.certify import plan as plan_module
 from kanso.certify.plan import (
     PLAN_FILE,
-    _ranges,
     availability,
     certificates_dir,
     forward_note,
@@ -1052,7 +1051,7 @@ def test_an_unbounded_range_reaches_the_prompt_as_null(ws: Workspace) -> None:
         }
     )
 
-    assert _ranges(item, the_hypothesis(ws), 4) == {"budget": {"min": 0.0, "max": None}}
+    assert lib.resolved_ranges(item, the_hypothesis(ws), 4) == {"budget": {"min": 0.0, "max": None}}
 
 
 def test_the_parameters_the_planner_chose_survive_the_wire_whole(

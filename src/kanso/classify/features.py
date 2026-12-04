@@ -35,11 +35,10 @@ attach to, and saying so with empty facts is honest where inventing them would n
 
 from __future__ import annotations
 
-from math import isfinite
 from typing import TYPE_CHECKING, Any, Final
 
 from kanso.classify.construct import PORTFOLIO, catalogue
-from kanso.criteria import applicable_objectives, resolve_bound
+from kanso.criteria import applicable_objectives, resolved_ranges
 from kanso.criteria import catalogue as toolbox
 from kanso.schemas import (
     CriteriaItem,
@@ -197,23 +196,8 @@ def _measurable(
         **extra,
         "meaningful_when": item.meaningful_when,
         "params": dict(item.params),
-        "ranges": _ranges(item, hyp, folds),
+        "ranges": resolved_ranges(item, hyp, folds),
     }
-
-
-def _ranges(item: CriteriaItem, hyp: Hypothesis, folds: int) -> dict[str, dict[str, float | None]]:
-    """Each declared range as two numbers on this hypothesis's scale; `None` is open."""
-    return {
-        name: {
-            "min": _finite(resolve_bound(low, hyp, folds)),
-            "max": _finite(resolve_bound(high, hyp, folds)),
-        }
-        for name, (low, high) in item.ranges.items()
-    }
-
-
-def _finite(value: float) -> float | None:
-    return value if isfinite(value) else None
 
 
 def _strategies(ws: Workspace) -> list[StrategyFile]:

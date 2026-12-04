@@ -18,7 +18,6 @@ import inspect
 import re
 import sys
 import types
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +57,7 @@ from kanso.nautilus.adapters.alpaca.config import (
 )
 from kanso.workspace import Workspace, init
 
-from . import LIVE_KEY, PAPER_KEY, SECRET
+from . import LIVE_KEY, PAPER_KEY, SECRET, configured
 
 PACKAGE = Path(configuration.__file__).parent
 
@@ -72,11 +71,6 @@ def ws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Workspace:
         for name in names:
             monkeypatch.delenv(name, raising=False)
     return init(tmp_path / "ws")
-
-
-def configured(ws: Workspace, **table: object) -> Workspace:
-    """The same workspace with an `[adapters.alpaca]` table."""
-    return replace(ws, config=ws.config.model_copy(update={"adapters": {ID: table}}))
 
 
 def with_credentials(ws: Workspace, client_id: str) -> Workspace:

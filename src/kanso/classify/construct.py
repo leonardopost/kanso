@@ -87,10 +87,6 @@ KIND: Final = "constructs"
 T = TypeVar("T")
 
 
-def _now() -> datetime:
-    return datetime.now(UTC)
-
-
 @dataclass(frozen=True)
 class HostRef:
     """The certified host version a relative construct attaches to.
@@ -330,7 +326,7 @@ class Sleeve(Base):
             pins=pins,
             expectation=expectation,
             state="composed",
-            created_at=created_at or _now(),
+            created_at=created_at or datetime.now(UTC),
         )
 
     def host_run(
@@ -424,7 +420,7 @@ class Attached(Base):
             pins=pins,
             expectation=expectation,
             state="composed",
-            created_at=created_at or _now(),
+            created_at=created_at or datetime.now(UTC),
         )
 
     def host_run(
@@ -591,14 +587,13 @@ def catalogue(ws: Workspace | None = None) -> Catalogue:
     entries = dict(builtin())
     if ws is None:
         return Catalogue(entries)
-    shadowed: list[Shadow] = []
-    errors: list[str] = []
     extensions = ext.discover(ws.root, ws.config.extensions_paths)
-    shadowed.extend(
+    shadowed = [
         Shadow(name, item)
         for name, kind, item in ext.shadows(extensions, {KIND: tuple(entries)})
         if kind == KIND
-    )
+    ]
+    errors: list[str] = []
     for extension in extensions:
         if extension.ok:
             _merge(extension, entries, shadowed, errors)

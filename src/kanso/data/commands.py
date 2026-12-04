@@ -381,13 +381,12 @@ def load(
                     raise
                 last = max(ref.span[1] for ref in plan)
                 raise _stopped(exc, over, loader_id, spec, last, written) from exc
-    result = Load(loader=loader_id, spec=spec, written=tuple(written))
     store.event(
         LOADED,
         loader_id,
         {"spec": str(spec), "datasets": [item.manifest.dataset_id for item in written]},
     )
-    return result
+    return Load(loader=loader_id, spec=spec, written=tuple(written))
 
 
 def chunk_days(loader: Loader) -> int | None:
@@ -533,13 +532,10 @@ def bytes_per_row(ws: Workspace) -> float | None:
     return written / rows
 
 
-def _rows_per_day(datasets: Iterable[Manifest]) -> float | None:
+def _rows_per_day(datasets: Sequence[Manifest]) -> float | None:
     """The rate the held datasets of a series served at, or `None` when none are held."""
-    rows = 0
-    days = 0
-    for manifest in datasets:
-        rows += manifest.row_count
-        days += (manifest.end - manifest.start).days + 1
+    rows = sum(manifest.row_count for manifest in datasets)
+    days = sum((manifest.end - manifest.start).days + 1 for manifest in datasets)
     return rows / days if days else None
 
 

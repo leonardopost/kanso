@@ -49,6 +49,7 @@ from kanso.criteria.library import (
     plannable_for,
     required_card_gates,
     resolve_bound,
+    resolved_ranges,
     validate_plan,
 )
 from kanso.criteria.objectives import SHARPE_FAMILY, Objective
@@ -95,6 +96,7 @@ __all__ = [
     "periods_per_year",
     "required_card_gates",
     "resolve_bound",
+    "resolved_ranges",
     "sharpe",
     "standard_error",
     "validate_plan",

@@ -257,10 +257,9 @@ def ack(store: StateStore, escalation_id: str) -> Escalation:
 
 def _actions(kind: str, subject: str, given: str) -> str:
     """The caller's actions, folded to one line, else the ones the kind offers."""
-    mine = " ".join(given.split())
-    if mine:
-        return mine
-    return SEPARATOR.join(action.format(subject=subject) for action in ACTIONS[kind])
+    return " ".join(given.split()) or SEPARATOR.join(
+        action.format(subject=subject) for action in ACTIONS[kind]
+    )
 
 
 def _short(summary: str) -> str:

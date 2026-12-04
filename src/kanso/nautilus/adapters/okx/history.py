@@ -64,8 +64,8 @@ from pydantic import Field, model_validator
 from kanso.data.loader import DatasetRef, arrow_batches, checked, manifest_for
 from kanso.data.manifest import Manifest, dataset_id
 from kanso.data.types import resolve_type
-from kanso.errors import Exit, KansoError, PreconditionError, ValidationError
-from kanso.nautilus.adapters.okx.reference import ADAPTER, PublicClient, Transport
+from kanso.errors import PreconditionError, ValidationError
+from kanso.nautilus.adapters.okx.reference import ADAPTER, PublicClient, Transport, _unanswered
 from kanso.nautilus.adapters.okx.venue import VENUE, instrument_id
 from kanso.schemas.base import KansoModel, NonEmpty
 from kanso.schemas.duration import Duration
@@ -159,14 +159,7 @@ def answered(client: PublicClient, path: str, params: Mapping[str, str]) -> tupl
     answer = client.get(path, params)
     if answer.listed:
         return answer.data
-    raise KansoError(
-        f"okx: {path} did not answer as the exchange's API does ({answer.said()})",
-        Exit.ERROR,
-        remedy=(
-            "re-run the command; if it repeats, lower `rate_per_second` in [adapters.okx] or "
-            "check the exchange's status page"
-        ),
-    )
+    raise _unanswered(answer, path)
 
 
 # --- the spec and the series it discovers ---------------------------------------

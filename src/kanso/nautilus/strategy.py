@@ -587,14 +587,11 @@ def tunable_fields(config: StrategyConfig) -> tuple[str, ...]:
     """
     injected = set(KansoConfig.__struct_fields__)
     fixed = set(getattr(config, "fixed_params", ()))
-    names: list[str] = []
-    for name in type(config).__struct_fields__:
-        if name in injected or name in fixed:
-            continue
-        if not _is_number(getattr(config, name, None)):
-            continue
-        names.append(name)
-    return tuple(names)
+    return tuple(
+        name
+        for name in type(config).__struct_fields__
+        if name not in injected and name not in fixed and _is_number(getattr(config, name, None))
+    )
 
 
 def _is_number(value: object) -> bool:
@@ -683,6 +680,11 @@ def _entry_units(qty: float | None, notional: float | None, room: float, unit: f
     if qty is not None and abs(qty) * unit <= cap:
         return abs(qty)
     return cap / unit
+
+
+def _basis(position: Any, applied: Sequence[splits.Split]) -> float:
+    """A position's own split-aware cost, the venue having applied `applied` to its name."""
+    return splits.ledger(splits.moves_of(position, tuple(applied))).basis
 
 
 def _budget_of(modifier: object) -> float:
@@ -1371,9 +1373,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         2026-10-26, a tick sleeve asked this about fourteen times a point.
         """
         if type(instrument_id) is InstrumentId:
-            key = self._kept_names.get(instrument_id)
-            if key is None:
-                key = _name_of(instrument_id)
+            key = self._kept_names.get(instrument_id) or _name_of(instrument_id)
         else:
             key = str(instrument_id)
         kept = self._kept_intended.get(key)
@@ -1540,8 +1540,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
                 return qty * mid * multiplier
         traded = self._balance_at_quote_traded.get(key)
         if traded is None:
-            applied = tuple(self._restated.get(key, ()))
-            return qty * splits.ledger(splits.moves_of(position, applied)).basis * multiplier
+            return qty * _basis(position, self._restated.get(key, ())) * multiplier
         price, printed_ns = traded
         if key in self._restated:
             price /= self._restating(key, printed_ns)
@@ -1945,8 +1944,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         for event in later:
             key = event.instrument_id.value
             multiplier = self._multiplier_of(event.instrument_id)
-            qty = float(event.last_qty)
-            signed = qty if event.order_side == OrderSide.BUY else -qty
+            signed = self._signed(event)
             price = self._print_now(key)
             mark = float(event.last_px) if price is None else price
             worth[key] = worth.get(key, 0.0) - signed * mark * multiplier
@@ -2314,21 +2312,18 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
     def handle_data(self, data: object) -> None:
         if isinstance(data, KansoCrossSection):
             ledger = self._book_ledger
-            if ledger is None:  # a sleeve run alone: what the book's branch does without one
-                if self._pending:
-                    self._flush_one()
-                if not self._pending:
-                    self._consult_due()
-                return
-            ledger.running.append(self)
+            if ledger is not None:
+                ledger.running.append(self)
             try:
                 if self._pending:
                     self._flush_one()
                 if not self._pending:
                     self._consult_due()
-                ledger.marked(self, data)
+                if ledger is not None:
+                    ledger.marked(self, data)
             finally:
-                ledger.running.pop()
+                if ledger is not None:
+                    ledger.running.pop()
             return
         ts_init = getattr(data, "ts_init", None)
         if isinstance(ts_init, int):
@@ -3077,10 +3072,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             self._clip_orders[key] = [held for held in self._clip_orders[key] if held is not order]
 
     def _clips_filled(self, key: str) -> float:
-        orders = self._clip_orders.get(key)
-        if not orders:
-            return 0.0
-        return sum((_signed(order, filled=True) for order in orders), 0.0)
+        return sum((_signed(order, filled=True) for order in self._clip_orders.get(key, ())), 0.0)
 
     def _clips_intended(self, key: str) -> float:
         return self._clips_filled(key) + sum(
@@ -3317,10 +3309,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         """
         if count <= 0:
             return True
-        now = self._data_time
-        if now < self._command_ns:
-            now = self._command_ns
-        self._command_ns = now
+        now = self._command_ns = max(self._data_time, self._command_ns)
         bucket = self._command_bucket
         if bucket is not None:
             if kind != CANCEL and not exiting and (self._waiting() or self._exit_waits()):
@@ -4592,19 +4581,15 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         `clips` counts the attached overlays' clips as well, for a reading of the whole net
         position rather than the sleeve's own share of it.
         """
-        working = []
-        for entry in self._ledger.values():
-            order = self._current(entry.order)
-            if (
-                order.side != side
-                or order.instrument_id.value != key
-                or self._spent(order)
-                or (not clips and self._is_clip(entry.order))
-                or self._not_yet_live(order)
-            ):
-                continue
-            working.append(order)
-        return working
+        return [
+            order
+            for entry in self._ledger.values()
+            if (order := self._current(entry.order)).side == side
+            and order.instrument_id.value == key
+            and not self._spent(order)
+            and (clips or not self._is_clip(entry.order))
+            and not self._not_yet_live(order)
+        ]
 
     def _spent(self, order: Any) -> bool:
         """Whether an order of this sleeve's can no longer fill: the venue has closed it, the
@@ -4713,13 +4698,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             price = self._price_now(name)
             if price is None:
                 position = positions.get(name)
-                price = (
-                    0.0
-                    if position is None
-                    else splits.ledger(
-                        splits.moves_of(position, tuple(self._restated.get(name, ())))
-                    ).basis
-                )
+                price = 0.0 if position is None else _basis(position, self._restated.get(name, ()))
             total += abs(quantity) * price * self._multiplier_of(name)
         return total
 
@@ -5039,13 +5018,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         one of the sleeve's own names finds the name in the table `held` reads.
         """
         instrument_id = position.instrument_id
-        key = self._kept_names.get(instrument_id)
-        if key is None:
-            key = instrument_id.value
+        key = self._kept_names.get(instrument_id) or instrument_id.value
         price = self._print_now(key)
         if price is None:
-            applied = tuple(self._restated.get(key, ()))
-            price = splits.ledger(splits.moves_of(position, applied)).basis
+            price = _basis(position, self._restated.get(key, ()))
         return float(position.signed_qty) * price * self._multiplier_of(instrument_id)
 
     def _multiplier_of(self, instrument_id: InstrumentId | str) -> float:
@@ -5450,13 +5426,10 @@ def _kept_plain(cls: type) -> bool:
     """
     plain = _PLAIN.get(cls)
     if plain is None:
-        plain = _PLAIN[cls] = False
         for klass in cls.__mro__:
-            if klass is KansoStrategy:
-                plain = _PLAIN[cls] = True
+            if klass is KansoStrategy or not _CONTEXT_READS.isdisjoint(vars(klass)):
                 break
-            if not _CONTEXT_READS.isdisjoint(vars(klass)):
-                break
+        plain = _PLAIN[cls] = klass is KansoStrategy
     return plain
 
 

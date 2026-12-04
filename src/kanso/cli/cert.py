@@ -44,6 +44,7 @@ for the operator and never shown to the planner.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Any, cast
 
 import typer
@@ -53,7 +54,7 @@ from kanso.certify.plan import Forward, forward_note, paper_window_note, plan_fi
 from kanso.certify.plan import plan as make_plan
 from kanso.certify.run import certify
 from kanso.certify.run import show as newest
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent, stopped, verdict
 from kanso.hyp import Registration
 from kanso.hyp import show as registration_of
@@ -64,9 +65,6 @@ from kanso.state import StateStore
 from kanso.workspace import Workspace
 
 app = typer.Typer(help="What would count as proof, and whether it holds.", no_args_is_help=True)
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
 
 MARK, GATE = 6, 26
 """Widths of the stage-or-verdict column and the gate-id column of the gate lists: the longest
@@ -166,20 +164,12 @@ def _run(ws: Workspace, hyp_id: str, sha: str | None) -> Report:
         "source": str(source),
         "status": status,
     }
-    lines = [
-        field("verdict", f"{hyp_id} · {made.sha7} · {made.verdict}"),
-        *_gate_lines(made),
-        field("objective", _objective(made)),
-        *_power_line(made),
-        *_net_line(made),
-        *_stops_line(made),
-        *_holdout_line(made),
-        field("pins", _pins(made)),
-        field("written", path),
+    lines = (
+        *_certificate_lines(hyp_id, made, path),
         field("source", source),
         field("next", NEXT.get(status, "kanso hyp show {id}").format(id=hyp_id)),
-    ]
-    return Report(data=data, lines=tuple(lines))
+    )
+    return Report(data=data, lines=lines)
 
 
 def _show(ws: Workspace, hyp_id: str) -> Report:
@@ -196,21 +186,26 @@ def _show(ws: Workspace, hyp_id: str) -> Report:
         )
     path = certificate_file(ws, found)
     data: dict[str, Any] = {**found.model_dump(mode="json", by_alias=True), "path": str(path)}
-    lines = (
-        field("verdict", f"{hyp_id} · {found.sha7} · {found.verdict}"),
-        *_gate_lines(found),
-        field("objective", _objective(found)),
-        *_power_line(found),
-        *_net_line(found),
-        *_stops_line(found),
-        *_holdout_line(found),
-        field("pins", _pins(found)),
-        field("written", path),
-    )
-    return Report(data=data, lines=lines)
+    return Report(data=data, lines=_certificate_lines(hyp_id, found, path))
 
 
 # -- rendering --------------------------------------------------------------------
+
+
+def _certificate_lines(hyp_id: str, made: Certificate, path: Path) -> tuple[str, ...]:
+    """A certificate as `run` and `show` both print it: the verdict, the gates, what it
+    measured and under which pins, and where it was written."""
+    return (
+        field("verdict", f"{hyp_id} · {made.sha7} · {made.verdict}"),
+        *_gate_lines(made),
+        field("objective", _objective(made)),
+        *_power_line(made),
+        *_net_line(made),
+        *_stops_line(made),
+        *_holdout_line(made),
+        field("pins", _pins(made)),
+        field("written", path),
+    )
 
 
 def _planned(gate: PlannedGate) -> str:

@@ -453,10 +453,6 @@ class Setup:
 # --- setting a run up --------------------------------------------------------
 
 
-def _registration(ws: Workspace, store: StateStore, hyp_id: str) -> Registration:
-    return cast(Registration, show(ws, store, hyp_id))
-
-
 def _registered_sha(store: StateStore, hyp_id: str) -> str | None:
     """The sha of the `hypothesis.yaml` the registry holds for `hyp_id` now, read off its row
     alone: `begin` asks it in the write that records a run, where the workspace file is not
@@ -800,6 +796,19 @@ def _benchmark_run(
     return cache[key]
 
 
+def _beside(
+    setup: Setup, snapshot_id: str, budget_s: float, directory: Path, cache: dict[str, CardRun]
+) -> tuple[CardRun | None, CardRun | None]:
+    """The host-alone run and then the benchmark run a card is scored beside (`_host_run`,
+    `_benchmark_run`), each computed once per `cache`."""
+    return (
+        _host_run(
+            setup, snapshot_id=snapshot_id, budget_s=budget_s, directory=directory, cache=cache
+        ),
+        _benchmark_run(setup, snapshot_id=snapshot_id, directory=directory, cache=cache),
+    )
+
+
 def _no_hold(setup: Setup, why: str, remedy: str | None = None) -> PreconditionError:
     """Why a run has no benchmark to measure against: its hold did not run.
 
@@ -860,32 +869,15 @@ def _killed(
     """The failed `RESOURCES` verdict of a card the runner killed for its memory or its
     clock, or nothing for any other card."""
     if result.reason == backtest.MEMORY:
-        return [
-            verdict(
-                RESOURCES,
-                False,
-                {
-                    "killed": backtest.MEMORY,
-                    "cap_gb": round(request.mem_cap_gb or 0.0, 3),
-                    "peak_gb": round(result.peak_mem_gb, 3),
-                    "slots": slots,
-                },
-            )
-        ]
-    if result.reason == backtest.BUDGET:
-        return [
-            verdict(
-                RESOURCES,
-                False,
-                {
-                    "killed": backtest.BUDGET,
-                    "budget_s": round(request.budget_s or 0.0, 1),
-                    "wall_s": round(result.wall_s, 1),
-                    "slots": slots,
-                },
-            )
-        ]
-    return []
+        limit = {
+            "cap_gb": round(request.mem_cap_gb or 0.0, 3),
+            "peak_gb": round(result.peak_mem_gb, 3),
+        }
+    elif result.reason == backtest.BUDGET:
+        limit = {"budget_s": round(request.budget_s or 0.0, 1), "wall_s": round(result.wall_s, 1)}
+    else:
+        return []
+    return [verdict(RESOURCES, False, {"killed": result.reason, **limit, "slots": slots})]
 
 
 # --- judging one card --------------------------------------------------------
@@ -1017,8 +1009,7 @@ def _measure(
 
 def _grew_by(store: StateStore, run: RunRecord, source: bytes) -> int:
     """The lines this candidate adds to the file the run is currently climbing from."""
-    previous = store.get_blob(run.best_sha or run.base_sha)
-    return lines_added(source, previous)
+    return lines_added(source, store.get_blob(run.best_sha or run.base_sha))
 
 
 def _against(
@@ -1197,48 +1188,38 @@ def _judge(
     the book does; the signature is stored with that measurement, so the next candidate is
     compared against both.
     """
-    n_trials = records.n_trials(store, run.hyp_id) + 1
+    record = partial(
+        _record,
+        ws,
+        store,
+        setup,
+        run,
+        strategy_sha=strategy_sha,
+        source=source,
+        desc=desc,
+        wall_s=result.wall_s,
+        peak_mem_gb=result.peak_mem_gb,
+        n_trials=records.n_trials(store, run.hyp_id) + 1,
+        directory=directory,
+        tags=tags,
+    )
     if result.refused is not None:
-        return _record(
-            ws,
-            store,
-            setup,
-            run,
-            strategy_sha=strategy_sha,
-            source=source,
-            desc=desc,
+        return record(
             status="discard",
             metric=0.0,
             se=0.0,
             n_trades=0,
-            wall_s=result.wall_s,
-            peak_mem_gb=result.peak_mem_gb,
-            n_trials=n_trials,
             gate_results=[integrity, verdict(sizing.GATE, False, result.refused.payload())],
             crash_tail=None,
-            directory=directory,
-            tags=tags,
         )
     if result.crashed:
-        return _record(
-            ws,
-            store,
-            setup,
-            run,
-            strategy_sha=strategy_sha,
-            source=source,
-            desc=desc,
+        return record(
             status="crash",
             metric=0.0,
             se=0.0,
             n_trades=len(result.run.trades),
-            wall_s=result.wall_s,
-            peak_mem_gb=result.peak_mem_gb,
-            n_trials=n_trials,
             gate_results=[integrity, *([] if request is None else _killed(result, request))],
             crash_tail=result.traceback_tail or result.reason,
-            directory=directory,
-            tags=tags,
         )
     prior = records.prior_trials(store, run.hyp_id)
     constraints = _constraints(
@@ -1275,25 +1256,13 @@ def _judge(
     )
     repeat = like is not None and like.agreed
     records.record_signature(store, run, strategy_sha, held, metric, setup.measured_under)
-    made = _record(
-        ws,
-        store,
-        setup,
-        run,
-        strategy_sha=strategy_sha,
-        source=source,
-        desc=desc,
+    made = record(
         status="keep" if kept else REDUNDANT if repeat else "discard",
         metric=metric,
         se=se,
         n_trades=len(result.run.trades),
-        wall_s=result.wall_s,
-        peak_mem_gb=result.peak_mem_gb,
-        n_trials=n_trials,
         gate_results=[integrity, *constraints],
         crash_tail=None,
-        directory=directory,
-        tags=tags,
         digest=(
             digest_of(result.run, result.intents, result.firsts_ns, result.commands)
             if reused is None
@@ -1424,7 +1393,7 @@ def begin(
     drain did not start (`backtest.DrainedError`).
     """
     lane = lanes.check_lane(lane)
-    registration = _registration(ws, store, hyp_id)
+    registration = cast(Registration, show(ws, store, hyp_id))
     if registration.status not in RESEARCHABLE:
         raise PreconditionError(
             f"{hyp_id} is {registration.status}, and a run begins from "
@@ -1493,15 +1462,12 @@ def begin(
     built = _runner(ws, setup, snapshot.snapshot_id)
     try:
         with backtest.wanted(held):
-            host_run = _host_run(
+            host_run, benchmark_run = _beside(
                 setup,
-                snapshot_id=snapshot.snapshot_id,
-                budget_s=float(ws.config.research.baseline_budget_s),
-                directory=directory,
-                cache=host_cache,
-            )
-            benchmark_run = _benchmark_run(
-                setup, snapshot_id=snapshot.snapshot_id, directory=directory, cache=host_cache
+                snapshot.snapshot_id,
+                float(ws.config.research.baseline_budget_s),
+                directory,
+                host_cache,
             )
             result = _baseline(
                 ws, setup, snapshot.snapshot_id, directory, pins, from_best=from_best
@@ -1522,7 +1488,7 @@ def begin(
             )
         store.event(BASELINE_FAILED, hyp_id, failed)
         raise
-    record = RunRecord(
+    run = RunRecord(
         run_id=uuid.uuid4().hex,
         hyp_id=hyp_id,
         tag=tag or records.next_tag(store, hyp_id, date.today()),
@@ -1539,13 +1505,13 @@ def begin(
         baseline_peak_mem_gb=result.peak_mem_gb,
         started_at=records.now(),
     )
-    begun: dict[str, object] = {"run_id": record.run_id, "tag": record.tag, "lane": lane}
+    begun: dict[str, object] = {"run_id": run.run_id, "tag": run.tag, "lane": lane}
     if reseeded is not None:
         begun[RESEED_FROM] = reseeded
     with store.transaction():
         repinned = _registered_sha(store, hyp_id) != pins[HYPOTHESIS_FILE]
         if not repinned:
-            records.insert(store, record)
+            records.insert(store, run)
             store.event(BEGUN, hyp_id, begun)
     if repinned:
         lanes.remove(directory)
@@ -1555,7 +1521,6 @@ def begin(
             remedy=f"`kanso research begin {hyp_id}` begins it under the new pin; a daemon "
             "lane puts it back in the queue and begins it when it is served again",
         )
-    run = record
     _HOST_RUNS[run.run_id] = host_cache
     if registration.status != RESEARCHING:
         set_status(store, hyp_id, RESEARCHING)
@@ -1745,16 +1710,7 @@ def _card_run(
 
     Shared by `card` and `probe`, so one strategy is never run two ways as a card of a run.
     """
-    host_run = _host_run(
-        setup,
-        snapshot_id=run.snapshot_id,
-        budget_s=run.card_budget_s,
-        directory=directory,
-        cache=cache,
-    )
-    benchmark_run = _benchmark_run(
-        setup, snapshot_id=run.snapshot_id, directory=directory, cache=cache
-    )
+    host_run, benchmark_run = _beside(setup, run.snapshot_id, run.card_budget_s, directory, cache)
     request = _request(
         setup,
         source,
@@ -1862,16 +1818,7 @@ def _same_program(
     if stored is None or stored.single_wall_s > budget_s or stored.peak_mem_gb > mem_cap_gb:
         return None
     measured = stored.measured(store)
-    host_run = _host_run(
-        setup,
-        snapshot_id=run.snapshot_id,
-        budget_s=run.card_budget_s,
-        directory=directory,
-        cache=cache,
-    )
-    benchmark_run = _benchmark_run(
-        setup, snapshot_id=run.snapshot_id, directory=directory, cache=cache
-    )
+    host_run, benchmark_run = _beside(setup, run.snapshot_id, run.card_budget_s, directory, cache)
     again = _measure(setup, measured.run, host_run, benchmark_run)
     if sha256(records.encode_measurement(again)).hexdigest() != stored.measured_sha:
         return None
@@ -2025,6 +1972,7 @@ def card(
     still = partial(ongoing, store, run)
     cache = _HOST_RUNS.setdefault(run.run_id, {})
     built = _runner(ws, setup, run.snapshot_id)
+    request: backtest.RunRequest | None = None
     with backtest.wanted(still):
         reused = (
             None
@@ -2045,24 +1993,9 @@ def card(
             request, result, host_run, benchmark_run = _card_run(
                 ws, setup, run, source, directory, cache=cache
             )
+        else:
+            result, host_run, benchmark_run = reused.result, reused.host_run, reused.benchmark_run
     still()  # the card's last poll may have come before the end did
-    if reused is not None:
-        return _judge(
-            ws,
-            store,
-            setup,
-            run,
-            strategy_sha=strategy_sha,
-            source=source,
-            desc=desc,
-            integrity=integrity,
-            result=reused.result,
-            host_run=reused.host_run,
-            directory=directory,
-            tags=tags,
-            benchmark_run=reused.benchmark_run,
-            reused=reused.stored,
-        )
     return _judge(
         ws,
         store,
@@ -2078,7 +2011,10 @@ def card(
         tags=tags,
         benchmark_run=benchmark_run,
         request=request,
-        runner=None if built != _runner(ws, setup, run.snapshot_id) else built,
+        runner=(
+            None if reused is not None or built != _runner(ws, setup, run.snapshot_id) else built
+        ),
+        reused=None if reused is None else reused.stored,
     )
 
 
@@ -2189,18 +2125,8 @@ def run_batch(
     vouched: str | None = None
     if running:
         with backtest.wanted(still):
-            host_run = _host_run(
-                setup,
-                snapshot_id=frozen.snapshot_id,
-                budget_s=frozen.card_budget_s,
-                directory=directory,
-                cache=cache,
-            )
-            benchmark_run = _benchmark_run(
-                setup,
-                snapshot_id=frozen.snapshot_id,
-                directory=directory,
-                cache=cache,
+            host_run, benchmark_run = _beside(
+                setup, frozen.snapshot_id, frozen.card_budget_s, directory, cache
             )
             ran = backtest.run_subprocesses(
                 [request for _index, request in running],

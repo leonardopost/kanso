@@ -47,7 +47,7 @@ from kanso import research
 from kanso.certify import certificate
 from kanso.certify.plan import read_plan
 from kanso.certify.run import pinned_sha
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent, stopped
 from kanso.criteria import criteria_version
 from kanso.env.envelope import engine_version
@@ -61,9 +61,6 @@ from kanso.workspace import Workspace
 app = typer.Typer(help="Runs, cards and what a card left in state.", no_args_is_help=True)
 queue_app = typer.Typer(help="What waits for a free lane.", no_args_is_help=True)
 app.add_typer(queue_app, name="queue")
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
 
 
 @app.command("begin")
@@ -658,7 +655,7 @@ def _show(
             remedy=f"kanso research show {hyp_id} --sha S --measured",
         )
     with store(ws) as opened:
-        known = _shas(opened, hyp_id)
+        known = list(dict.fromkeys(card.strategy_sha for card in records.cards_of(opened, hyp_id)))
         subject = _resolve(opened, hyp_id, sha, known)
         if diff is None:
             # Every card that evaluated these bytes, newest last. The source is shown with the
@@ -773,11 +770,6 @@ def _evidence(result: GateResult) -> str:
         ", ".join(f"{key}={value}" for key, value in sorted(result.evidence.items()))
         or "no evidence"
     )
-
-
-def _shas(opened: StateStore, hyp_id: str) -> list[str]:
-    """Every strategy sha this hypothesis's cards recorded, newest last."""
-    return list(dict.fromkeys(card.strategy_sha for card in records.cards_of(opened, hyp_id)))
 
 
 def _resolve(opened: StateStore, hyp_id: str, prefix: str | None, known: list[str]) -> str:

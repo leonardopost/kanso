@@ -167,6 +167,10 @@ def every_grain(instrument_id: InstrumentId, n: int = 6) -> list[object]:
     return points
 
 
+def intents(run) -> list[tuple[str, str, float]]:
+    return [(i.instrument_id, i.side, i.qty) for i in run.strategy.intents]
+
+
 @dataclass
 class Run:
     """One completed backtest and the components that ran in it."""

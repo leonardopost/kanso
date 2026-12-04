@@ -283,10 +283,7 @@ def instrument_drift(ws: Workspace, snapshot: Snapshot) -> InstrumentDrift | Non
 
 def newest(ws: Workspace) -> Snapshot | None:
     """The snapshot taken last, by `created_at`, or `None` when none has been taken."""
-    taken = snapshots(ws)
-    if not taken:
-        return None
-    return max(taken, key=lambda s: s.created_at)
+    return max(snapshots(ws), key=lambda s: s.created_at, default=None)
 
 
 def _definitions(ws: Workspace, universe: Sequence[str]) -> dict[str, Any]:

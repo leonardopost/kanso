@@ -34,7 +34,9 @@ live (`kanso.screen.files`, `kanso.screen.signals`).
 
 from __future__ import annotations
 
+import operator
 import re
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Annotated, Final, Literal
 
@@ -378,6 +380,9 @@ the month."""
 
 OPERATORS: Final = ("gt", "ge", "lt", "le", "eq", "ne")
 _UPPER: Final = frozenset({"gt", "ge"})
+_HOLDS: Final[dict[str, Callable[[float, float], bool]]] = {
+    name: getattr(operator, name) for name in OPERATORS
+}
 
 
 class Comparison(KansoModel):
@@ -415,17 +420,7 @@ class Comparison(KansoModel):
     def holds(self, value: float) -> bool:
         """Whether `value` meets the comparison, compared exactly."""
         name, bound = self.operator
-        if name == "gt":
-            return value > bound
-        if name == "ge":
-            return value >= bound
-        if name == "lt":
-            return value < bound
-        if name == "le":
-            return value <= bound
-        if name == "eq":
-            return value == bound
-        return value != bound
+        return _HOLDS[name](value, bound)
 
 
 def disjoint(a: Comparison, b: Comparison) -> bool:

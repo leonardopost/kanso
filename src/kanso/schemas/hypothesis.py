@@ -140,10 +140,6 @@ class RiskLimits(KansoModel):
     max_leverage: float = Field(gt=0)
 
 
-FULL_BOOK: Final = "full_book"
-"""The one sizing rule: every entry is the whole budget in one instrument."""
-
-
 class Sizing(KansoModel):
     """How every order is sized when the hypothesis says so and the strategy may not.
 

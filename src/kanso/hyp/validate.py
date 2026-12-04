@@ -159,7 +159,6 @@ SIZELESS: Final = frozenset({"filter", "exit"})
 
 OVERLAY: Final = "overlay"
 """The attached construct that places orders of its own, and so carries a budget."""
-"""Constructs that place no order of their own, so a sizing rule on them sizes nothing."""
 
 ASKING_MORE: Final = "that asks for more than bar"
 """The `data_by_instrument` entries a remedy over a host reading bars asks for its kind: a name

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Set
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated, Any, Final
+from typing import Any, Final
 
 import typer
 
@@ -29,7 +29,7 @@ from kanso import inbox, models
 from kanso.certify.looks import Declared, Window, forward_start, subject_pin, window_of
 from kanso.certify.looks import forward_looks as forward_looks_at
 from kanso.certify.looks import looks as looks_at
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.cli.research import spared_by, stopped_line
 from kanso.env import read as read_envelope
@@ -37,8 +37,6 @@ from kanso.research import daemon, loop, records, scheduler
 from kanso.schemas import RunRecord
 from kanso.state import StateStore
 from kanso.workspace import Workspace
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 
 WINDOW: Final = timedelta(hours=1)
 """The trailing window the card rate is measured over."""
@@ -110,22 +108,19 @@ def _lanes(planned: list[str], active: list[RunRecord], opened: StateStore) -> l
     have started one there.
     """
     by_lane = {run.lane: run for run in active}
-    names = list(dict.fromkeys([*planned, *sorted(by_lane)]))
-    rows: list[dict[str, Any]] = []
-    for name in names:
-        run = by_lane.get(name)
-        rows.append(
-            {
-                "lane": name,
-                "planned": name in planned,
-                "id": None if run is None else run.hyp_id,
-                "run_id": None if run is None else run.run_id,
-                "cards": 0 if run is None else _cards_in_run(opened, run.run_id),
-                "best_sha": None if run is None else run.best_sha,
-                "best_metric": None if run is None else run.best_metric,
-            }
-        )
-    return rows
+    return [
+        {
+            "lane": name,
+            "planned": name in planned,
+            "id": None if run is None else run.hyp_id,
+            "run_id": None if run is None else run.run_id,
+            "cards": 0 if run is None else _cards_in_run(opened, run.run_id),
+            "best_sha": None if run is None else run.best_sha,
+            "best_metric": None if run is None else run.best_metric,
+        }
+        for name in dict.fromkeys([*planned, *sorted(by_lane)])
+        for run in (by_lane.get(name),)
+    ]
 
 
 def _cards_in_run(opened: StateStore, run_id: str) -> int:
@@ -262,13 +257,13 @@ def _baseline_failed(opened: StateStore) -> list[dict[str, Any]]:
             "at": event.ts,
             "reason": str(event.detail.get("reason", "")),
         }
-    stuck: list[dict[str, Any]] = []
-    for hyp_id, entry in sorted(failures.items()):
-        runs = records.runs_of(opened, hyp_id)
-        if any(run.started_at.isoformat() > str(entry["at"]) for run in runs):
-            continue
-        stuck.append(entry)
-    return stuck
+    return [
+        entry
+        for hyp_id, entry in sorted(failures.items())
+        if not any(
+            run.started_at.isoformat() > str(entry["at"]) for run in records.runs_of(opened, hyp_id)
+        )
+    ]
 
 
 # -- the human view ---------------------------------------------------------------
@@ -299,7 +294,10 @@ def _lines(data: dict[str, Any]) -> tuple[str, ...]:
     )
     escalations = data["escalations"]
     lines.append(field("inbox", f"{escalations['unread']} unread"))
-    lines += [indent(_escalation_line(entry)) for entry in escalations["entries"][:TOP]]
+    lines += [
+        indent(f"{entry['id']} {entry['kind']} {entry['subject']} — {entry['summary']}")
+        for entry in escalations["entries"][:TOP]
+    ]
     if data["baseline_failed"]:
         lines.append(
             field("baseline", ", ".join(str(row["id"]) for row in data["baseline_failed"]))
@@ -334,7 +332,3 @@ def _hypothesis_line(row: dict[str, Any]) -> str:
         spell = stall["stalls_on_best"]
         line += f" · parked after {spell} stall{'' if spell == 1 else 's'} on its best"
     return line
-
-
-def _escalation_line(entry: dict[str, Any]) -> str:
-    return f"{entry['id']} {entry['kind']} {entry['subject']} — {entry['summary']}"

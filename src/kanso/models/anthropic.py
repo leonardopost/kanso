@@ -33,7 +33,7 @@ import httpx
 
 from kanso.models.call import Answer, Call
 from kanso.models.ledger import cost_of
-from kanso.models.wire import api_key, as_object, post
+from kanso.models.wire import api_key, as_object, count, post
 from kanso.schemas.models import ModelSpec
 
 __all__ = ["AnthropicClient"]
@@ -95,11 +95,9 @@ def body(spec: ModelSpec, call: Call) -> dict[str, object]:
 def _answer(spec: ModelSpec, call: Call, payload: Mapping[str, object]) -> Answer:
     usage = payload.get("usage")
     usage = usage if isinstance(usage, Mapping) else {}
-    cached = _count(usage, "cache_read_input_tokens")
-    tokens_in = (
-        _count(usage, "input_tokens") + cached + _count(usage, "cache_creation_input_tokens")
-    )
-    tokens_out = _count(usage, "output_tokens")
+    cached = count(usage, "cache_read_input_tokens")
+    tokens_in = count(usage, "input_tokens") + cached + count(usage, "cache_creation_input_tokens")
+    tokens_out = count(usage, "output_tokens")
     return Answer(
         data=as_object(_text(payload)),
         model=spec.id,
@@ -126,8 +124,3 @@ def _text(payload: Mapping[str, object]) -> str:
         if isinstance(block, Mapping) and block.get("type") == "text" and "text" in block
     ]
     return "".join(parts)
-
-
-def _count(usage: Mapping[str, object], key: str) -> int:
-    value = usage.get(key)
-    return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0

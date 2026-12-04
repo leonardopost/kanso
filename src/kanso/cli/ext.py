@@ -29,13 +29,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Final
+from typing import Any, Final
 
 import typer
 
 from kanso import ext
 from kanso.classify.construct import Catalogue, catalogue
-from kanso.cli.context import global_json, open_workspace
+from kanso.cli.context import JsonOption, global_json, open_workspace
 from kanso.cli.render import Report, emit, field, indent
 from kanso.data.loader import loaders
 from kanso.data.registry import adapter_loaders, adapters
@@ -44,8 +44,6 @@ from kanso.portfolio import clients
 from kanso.workspace import Workspace
 
 app = typer.Typer(help="The workspace extensions.", no_args_is_help=True)
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 
 NAME: Final = 16
 """Width of the extension column. An extension is named by its directory, which is an

@@ -647,13 +647,11 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
                 **cost,
             },
         )
-        if _status(store, hyp_id) in DEAD:
+        dead = _status(store, hyp_id) in DEAD
+        if dead:
             drop(store, hyp_id)
             _release(store, hyp_id, "retired")
-            return Stall(
-                hyp_id, best, certifiable, None, verdict, None, checks, parks, stalls_on_best
-            )
-        if _kind(last_passage(store, hyp_id)) == REMOVED:
+        if dead or _kind(last_passage(store, hyp_id)) == REMOVED:
             return Stall(
                 hyp_id, best, certifiable, None, verdict, None, checks, parks, stalls_on_best
             )

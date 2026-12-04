@@ -42,7 +42,7 @@ from kanso.schemas.screen import CatchUp, CatchUpStats, Screen, followed, span_n
 from kanso.screen import grid
 from kanso.screen.fit import Moments, sample
 from kanso.screen.hurdle import Hurdles
-from kanso.screen.response import BP, taker_gross
+from kanso.screen.response import BP, _within, taker_gross
 from kanso.screen.sessions import Series
 
 Pair = tuple[str, str]
@@ -314,7 +314,3 @@ def _leave(
 
 def _legs(screen: Screen, pair: Pair) -> tuple[str, ...]:
     return tuple(dict.fromkeys(screen.legs_of(pair[0]) + screen.legs_of(pair[1])))
-
-
-def _within(times: np.ndarray, live: tuple[int, int]) -> np.ndarray:
-    return times[(times >= live[0]) & (times <= live[1])]

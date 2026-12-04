@@ -960,13 +960,7 @@ def execute_book(
                 backtest.schedules_of(engine.cache.instruments()),
             ),
         )
-        intents = tuple(
-            tuple(
-                (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
-                for i in strategy.intents
-            )
-            for strategy in strategies
-        )
+        intents = tuple(backtest._intents(strategy) for strategy in strategies)
     finally:
         engine.dispose()
     return BookRun(

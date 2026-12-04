@@ -48,7 +48,7 @@ import httpx
 
 from kanso.models.call import Answer, Call
 from kanso.models.ledger import cost_of
-from kanso.models.wire import api_key, as_object, post
+from kanso.models.wire import api_key, as_object, count, post
 from kanso.schemas.models import ModelSpec
 
 __all__ = ["OpenAICompatClient"]
@@ -108,8 +108,8 @@ def body(spec: ModelSpec, call: Call) -> dict[str, object]:
 def _answer(spec: ModelSpec, call: Call, payload: Mapping[str, object]) -> Answer:
     usage = payload.get("usage")
     usage = usage if isinstance(usage, Mapping) else {}
-    tokens_in = _count(usage, "prompt_tokens")
-    tokens_out = _count(usage, "completion_tokens")
+    tokens_in = count(usage, "prompt_tokens")
+    tokens_out = count(usage, "completion_tokens")
     return Answer(
         data=as_object(_content(payload)),
         model=spec.id,
@@ -140,9 +140,4 @@ def _cache_hit(usage: Mapping[str, object]) -> bool | None:
     details = usage.get("prompt_tokens_details")
     if not isinstance(details, Mapping) or "cached_tokens" not in details:
         return None
-    return _count(details, "cached_tokens") > 0
-
-
-def _count(usage: Mapping[str, object], key: str) -> int:
-    value = usage.get(key)
-    return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
+    return count(details, "cached_tokens") > 0

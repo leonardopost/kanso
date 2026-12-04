@@ -1100,7 +1100,11 @@ def _receiver_problems(tree: ast.Module) -> list[str]:
             return
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             positional = [*node.args.posonlyargs, *node.args.args]
-            if held is not None and positional and not _static(node) and not _classwide(node):
+            if (
+                held is not None
+                and positional
+                and not _decorated(node, "staticmethod", "classmethod")
+            ):
                 scope = (positional[0].arg, frozenset(held))
             for child in ast.iter_child_nodes(node):
                 visit(child, scope, None)
@@ -1132,14 +1136,6 @@ def _receiver_problems(tree: ast.Module) -> list[str]:
 
     visit(tree, (None, frozenset()), None)
     return found
-
-
-def _classwide(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Whether the method is a `classmethod`, whose first parameter is the class."""
-    return any(
-        isinstance(decorator, ast.Name) and decorator.id == "classmethod"
-        for decorator in node.decorator_list
-    )
 
 
 class Clash(NamedTuple):
@@ -1193,10 +1189,9 @@ def owned(base: type) -> frozenset[str]:
     engine's `on_*` handlers.
     """
     names = set(dir(base))
-    for klass in base.__mro__:
-        if klass.__module__.partition(".")[0] == "kanso":
-            tree = ast.parse(inspect.getsource(klass))
-            names.update(store.attr for store in _stores(tree, "self"))
+    for klass in _kanso_classes(base):
+        tree = ast.parse(inspect.getsource(klass))
+        names.update(store.attr for store in _stores(tree, "self"))
     return frozenset(
         name
         for name in names
@@ -1277,7 +1272,7 @@ def _bindings(node: ast.ClassDef) -> Iterator[tuple[int, str, str]]:
         if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
             yield statement.lineno, statement.name, f"'def {statement.name}'"
             positional = [*statement.args.posonlyargs, *statement.args.args]
-            if positional and not _static(statement):
+            if positional and not _decorated(statement, "staticmethod"):
                 owner = positional[0].arg
                 for store in _stores(statement, owner):
                     yield store.lineno, store.attr, f"binding '{owner}.{store.attr}'"
@@ -1296,10 +1291,11 @@ def _bindings(node: ast.ClassDef) -> Iterator[tuple[int, str, str]]:
                     yield name.lineno, name.id, f"binding '{name.id}' on the class"
 
 
-def _static(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Whether the method is a `staticmethod`, whose first parameter is not the instance."""
+def _decorated(node: ast.FunctionDef | ast.AsyncFunctionDef, *names: str) -> bool:
+    """Whether the method carries one of these decorators: a `staticmethod`, whose first
+    parameter is not the instance, or a `classmethod`, whose first parameter is the class."""
     return any(
-        isinstance(decorator, ast.Name) and decorator.id == "staticmethod"
+        isinstance(decorator, ast.Name) and decorator.id in names
         for decorator in node.decorator_list
     )
 

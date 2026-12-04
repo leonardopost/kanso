@@ -607,8 +607,7 @@ def stop(ws: Workspace, *, drain: bool = False) -> Stopped:
             _gone(pid, GRACE_S)
             _released(ws, killed)
         pid_path(ws).unlink(missing_ok=True)
-    orphans = _end(ws)
-    return Stopped(pid, orphans, _settle(ws))
+    return Stopped(pid, _end(ws), _settle(ws))
 
 
 def status(ws: Workspace, store: StateStore) -> Status:
@@ -1253,7 +1252,7 @@ def _refuse_outlived(ws: Workspace, then: str) -> None:
     left = living(ws)
     if left:
         raise PreconditionError(
-            f"still running from a daemon that is gone: {_named(left)}",
+            f"still running from a daemon that is gone: {', '.join(c.label for c in left)}",
             remedy=f"run `kanso research stop`, which ends it, then {then}",
         )
 
@@ -1322,11 +1321,6 @@ def _settle(ws: Workspace) -> tuple[ChildPid, ...]:
     while ending(ws) and time.monotonic() < deadline:
         time.sleep(_TICK)
     return ending(ws)
-
-
-def _named(found: Sequence[ChildPid]) -> str:
-    """`lane l1 (pid 4242), monitor (pid 4243)`."""
-    return ", ".join(child.label for child in found)
 
 
 def _await_pid(ws: Workspace, child: subprocess.Popen[bytes]) -> int:
