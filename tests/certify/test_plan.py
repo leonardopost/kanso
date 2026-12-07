@@ -1476,6 +1476,87 @@ def test_paper_forward_without_a_parameter_is_retried_and_one_pinned_so_refused(
     assert refused.value.remedy == f"run `kanso cert plan {HYP_ID} --replan` to plan again"
 
 
+def test_a_correction_pinned_without_its_threshold_is_refused_without_calling_it_the_reader_s(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Behind one card the correction is not required, so a plan may name it bare; once the
+    search is two, the plan pinned so is refused with the replan, and its reader is not told
+    the threshold is theirs. The planner, sent back on the replan for the same thing, is."""
+    bare = {**CORRECTED, "params": pairs()}
+    script(
+        ws,
+        certify_plan=[
+            answer(gates=gates_of(bare)),
+            answer(gates=gates_of(bare)),
+            answer(gates=gates_of(CORRECTED)),
+        ],
+    )
+    a_card(store, metric=1.0, seq=1)
+    plan(ws, store, HYP_ID)
+    a_card(store, metric=2.0, seq=2)
+
+    with pytest.raises(ValidationError) as refused:
+        plan(ws, store, HYP_ID)
+
+    assert "gates.deflated_edge.min_probability: is not set" in refused.value.message
+    assert "yours" not in refused.value.message, "the value is the planner's, not the reader's"
+    assert refused.value.remedy == f"run `kanso cert plan {HYP_ID} --replan` to plan again"
+    seen = prompts(monkeypatch)
+    replanned = plan(ws, store, HYP_ID, replan=True)
+    assert "the value is yours, inside its range" in seen[1].user, "the planner chose it"
+    assert replanned.gates[-1].params == {"min_probability": 0.9}
+
+
+DATED = (
+    "costs: {commission_bps: 0.5, slippage_bps: 1.0, spread: dated, dated: [{instrument: "
+    f"{INSTRUMENT}, from: 2023-01-02, pre: 9.0, open: 4.0, rth: 1.0, post: 9.0, n_sessions: 5, "
+    "n_open: 25}]}"
+)
+"""The demo's costs as a dated spread, one row in force before its research window opens."""
+
+
+def test_a_scenario_pinned_without_a_width_is_refused_on_a_dated_re_pin_without_calling_it_theirs(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing ties a plan to the pin it was made under, so a `cost_scenario` with no
+    `fixed_bps`, admitted while the spread was fixed, is refused once the hypothesis is
+    re-pinned to a dated one — with the replan, and without telling its reader the width is
+    theirs. The planner, sent back on the replan for the same thing, is."""
+    scenario = {
+        "id": "cost_scenario",
+        "stage": "cert",
+        "params": pairs({"commission_bps": 2.0}),
+        "rationale": "another account",
+    }
+    priced = {**scenario, "params": pairs({"commission_bps": 2.0, "fixed_bps": 10.0})}
+    script(
+        ws,
+        certify_plan=[
+            answer(gates=gates_of(scenario)),
+            answer(gates=gates_of(scenario)),
+            answer(gates=gates_of(priced)),
+        ],
+    )
+    plan(ws, store, HYP_ID)
+    path = ws.path("hypotheses", HYP_ID, "hypothesis.yaml")
+    fixed = "costs: {commission_bps: 0.5, slippage_bps: 1.0, spread: fixed_bps, fixed_bps: 2}"
+    path.write_text(path.read_text(encoding="utf-8").replace(fixed, DATED), encoding="utf-8")
+    add(ws, store, path)
+
+    with pytest.raises(ValidationError) as refused:
+        plan(ws, store, HYP_ID)
+
+    assert "gates.cost_scenario.fixed_bps: is not set" in refused.value.message
+    assert "yours" not in refused.value.message, "the width is the planner's, not the reader's"
+    assert refused.value.remedy == f"run `kanso cert plan {HYP_ID} --replan` to plan again"
+    seen = prompts(monkeypatch)
+    replanned = plan(ws, store, HYP_ID, replan=True)
+    assert "the width is yours, above zero and inside its range" in seen[1].user, (
+        "the planner chose it"
+    )
+    assert replanned.gates[-1].params == {"commission_bps": 2.0, "fixed_bps": 10.0}
+
+
 # --- when the forward window first judges --------------------------------------
 
 
