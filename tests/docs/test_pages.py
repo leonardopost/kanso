@@ -1651,6 +1651,52 @@ def test_the_cert_plan_row_says_a_pinned_plan_s_refusal_calls_no_value_its_reade
     assert "the width is yours" not in row
 
 
+def test_the_pages_say_book_correlation_never_judges_and_no_skill_blames_an_empty_book() -> None:
+    """Nothing hands a gate the deployed books (`tests/criteria/test_gates.py`), so
+    `book_correlation` skips wherever a plan names it, while versions run as much as before:
+    its library text, its skip reason, the certification page and the certify skill say so,
+    and none of them puts the skip down to nothing being deployed."""
+    from kanso.criteria import catalogue as toolbox
+    from kanso.criteria.gates import NO_DEPLOYED_BOOK
+
+    concepts = page("concepts.md")
+    certification = prose(section(concepts, "Certification, the plan and the certificate"))
+    skill = prose((ROOT / "src/kanso/skills/kanso-certify/SKILL.md").read_text(encoding="utf-8"))
+    told = toolbox()["book_correlation"].meaningful_when
+
+    assert "`book_correlation` judges nothing in this version." in certification
+    assert "while versions run on a stage as much as before any does" in certification
+    assert (
+        "its reason, where the plan sets `max_corr`, saying no deployed book was supplied"
+    ) in certification
+    assert NO_DEPLOYED_BOOK.startswith("no deployed book was supplied")
+    assert told is not None and told.startswith("Never judges in this version")
+    assert "`book_correlation` always skips in this version, whatever is deployed" in skill
+    assert "no deployed strategies" not in skill
+
+
+def test_the_card_gate_rows_say_what_min_trades_and_max_hold_read() -> None:
+    """`min_trades` passes a metric one fold earned so long as every fold closed a trade, and
+    `max_hold` reads an attached construct at period ends (`tests/criteria/test_gates.py`): the
+    rows once said the first refused a metric earned on one fold alone, and that the second's
+    attached reading was a floor on the hold, which a stretch read in calendar days as a period
+    more than its ends span is not, and which a leg closed and reopened between two ends, read
+    as one hold across both, is not either."""
+    gates = prose(section(page("concepts.md"), "What a card must satisfy"))
+
+    assert "| `min_trades` | a metric earned on too few trades, or with a fold that closed no " in (
+        gates
+    )
+    assert "where the metric was earned is `positive_folds`'s question" in gates
+    assert "on one fold alone" not in gates
+    assert (
+        "read in calendar days as one period more than the whole periods between its first end "
+        "and its last, and in trading days as the ends it spans"
+    ) in gates
+    assert "a leg closed and reopened between two ends is read as one hold across both" in gates
+    assert "a floor on the hold" not in gates
+
+
 def test_the_pages_say_which_objectives_the_forward_check_drops_an_earlier_trade_under() -> None:
     """`_forward` drops a trade opened before the forward start from `trades`, which only a
     per-trade edge reads; a returns objective counts every period from the start, whatever was

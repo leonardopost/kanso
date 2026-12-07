@@ -19,6 +19,9 @@ market passes in seconds, and a paper window measured in wall time would never o
 spends simulated money, a broker's paper money or real money. A simulated venue realises the
 modelled cost by construction, so a slippage comparison against it compares a number with
 itself; the gate skips on it, which in this version is every client the framework provides.
+Nothing here measures the broker's side either: no client records an order's reference price
+when it is sent, so the record this monitor builds carries no `realised_slippage_bps`, and
+`fill_quality_drift` skips on every stage whatever the client's funding.
 """
 
 from __future__ import annotations
@@ -45,6 +48,8 @@ class StageRecord:
     required to be, which is the window a live drift is measured over. `day_pnl` and
     `capital` are the whole stage's, not the version's, because a daily loss limit is a
     property of the book a stage runs, and one version cannot see the others.
+    `realised_slippage_bps` is what `fill_quality_drift` reads, and nothing in this version
+    sets it.
     """
 
     stage: str

@@ -384,7 +384,7 @@ def test_a_skipped_gate_passes() -> None:
     with pytest.raises(ValidationError, match="skipped gate passes"):
         GateResult.model_validate({"id": "book_correlation", "pass": False, "skipped": "none"})
     result = GateResult.model_validate(
-        {"id": "book_correlation", "pass": True, "skipped": "nothing deployed"}
+        {"id": "book_correlation", "pass": True, "skipped": "no deployed book was supplied"}
     )
     assert result.passed
     assert result.model_dump(by_alias=True)["pass"] is True

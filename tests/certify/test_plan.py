@@ -115,7 +115,7 @@ def answer(**changes: Any) -> dict[str, Any]:
                 "id": "embargoed_window",
                 "stage": "cert",
                 "params": pairs({"min_fraction": 0.5}),
-                "rationale": "the only out-of-sample evidence",
+                "rationale": "the certification window keeps half of research",
             },
             {
                 "id": "publication_lag",

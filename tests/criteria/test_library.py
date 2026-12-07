@@ -122,7 +122,7 @@ PLAN: dict[str, Any] = {
         },
         {"id": "live_drift", "stage": "live", "params": {}, "rationale": "expectation holds"},
     ],
-    "excluded": [{"id": "book_correlation", "reason": "nothing deployed"}],
+    "excluded": [{"id": "book_correlation", "reason": "it judges nothing in this version"}],
 }
 
 
@@ -1084,7 +1084,7 @@ def test_a_sleeve_book_is_offered_and_held_to_the_gates_that_judge_one() -> None
                 *PLAN["gates"],
                 {"id": "overfit_probability", "stage": "cert", "params": {}, "rationale": "x"},
             ],
-            excluded=[{"id": "book_correlation", "reason": "nothing deployed"}],
+            excluded=[{"id": "book_correlation", "reason": "it judges nothing in this version"}],
         )
     )
     problems = lib.plan_complaints(named.gates, named.excluded, book, FOLDS, 40)
