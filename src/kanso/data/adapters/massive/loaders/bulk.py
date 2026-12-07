@@ -510,18 +510,11 @@ class Bulk:
                 ),
             )
         if self._read(asset_class, resolution, days[0], reads).access is Access.SERVED:
-            return Coverage(
-                asset_class,
-                resolution,
-                tuple(days),
-                days[0],
-                self.as_of,
-                FIRST_OBJECT,
-                tuple(reads),
-            )
-        floor = self._bisect(asset_class, resolution, days, reads)
+            floor, method = days[0], FIRST_OBJECT
+        else:
+            floor, method = self._bisect(asset_class, resolution, days, reads), BISECTED
         return Coverage(
-            asset_class, resolution, tuple(days), floor, self.as_of, BISECTED, tuple(reads)
+            asset_class, resolution, tuple(days), floor, self.as_of, method, tuple(reads)
         )
 
     def _bisect(

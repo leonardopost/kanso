@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import date, timedelta
+from importlib import resources
 from typing import Any
 
 import pytest
@@ -264,6 +266,17 @@ def test_derived_from_names_other_hypotheses_once_each() -> None:
         build(derived_from=[build().id])
     with pytest.raises(ValidationError, match="derived_from"):
         build(derived_from=["Not-An-Id"])
+
+
+def test_a_book_names_two_or_more_members_once_each_and_never_itself() -> None:
+    assert build().members is None
+    assert build(members=["demo_one", "demo_two"]).members == ["demo_one", "demo_two"]
+    with pytest.raises(ValidationError, match="members: a sleeve book holds 2 or more"):
+        build(members=["demo_one"])
+    with pytest.raises(ValidationError, match="members: repeats an id"):
+        build(members=["demo_one", "demo_one"])
+    with pytest.raises(ValidationError, match="cannot hold itself"):
+        build(members=[build().id, "demo_two"])
 
 
 GRID: dict[str, Any] = {"count": 27, "source": "evidence/grid.md", "sha256": "3f" * 32}
@@ -638,22 +651,63 @@ def test_a_period_target_carries_its_week_its_return_and_its_base() -> None:
     assert (later.period_target.weekday, later.period_target.minute) == (4, 1439)
 
 
-def test_the_classifying_model_reads_a_period_target_and_its_docstring_says_so() -> None:
-    """kanso never writes `period_target` into the operator's file, and the document a
-    classification sends the model carries it whole, as it carries `sizing`; the key's
-    docstring says that, not that classification never reads it (`docs/backlog.md` row 278
-    records the older keys that still do), nor that no file kanso writes holds it: a draft
-    `kanso hyp explore` writes is the model's whole file (row 277)."""
+OPERATOR_KEYS: dict[str, dict[str, Any]] = {
+    "sizing": {"sizing": {"mode": "full_book", "budget": 30_000}},
+    "warmup": {"warmup": {"sessions": 20}},
+    "benchmark": {"benchmark": {"hold": "first_leg"}},
+    "book": {"book": {"reset": "monthly"}},
+    "depth": {**TICK_BOOK, "depth": {"every_ms": 100, "levels": 3}},
+    "derived_from": {"derived_from": ["demo_parent"]},
+    "required_constraints": {"required_constraints": [{"id": "max_drawdown"}]},
+    "period_target": {"period_target": WEEKLY},
+}
+
+
+@pytest.mark.parametrize("key", sorted(OPERATOR_KEYS))
+def test_the_classifying_model_is_shown_every_key_the_operator_owns(key: str) -> None:
+    """kanso never writes an operator-owned key into the operator's file, and the document a
+    classification sends the model carries each of them whole: only `schema` and the
+    classification's own keys, `construct`, `objective` and `constraints`, are left out."""
     from kanso.classify.classify import _document
 
-    shown = _document(build(period_target=WEEKLY))
-    said = " ".join((PeriodTarget.__doc__ or "").split())
+    hyp = build(**OPERATOR_KEYS[key])
+    shown = _document(hyp)
 
-    assert shown["period_target"] == {**WEEKLY, "target_bp": 1000.0}
-    assert "kanso never writes it into the operator's file, and the classifying model" in said
-    assert "`kanso hyp explore` drafts is a file the model writes whole" in said
-    assert "row 277" in said
-    assert "neither reads nor writes" not in said
+    assert shown[key] == hyp.model_dump(mode="json", by_alias=True, exclude_none=True)[key]
+    assert not {"schema", "construct", "objective", "constraints"} & set(shown)
+
+
+def test_no_docstring_of_an_operator_owned_key_says_classification_does_not_read_it() -> None:
+    """Each operator-owned key's docstring says kanso never writes it and the classifying
+    model reads it with the rest of the file, not that classification never reads it; and
+    `period_target`'s does not say that no file kanso writes holds it: a draft
+    `kanso hyp explore` writes is the model's whole file, which can drop or change it."""
+    from kanso.schemas.hypothesis import Benchmark, Depth, Sizing
+
+    source = inspect.getsource(Hypothesis)
+    derived_from = source[source.index("derived_from:") : source.index("prior_trials:")]
+    card_gates = Hypothesis.card_gates.__doc__ or ""
+    docs = {
+        "sizing": Sizing.__doc__ or "",
+        "benchmark": Benchmark.__doc__ or "",
+        "depth": Depth.__doc__ or "",
+        "period_target": PeriodTarget.__doc__ or "",
+        "derived_from": derived_from,
+        "required_constraints": card_gates,
+    }
+    said = {key: " ".join(doc.split()) for key, doc in docs.items()}
+    template = (
+        resources.files("kanso.templates").joinpath("hypothesis.yaml").read_text(encoding="utf-8")
+    )
+
+    for key, text in said.items():
+        assert "neither reads nor writes" not in text, key
+        assert "does not read or write" not in text, key
+        assert "kanso never writes it" in text, key
+        assert "the classifying model reads it with the rest of the file" in text, key
+    assert "`kanso hyp explore` drafts is a file the model writes whole" in said["period_target"]
+    assert "which can drop or change it" in said["period_target"]
+    assert "classification never touches it" not in template
 
 
 @pytest.mark.parametrize("missing", sorted(WEEKLY))

@@ -18,6 +18,15 @@ it is carried by every certification plan for such a hypothesis, in the same way
 (`required_cert_gates`): an absolute objective credits a drift held as if it were timed, and
 `entry_timing` is what tells the two apart.
 
+A cert gate whose file says `reads: research` claims that what it judges is the research
+window's runs, the card measurements the store keeps and the trial counts, never the
+certification window (`research_gates`): the three deflation gates, `walk_forward_consistency`,
+`overfit_probability` and `research_plateau`. Certification judges those first, on research
+data, and a stall whose best one of them refuses reads no certification window
+(`kanso.certify.run`). The claim is the file's, and `tests/criteria/test_library.py` holds
+every such gate to it by judging each on a context whose certification slots hold an unrelated
+run.
+
 A range bound may be written against the run's own scale rather than in absolute units —
 `1 * folds`, `100 * horizon` — so an item is written once and sized to each hypothesis.
 Resolving those expressions is what makes a plan checkable: `min_positive_folds` is
@@ -44,6 +53,7 @@ from collections.abc import Mapping, Sequence
 from functools import cache
 from hashlib import sha256
 from importlib import import_module
+from math import isfinite
 from pathlib import Path
 from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -160,6 +170,25 @@ def plannable() -> dict[str, CriteriaItem]:
     }
 
 
+def plannable_for(hyp: Hypothesis) -> dict[str, CriteriaItem]:
+    """`plannable`, narrowed for a sleeve book to the card and cert gates whose library file
+    declares that they judge one (`books`), beside every paper and live gate: a stage runs
+    those, and no stage runs a book in this version, so they are planned and pinned as for any
+    hypothesis. Every gate `plannable` offers, for any other hypothesis."""
+    offered = plannable()
+    if hyp.members is None:
+        return offered
+    return {
+        gate_id: item
+        for gate_id, item in offered.items()
+        if item.stage in ("paper", "live") or bool(item.books)
+    }
+
+
+NOT_A_BOOK: Final = "its library file does not declare that it judges a sleeve book"
+"""Why a gate a book's plan names is refused, in the words the planner is retried with."""
+
+
 def pending_required() -> frozenset[str]:
     """Required gates this version cannot run, which a plan is therefore not held to.
 
@@ -188,6 +217,14 @@ def deflation_gate(objective_id: str) -> str | None:
             if item.kind == "gate" and objective_id in (item.deflates or ())
         ),
         None,
+    )
+
+
+def research_gates() -> frozenset[str]:
+    """The cert gates judged on research data before the certification window is read, as the
+    toolbox declares them with `reads: research`; no id is listed here."""
+    return frozenset(
+        item.id for item in _catalogue().values() if item.kind == "gate" and item.reads
     )
 
 
@@ -255,6 +292,27 @@ def resolve_bound(bound: RangeBound, hyp: Hypothesis, folds: int) -> float:
             return coefficient * history_days(hyp)
         case _:
             return coefficient * folds
+
+
+def resolved_ranges(
+    item: CriteriaItem, hyp: Hypothesis, folds: int
+) -> dict[str, dict[str, float | None]]:
+    """Each range `item` declares as two numbers on this hypothesis's own scale.
+
+    An unbounded end arrives as `None`, because a prompt is JSON and JSON has no infinity:
+    emitting one would make the whole call unparseable rather than generous.
+    """
+    return {
+        name: {
+            "min": _finite(resolve_bound(low, hyp, folds)),
+            "max": _finite(resolve_bound(high, hyp, folds)),
+        }
+        for name, (low, high) in item.ranges.items()
+    }
+
+
+def _finite(value: float) -> float | None:
+    return value if isfinite(value) else None
 
 
 def _typed(kind: str, value: ParamValue) -> bool:
@@ -351,11 +409,53 @@ def check_params(
         bounds = item.ranges.get(name)
         if bounds is None:
             continue
-        low, high = (resolve_bound(b, hyp, folds) for b in bounds)
-        measured = _measured(kind, value)
-        if not low <= measured <= high:
-            problems.append(f"{name}: {value!r} is outside the range [{low:g}, {high:g}]")
+        outside = _outside(name, kind, value, bounds, hyp, folds)
+        if outside is not None:
+            problems.append(outside)
     return problems
+
+
+def check_folds(
+    item: CriteriaItem, params: Mapping[str, ParamValue], hyp: Hypothesis, folds: int
+) -> list[str]:
+    """What `check_params` refuses of these values under `folds` through a range one of whose
+    bounds scales with `folds`, and nothing else it would.
+
+    Of everything a file was validated against, `[research] folds` is the one the workspace
+    can move under a pin it has made: the values, their types, the universe and every other
+    bound are the file's, and a toolbox rule added since — `together`, say — is held to the
+    file where it is registered, not where it was pinned before the rule. So this is what a
+    pinned file is held to under the folds it is run at.
+    """
+    problems: list[str] = []
+    for name, value in params.items():
+        kind = item.params.get(name)
+        bounds = item.ranges.get(name)
+        if kind is None or bounds is None or not _typed(kind, value):
+            continue
+        if all(parse_bound(bound)[1] != "folds" for bound in bounds):
+            continue
+        outside = _outside(name, kind, value, bounds, hyp, folds)
+        if outside is not None:
+            problems.append(outside)
+    return problems
+
+
+def _outside(
+    name: str,
+    kind: str,
+    value: ParamValue,
+    bounds: tuple[RangeBound, RangeBound],
+    hyp: Hypothesis,
+    folds: int,
+) -> str | None:
+    """Why a typed value lies outside its declared range on this hypothesis's scale, or
+    `None` where it lies inside."""
+    low, high = (resolve_bound(b, hyp, folds) for b in bounds)
+    measured = _measured(kind, value)
+    if low <= measured <= high:
+        return None
+    return f"{name}: {value!r} is outside the range [{low:g}, {high:g}]"
 
 
 def _positive(value: object) -> bool:
@@ -405,7 +505,8 @@ def plan_complaints(
     one would let a certificate claim a test that never executed.
     """
     items = _catalogue()
-    offered = plannable()
+    offered = plannable_for(hyp)
+    runnable = plannable()
     complaints: list[str] = []
     named: list[str] = []
     for gate in included:
@@ -414,7 +515,8 @@ def plan_complaints(
             complaints.append(f"gates.{gate.id}: is not a gate in the toolbox")
             continue
         if gate.id not in offered:
-            complaints.append(f"gates.{gate.id}: {NO_IMPLEMENTATION}, so a plan cannot name it")
+            why = NOT_A_BOOK if gate.id in runnable else NO_IMPLEMENTATION
+            complaints.append(f"gates.{gate.id}: {why}, so a plan cannot name it")
             continue
         if item.stage != gate.stage:
             complaints.append(f"gates.{gate.id}: runs at the {item.stage} stage, not {gate.stage}")
@@ -470,9 +572,8 @@ def plan_complaints(
         if item is None or item.kind != "gate":
             complaints.append(f"excluded.{left.id}: is not a gate in the toolbox")
         elif left.id not in offered:
-            complaints.append(
-                f"excluded.{left.id}: {NO_IMPLEMENTATION}, so it was never yours to exclude"
-            )
+            why = NOT_A_BOOK if left.id in runnable else NO_IMPLEMENTATION
+            complaints.append(f"excluded.{left.id}: {why}, so it was never yours to exclude")
         elif item.required:
             complaints.append(f"excluded.{left.id}: is required and cannot be left out")
         elif left.id == correction:

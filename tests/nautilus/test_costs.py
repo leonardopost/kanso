@@ -673,7 +673,7 @@ def test_the_open_is_the_bars_stamped_09_31_to_09_35_in_both_seasons(day: date) 
 def test_a_daily_bar_stamped_at_the_next_new_york_midnight_pays_the_overnight_width() -> None:
     """A US listing's daily bar is stamped at the next New York midnight (`kanso.nautilus.splits`),
     so the minute it covers is the last of its own session's date, an overnight one: a fill at
-    its close pays the larger of `pre` and `post`, not `rth` (`docs/backlog.md` row 266)."""
+    its close pays the larger of `pre` and `post`, not `rth`."""
     rows = (_row("A.X", "2024-01-01"),)
     at = _stamp(date(2024, 3, 2), "00:00")
 

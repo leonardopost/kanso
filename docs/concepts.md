@@ -61,6 +61,15 @@ error: demo_filter has an active run (f922aba53c5d48f3a3f40b45f850fb72), so it c
 remedy: end the run with `kanso research end demo_filter` first
 ```
 
+The check and the re-pin's writes are not one transaction, so a run a lane begins in the
+instant between them is left pinned to bytes the registry no longer holds.
+
+A lane whose baseline is running holds a claim and no run yet, so a re-pin then is accepted, and
+it is the lane's begin that is refused: the begin pinned `hypothesis.yaml` before its baseline,
+and it reads the registered sha again in the write that records the run and its `run_begun`, so
+no run begins on the bytes a re-pin replaced. The daemon puts the hypothesis back in the queue,
+and its next run is pinned to the new bytes.
+
 A hypothesis moves through `draft → classified → researching → candidate → certified`, and
 `retired` is the one end. **Only an operator ends a line of research**, with `kanso hyp
 retire`, and `kanso hyp resume` takes it back. A certificate, pass or fail, is a milestone
@@ -86,10 +95,19 @@ measured on its own or against its host, and which class the lane's `strategy.py
 define.
 
 The catalogue is **the domain, not a menu of what this version implements.** Three of the
-seven constructs cannot be run in 0.1.0, and they are in the catalogue anyway, because a
+constructs cannot be run in this version, and they are in the catalogue anyway, because a
 taxonomy that names only what is built teaches an operator to misclassify their own idea.
 Classification accepts one of those honestly and `research begin` refuses it, naming the
 seam that would make it runnable — late on purpose. `docs/constructs.md` is the catalogue.
+
+One construct is not researched in a lane at all. A **sleeve book** (`sleeve_book`) holds a
+fixed share of other hypotheses' research bests, struck by a weighting rule from research
+before any hold-out is read, and is carded from the measurements its members' cards kept
+(`kanso book card`) and certified as one subject, each member run again as its own
+certification would run it. Its `derived_from` names every lineage it was chosen from, so every
+count of trials and every look holds its members' searches, and its search correction judges
+it on a joint selection null struck from those searches' stored trials rather than on their
+maximum, of which a book is no draw.
 
 ## Objective, and why a constraint is never one
 
@@ -173,15 +191,15 @@ child is killed once its resident memory passes the lane's share, floored at thr
 what the run's baseline needed (`docs/workspace.md`, `envelope.yaml`). A stall's
 certification is a child held to the same figure for a card of the run it judges: both
 windows, every perturbation a gate runs and `parity_replay`'s node replay are made there,
-and the lane only reads back the certificate — or that the search correction spared it on
-the research window (Certification, below) — or the refusal it raised, and records what the
+and the lane only reads back the certificate — or that a research gate spared it on the
+research window (Certification, below) — or the refusal it raised, and records what the
 certification cost on the `stalled` event (`cert_peak_mem_gb`, `cert_wall_s`). Each of those
 runs reads its window a chunk at a time, as a card's child is fed it, and the child holds
 nothing of a run once it has ended, so what a certification holds — one read and one chunk
 of the window it is running, beside the engine running it — grows neither with its windows'
 length nor with how many runs its plan makes. Reading its windows whole, an operator's tick
 sleeve took 17 GB certified by hand, and its lane's child was killed at 2.78 GB beside cards
-of 0.4 GB (`docs/backlog.md` row 128). Measured on a
+of 0.4 GB. Measured on a
 16 GB host with six lanes at `mem_per_lane_gb` 2.5 while lanes still certified in their own
 process: two idle lanes held 2.9 GB and 4.1 GB after certifying, swap reached 13.3 GB, and
 nothing but killing them gave it back. A certification that needs more than the share is
@@ -259,8 +277,8 @@ A dataset a snapshot pins is never rewritten unasked: an overlapping write is re
 `--replace` included, and `data backfill` and `data sync` write successor datasets rather than
 editing one. Only a load naming it in `--supersedes` takes its place, and over the same span
 that successor keeps its id — so it rewrites the pinned dataset under that id, and a snapshot
-taken before it still covers the series until `kanso data snapshot` takes a newer one
-(`docs/backlog.md` row 232). The instrument checksum
+taken before it still covers the series until `kanso data snapshot` takes a newer one. The
+instrument checksum
 is in the snapshot for the same reason as the data — a tick size reassigned next year must
 not silently rewrite a card that was measured under the old one — and it is read back where
 a run is pinned. The store is resolved before it is frozen: a snapshot over instrument data
@@ -286,6 +304,18 @@ stays a gap, which `kanso data show` also lists under `empty` so that why it per
 read, and which `data backfill` does not ask for twice. An instrument the store does not
 define, a market with no calendar on file and a day outside the span on file are read with
 every day open, so what the calendar cannot state costs a refusal and never pins a hole.
+
+The US calendar is filed for the equity class on every venue, so an equity listed outside the
+US, and an equity option, is read on US closures: a day its own market opened while US venues
+were shut reads as closed, and a day its market shut while they opened reads as a hole. A day
+an illiquid instrument printed nothing on is a hole as well where a chunk's edge falls on it,
+since a served span begins and ends on days that carried data and cannot tell a quiet day from
+a lost one. Coverage is asked of every instrument of the universe over both windows
+and the warmup, whatever its listing says: `attributes.delisted` decides only whether an id
+resolves as of a date. A name whose listing ended — delisted, acquired or bankrupt — before
+the certification window closes is never covered, so `research begin` refuses a universe that
+holds it, and a universe chosen as of a past date researches only the names that survived its
+windows.
 
 ## Screen
 
@@ -327,7 +357,10 @@ bars: a grid at a fine step mostly samples prices that have not moved and shrink
 correlation towards zero as the step shrinks, and this has no step to shrink, so it is the one
 for prints against prints. A lead shorter than a second between two sources whose timestamps
 mean different things — an exchange's own instant and a consolidated tape's, or one nobody
-declared — is marked `clock_bound`: it may be the difference between the clocks.
+declared — is marked `clock_bound`: it may be the difference between the clocks. Two sources
+that declare the same kind are never marked, whatever their lead. How far the clocks of two
+exchanges that each stamp their own instant disagree is not measured, so an unmarked
+sub-second lead between them can still be the gap between their clocks.
 
 **A response is set against the hurdle a card would pay.** A `response` cell fires on a
 trigger — a move of at least `move_bp` within `within`, or a z-score over a trailing `lookback`,
@@ -433,7 +466,7 @@ cell beside its contrast — of a test held a day or more, the question a lane s
 `wf_sharpe_vs_hold` is asked, whose hold never sells — and a verdict then judges the cell by it
 in place of the contrast's p and sign. The positions make, each held session, their period's simple
 return times their side — the change in equity of one unit of notional re-sized each session, a
-fixed-notional series where a card's hold keeps its quantity (`docs/backlog.md` row 87) — less the
+fixed-notional series where a card's hold keeps its quantity — less the
 fills they made there: a position's entry on its first session
 and its exit on its last, the fills its round trip is, crossing the touch on a quoted follower.
 The hold makes the follower's close-to-close simple return each of the same sessions, whatever the
@@ -584,9 +617,12 @@ new screen with a new result, beside the old one.
 
 **A result is immutable.** It is keyed by the screen's bytes, the snapshot and the measure
 library's version; the same three again return it as it was. The version is the package's and
-a digest of the library's files and of the screen package's own modules, so a build that
-measures differently — a fix shipped before the version moves, a development build — measures
-again rather than being handed what the old arithmetic recorded.
+a digest of the library's files and of the screen package's own modules, so a build whose
+screen modules measure differently — a fix shipped before the version moves, a development
+build — measures again rather than being handed what the old arithmetic recorded. The digest
+covers those modules alone: arithmetic a screen borrows from outside its package, such as a
+hurdle's `fill_cost` or the quantities of `kanso.criteria.quantities`, is not in it, so a
+build that changes only that is handed the stored result until the package version moves.
 
 **The embargo holds.** A free screen's window is refused when it meets, for any registered
 hypothesis holding one of its instruments — a leg's, or one a signal is filed under — the span from that hypothesis's certification start
@@ -771,9 +807,10 @@ hypothesis's first run starts from the workspace's `strategy.py`, and when that 
 kanso renders, as in the demo, the baseline trades nothing: the budget is three times its
 wall (the `budget` `research begin` prints) until a card trades, and that card strikes it
 from its own. Struck once from a baseline that traded nothing, a card that traded spent the
-headroom on its fills and could be killed before it was scored (row 139 of
-`docs/backlog.md`). The run records which card struck its budget (`budget_sha`), and
-`research card` prints the budget after every card.
+headroom on its fills and could be killed before it was scored. Struck from one card's wall,
+the budget can still kill a card that makes several times that card's fills. The run records
+which card struck its budget (`budget_sha`), and `research card` prints the budget after every
+card.
 
 **The window streams to the child.** The parent starts the child first and hands it the
 window on its standard input while it runs: it reads the catalog in steps of an hour when the
@@ -866,11 +903,14 @@ square of its trades; kanso reads nothing the analyzer keeps, and the engine a c
 has it record nothing (`kanso.nautilus.facts`). Measured on 2026-10-31 on one name's 1 s quotes
 and prints over 27 sessions, the same cards before and after, byte for byte: 1,002 trades took
 20.1 s and take 19.1 s, 10,028 took 64.6 s and take 27.8 s, and 35,425 took 634.0 s and take
-118.5 s. Across names a close still costs more the more closes came before it: on a NETTING
-venue the portfolio re-reads the closing name's snapshots whenever a close in another name came
-between (`kanso.nautilus.facts`, a design constraint). Over the same tape of two names, 10,028
-trades in one of them took 46.2 s and the same count across both 512.4 s; over seven sessions
-of twenty names, 10,237 trades in one took 112.0 s and 9,805 across all twenty 141.5 s.
+118.5 s. A node — a replay's, a stage's and the one `parity_replay` runs — still has its
+analyzer record every position it closes, so its wall grows with the square of its closes
+where a card's does not. Across names a close still costs more the more closes came before it:
+on a NETTING venue the portfolio re-reads the closing name's snapshots whenever a close in
+another name came between (`kanso.nautilus.facts`, a design constraint). Over the same tape of
+two names, 10,028 trades in one of them took 46.2 s and the same count across both 512.4 s;
+over seven sessions of twenty names, 10,237 trades in one took 112.0 s and 9,805 across all
+twenty 141.5 s.
 
 **A replay streams its window as a card does.** `kanso replay run` and `parity` — and so the
 `parity_replay` certification gate — read the range through the reads and chunks a card's
@@ -892,8 +932,9 @@ read the day whole, earlier that day, reached a 6.0 GB footprint and was stopped
 of GRAM-USDT-SWAP (863,292 points) it gave `identical` on 1,723 intents in 148 s at 0.47 GB,
 against 813 s and 0.98 GB on that build, and
 the streamed engine session's intents equal those of the same range run whole in one
-process, element by element. Certification's own runs and a stage node still read their
-windows whole (`docs/backlog.md`).
+process, element by element. A stage node still reads each version's window whole before it
+builds the node (`kanso.nautilus.node`), where certification's runs read theirs a chunk at a
+time (*Run, lane and the envelope*).
 
 **Return periods are cut on the UTC clock.** The window opens at 00:00Z of its first day,
 and from there the runner cuts one `[research] return_period` after another — a day by
@@ -910,13 +951,12 @@ admitting a name for a session must be stamped in `[00:00Z, first market point)`
 session, because the session opens at midnight there — where the first market point is
 the bar that closes at exactly 00:00Z, which summarises the previous day's last period,
 that bar is ordered ahead of a scope point stamped at the same instant and is judged
-under the previous session's scope while its return folds into the new period
-(`docs/backlog.md` row 100). No calendar decides a return period or a scope's session: each
-is cut on the UTC days of the points the catalog holds, whichever venue printed them
-(`docs/backlog.md` row 241). The closures `kanso.data.closures` holds decide which missing
-days coverage excuses (Snapshot, above), and the days a warmup counts below a bar of a day:
-there a point is dated by its market's own clock, New York's for a US equity, so an evening
-stamped past 00:00Z is its own day's, and a day a name's market was closed on is no warmup
+under the previous session's scope while its return folds into the new period. No calendar
+decides a return period or a scope's session: each is cut on the UTC days of the points the
+catalog holds, whichever venue printed them. The closures `kanso.data.closures` holds decide
+which missing days coverage excuses (Snapshot, above), and the days a warmup counts below a bar
+of a day: there a point is dated by its market's own clock, New York's for a US equity, so an
+evening stamped past 00:00Z is its own day's, and a day a name's market was closed on is no warmup
 session for it; on a venue with no calendar on file every day it printed on is one
 (`docs/workspace.md`, *`warmup`*).
 
@@ -946,8 +986,8 @@ order while it applies a bar, before the sleeve is handed that bar. That record 
 return: the stops are already in the fills and the equity. A stage window's own flatten after its last point is
 the stage's and no stop's fill, and the week open there is read after it, so its P&L carries
 that close's cost; a window a halt ends is not flattened, and its open week is read where the
-halt left the sleeve, what it holds never closed and marked at the last price it was handed
-(`docs/backlog.md` row 283). `research show --measured`, `cert run`, `cert show`, `monitor run` and
+halt left the sleeve, what it holds never closed and marked at the last price it was handed.
+`research show --measured`, `cert run`, `cert show`, `monitor run` and
 `kanso replay` print it on a `stops` line — the weeks stopped of the target's weeks traded in,
 never the return periods — and carry it under `--json`, and `kanso replay parity` compares the
 two paths' records element by element (`docs/cli.md`). A week belongs to the fold its opening
@@ -966,7 +1006,7 @@ later Monday opening leaves that morning's points between the two cuts, and an o
 Tuesday to Saturday the evening before's post-market, so each such week is scored across two of
 the objective's. `cost_stress` and `cost_scenario` re-price the recorded fills and keep the
 path, so a scenario's number keeps the weeks the card stopped, though a cheaper model would
-have stopped more of them and a dearer one fewer (row 269).
+have stopped more of them and a dearer one fewer.
 
 A card proposed by a model carries the proposer's own account of what it was: `tags`, one
 or more of the twenty-one strings `kanso.schemas.TAGS` fixes — `signal_*` for what the
@@ -1052,7 +1092,11 @@ metric is within that hypothesis's noise floor — `max(min_delta, k_se x se)` o
 candidate's own error — of what that strategy earned. Then it is a card of that status
 carrying the metric it measured, the lane restored as any non-keep restores it, a
 `redundant` event carrying the card it repeats and both numbers, the command that asked for
-it refused, and the proposer shown that card by name on its next turn.
+it refused, and the proposer shown that card by name on its next turn. The check reads every
+book stored under the run's pins and parses each it compares, so what it costs a card grows with
+the hypothesis's own history and has no bound: measured on a live workspace on 2026-09-18, 0.5 s
+to 1.0 s a card over 23 MB to 46 MB of stored books, against a median card wall of 1.6 s, two
+thirds of it spent parsing the books.
 
 Both clauses, because "its result is already known" is a claim about the result, and the
 result is in hand when the refusal is decided. Measured across the 3,092 candidates the
@@ -1113,6 +1157,71 @@ anchors are there again: a book judged under a second reading is stored beside t
 and not over it, so nothing an operator can edit and undo costs the loop what it has
 already measured.
 
+**A program already run is not run again.** A card is a deterministic function of the bytes it
+runs, the run's pins, the reading it is measured under and the code that runs it — the child
+is hash-seeded and its random state is seeded from the snapshot — and that is why bytes
+already carded under the pins are refused on the ladder. Bytes that differ from a strategy
+already run only in what the compiler drops are that strategy's program, and they are not run
+again either: before the backtest the card's file is read as its syntax tree with every bare
+string statement dropped, docstrings among them, and no comment or layout reaching it
+(`kanso.rerun.fingerprint`), and looked up among the cards replayed under the run's pins and
+this card's reading by the **runner** that would replay it now — a digest of every file of the
+installed kanso, every distribution installed beside it by name and version, the interpreter,
+the machine, and the files of the workspace extensions a card imports. A criteria version is
+not enough for that: it is the package version and a digest of the criteria library, which two
+development builds of one version share, and measured on a live store 24 of 331 pairs of
+cards of one program, scored under one criteria version and one reading, held runs that
+differed. A lane runs half of every card itself — it reads the window, builds the request and
+scores what comes back — with the code it loaded when it started, and it lives for a whole
+run, so the digest is of what the process loaded and is given only while the disk still holds
+it: after an upgrade, an editable install updated in place or an extension edited while it
+runs, a process judges no card on a stored run and vouches for none it replays, until it is
+started again. Nor does it while a dataset the snapshot pins carries another checksum than the
+snapshot recorded, which a load superseding a pinned dataset over its own span leaves under
+the same snapshot id. Every card replayed to a result records in
+`measured_by` its program, the runner that replayed it, its reading and how many cards its
+turn ran at once, unless the runner moved while it ran; the baseline is always replayed and
+is recorded the same way. When a match is found the card is judged on that card's stored run,
+scored again with this card's host-alone and benchmark runs — and a measurement that does not
+come back to the stored blob byte for byte is no match, nor is a run whose backtest, as a card
+alone, took longer than a card's budget or held more memory than this card may, since its
+replay could have been killed — through every step a replayed card takes: its gates under its
+own trial count and its own sha, the keep rule against the run's best and on its own lines,
+its signature, and the redundancy check. So it is the card a replay would have made, field
+for field but its cost: a trial, with the number a replay would have given it, so `n_trials`,
+the spread a deflation gate reads and the coverage move exactly as they would have; most often
+`redundant`, because the book it repeats is stored with its number, and a `keep` where it
+beats the run's best. It records the wall of the lookup and no memory, appends a
+`same_program` event naming the card whose run it was and the seconds that card's backtest
+took, and, as the run's first card that traded, strikes the card budget from that backtest's
+wall, as its replay would have.
+
+The rule is built to fail one way. Two files with one fingerprint compile to the same
+instructions on the same names and constants, and differ only in their docstrings, their
+line numbers, their text and the name the runner gives their module, which is the digest of
+their bytes. A strategy reads those through a dunder — `__doc__`, `__name__`, `__module__`,
+`__file__`, `__code__`, a class's `__firstlineno__` — through a frame or a code object, which a
+generator's, a coroutine's or a traceback's attributes reach, or through a module that reads
+source text, such as `inspect` or `traceback`. So a file that names any of those, or any dunder
+but the protocol methods a class defines — as a name, an attribute, a class pattern's keyword,
+an import, a keyword argument or a word in a string it keeps — has no fingerprint and is
+always replayed (`kanso.rerun.SELF_READING`, `kanso.rerun.PROTOCOL`); of the strategy files
+stored in two live workspaces, the only dunder named in more than four was `__init__`. The
+rule reads spellings, so a library function that reads a docstring or a module's name is a
+route only once it is named, and those found are: the builtin `help`, numpy's `info`,
+`source` and `lookfor`, and the engine's `fully_qualified_name` and `to_importable_config`.
+What stays open is the `repr` of a class or a function, which carries the module's name, and
+any such function under a name not yet found; nothing in the engine's fill path reads either. Every other kind of sameness is a miss and costs a
+replay, as before: a renamed variable, two assignments swapped, a threshold no point crosses —
+every program that is another program and holds the same book. Measured read-only on the two
+live stores of 2026-11-29, the rule reaches 338 of soxmr's 15,856 cards (12.2 of 668.4 card
+wall-hours, 1.8%) and 236 of scalp's 9,025 (6.7 of 265.4, 2.5%), and every one of those that ran
+to a result had earned its earlier card's metric to the bit. Renaming function-local
+variables as well would have added about a tenth of a percent of wall for a scope analysis
+whose every slip is a false match. The other redundant cards are other programs, and nothing
+short of their replay says so: matched on the first quarter of the window alone, books flag 34
+of 84 soxmr keeps and 10 of 66 scalp keeps as repeats.
+
 The search driven by a model has a **phase**, and the phase is a rule rather than a mood.
 Misses since the last keep set it: for the first `[research] local_cards` the proposer is
 asked for local changes — a parameter, a threshold, a window — and for the next
@@ -1152,7 +1261,12 @@ the children share the lane's cores. On 0.18.0 and 0.19.0 every child had one ca
 so on a host whose lanes already fill its cores each child of a turn of eight had about an
 eighth of the core its baseline had and would run about eight times its baseline's wall
 against a budget of three: every one of them killed. A child killed for its share or its clock is a crash of
-that slot alone.
+that slot alone. The width multiplies the budget whatever the host's load: on a host with idle
+cores a child of a turn of eight runs about as fast as one card alone and is still allowed eight
+times the budget, so a child that never finishes is killed only after up to twenty-four times
+the wall the budget was struck from, where a card alone is killed after three. A budget struck
+from a card that ran in a turn already carries that turn's sharing of the cores, and the width
+multiplies it again.
 
 A crash is the one card whose idea was never judged, so the turn after it is a **repair**.
 The proposer is given the traceback and the change that produced it, as a diff over the
@@ -1250,14 +1364,26 @@ longer be set up (checked before any model is asked), a host or hold that does n
 event, the spell is not spent, and no model is asked again once the lane has been told. The
 probe is not a card: it writes no card, no signature and no trial, and moves no best, no stall
 and no `n_trials`; it runs in `runs/<lane>/.explore-<parent>/`, which it removes, never in the
-parent's lane directory. Each answer that passes the static checks costs one probe, held to
-the parent run's card budget — at most two an exploration on the top tier's ladder, where
-`explore` is routed, three where a workspace routes it lower — and an objective that reads a
-host-alone or hold run computes it once for all of them.
+parent's lane directory. Since no probe is a trial, choosing among sibling drafts on their
+seeds' scores is a selection no count prices, and a seed is compared with its parent's stored
+books alone, never with a sibling's seed. Each answer that passes the static checks costs one
+probe, held to the parent run's card budget — at most two an exploration on the top tier's
+ladder, where `explore` is routed, three where a workspace routes it lower — and an objective
+that reads a host-alone or hold run computes it once for all of them.
 
 It is written as a draft to `hypotheses/<id>/`, a directory that did not exist, with what its
 seed scored, and registered by nothing: an `explored` escalation, whose summary leads with that
-score, offers `hyp validate` and `hyp add`, and whether it gets a lane is yours. A summary is
+score, offers `hyp validate` and `hyp add`, and whether it gets a lane is yours. Until
+`kanso hyp add` registers it, a draft is not among the hypotheses `kanso status` lists: it shows
+only as its `explored` inbox entry, which `kanso status` reports among the unread escalations
+until it is read. Nothing on the ladder compares the draft's `sizing`, `warmup`,
+`benchmark`, `book`, `costs`, `depth` or `period_target` with the parent's (a dated spread's
+rows aside, which are put back): a draft that drops or changes one is written like any other,
+though its seed was measured under the parent's file and the score the escalation leads with
+is under the parent's rules, so the difference is yours to find before `kanso hyp add`. A lane
+that explores claims no other hypothesis while it does: `explore` is routed to the top tier,
+whose ladder is two attempts, each waiting up to 420 s for the model's answer, beside the
+probe each passing answer costs. A summary is
 capped at a line, so the rationale after the score is cut there, and `kanso inbox` prints the
 whole rationale beneath the entry, off the `explored` event that names it. The `explored`
 event and `kanso hyp explore --json` carry the score whole as `seed` — the metric, its error,
@@ -1273,10 +1399,73 @@ when it wrote a candidate, `explored_failed` with the error and its remedy when 
 and the stalls a lane counts are the ones since the newest of them, so a provider that is
 down costs one call per spell. A hypothesis not registered or never researched is refused
 before any attempt and leaves neither. A lane's exploration that fails is never a failure
-of the lane. The number a lane reads is the workspace's own `kanso.toml`, which `init` never
-rewrites: a workspace initialised on 0.8.0 to 0.13.x states `explore_after_stalls = 0` and
-keeps never until you set it, and one initialised before 0.8.0, whose file has no key,
-explores at the default.
+of the lane. Nor does a status show either event: `kanso research status` and `kanso status`
+show neither how many stalls on its best a hypothesis has had since its last exploration nor
+its newest `explored_failed`, and a failure writes no inbox entry. So a lane whose top tier
+answers an error fails one exploration every `explore_after_stalls` stalls on one best without
+any command saying so. The number a lane
+reads is the workspace's own `kanso.toml`, which `init` never rewrites: a workspace initialised
+on 0.8.0 to 0.13.x states `explore_after_stalls = 0` and keeps never until you set it, and one
+initialised before 0.8.0, whose file has no key, explores at the default.
+
+Neither a re-seed nor an exploration frees a lane: the parent stays in the queue, and a
+hypothesis whose every run stalls on the same best takes its turn as often as one still
+climbing. `[research] park_after_stalls` (0 in the template; 0 is never) **parks** it: the
+stall that makes that many in a row on one best — no best among them — returns it to the queue
+at −3, behind 0, −1 and −2, every band kanso itself returns a hypothesis to. The spell is
+counted newest first over its `stalled` events since its best was last cleared or a re-pin last
+moved its scope or added a card gate, this stall included, and only a stall on another best, a
+`best_cleared`, a re-pin that moved the scope or added a card gate — with a best or none, which
+its `repinned` event records as `rescoped: true` — or a stall whose run began before either
+breaks it —
+a reseed or an exploration between two stalls does not, since neither moved the best, and a
+stall spared on research data or certified counts like any other. The stall records `parked`
+and `stalls_on_best` on its `stalled` event. A park ends nothing — the status, the best, the
+run and the row are as they were, and only the operator retires a hypothesis — and it only
+reorders: a lane serves a parked row as soon as nothing ranked above it waits, so with every
+hypothesis in the queue saturated, lanes keep serving them at −3. It is lifted at the next
+return to the queue by a keep that moves the best it parked on; by a re-pin that moved the scope
+or added a card gate, with a best or none — clearing a best with `best_cleared`, and recording
+`rescoped` on its `repinned` event either way, since with no best there is no `best_cleared` to
+say the scope moved; by `research begin --from-workspace` on a best, which clears it with
+`best_cleared` (with no best it writes nothing, and the spell runs on) — even when the next
+baseline keeps the same bytes again, since the stalls behind either were measured under the
+scope it replaced; and by the next stall once the key is 0 or above its spell, which records
+`parked: false`. A re-pin is not refused while a stall is decided — the lane's run has ended
+before the stall certifies, and before it reads anything, while the lane removes the run's
+directory and records its end — so a stall is anchored to its run: one whose run began before a
+`best_cleared` or a re-pin that moved its scope or added a card gate — best or no best — or whose
+best moved while it was decided records `stalls_on_best: 0` and `parked: false`: it was measured
+under what the re-pin replaced, so it stands in no spell, and the next stall's starts after it.
+A run's beginning is its `run_begun`, written once its baseline has run, and a re-pin that lands
+while the baseline runs, before the run exists, leaves that run unbegun (Hypothesis, above),
+so no run begins after a re-pin on the bytes it replaced.
+It reads its best again, counts its spell, records itself and returns the hypothesis to the
+queue in one write transaction, so no clearing lands between the check and the record, nor
+between the record and the return: where it goes back at all, it goes back at −3 exactly when
+its `stalled` event records `parked: true`, and a re-pin that waited on the lock lands after the
+row is placed. `kanso research queue add ID --priority P`
+raises a parked row until its next return, and `kanso status --json` → `hypotheses[].parked`
+says whether the park holds at the next return. A lifted park moves no row: one already waiting
+at −3 when a re-pin lifts it keeps that place until a lane serves it or `queue add --priority`
+raises it. The band is not written once, at the stall, because a band written there would not
+survive a live workspace: a lane that fails mid-run puts its hypothesis back at −1, a baseline that
+would not run at −2, and a live workspace recorded 373 `lane_failed` events against 8 `stalled`,
+so a band written at the stall would be lifted by the next provider
+hiccup. It is derived
+instead inside `requeue`, which every return goes through — a stall, a lane's failure, a
+baseline's, a claim recovered from a dead lane — from the newest `stalled` event: parked, on
+the best the hypothesis still holds, with neither a `best_cleared` nor a `repinned` recording
+`rescoped` since; it reads the park and places the row in one write transaction, so a re-pin
+lands before the read or after the row, never between. A park lowers a return and never raises
+one: a claim recovered from a row an operator queued below −3 goes back where it stood. A stall
+whose certification is refused before its event is written (a pinned plan this version cannot
+run) writes none, so it neither advances the spell nor lifts a park. The re-seed's and the
+exploration's counts of stalls on one best stop only at a stall on another best and at the last
+re-seed or exploration — never at a `best_cleared`, a re-pin that moved the scope or added a
+card gate, or a stall that recorded `stalls_on_best: 0` — so where the baseline after a
+clearing keeps the same bytes again, either can come due a stall or more early, on stalls
+measured under the scope the clearing replaced.
 
 `n_trials` counts every card of every run of the hypothesis, baselines and crashes included
 — and of every hypothesis it derives from (`derived_from` in `hypothesis.yaml`), since the
@@ -1290,17 +1479,21 @@ is a card that ran to a result and traded, of the hypothesis or of any it derive
 **trial** is a candidate scored under the objective being deflated — the one the hypothesis
 file each card's run pinned names. A crash produced no metric to compare and a card that
 placed no order did not trade the hypothesis, so neither is a candidate the selection could
-have kept. The expected maximum a deflation measures the result against is that of as many
-draws as there are candidates, under every objective, from the spread of the trials alone: a
-spread taken across a per-trade edge and a contribution is the spread of neither, but how
-many draws the selection was taken over has no units, and a strategy carried across a re-pin
-to another objective was chosen by the cards before it. Nothing else about the pins narrows
+have kept. A deflation prices the result as the best of as many draws as there are
+candidates, under every objective, and reads what a draw with no edge does from the trials
+alone — resampled from the series the store kept of them where it kept any, and otherwise from
+their spread (*The certificate*, below): a series or a spread taken across a per-trade edge
+and a contribution is of neither, but how many draws the selection was taken over has no
+units, and a strategy carried across a re-pin to another objective was chosen by the cards
+before it. Nothing else about the pins narrows
 either set — a re-pin under the same objective, a newer snapshot or a kanso upgrade is the
 same search going on. A redundant card is a trial — it ran, it traded, and the keep rule
 was asked before the signature, so it would have been kept had it beaten the best. That
 another candidate held the same book makes it a correlated trial rather than no trial, and
 how much less than one a correlated trial is worth is open on the same terms as the
-hill-climbing path it sits on (`docs/backlog.md` row 59). The gate reports the candidates as
+hill-climbing path it sits on: every proposal starts from the current best, so a run's cards
+are a path and not a sample (*Certification, the plan and the certificate*, below, where the
+expected maximum judges). The gate reports the candidates as
 `trials`, at or below the certificate's `n_trials` until a grid is declared, and the trials
 its spread was read from as `scored_trials`.
 
@@ -1309,11 +1502,12 @@ A seed chosen as the best of a grid run outside kanso was chosen from draws no c
 `hypotheses/<id>/`). Every count by which kanso prices a search adds the settings the
 hypothesis's family declares — summed over the hypotheses `n_trials` counts, a grid two of
 them state counted once — to the cards it counts: the trials `edge_per_trade` holds a card's
-margin to, the candidates a deflation's expected maximum is taken over, the count of two
+margin to, the draws a deflation prices the selection over, the count of two
 from which a plan must carry its search correction, and the refusal of a search with no
-spread to read. It is a count with no units, so it widens the draws and never the spread: a
-deflation still reads its spread from the trials and is still refused until two of them
-exist. `n_trials` stays kanso's cards, since a card and a certificate are stamped with it
+spread to read. It is a count with no units, so it widens the draws and never what a draw
+with no edge does: a deflation reads that from the trials alone — a declared setting is a
+draw no card kept, priced like the rest the store holds no series of — and is still refused
+until two of them exist. `n_trials` stays kanso's cards, since a card and a certificate are stamped with it
 and the certificate's filename carries it; each gate's evidence carries `trials`, the whole
 count, and `prior_trials`, the declared part of it, and a plan records `inputs.n_trials` and
 `inputs.prior_trials` apart.
@@ -1322,7 +1516,7 @@ count, and `prior_trials`, the declared part of it, and a plan records `inputs.n
 
 Card-stage gates, and they are the only judgement that reaches a strategy while it is being
 researched: everything else in the toolbox runs at certification or later, when the search is
-already over. There are eleven.
+already over. There are twelve.
 
 | gate | what it refuses |
 |---|---|
@@ -1332,10 +1526,11 @@ already over. There are eleven.
 | `intraday_drawdown` | a run that fell further than the hypothesis permits between the period ends: the same limit read on the path through every fill — cash after each fill, every open position at the price it last traded at, or at the runner's mark at the last period end when it has not traded since — re-anchored at each period end to the equity the runner struck there, so a book flat at its ends is judged on the fall it took inside them. The path holds what the runner holds: each split the venue applied to a held position is replayed where the runner booked it, the instant the venue applied it, after the fills of its name the venue matched before it there — an order landing behind the instant's first point, or a resting order an earlier point of it filled, is struck in the old shares — the quantity it changed, the last price divided by the ratio of the split it names, the cash it paid in lieu — and at each end every position is replaced by what the runner held there, at the runner's mark, under zero where that was, so a split's lost shares are never marked and a move to an end's mark is not counted again at the next fill. A run stored before runs kept their splits (`adjustments`) has none to replay, and its path holds a split's lost shares until the next end; one stored before holdings said their mark was under zero reads a position held there at the same price above zero, and the next fill of its name moves the path by twice that price on every unit held. Carries no parameter; its evidence carries the period-end reading beside it and the instant of the trough |
 | `maintenance_margin` | a book whose equity over its gross, with each period-end holding valued at that period's adverse extreme — a long at its lowest low, a short at its highest high, read in the shares held at the end, so a low printed before a split inside the period is divided by its ratio — fell below the `book.maintenance_pct` the hypothesis declares. Carries no parameter; skipped without a floor, and on a run that held nothing at any period end |
 | `position_size` | a position worth more, **or less**, than the hypothesis says it should be |
-| `max_hold` | a position held longer than the hypothesis allows: `days` in calendar days, `trading_days` in the sessions it was held across — the period ends of a daily return period, one per UTC day that holds a point, so a weekend or a holiday inside a hold adds nothing where nothing is stamped on it; no calendar is read, so a US equity's Friday post-market below a bar of a day, stamped past 00:00 UTC, makes Saturday one, and the evening before a weekday holiday the holiday (`docs/backlog.md` row 241). A closed position is timed from its entry fill to its exit fill, one still open when the window closes to that close; an attached construct on what it added to its host at period ends, a floor on the hold rather than a ceiling |
+| `max_hold` | a position held longer than the hypothesis allows: `days` in calendar days, `trading_days` in the sessions it was held across — the period ends of a daily return period, one per UTC day that holds a point, so a weekend or a holiday inside a hold adds nothing where nothing is stamped on it; no calendar is read, so a US equity's Friday post-market below a bar of a day, stamped past 00:00 UTC, makes Saturday one, and the evening before a weekday holiday the holiday. A closed position is timed from its entry fill to its exit fill, one still open when the window closes to that close; an attached construct on what it added to its host at period ends, a floor on the hold rather than a ceiling |
 | `trading_hours` | a fill outside a stated daily session, or a position not opened and closed inside one session — held overnight, or still open when the window closes: `session` is clock times on one day, `tz` the zone the clock is kept in, so daylight saving moves the session with the market. The evidence names the earliest and the latest fill outside it and the earliest and the latest position held outside it, each on the zone's clock |
 | `leg_edge` | a card whose named leg did not earn its place: in a fold that closed one of that leg's spells, the annualised Sharpe of their returns — `pnl_net / notional`, net of the leg's own fill costs — below `min_sharpe`. A spell belongs to the fold that closed it; one still open at the window's close counts nowhere; a fold whose spells cannot vary — one spell, or spells that returned the same, or the same but for the last bits of the arithmetic — scores zero; a leg that never closed one is skipped, not failed, and every skip says so in its evidence |
-| `edge_per_trade` | a card whose trades do not pay on average: its mean net edge per closed trade, in basis points of the position opened, less a margin of that mean's errors, at or below `min_bps`. The margin starts as a number of normal errors, `normal_margin`: the larger of `k_se` and the expected maximum of `trials` standard normals — 0 at 1 trial, 0.52 at 2, 2.28 at 50, 3.05 at 500 — where `trials` is the card, every card of the hypothesis before it that ran to a result and traded, under any objective, and the `prior_trials` its family declares tried outside kanso (*Card* above), so a hypothesis's first card is held to 0 only where no grid is declared. It is then struck on the error's own degrees of freedom: over `p` periods that closed a trade the edge over its error is a Student's t of `p − 1` degrees of freedom and the error reads low by `√((p − 1)/p)`, so `margin` is that t's quantile at the normal's chance of clearing `normal_margin`, times `√(p/(p − 1))` — at `k_se` 1, 2.60 errors over two periods, 1.15 over eight, 1.02 over sixty; as the fiftieth card, 39 over two, 3.1 over eight, 2.36 over sixty. The evidence carries `trials`, `prior_trials` — the declared part of it — `expected_maximum`, `normal_margin` and `margin`. The edge and its error are the per-trade objective's arithmetic over the whole window as one fold — the error read period by period, so a session's clips that move together count as one session's worth — and they are the `net_bps_per_trade` and `net_bps_per_trade_se` the card's digest records. A card that closed no trade has no edge and fails, and so does one whose trades all closed in one period — one trade, or one session's clips — at any `k_se`: its error would read zero whatever its trades did, so it has none, and its evidence says how many periods held a trade (`periods_with_trades`) |
+| `positive_folds` | a card whose objective was positive in fewer of its `[research] folds` than `min_positive_folds`: the arithmetic and the evidence of `walk_forward_consistency`, which certification judges on the research window, taken of the card's own run — against its host's run for an attached construct and its hold's where it is measured against one — so an edge one fold earned and the others did not is a discard and never a keep, at no engine run beyond the card's. Never carried unasked: the classifier may name it among the constraints, or you state it in `required_constraints`, with its count set from one to the fold count — every fold positive is the count equal to `[research] folds`, a value you state and never a default. `[research] folds` lowered beneath a registered count is refused wherever a run or a card is set up under it (exit 3), naming the count, since no card could meet it: set the folds back, or change the count and re-pin |
+| `edge_per_trade` | a card whose trades do not pay on average: its mean net edge per closed trade, in basis points of the position opened, less a margin of that mean's errors, at or below `min_bps`. The margin starts as a number of normal errors, `normal_margin`: the larger of `k_se` and the expected maximum of `trials` standard normals — 0 at 1 trial, 0.52 at 2, 2.28 at 50, 3.05 at 500 — where `trials` is the card, every card of the hypothesis before it that ran to a result and traded, under any objective, and the `prior_trials` its family declares tried outside kanso (*Card* above), so a hypothesis's first card is held to 0 only where no grid is declared. It is then struck on the error's own degrees of freedom: over `p` periods that closed a trade the edge over its error is a Student's t of `p − 1` degrees of freedom and the error reads low by `√((p − 1)/p)`, so `margin` is that t's quantile at the normal's chance of clearing `normal_margin`, times `√(p/(p − 1))` — at `k_se` 1, 2.60 errors over two periods, 1.15 over eight, 1.02 over sixty; as the fiftieth card, 39 over two, 3.1 over eight, 2.36 over sixty. The evidence carries `trials`, `prior_trials` — the declared part of it — `expected_maximum`, `normal_margin` and `margin`. The edge and its error are the per-trade objective's arithmetic over the whole window as one fold — the error read period by period, so a session's clips that move together count as one session's worth — and they are the `net_bps_per_trade` and `net_bps_per_trade_se` the card's digest records. The periods are the run's `[research] return_period`, not its sessions: under a period shorter than a day, one session's clips spread over its hours are read as that many periods, clearing the two-period floor with the margin's degrees of freedom counting hours, so a session's clips count as one session's worth at `return_period = "1d"` alone. A card that closed no trade has no edge and fails, and so does one whose trades all closed in one period — one trade, or one session's clips — at any `k_se`: its error would read zero whatever its trades did, so it has none, and its evidence says how many periods held a trade (`periods_with_trades`) |
 | `sizing` | an order the harness refused at the boundary — one a `sizing` rule forbids, or an entry built by hand that the book cannot fund: the rule, the instrument, the instant and the book held. Recorded by the runner, chosen by no one |
 
 **A session is a clock in a zone, read date by date.** `trading_hours {session: "09:30-16:00",
@@ -1351,7 +1546,7 @@ So a strategy flat by its last fill of the day passes, and one that buys at 15:5
 attached construct's with its host's fills, because a venue that takes no order outside the
 session refuses either. The session is the same on every date: no calendar of early closes is
 on file, so on a day the market closed at 13:00 a fill at 14:00 is judged against the stated
-close (`docs/backlog.md` row 169). It is the gate to require when the strategy's own clock is
+close. It is the gate to require when the strategy's own clock is
 two constants in `strategy.py` that the loop may edit, and when the data runs past the session
 — quotes from 04:00 to 20:00 in New York, a venue printing round the clock — so a card could
 close against an extended-hours quote that no market order would have been filled at.
@@ -1370,13 +1565,16 @@ on the periods the card traded in. A card whose trades earn nothing clears `k_se
 one time in six, on two sessions as on two hundred — measured on such cards trading once a
 session on 2 to 30 sessions of 252, 0.15 to 0.16 of them passed, where a margin read as normal
 errors passed 0.31 on two sessions and 0.18 on ten; where sessions hold unequal numbers of
-heavy-tailed clips it was up to 0.18 (`docs/backlog.md` row 196). So a lane that draws
+heavy-tailed clips it was up to 0.18. So a lane that draws
 hundreds of cards would pass such a card every sixth one at a fixed margin; holding each card
 to the expected maximum of the cards drawn so far, when that is the larger, makes the count
 that pass grow with the logarithm of the search instead of its length — over 500 cards at
 `k_se` 1, about 3.3 rather than 79, most of them among the first fifty, while the search is
 narrow and `k_se` is the bar. That count is a sum of each card's chance, so it holds however
-alike the cards are (`docs/backlog.md` row 190 says what it leaves open). A real edge pays for
+alike the cards are. It bounds how many pass, not whether one does: were the 500 independent,
+the chance that at least one passed would be 0.97 at `k_se` 1, 0.90 at 2 and 0.49 at 3,
+computed from the normal tail, and alike cards lower it. A pass is not a keep: the card must
+still beat the best on the objective. A real edge pays for
 that bar: simulated on forty clips a session that share a session's luck, as the thousandth
 card, an edge of +1.5 bp a clip passed 0.44 of the time over 60 sessions and 0.88 over 122,
 and +1.0 bp 0.10 and 0.38. On a hypothesis scored on a contribution it is not a choice: the
@@ -1463,13 +1661,14 @@ point — a print of the instant that follows it, which moves the mark — and t
 of a later instant settles the difference into the balance before anything else is done with
 it. A stage node books funding into its sleeves the same way, because its venue is simulated
 and settles none; an account a broker keeps settles its own, and a sleeve on one would not
-book it (`docs/backlog.md` row 15). A stage replays the catalog, so a deployed sleeve is
+book it — though no stage runs on one: `kanso portfolio deploy` refuses a `clock: wall` client
+(`docs/cli.md`). A stage replays the catalog, so a deployed sleeve is
 handed and pays the settlements the catalog holds for its window — loaded from a file, or
 fetched by the OKX package's `okx_funding` loader, which serves the exchange's settled rates
 for its last three months (`docs/adapters.md`) — and a held perpetual pays nothing past the
-last settlement loaded (row 107). And
+last settlement loaded. And
 neither margin nor liquidation is simulated: what bounds a perpetual book is the sleeve's
-room, `max_leverage` and the `maintenance_margin` gate (`docs/backlog.md`).
+room, `max_leverage` and the `maintenance_margin` gate.
 
 Every held period is judged rather than an average of them, because a size instruction is
 broken by one period that breaks it. For a construct attached to a host, the host's quantity is
@@ -1486,18 +1685,30 @@ what a resting limit or stop entry would add. `submit_entry` is cut to it, and s
 leg an overlay asks for, with the legs before it counted. An entry a strategy builds by hand is
 not rebuilt at another size, and only the funding question is asked of it: one that would take
 gross exposure past `max_leverage` of the book is refused inside the handler that placed it as
-`unfunded_order`, and the card is a `discard` carrying a `sizing` gate. An order list is judged
+`unfunded_order`, and the card is a `discard` carrying a `sizing` gate. An entry built by hand
+and sent from a handler the engine runs inside kanso's own submission — `on_order_submitted` —
+is taken as kanso's own order and is not asked the funding question: measured on 2026-10-17 on
+a capital of 100,000, a sleeve whose entry was 1,000 shares bought a million more that way. A
+`sizing` rule denies `submit_order` to a researched strategy, and in a book such an order is
+refused as `book_entry`, so the gap is an unsized sleeve's run alone. An order list is judged
 whole, what each order closes freeing room for the next, and a bracket's exits are not asked.
 A modify is asked nothing: `modify_order` is the engine's own, so an entry placed small and
 grown by a modify, or a resting one moved to a price at which it opens more, is held neither
 to the room nor to the funding question, and the room reads it at its new size and price from
-then on (`docs/backlog.md` row 123). A `sizing` rule denies `modify_order` to a researched
+then on. A `sizing` rule denies `modify_order` to a researched
 strategy, so the gap is an unsized sleeve's. On a pair's
 ex-date the venue restates the held leg at the day's first point, which may be the other leg's;
 until the held leg prints again its last price is restated by the split's ratio, for the balance
-and for the room, and the runner marks it the same way at a period end. `position_size` still judges a position against the capital
-(`docs/backlog.md`), and under a `sizing` rule no entry reads the room: the budget is entered
-whole at every entry, whatever the balance (row 76).
+and for the room, and the runner marks it the same way at a period end. `position_size` still
+judges an unsized position against the capital while the room is read on the smaller of the
+capital and the balance, so after a loss a position that takes the whole room reads below a
+`min_pct` near 100 and fails it; under `book.reset: monthly` the balance returns to the
+capital at each month's first period end while the cushion lasts, which bounds that gap to the
+rest of a month. Under a `sizing` rule the room is not read: a full-book entry is the whole
+budget however much the book has lost, so a sized sleeve that has lost part of its book
+borrows the rest to enter, one that has lost all of it still enters on borrowed money alone
+(below), and under a `book` policy it pays the carry on what it borrows and can breach
+`maintenance_pct`.
 `self.balance` reads the number, and a read costs what the sleeve's orders gained since the
 last one rather than what they hold: each event of each order — a fill, and the two a modify
 adds — is folded in once, as the engine hands it to the sleeve, so a sleeve may read it on
@@ -1528,7 +1739,11 @@ last quote that is not `ask > bid > 0`, as a locked or crossed one is, which 48 
 prints met, and as level one is under `depth` while a side of the book is empty — is marked at
 its last trade or bar close, never at that quote's mid, and with neither at its cost. Nothing
 kanso sizes, reserves or measures reads it: the room reads `balance`, and a card is measured on
-the runner's equity, which `balance` mirrors.
+the runner's equity, which `balance` mirrors. `balance`, and the runner's equity a card is
+measured on, mark a name at the mid of its last quote whatever that quote shows, so a quote with
+one side at zero marks a long at half the side it shows: 100 held, bought at 10.02, read at
+5.01 on a quote of 0.00/10.02. The Massive quote loader drops a row with a side at or below
+zero; a `csv_parquet` load writes it as given.
 
 **A `book` policy changes the equity a card is measured on** (`docs/workspace.md` has the
 keys). The runner applies it once, at each period end of the extraction, in one order: the
@@ -1552,11 +1767,18 @@ so a stressed reset book carries its extra cost across months rather than having
 absorb it, and its drawdown is the more conservative for that. The engine enforces no margin
 and charges no financing here — kanso's instruments carry no margin rates — so none of this
 is delegated to the venue. A sized sleeve gets no special case: a full-book entry that
-borrows pays the carry and can breach the floor (row 76) — at entry, once its balance is below
+borrows pays the carry and can breach the floor — at entry, once its balance is below
 `maintenance_pct` of the budget, since the ratio a long holds the instant it is bought is about
 its balance over the budget (`docs/workspace.md`, `book`).
 
-The policy has edges, each recorded in `docs/backlog.md` row 86. `maintenance_margin` reads
+The policy has edges. A balance read at a period's last point is read before that end's carry
+and transfer, which the harness books when the next period's first point arrives.
+On a paper or live stage the node restarts at the version's capital every window, and only the
+cushion and the last settled period end carry across a restart (`docs/workspace.md`, `book`),
+so under `reset: monthly` a surplus over the capital that a window holds at its close, after
+its last month turn, never reaches the cushion, and a deficit it holds there is made good
+without drawing on the cushion.
+`maintenance_margin` reads
 end-of-period holdings, so a position opened and closed inside one period is never judged,
 and so does `max_drawdown`; `intraday_drawdown` is the gate that reads the fall between
 the ends, on the path through every fill.
@@ -1593,12 +1815,18 @@ held, which the proposer sees with its next cards. Nothing is spent grinding on 
 could never validate. `position_size` stays as the backstop, and under the rule it judges
 **entry fills** as a share of the budget — gathered per order, because the venue fills a
 market order past a quarter of the bar's volume as two events — rather than period-end
-marks, which a leveraged leg drifts through between two closes. A flip is `submit_exit(old)`
-then `submit_entry(new, side)` in the same handler: the exit in flight nets the old leg to
-nothing before the new one sizes, so one leg at a time needs no leverage. A sized overlay
-(`docs/constructs.md`) names `Clip(instrument, side)` and the harness sizes it to the
-overlay's own budget; the host's own share and the overlay's clips are told apart by a
-ledger over the clip orders, so `self.held(id)` and `ctx.book` are the host's and
+marks, which a leveraged leg drifts through between two closes. `position_size` under a
+`sizing` rule and `trading_hours` count a position from its fills alone and apply no split the
+venue applied to it: across a split that adds shares, a sale of the restated shares runs the
+count past zero and reads as opening the other side, an order of it counting as an entry
+wherever it leaves the count further from zero than it found it, and across one that takes
+shares away the sale reads as closing part of the position; either way a position reads as
+held to the window's close. A
+flip is `submit_exit(old)` then `submit_entry(new, side)` in the same handler: the exit in
+flight nets the old leg to nothing before the new one sizes, so one leg at a time needs no
+leverage. A sized overlay (`docs/constructs.md`) names `Clip(instrument, side)` and the harness
+sizes it to the overlay's own budget; the host's own share and the overlay's clips are told
+apart by a ledger over the clip orders, so `self.held(id)` and `ctx.book` are the host's and
 `ctx.clips` the overlay's, even in one name. A refused card places no order and is not a
 trial. The rule is scope: a `best` earned under one sizing is not compared with a card run
 under another, so adding or changing it clears the best — as does changing the objective,
@@ -1628,7 +1856,8 @@ leave the evidence empty, and none of them is read as a named instrument having 
 its place.
 
 **Who chooses them.** `constraints` is the classifier's list, rewritten on every
-classification. `required_constraints` is yours, and classification does not read or write it.
+classification. `required_constraints` is yours: classification never writes it, though the
+classifying model is shown it with the rest of the file.
 Both are evaluated, yours first, and a gate you require is not reprised by a model that names
 it too. A card gate the toolbox declares `required_for` the objective — `edge_per_trade` on a
 contribution — must be in one of them with every parameter set, and either list satisfies
@@ -1651,16 +1880,17 @@ which passed every gate it is still held to.
 When a card's number is an improvement rather than an accident. Three clauses, and together
 they are the loop's whole defence against fitting noise.
 
-**A metric arrives with its own noise floor.** The objective is computed on each of the
-research window's contiguous folds; the metric is their mean, and `metric_se` is the error
-of that mean read off the series it is a mean of — the per-period returns for a contribution
-or a Sharpe, the per-trade edges taken period by period for a per-trade objective. A
-candidate is compared with the run's best by their difference, and an improvement counts
-only when that difference clears `max(min_delta, k_se × se)`, where `se` is the larger of
-two errors: the candidate's own `metric_se` — the error of the number that would become the
-best — and the error of the difference. `min_delta` is the operator's smallest interesting
-difference, in the objective's units, and `k_se` how many of that larger error it must
-clear. Both parameters are fixed at classification, before any result is seen.
+**An improvement is judged on the error of the difference.** The objective is computed on
+each of the research window's contiguous folds; the metric is their mean, and `metric_se` is
+the error of that mean read off the series it is a mean of — the per-period returns for a
+contribution or a Sharpe, the per-trade edges taken period by period for a per-trade
+objective. A candidate is compared with the run's best by their difference, and an
+improvement counts only when that difference clears `max(min_delta, k_se × se)`, where `se`
+is the error of the difference (below). `min_delta` is the operator's smallest interesting
+difference, in the objective's own units — basis points of the capital per return period for
+a contribution, basis points of the position per trade for a per-trade edge, an annualised
+Sharpe for a Sharpe, over a hold or not — and `k_se` how many errors of the difference it
+must clear. Both parameters are fixed at classification, before any result is seen.
 
 The error was once the spread of the fold means over the root of their count: four numbers,
 three degrees of freedom, scattering from half to one and a half times the true error card
@@ -1676,47 +1906,142 @@ their variance reported 0.62 to 0.84 of the error the edge really had; read peri
 period, 0.97 to 1.15. Each is widened for the serial correlation the series shows across
 periods, at Newey–West's customary lag (four at a hundred periods), and never narrowed: the
 spread of fold means it replaced was robust to correlation inside a fold without saying so,
-and this is what keeps that robustness. How well that holds, and where it falls short, is
-`docs/backlog.md` row 171. A relative or benchmark objective's error is the paired one
-wherever the two runs share their periods: a contribution's per-period differences, a
-difference of Sharpes by Memmel's correction of Jobson–Korkie, a per-trade edge's difference
-linearised period by period. That one number is the card's, the redundancy floor's, a
-certificate's `±` and every deflation gate's.
+and this is what keeps that robustness. It holds as far as the series is independent from one
+period to the next, and falls short at strong persistence: simulated in October 2026 on 400
+windows each, in four folds, the mean error over the spread of the metric read 1.04 for a
+contribution of 122 independent periods, 1.04 for a Sharpe of 250, and 0.87 for a contribution
+of 122 periods of an AR(1) at 0.5, whose long-run variance is three times its variance —
+Bartlett's known shortfall at that lag, 0.86 in theory. A relative or benchmark objective's
+error is the paired one wherever the two runs share their periods: a contribution's
+per-period differences, a difference of Sharpes by Memmel's correction of Jobson–Korkie, a
+per-trade edge's difference linearised period by period. That one number is the card's, the
+redundancy floor's, a certificate's `±` and every deflation gate's. A per-trade objective's
+error has as many degrees of freedom as there are periods that closed a trade, less one, not
+trades, and is used as a normal error: on `p` such periods it reads low by `√((p − 1)/p)`, and
+on a card whose trades all closed in one period — one trade, or one session's clips — it is
+zero, which the keep floor and a certificate's `±` take as an edge known exactly, and on which
+the deflation of a per-trade hypothesis skips, which passes. The digest's
+`net_bps_per_trade_se` is `null` below two such periods and `edge_per_trade` fails such a card;
+the objective's own error does neither.
 
 The keep rule reads the same pairing between two cards. Each card keeps what it was measured
 from (Card, above), and the best stands where a relative objective's host stands: the
 difference is the candidate's statistic less the best's, fold by fold, and its error is the
 paired one that objective would read — the per-period differences of two contributions,
-Memmel's for two Sharpes, two per-trade edges' linearisations differenced period by period —
-widened for serial correlation like any other. Two cards over the same sessions share most
-of their day-to-day noise, so a refinement has a difference far better known than either
-number, and two unrelated strategies one less well known than either. The bar takes the
-larger error, so it is never lower than the one the candidate's own error struck before the
-rule paired: an unrelated strategy is held to the error of its difference, and a refinement
-to its own error, as it was. Measured over 4,000 synthetic draws of a lane earning 15 bp a
-day at 120 bp of spread over 250 sessions, at `k_se` 0.5 and 1: an unrelated strategy no
-better than the best was kept 0.36 and 0.24 of the time on its own error and is kept 0.31
-and 0.16, the rate `k_se` states, `1 − Φ(k_se)`; a refinement truly worth +3 bp a day, its
-difference known to 1.5 bp a day, is kept 0.26 and 0.001 of the time, and the same edit with
-nothing in it 0.004 and in none of the draws, the rule deciding every draw of the two as its
-own error did. Struck on the difference's error alone, the bar kept that refinement 0.93 and
-0.82 of the time and the edit with nothing in it 0.30 and 0.16: on a difference known that
-well, no bar keeps more of the one without keeping more of the other. `edge_per_trade`'s
-margin, which grows with the search, is not part of the comparison: it holds the card's own
-trades to their own error before the keep rule is asked, as it always has. Where the best
-card kept no measurement — one recorded before cards kept theirs — or the two do not pair,
-because what they were measured under moved between them, the bar is struck on the
-candidate's own error alone. The `card` event of every card the rule compared with a best
-carries the comparison as `keep`: the best's sha7, the `difference`, its `se`, whether it
-was `paired`, and when it was not, `unpaired`, saying why; the card's own error is its
-`metric_se`.
+Memmel's for two Sharpes, over a hold too, where the hold is in both and cancels, two
+per-trade edges' linearisations differenced period by period. Each is widened for the serial
+correlation of what is left once the shared part cancels: a contribution's and an edge's by
+the factor of their differences, and two cards' Sharpes by the larger of each run's factor and
+the factor of the difference's own period-by-period influence, since an edit's effect can
+persist from one session to the next when neither run's returns do. That last widening is the
+keep rule's alone: an objective's own error — a Sharpe over a hold, a marginal Sharpe — keeps
+each run's factor, so it moves nothing a card's `metric_se`, a certificate's `±` or a
+deflation gate reads. Measured on 250 synthetic
+sessions whose two runs shared their noise and each carried an edit's own following an AR(1)
+at 0.5, a Sharpe pair widened by its runs' factors alone read 0.59 of the spread its
+differences had; widened by the difference's too, 0.84, where a contribution reads 0.83 —
+Newey–West's lag of four at 250 periods catches most of that persistence and not all, so on
+such a lane a change worth nothing is kept about 0.21 of the time at `k_se` 1 rather than
+0.16.
+
+Two cards over the same sessions share most of their day-to-day noise, so a refinement has a
+difference far better known than either number and is held to that, and two unrelated
+strategies have one less well known than either and are held to that. The candidate's own
+error is not a floor under the bar: it is the error of the number, not of the difference.
+Struck on the larger of the two, as the rule was until this one, a local edit was held to
+several errors of its difference — five on the lane below — and at any one rate of keeping
+edits worth nothing, that keeps fewer real ones than a bar on the difference. Computed from
+the errors of the 2,333 paired comparisons a workspace of 15,753 cards had recorded by
+2026-11-27, where the card's own error set the bar in 97.7% of them: a true step of half the
+card's own error is kept 8.5% of the time under that bar, and 39.6% under a bar on the
+difference alone at the same 1.63% rate of keeping a change worth nothing.
+
+So `k_se` states that rate. A candidate no better than the best clears `k_se` errors of its
+difference about `1 − Φ(k_se)` of the time — 0.31 at 0.5, 0.16 at 1, 0.067 at 1.5, 0.023 at
+2, 0.0062 at 2.5, 0.0013 at 3 — per comparison, however noisy the objective, because the
+error already grows with the noise: a `k_se` raised for a noisy objective counts its noise
+twice. Measured on kanso's own arithmetic over 4,000 synthetic draws of a lane earning
+15 bp a day at 120 bp of spread over 250 sessions, the best and a local edit sharing the
+lane and the difference between them known to 1.5 bp a day, a fifth of either card's
+error: scored on its contribution, the edit with nothing in it is kept 0.310, 0.160 and
+0.018 of the time at `k_se` 0.5, 1 and 2, an unrelated strategy no better than the best
+0.314, 0.153 and 0.020, and a refinement truly worth +3 bp a day — two errors of its
+difference, 0.39 of its own — 0.936, 0.842 and 0.490, `Φ(2 − k_se)`, where the bar on the
+larger error kept it 0.278, 0.0005 and never, and the empty edit 0.004 and never. Scored on
+its Sharpe over a hold of 4 bp a day at 100 bp of spread, the empty edit is kept 0.307, 0.153
+and 0.016, the refinement 0.929, 0.828 and 0.454, and Memmel's error reads 1.05 of the
+spread the differences had across draws. The rate holds for a difference spread over many
+periods. One held in a handful is never far from one of its own errors, whatever its size:
+on the same lane over 400 draws, an empty edit that moved one session was kept 0.48 of the
+time at 0.5 and 0.24 at 1, one that moved two to five sessions 0.36 to 0.38 and 0.22 to
+0.25, and at 2 none of the first and at most 0.005 of the second.
+
+**The rate is per comparison, and a run makes many.** Every proposal edits the current best,
+so where none of them is worth anything each card is kept with the same chance `p`, and the
+run reaches `[research] stall_k` misses in a row after `(1 − (1−p)^k) / (p (1−p)^k)` cards on
+average — at the template's 30, about 2×10⁵ at `k_se` 0.5, 1,100 at 1, 104 at 1.5, 44 at 2,
+33 at 2.5 and 31 at 3, against 39 at the 1.6% the rule before this one kept a change worth
+nothing at `k_se` 1 on the workspace above. So `k_se` also sets how often a lane stalls, and
+with it how often a stall's research gates and certification, `explore_after_stalls` and
+`park_after_stalls` are reached. And each keep of nothing moves the best on noise the next
+comparison starts from: the research number a run ends on is inflated by its path, which
+certification's deflation prices by counting every card as a trial and not by the path. In the
+edge audit's simulation of that path on the pairings the
+workspace above recorded — not kanso's arithmetic — 300 cards of edits worth nothing lift the
+best 1.8 of its own errors under the rule before this one, and 5.4, 3.6, 2.0 and 0.2 under
+this one at `k_se` 1, 1.5, 2 and 3. A `k_se` is the classifier's to choose with both in view.
+
+**A pin keeps the rule its `k_se` was chosen for.** A hypothesis pinned before this rule chose
+its `k_se` for the larger of the two errors, and the same number means a lower bar here. So a
+pin records the keep rule its cards are judged under, `keep_rule` in its pins: every pin from
+this release on is `paired`, and a row pinned before holds no key and reads `own_floor`, under
+which a card is judged on the larger of its own error and the difference's as before, its
+`keep` comparison saying `floored`. A re-pin — `kanso hyp add`, or a classification — moves
+it to `paired`, records `keep_rule` on its `repinned` event, and `hyp add` prints the keep rule
+with the rate its `k_se` now keeps a change worth nothing at; `hyp show` names the rule. The
+rule is not scope: a best kept under one is a best under the other, so the move clears
+nothing.
+
+**More of the same trade is more contribution.** A contribution is bp of the capital a period,
+so a card that holds the best's book at a larger size improves it by that much, its
+difference paired period by period with the best's: a pure size-up is kept whenever the
+best's own number clears `k_se` of its own errors, where the floored rule held it to `k_se`
+errors of the card — ten times as many for a tenth more. A contribution lane can therefore
+climb in size to what the hypothesis lets a card hold — under a `sizing` rule its
+`max_position_pct` and `max_leverage` of the book, otherwise what its card gates admit — and
+the keep rule does not stop it, because the objective the hypothesis is scored on counts the
+larger book as the better one; a ceiling on size is the hypothesis's to state. A Sharpe, a
+Sharpe over a hold and a per-trade edge do not move with size.
+
+**Equal is not better, to the last bit.** A difference within a billionth of the larger of the
+two metrics and the card's own error is one number computed twice, and no keep at any bar,
+with `tied` on its comparison: under an objective a scale does not move, a best rescaled
+scores what it scored to about 10⁻¹⁶, and its error of the difference rounds to zero or near
+it. Measured on 2,000 rescales of a Sharpe and a Sharpe over a hold and 500 of a per-trade
+edge, a bar on the difference alone kept 585, 594 and 61 of them at `k_se` 1; none is kept.
+`edge_per_trade`'s margin, which grows with the search, is not part of the comparison: it
+holds the card's own trades to their own error before the keep rule is asked, as it always
+has. Where the best card kept no measurement — one recorded before cards kept theirs — the
+two do not pair, because what they were measured under moved between them, or the error of
+their difference is not a positive number, the bar is struck on the candidate's own error
+alone, the one error there is; a candidate no better than a best known as well is kept there
+`1 − Φ(k_se / √2)` of the time, 0.36 at 0.5 and 0.24 at 1, since the difference of two
+numbers that share nothing has √2 times either's error. An error that is not a number keeps
+nothing. The `card` event of every card the rule compared with a best carries the comparison
+as `keep`: the best's sha7, the `difference`, the `se` the bar was struck on, whether it was
+`paired`, and when it was not, `unpaired`, saying why, `floored` under a pin's older rule and
+`tied` for a difference that is rounding; the card's own error is its `metric_se`.
 
 The folds are `[research] folds` equal spans of the calendar, not of the sessions, and a
 return period belongs to the fold its end falls in. So the metric is a mean of folds and not
 of periods: every fold weighs the same however many sessions it holds, and a fold that holds
 none scores zero and is averaged in like the rest. Over a research window of months the
 folds hold nearly as many sessions each and the two means nearly agree; over a window of a
-few sessions they need not, and that is the window a certificate measures (below).
+few sessions they need not, and that is the window a certificate measures (below). Nothing
+checks that a research window holds a return period in every fold. A one-day window at a
+`return_period` of `1d` holds one: three of four folds score zero, the metric is a quarter of
+what the day earned, and its error is zero, so the keep rule's bar and the redundancy floor are
+`min_delta` alone.
 
 Here is the rule on the filter. The hypothesis carries `min_delta: 0.0` and `k_se: 1.0`;
 the neutral baseline above scored `0.000000`, and withholding entries in the first half of
@@ -1816,7 +2141,10 @@ judgement call would hand the model a veto. The lane and `best` go back to the n
 the run that no check has marked drifted, else to the run's base; the cards since the last
 check are marked not aligned, so no rewind or re-seed starts from them; the reason reaches
 the run's next proposals, and the proposals of the hypothesis's later runs; and a
-`misaligned` escalation tells you. The run carries on from ground that was checked.
+`misaligned` escalation tells you. The run carries on from ground that was checked. A keep a
+check rewinds still counts as a keep toward `stall_k` and the phase, which go by a card's status
+and never its `aligned` mark, so a run whose every keep is rewound for drift never stalls and its
+search never leaves the local phase.
 
 **The proposer is told the directions earlier runs were refused.** A run's proposals are
 shown the reasons this run was rewound for — the newest three, in the user turn — and, as
@@ -1929,9 +2257,13 @@ exactly as a cold one does.
 
 **Code that could reach around it never executes.** The `strategy_integrity` gate is a
 syntax-tree check run *before* the backtest, not after. Imports are matched by full dotted
-path against an allow-list of exact leaves; every path that reaches the data catalog is
+path against an allow-list of exact leaves; every import path that reaches the data catalog is
 denied by name, as are the builtins and modules that would let a strategy open a file or
-read a wall clock. A path names a module, not what the module holds, and the path is all
+read a wall clock. The `time` module is denied and the engine's clock and timers are refused as
+attributes, but `datetime` is allowed and none of its reads of the machine's clock is refused:
+`datetime.datetime.now()`, `datetime.datetime.utcnow()` and `datetime.date.today()` pass the
+gate, and a strategy that decides on one behaves one way on a card and another on a replay or a
+stage. A path names a module, not what the module holds, and the path is all
 the gate reads: what an allowed module holds from elsewhere — `typing` holds the `operator`
 module — and what a dotted read off an imported module reaches are not resolved, and are among
 the spellings the gate does not follow, listed at the end of this section. The gate imports no
@@ -1985,7 +2317,9 @@ string; `__getstate__`, `__reduce__` and `__reduce_ex__`, which hand back an ins
 attributes all at once; `__builtins__`, and a builtin function's `__self__`, which is the
 builtins module and so `open`; and `__traceback__` with the frame attributes, which walk up
 into the harness's own frames. A denied attribute named in a format field —
-`"{0.cache}".format(self)` — is refused as the attribute is.
+`"{0.cache}".format(self)` — is refused as the attribute is, and so is one named as the
+keyword of a class pattern, `case object(__class__=c)`, which reads it as `.__class__`
+does.
 
 Two further denials are about corporate actions rather than about capability, both are
 listed in the same gate's output, and both name their reason there so a proposer can act on
@@ -2017,7 +2351,12 @@ every attribute kanso's own classes set on `self`. What it leaves to the author 
 `config_cls`, a modifier's `construct`, `evaluate` and `on_data`, the engine's `on_*`
 handlers and the dunders. The rule is the same sized or not; under a sizing rule an
 override is also a size knob no attribute scan could see. A binding made through another
-object — a module-level function handed the strategy — is not one the scan follows.
+object — a module-level function handed the strategy — is not one the scan follows. What the
+base owns grows with kanso, private names included, and `CHANGELOG.md` does not announce every
+name it adds. Stored bytes that bind a name a later kanso adds to the base — a card's or a
+version's, which certification, composition, a replay and a stage run as stored — are not
+scanned again there: a method of that name can raise where the harness reaches it, an attribute
+of it is replaced, and nothing names the clash.
 
 ```
 $ kanso research card demo_mr --desc "keep the close column index on self._close"
@@ -2062,16 +2401,18 @@ not, and `apply` on any receiver, since which one is an order it cannot tell. Me
 2026-10-18 in a book of one and alone, on a capital of 100,000: a buy of a million sent on the
 bus bought it, a modify sent there and an `OrderUpdated` applied to a resting exit of 1,000 at
 100 each sold 5,000 at 5.00, and an `OrderFilled` sent to `ExecEngine.process` was recorded as
-a fill at a price no venue printed (`docs/backlog.md` rows 209 and 210).
+a fill at a price no venue printed.
 
-The gate refuses by spelling, and what it does not follow is a spelling (`docs/backlog.md`
-row 211). The engine's class held under the name `self` — the first parameter of a
+The gate refuses by spelling, and what it does not follow is a spelling. The engine's class
+held under the name `self` — the first parameter of a
 module-level function handed `Strategy` — reaches the engine's own `submit_order`. A module an
 allowed leaf holds passes on its path: `from typing import operator` is the `operator` module,
 `from dataclasses import inspect` the `inspect` module and `from nautilus_trader.model.data
 import pickle` the `pickle` module. A dotted read off an imported module is not followed:
 `import nautilus_trader.model` binds the package `nautilus_trader`, through which
-`nautilus_trader.execution` reads a package the allow-list refuses, `from nautilus_trader
+`nautilus_trader.execution` reads a package the allow-list refuses, and
+`nautilus_trader.persistence.catalog` the engine's data catalog, which the engine has imported
+by the time a strategy runs, `from nautilus_trader
 import model` reaches `pickle` as `model.data.pickle`, and a module kept under another name
 is read there unfollowed. A class or a function an allowed leaf takes from a module that is
 not allowed passes with it: the engine's `resolve_path`, which `nautilus_trader.trading.config`
@@ -2079,9 +2420,26 @@ holds and which imports whatever path it is handed as a string, and the builtin 
 numpy holds as `numpy.lib._datasource._open`. And numpy, allowed whole, opens a path or a URL
 with `numpy.lib.npyio.DataSource`, maps a file with `numpy.lib.format.open_memmap` and loads a
 shared library with `numpy.ctypeslib.load_library`, past the file functions the gate names.
-Each reaches what the gate refuses when it is spelt directly. A strategy that gets past the
-gate that way meets only the run-time checks, which a sleeve run alone does not have (row
-209) and a book has for the engine's own methods alone (*Stages*).
+numpy also opens a path with `numpy.fromregex`, `numpy.lib._datasource.open` and
+`numpy.ma.mrecords.fromtextfile`, starts a process with `numpy.f2py.run_main` and
+`numpy.test()`, and runs f2py's command line when `numpy.f2py.__main__` is imported, which in a
+card's child process ends the card as a `crash`. Each reaches what the gate refuses when it is
+spelt directly. A strategy that gets past the gate that way meets only the run-time checks,
+which a sleeve run alone does not have and a book has for the engine's own methods alone
+(*Stages*).
+
+The rule on the base's names reads only a top-level `class` statement it ties to the base: one
+whose base it resolves — as itself, through an import alias, as a module's attribute, or
+through a top-level class of the file that does — or one such a class names among its bases. So a class under an `if` or a `try`, one made in a function or by
+`type()`, and one deriving from a base held under an assigned name (`Base = KansoStrategy`) or
+read off another attribute may bind a name the base owns and pass. Nor does the gate refuse a
+store on what a strategy imports: an assignment to an attribute of a module or a class it
+imports from kanso — `harness.session_of = …` on `kanso.nautilus.strategy`, or
+`Session.segment = property(…)` — passes, and changes what every sleeve in its process is
+handed, a shared book's members and a stage's versions included. The harness's own rules read
+New York time through `segment_of` and `minute_of`, which such a store does not move; the part
+of the session a `period_stops` record names is read as `self.session` reads it, and moves with
+it.
 
 ## Delivery
 
@@ -2108,7 +2466,7 @@ what the venue fills, and with it every order a sleeve sends because of a fill o
 position one leaves. Every quote and print the venue applies is also there to be matched again
 when a command lands, which is where the two code paths part (below). A tape that carries
 prints reported long after they were struck moves the venue with them, as it already moved the
-sleeve and the marks (`docs/backlog.md`). A level-two book was never filtered this way and is
+sleeve and the marks. A level-two book was never filtered this way and is
 left alone. `kanso doctor` checks the engine's filter and the remedy as engine facts.
 
 kanso batches a coincident grain — every bar at one `ts_init`, then every quote, then
@@ -2132,8 +2490,8 @@ a change lands after the sleeve's handler for that change: the engine hands the 
 venue and the sleeve before it settles the commands due then, so the handler sees the order
 sent, and the next point's handler sees it on the book — a print at the same instant, held
 behind its marker, already sees it there. Both paths alike. Book changes of several instruments at one instant
-are still handed over one instrument at a time: a book cohort is not a cross-section
-(`docs/backlog.md`). A strategy that counted its book calls counts instants now, and a
+are still handed over one instrument at a time: a book cohort is not a cross-section. A
+strategy that counted its book calls counts instants now, and a
 `best` struck on a book hypothesis before this is not comparable with a card after it.
 
 **Whether a feed is marked is the hypothesis's.** It used to be read off the points: a stream
@@ -2195,7 +2553,7 @@ different orders on the two paths, and parity and the required `parity_replay` c
 gate fail. Since v0.15.0 applies the quotes and prints the venue used to skip, that happens
 more often, so a subject that passed `parity_replay` on 0.14.0 can fail it: on 60 seeded tapes
 of a sleeve sending entries, exits and cancels with no latency, 29 failed at a tolerance of
-zero where 14 had (`docs/backlog.md`).
+zero where 14 had.
 
 **How much a point fills depends on where it lands.** A print *at* a resting order's price fills
 it by the print's own size and no more, so the honesty of that fill is the honesty of the print:
@@ -2221,13 +2579,13 @@ another at its price, is credited size the tape never showed. No setting of the 
 fill model fills such a point by its own size without withholding a repeated print; under
 `touch` and `through` kanso leaves the engine's fill as it is, and under `print_through` a fill
 model of kanso's own replaces it — a zero-quantity fill among the fills a fill model answers
-ends the engine's fill before it fills what is left whole, which `kanso doctor` checks (below,
-`docs/backlog.md`). A print also stands as the top of the book on both sides, at its price and size, until the next quote: a market
-order sent on it fills that size at the print's price and the rest one increment worse. `kanso
-doctor` checks the fill by size at the price, the quote credited again, the whole fill beyond
-it, two orders at one price each credited a point whole, a point beyond two orders filling only
-the better-priced, the print standing as the book and why `liquidity_consumption` stays off as
-engine facts.
+ends the engine's fill before it fills what is left whole, which `kanso doctor` checks (below).
+A print also stands as the top of the book on both sides, at its price and size, until the next
+quote: a market order sent on it fills that size at the print's price and the rest one
+increment worse. `kanso doctor` checks the fill by size at the price, the quote credited again,
+the whole fill beyond it, two orders at one price each credited a point whole, a point beyond
+two orders filling only the better-priced, the print standing as the book and why
+`liquidity_consumption` stays off as engine facts.
 
 **Under `print_through` only a print through a resting order fills it, and a taker fills on the
 quote in force.** The venue's fill model is kanso's own there (`kanso.nautilus.tape`): the
@@ -2251,8 +2609,8 @@ had made 280 to 1,389 a session, and filled 4,455 of 4,456 market orders at the 
 when it landed — 133 of them, whose first point after their delay was a print, on the quote
 before the first one at or after their delay, and 26 of those at another price, −6 to +5 ticks;
 the other, on COIN, landed on a print outside the quote and was refused, where the first quote
-at or after its delay would have filled it at the price of the quote before
-(`docs/backlog.md`). Where a sleeve sends no
+at or after its delay would have filled it at the price of the quote before. Where a sleeve
+sends no
 cancel the venue's rule is built not to part the two code paths: the engine judges whether an order
 is marketable from a bid and an ask of its own, which the research path's second match after a
 command lands and a print with an aggressor leave apart on the two, but while a quote is in
@@ -2267,7 +2625,21 @@ behind a modify, one not traced — and a second generator, with a split, points
 they reached the venue and cancels of one order, found five tapes only the print rules part,
 and a third, adding IOC and FOK limits and empty sides, five more, one of them a tape whose
 script sends no cancel, and 22 on which the two paths record one instant's fills in another
-order, none traced (`docs/backlog.md` rows 105 and 163).
+order, none traced. Nor is a node's fill always reproducible on a loaded machine: measured on
+2026-10-10, of 12,600 seeded runs under the print rules as v0.15.0 shipped them, made 21
+processes at a time, 37 whose fills parted between the two paths agreed when run again alone,
+and two batches of the same 1,080 runs under `touch`, made nine at a time on the tree before
+it, gave different node fills on six. What the node's fills depend on is not established;
+`kanso replay parity` and `parity_replay` compare intents, so such a run moves their answer
+only where a sleeve acts on its fills.
+
+The simulated venue knows no short-sale restriction and no trading halt. A short taken on a
+name down a tenth from its prior close fills at the bid, where the rule would let it rest only,
+and a market order sent during a halt fills against the quote in force under `touch` and
+`through`; the print rules refuse it once a print trades outside the quote. `massive_trades`
+keeps neither a print's exchange nor its conditions (`docs/adapters.md`), so a reopening print
+is not told from any other, and a sleeve that must not short into the restriction withholds
+shorts under a rule of its own from the prior close.
 
 In the match it triggers, a trade print reaches a resting order only from the side that can
 trade with it: for that match the engine moves only the ask down for a seller's print and only
@@ -2275,7 +2647,7 @@ the bid up for a buyer's, so a buyer's print below a resting buy does not fill i
 a seller's print or one with no aggressor does. The print still stands as both sides of the
 book, so once a command lands the research path, matching every resting order again (above),
 fills a resting buy that a buyer's print went through, and fills all of it; the node's venue
-does not (`docs/backlog.md`). Under `print_through` neither does: the rule keeps the side a
+does not. Under `print_through` neither does: the rule keeps the side a
 print hit on every match. What side a print carries is therefore a fact about the data,
 and a trade file that records none is loaded with no aggressor rather than a guessed one
 (`csv_parquet`); a buyer's label on those prints used to leave every buy resting under them
@@ -2337,7 +2709,12 @@ fills at the print's price, and pays the half-spread when that is inside the quo
 nothing when the print hit the far side. A maker filled at its own price inside the quote — on
 a print through it under the print rules, or on a print at it under `touch` — pays both unless
 the model states a maker schedule (below). Of several quotes at one instant the one read is
-the last the venue applied there. The harness reads the same quote: the engine hands a sleeve
+the last the venue applied there. The quote a fill is read against is its name's last as
+published, in the share count it was printed in. A split restates the venue's book but not that
+quote, so on an ex-date a fill struck at the restated book before the split name quotes again
+is compared with a quote in the old count: a sale after a reverse split, or a buy after a
+forward one, then reads as inside the quote and pays the half-spread and `slippage_bps`. The
+harness reads the same quote: the engine hands a sleeve
 a fill before the point the venue made it on, so a fill a quote made arrives against the
 quote before, and the harness strikes it again when its own quote is delivered and books the
 difference, which keeps `self.balance` equal to the equity the runner strikes. Under `spread:
@@ -2358,7 +2735,7 @@ the touch on a quoted name is stated as `slippage_ticks`; `cost_scenario`'s `fix
 `slippage_bps` are charged where the runner charges them and nowhere else. `cost_stress`
 multiplies what each fill recorded, and a touched fill recorded no spread: on a quoted lane
 whose model states no commission, no sale fee and no `slippage_ticks`, a touched fill records
-nothing and no multiple moves it (`docs/backlog.md` row 224).
+nothing and no multiple moves it.
 
 **A dated spread is read at the instant a fill's price was struck at.** Under `spread: dated`
 (`docs/workspace.md`) a fill not struck at the touch pays half the width of the row its
@@ -2471,8 +2848,13 @@ construction, and a composed version that carries such an overlay is measured an
 under both grains, so a stage sees what composition measured.
 
 **A point's session is the New York minute it covers.** A `strategy.py` may not import
-`zoneinfo`, so the harness hands a sleeve New York time as values (what a strategy can still
-reach past that is `docs/backlog.md` rows 253 and 254): `self.session` is the `segment` —
+`zoneinfo`, so the harness hands a sleeve New York time as values (a strategy can still reach
+the zone past them by spellings the gate does not follow — `splits.ZoneInfo("America/New_York")`
+through the `splits` that `kanso.nautilus.strategy` binds, and
+`unix_nanos_to_dt(self.data_time).tz_convert("America/New_York")` through the allowed
+`nautilus_trader.core.datetime` — so reading the session from `self.session` rather than from a
+daylight-saving rule of its own is asked of a strategy and not enforced): `self.session` is the
+`segment` —
 `pre` from 04:00, `rth` from 09:30 to 16:00, `post` to 20:00 and `overnight` otherwise — the
 New York `day` and the `minute` of that day of the instant a nanosecond before `data_time`.
 kanso stamps a bar at its close, so that is the last minute the bar covers, whatever its
@@ -2499,7 +2881,8 @@ its host's as `session_of(ctx.ts_event)`, which `kanso.nautilus.strategy` hands 
 session` or `session = …` in the class body — is refused by `strategy_integrity` once its
 workspace runs a kanso that has it, and `kanso doctor`'s `base names` check names it; rename
 yours. Of a card's or a version's stored bytes, kanso scans again only those a research run
-begins from, at its baseline, and `kanso doctor`'s `base names` check reads only
+begins from, at its baseline, and those a sleeve book holds, which `kanso book card` scans as
+the book's `strategy_integrity` and runs none of, and `kanso doctor`'s `base names` check reads only
 `hypotheses/<id>/strategy.py`. Every other step runs them as they were stored: certification
 (`kanso cert run`), composition (`kanso strat compose`, and the one that follows a passing
 certificate), the measurement a deploy, a promotion or a demotion makes again of a version at
@@ -2538,7 +2921,14 @@ point is matched against anything, the simulated exchange cancels every resting
 order in that instrument, rescales every open position, and resyncs the portfolio index
 behind the change. The cancel is the matching engine's own, applied at once whatever the
 venue's latency and landing nothing else with it; an order still in flight to the venue is
-not resting, and lands in the old share count (`docs/backlog.md` row 165).
+not resting, and lands in the old share count. A split restates the book with one quote, and
+the matching engine keeps a bid and an ask of its own that a side shown at size zero does not
+move: measured on 2026-10-09, after a quote showing no ask, a one-for-ten reverse split left the
+engine's ask at the old count's 10.01, and a buy resting at 99.00 filled there on a seller's
+print at 99.90. A book no quote has set gains a quote, after which each print puts the side its
+aggressor did not trade against back to that quote, so until a later point or a landing
+command sets that side from the book a resting order can fill at a price nothing traded at
+after the split.
 
 It is the venue and not the strategy because a strategy is too late. A sleeve handles a
 point only after the exchange has already matched against it, so a take-profit resting
@@ -2548,7 +2938,13 @@ return on a bookkeeping change. Cancelling standing orders across a corporate ac
 what a broker does anyway, which is why a deployment against a real broker loads none of
 this. Both of kanso's simulated venues load the same module, so a backtest, a replay and a
 paper stage apply a split at the same instant, and `kanso replay parity` compares the two
-code paths across one at a tolerance of zero.
+code paths across one at a tolerance of zero. Under a stated latency the two paths land a
+command due at an instant at different points when that instant's first point is another
+venue's: the research engine lands it behind that point, and the node's venue at its own
+venue's next point after applying it, or at the instant's flush marker. Where that point
+applies a split, a card fills the order in the old shares and a replay or a stage in the new
+ones, and `kanso replay parity`, which compares intents, calls the two identical while their
+equity parts.
 
 The account is not repaired, and cannot be. `Position.avg_px_open` is read-only in the
 engine and no adjustment rescales it, so from the closing fill onwards the engine's own
@@ -2564,7 +2960,19 @@ out in cash, as an issuer pays them, at the last price in the old count — the 
 the ex-date: the venue writes the amount on the split's own adjustment, the extraction
 books it into cash at the split and into the trade the position closes as, and the harness
 books the same amount into `balance` when the venue announces the split, so the three read one
-number. A position under one new lot is paid out whole and closes at the split.
+number. A position under one new lot is paid out whole and closes at the split. A trade's
+size, average prices and profit match each split adjustment to the latest split of its name
+effective at or before the print of the point that applied it, and replay the split ahead of
+every fill of that instant. So two splits the venue applies at one point both read the later
+split's ratio, and a fill the venue matched between a delayed point's print and its
+publication, or at the split's instant before the split, is replayed after it; the equity
+curve, `adjustments` and the fill path book each split at the instant the venue applied it.
+
+No other cash moves with a corporate action: an ordinary dividend or a return of capital is not
+credited to a position held through its ex-date, so a run on a dividend payer measures its
+price return alone. A dividend reaches a sleeve only as the `corporate_action` point it is
+handed in `on_data` when it was declared, and a split schedule holds no key but `ex_date` and
+`ratio`.
 
 **A period is read in the shares held at its end.** The catalog keeps every price as it was
 published, in the share count of the instant it was printed at, so a period holding an
@@ -2584,6 +2992,11 @@ applies no split. A price of the split name printed in shares the venue has not 
 into is read back into the shares it still holds. The run keeps each split it
 applied to a held position (`adjustments`), and the path `intraday_drawdown` reads replays
 them where the runner booked them.
+
+The stage's end-of-window book — the open positions `monitor run` sums a stage's gross and net
+exposure from — is not restated: each position is marked at the last price its name printed in
+the window, as published, so a window that ends after a split its name has not printed since
+values the restated shares at the old count's price.
 
 **A window holding a split you have not declared is refused.** When the run's data carries a
 `corporate_action` point of kind `split` whose ex-date falls inside the window, and the
@@ -2626,7 +3039,14 @@ judge. kanso validates the plan against structural invariants — every required
 every parameter inside its range, at least one gate at each of the three stages — and sends
 the complaints back to the same model, then to the next tier up; a plan still invalid after
 that fails the step. With no model configured there is nothing to fall back on and the step
-exits 2.
+exits 2. The required cert gates are `embargoed_window`, `publication_lag`, `parity_replay`,
+`walk_forward_consistency` and `research_plateau`, the last two with every parameter set:
+they read the research window alone and are judged at a stall before the certification window
+is (below), so whether they run is not the planner's decision and how high their bars sit is.
+The other three are held to being present, not to their parameters: `embargoed_window` planned
+with no `min_fraction`, `publication_lag` with no `tolerance_s` and `parity_replay` with no
+`ts_ns` each skip, and a skip passes. A plan pinned without them is refused where it is read,
+as one without its correction is.
 
 **A search is corrected for, from its second draw.** Every objective has exactly one
 deflation gate, the one whose library file `deflates` it — `deflated_sharpe` for the
@@ -2651,9 +3071,9 @@ remedy: run `kanso cert plan demo_mr --replan` to plan again
 ```
 
 The requirement counts cards and the gate counts candidates and trials. `n_trials` is what a
-certificate is stamped with, a baseline and a crash among it; the gate takes its expected
-maximum over the candidates, under every objective, and its spread from the trials defined
-above. While fewer than two cards are candidates at all it skips, which passes — nothing has
+certificate is stamped with, a baseline and a crash among it; the gate prices the
+candidates, under every objective, as draws, and reads what a draw with no edge does from the
+trials defined above. While fewer than two cards are candidates at all it skips, which passes — nothing has
 yet been chosen over anything. A subject behind two candidates or more with fewer than two
 trials of its objective is refused before anything runs (exit 2): that search has a spread
 nobody can read, and a deflation that cannot read it skips. A grid the family declares
@@ -2670,8 +3090,10 @@ error: demo_mr has 3 cards that ran and traded behind it and 1 of them scored un
 remedy: research it further with `kanso research begin demo_mr` until two cards are scored under wf_contribution_bps
 ```
 
-From the second trial on, the carried strategy is deflated by the expected maximum of every
-candidate behind it, the cards of the earlier objective among them. A daemon stall on such a
+From the second trial on, the carried strategy is deflated by every candidate behind it, the
+cards of the earlier objective among them — draws no row of its own objective holds, each
+priced as one more draw of the rows' null where the stored series price the search, and among
+the draws of the expected maximum where they do not. A daemon stall on such a
 best does not certify it either, and the run goes on. The other route is `cert run --sha` of
 a card scored under the objective before the re-pin: the plan was made for the objective
 the hypothesis has now, and carries that one's correction, which skips on a number in other
@@ -2707,39 +3129,74 @@ The `cert run --sha` route is closed the same way. A card scored on `wf_contribu
 objective, so a plan made for the new one, which rightly leaves the gate out, is refused for it
 (exit 2), naming the gate, at any number of cards, with certifying the best as the remedy.
 
-**A stall certifies only a best whose correction passes on research data.** The correction
-reads the research window and the trials alone, and a certificate is the conjunction of the
-gates that judged, so a best the correction refuses on research data fails its certificate
-whatever the certification window shows — the reason a best at or below zero is not
-certified at a stall either. Reading the window then buys a verdict already known, and every
-read of it is one more look at the one sample research never saw. So at a stall the plan is
-made in the lane, and the correction judged at the planner's threshold on the measurement the
-best's newest card kept — by the gate's own `evaluate`, on the context certification builds
-for it, with that research run in the run's place — running nothing. A card measured under
-another `[research] folds`, `return_period` or capital, or another criteria version, or one
-that kept no measurement, is no reading of the arithmetic certification would use: the lane
-judges nothing. The settings are read from `kanso.toml` as it stands at the stall, as the
-certification child reads them, not as the lane read them when it started, so one edited
-under a running daemon is the one both judge by. A card the lane cannot read judges nothing
-either, and goes to the child, which never reads it. Nor does the lane judge on a snapshot
-that cannot support a claim, where certification judges no correction and whose failing
-certificate is how that snapshot reaches the operator, so a stall on one is never spared. Whatever the lane read, the certification child it starts
-runs the research window first and judges the correction again on it before it reads the
-certification window — on a snapshot that cannot support a claim it runs neither window, and
-the failing certificate it writes is recorded beside a precheck that judged nothing and says
-why. A refusal in either place spares the stall — no certification window read, no
-certificate, no failure counted toward `n_fail`, the hypothesis back in the queue at −1 — and
-the `stalled` event records the precheck (`docs/cli.md`). A correction that judged nothing
-spares nothing: a plan carries none before the search's second draw, card or declared
-setting, and a gate that skips on the research run would skip in the certificate too.
-`cert run` by hand is never spared.
+**A stall certifies only a best whose research gates pass on research data.** Six cert gates
+say `reads: research` in their library files: the three corrections, `walk_forward_consistency`,
+`overfit_probability` and `research_plateau`. Each reads the research window's runs, the trials
+and the measurements their cards kept, and nothing of the certification window — `tests/criteria/test_library.py` judges every one of them on a context
+whose certification slots hold an unrelated run and holds it to the same verdict — and a
+certificate is the conjunction of the gates that judged, so a best one of them refuses on
+research data fails its certificate whatever the certification window shows — the reason a best
+at or below zero is not certified at a stall either. Reading the window then buys a verdict
+already known, and every read of it is one more look at the one sample research never saw. So
+the research gates are judged first, in a fixed order: the plan's correction, then the others in
+the plan's order, then `research_plateau` last, since it alone costs backtests — two of the
+research window for every parameter it moves.
+
+At a stall the plan is made in the lane, and the correction and the folds judged at the
+planner's values on the measurement the best's newest card kept — by each gate's own
+`evaluate`, on the context certification builds for it, with that research run in every run's
+place — and `overfit_probability`, where the plan carries it, on the trials' stored
+measurements, running nothing, so the plateau is recorded as left to the child. A plan that
+carries no correction yet says so and goes on to the folds. A card measured under another `[research]
+folds`, `return_period` or capital, or another criteria version, or one that kept no
+measurement, is no reading of the arithmetic certification would use: the lane judges no gate
+that reads it. `overfit_probability` reads none of those settings — the trials' stored
+measurements on the card's grid, which the child reads too — so the lane judges it on a card
+measured under other settings all the same, and a selection it refuses there starts no child.
+It holds each trial to the capital, currency and venue model that card was struck under, not to
+the file's: a best carded before an edit to `[research] capital` is ranked among the trials
+struck at its own capital, and the cards after the edit, which stalled it, are no rows beside
+it.
+The settings are read from `kanso.toml` as it stands at the stall, as the certification child
+reads them, not as the lane read them when it started, so one edited under a running daemon is
+the one both judge by. A card the lane cannot read judges nothing either, and goes to the child,
+which judges on the research run it makes — `overfit_probability`, which reads the stored
+measurements there too, judging nothing where the best's own cannot be read. Nor does the lane judge on a snapshot that cannot support a claim, where
+certification judges no research gate and whose failing certificate is how that snapshot
+reaches the operator, so a stall on one is never spared. Whatever the lane read, the
+certification child it starts runs the research window first and judges every research gate on
+it before it reads the certification window — the plateau's backtests made only once every
+cheaper one has passed — and stops at the first that refuses; on a snapshot that cannot support
+a claim it runs neither window, and the failing certificate it writes is recorded beside a
+precheck that judged nothing and says why. A refusal in either place spares the stall — no
+certification window read, no certificate, no look, no failure counted toward `n_fail`, the
+hypothesis back in the queue at −1, or −3 while parked (`[research] park_after_stalls`) — and
+the `stalled` event records the precheck, every
+reading under `gates` (`docs/cli.md`). A gate that judged nothing spares nothing: a plan carries
+no correction before the search's second draw, card or declared setting, and a gate that skips
+on the research run would skip in the certificate too. A certificate the child goes on to write
+records each research gate as the child read it, never judged again: a card another lane records
+while the certification window runs moves nothing in it, and each of the plateau's backtests is
+paid once in that certification. A stall the child spares on the plateau writes no certificate,
+so its best stays certifiable, and every later stall of the same best starts a child that runs
+the research window and its moves again, to the same refusal.
+`cert run` by hand is never spared: every research gate is judged, the plateau's backtests are
+not made once another has refused (the certificate says so), and the certification window is
+read regardless. A stall that would certify under a pinned plan this kanso cannot run is not
+recorded: the refusal is raised before the `stalled` event is written, so
+`reseed_after_stalls`, `explore_after_stalls` and `park_after_stalls` do not count it, and the
+lane records `lane_failed`, naming `kanso cert plan ID --replan`, at every such stall until the
+plan is made again. A stall that would not certify is recorded whatever plan is pinned: one
+with no best scored above zero, one whose best a certificate already judged under its pin, the
+pinned plan and the installed engine, and one whose search cannot be priced yet.
 
 The lane's reading is the certificate's exactly — measured on the research suite's
-synthetic workspace, a card the loop itself measured, the probability, the expected maximum
-and the trial counts agree to the last bit — wherever nothing moved between the card and the
-stall that those guards cannot see. Several things can, and these are the ones known. A run
-upgraded mid-way to a build that changed how a return is struck is carded by both builds
-under one criteria version, since an edit between two builds of one version moves no
+synthetic workspace, a card the loop itself measured, the probability, the resampled null's
+rows, block and seed and the bar they strike, and the trial counts agree to the last bit —
+where that null decides and where it clears, since its draws are seeded from the rows — and so do the folds — wherever nothing moved between
+the card and the stall that those guards cannot see. Several things can, and these are the ones
+known. A run upgraded mid-way to a build that changed how a return is struck is carded by both
+builds under one criteria version, since an edit between two builds of one version moves no
 criteria digest; and a criteria version names no engine, so a patch of the engine within
 the supported range moves a return under the same one. Certification resolves inputs afresh
 instead of reading them off the card — the warmup prefix, from the catalog as it stands,
@@ -2797,18 +3254,21 @@ engine version — every gate with the numbers it decided on, or the reason it j
 ```
 $ kanso cert run demo_mr
 verdict    demo_mr · f729a53 · pass
-gates      6 judged · 6 pass · 0 fail · 0 skipped
-           pass  embargoed_window      certification=10.14987087722001, min_fraction=0.5, objective=net_edge_bps, research=9.986729903397118
-           pass  publication_lag       n_datasets=1, published_too_early=[], tolerance_s=0.0, unknown=[]
-           pass  parity_replay         compared=850, divergence=None, engine=20261015T115647Z-engine-6ca3f78, engine_intents=850, engine_released=40950, engine_stream=81d5de5ba8556a06e9e1c0c790c94921f7d4fdb766d8b4f817cbd2bc1c6558ca, identical=True, max_ts_delta_ns=0, node=20261015T115633Z-node-6ca3f78, node_intents=850, node_released=40950, node_stream=81d5de5ba8556a06e9e1c0c790c94921f7d4fdb766d8b4f817cbd2bc1c6558ca, ts_ns=0
-           pass  cost_stress           metric_a=5.146082462397, metric_b=0.14229404757398897, mult_a=2.0, mult_b=3.0, objective=net_edge_bps
-           pass  bootstrap             drawn_from=105, limit_pct=15.0, mdd_p95=0.36279330750000277, n=1000, objective=net_edge_bps, objective_ci90=[7.7637008358315, 12.235547163365215], resampled=sessions, statistic=edge_bps
-           pass  deflated_edge         edge_bps=9.986729903397118, expected_maximum_bps=1.8114901175757312, min_probability=0.95, prior_trials=0, probability=0.9999999999999918, scored_trials=2, standard_error_bps=1.0651735278786558, trades=1003, trial_spread_bps=3.485274634516859, trials=2
+gates      8 judged · 8 pass · 0 fail · 0 skipped
+           pass  embargoed_window          certification=10.14987087722001, min_fraction=0.5, objective=net_edge_bps, research=9.986729903397118
+           pass  publication_lag           n_datasets=1, published_too_early=[], tolerance_s=0.0, unknown=[]
+           pass  parity_replay             compared=850, divergence=None, engine=20261123T012403Z-engine-6ca3f78, engine_intents=850, engine_released=40950, engine_stream=81d5de5ba8556a06e9e1c0c790c94921f7d4fdb766d8b4f817cbd2bc1c6558ca, identical=True, max_ts_delta_ns=0, node=20261123T012358Z-node-6ca3f78, node_intents=850, node_released=40950, node_stream=81d5de5ba8556a06e9e1c0c790c94921f7d4fdb766d8b4f817cbd2bc1c6558ca, ts_ns=0
+           pass  walk_forward_consistency  folds=[9.125628298744713, 11.861214496587886, 11.581928536689706, 7.3781482815661645], min_positive_folds=3, objective=net_edge_bps, positive_folds=4
+           pass  research_plateau          dropped=[], floor=2.4966824758492794, keep_fraction=0.25, n_backtests=8, n_fields=4, objective=net_edge_bps, perturb_pct=10.0, perturbations=[{'field': 'entry_z', 'direction': 'up', 'value': 2.2, 'metric': 11.416982463589926}, {'field': 'entry_z', 'direction': 'down', 'value': 1.8, 'metric': 8.965624926453094}, {'field': 'exit_z', 'direction': 'up', 'value': 0.55, 'metric': 9.267995951345217}, {'field': 'exit_z', 'direction': 'down', 'value': 0.45, 'metric': 10.436990288278363}, {'field': 'lookback', 'direction': 'up', 'value': 66, 'metric': 11.539589326698463}, {'field': 'lookback', 'direction': 'down', 'value': 54, 'metric': 8.807022144637795}, {'field': 'notional', 'direction': 'up', 'value': 11000.0, 'metric': 9.986729903397102}, {'field': 'notional', 'direction': 'down', 'value': 9000.0, 'metric': 9.98672990339708}], unperturbed=9.986729903397118
+           pass  cost_stress               metric_a=5.146082462397, metric_b=0.14229404757398897, mult_a=2.0, mult_b=3.0, objective=net_edge_bps
+           pass  bootstrap                 drawn_from=105, limit_pct=15.0, mdd_p95=0.36279330750000277, n=1000, objective=net_edge_bps, objective_ci90=[7.7637008358315, 12.235547163365215], resampled=sessions, statistic=edge_bps
+           pass  deflated_edge             bar_bps=2.0079178823818356, block=7, edge_bps=9.986729903397118, effective_periods=223.16813530832218, excluded={'unmeasured': 0, 'other_objective': 0, 'off_grid': 0, 'other_reading': 0, 'unreadable': 0}, family_wise=0.050000000000000044, level=0.95, method=reality_check, min_probability=0.95, prior_trials=0, probability=1.0, reading_share=1.0, readings=1, resamples=999, rows=2, scored_trials=2, seed=2ba8827bc689baa5, standard_error_bps=1.0651735278786558, stored_probability=1.0, subject_row=0, t=9.37568353138307, tail=65, trades=1003, trials=2, unstored=0, unstored_probability=1.0, widest=1.0115457240153072
 objective  net_edge_bps 10.149871 ± 1.322442
 power      resolves 4.202 at 80% · se 1.69 on the certification window from research's 9.987 ± 1.065 · embargoed_window passes 1.00 at the research estimate, 0.00 at zero
+per trade  net 10.16 bp ± 1.319 by session (t 7.7) · 425 trade(s) on 105 session(s)
 hold-out   look 1 of 2025-01-06..2025-05-30 by demo_mr
 pins       engine 1.231.0 · plan 1 · snapshot 4592f8c0dbed3f78ec2f9278f239c5ca080abf029a69553e9c2a8212c394a062 · trial 4
-written    /…/certificates/demo_mr/f729a53-heb6db7b-4-p1-e1.231.0.yaml
+written    /…/certificates/demo_mr/f729a53-h860b93a-4-p1-e1.231.0.yaml
 source     /…/certificates/demo_mr/f729a53.py
 next       kanso cert show demo_mr
 ```
@@ -2830,8 +3290,7 @@ the sessions it holds, the window's dispersion over each fold's count. A fold th
 period at all scores zero, and adds nothing to the error: Monday to Sunday in four folds
 leaves the last, from Saturday morning on, empty, and the week above is certified at
 `(10 + 25 + 45 + 0) / 4 = 20`. Only a window whose folds hold the same number of sessions
-each is certified at its mean per session; `docs/backlog.md` row 110 says what closing the
-difference would take.
+each is certified at its mean per session.
 
 **A certificate also records its window's net per trade** (`net_per_trade`), struck from the
 certification run its gates judged and never from a second run of the window: the mean net
@@ -2859,8 +3318,9 @@ A subject whose hypothesis declares a `benchmark` is certified against a hold of
 leg over each window — two more runs of the one runner, from the subject's own request for
 that window with the strategy replaced — and every gate that measures the objective reads the
 certification hold beside the certification run and the research hold beside the research
-run. `param_plateau` moves the subject's parameters and re-runs the subject alone: the hold
-it is differenced against stays the one it was measured against.
+run. `param_plateau` and `research_plateau` move the subject's parameters and re-run the
+subject alone: the hold it is differenced against stays the one it was measured against, the
+certification hold for the first and the research hold for the second.
 
 `latency_stress` asks whether the result survives a slower route than it was measured on.
 A venue model states one `latency_ms`, and every fill a run has was decided under it — an
@@ -2883,8 +3343,36 @@ rule states one. `cert plan` and `cert run` do not check it again: the gate read
 recorded on the card it judges, and a card recorded at zero — from a run begun before the
 rule, or one that went on past an upgrade — is skipped as any latency of zero is.
 
-`param_plateau` is defined around an edge and nowhere else. Its floor is a fraction of the
-unperturbed objective, and a fraction of a loss lies above the loss: at −10 and a
+`research_plateau` is `param_plateau` on the research window: the same arithmetic and the same
+evidence keys, each numeric parameter of the subject's own moved `perturb_pct` both ways and the
+subject run over the research window again at each setting, every move held to `keep_fraction`
+of the unperturbed research score. It is required of every plan with both its parameters set,
+because a result that survives only the setting the search landed on was fitted to it, and it
+is judged before the certification window is read, so a stall it refuses reads no certification
+window. Its unperturbed score is the one the search selected, which selection inflated, so a
+sound strategy keeps less of it under a move than it keeps of a certification score. A
+parameter that sizes the position moves a contribution in proportion to the move, under either
+plateau, so a `keep_fraction` above `1 − perturb_pct / 100` refuses every strategy that declares
+one — measured on the research suite's saw-tooth, a notional moved from 5,000 to 4,500 took
+`wf_contribution_bps` from 11.3242 to 10.1917, a ratio of 0.9000, and left `net_edge_bps` and
+`wf_sharpe_net` where they were. The planner sets `keep_fraction` knowing both: the invariants
+it is shown state each. A move at which the strategy refuses its setting kept nothing — its
+configuration class rejecting the moved value, the harness refusing an order it placed there,
+or its own code raising: the card ran where the search left it, so the move is recorded with no
+`metric` and what raised under `raised`, and the gate refuses the subject — a stall spared on
+that evidence, a certificate by hand failed on it — where a refusal of the certification would
+refuse every certification of such a best, at every stall. A fault of a moved run that is not
+the strategy's — one of kanso's own refusals, a catalog that could not be read, a process out of
+memory — says nothing of the move and refuses the certification, as it does a run that is not
+moved. A move of the certification window that raises still refuses the certification, as any
+run of that window that raises does, after the window was read: no certificate is written, so
+the look it took is not counted. `param_plateau` stays the
+planner's to include: it holds each move to a fraction of the certification score, after the
+certification window is read.
+
+`param_plateau` is defined around an edge and nowhere else, and so is `research_plateau`. Its
+floor is a fraction of the unperturbed objective, and a fraction of a loss lies above the loss:
+at −10 and a
 `keep_fraction` of a half the floor is −5, so a perturbation that changed nothing would read
 as failing to keep half of the result, and one that merely lost less would pass. An
 unperturbed objective at or below zero therefore fails the gate before any parameter is
@@ -2897,7 +3385,9 @@ judged the subject and refused it, each is recorded as skipped with the reason a
 perturbation is run, nor the window read again — the gates are
 evidence for a pass, and a certificate whose window failed cannot pass — while the
 certificate lists its gates in the plan's order as before. A window gate that judged nothing
-spares nothing. `bootstrap` judges both of the numbers it records: the ninety-fifth
+spares nothing. `research_plateau` is spared the same way by the research gates judged before
+it: once the correction, the folds or `overfit_probability` have refused the subject, its
+backtests are not made and it is recorded as skipped, saying so. `bootstrap` judges both of the numbers it records: the ninety-fifth
 percentile of the resampled drawdown against `risk_limits.max_drawdown_pct`, and the
 ninety-percent band of the objective's statistic on the resample, which must reach above
 zero — a band that lies at or below zero says the population of trades carries no edge in
@@ -2909,8 +3399,8 @@ basis points of the capital per period, the unit of its value; every other objec
 resamples the **sessions that closed the trades**, every trade of a drawn session together,
 and reads off the drawn trades a mean edge per trade (`edge_bps`) or a Sharpe of their P&L
 annualised by the trades the row holds per year (`trade_sharpe`, a statistic of the
-Sharpe's family rather than the objective's own Sharpe of period returns — `docs/backlog.md`
-row 178). Sessions rather than trades for the reason the objective's own error is read
+Sharpe's family rather than the objective's own Sharpe of period returns). Sessions rather than
+trades for the reason the objective's own error is read
 period by period: forty clips of one session share that session's luck, and drawn one by
 one they read as forty independent draws — a band too narrow and a drawdown too shallow for
 a book that trades many times a day. Twenty clips of +5 bp on one session and twenty of −5
@@ -2921,21 +3411,117 @@ records what was drawn (`resampled`) and from how many units (`drawn_from`). Bef
 notional, beside a value in basis points of capital a day — off by the trades a day times
 their notional over the capital — so a version reproducing its certification could not
 pass paper; a certificate written then still carries that band, and composition does not
-reuse a band whose evidence does not name its statistic.
+reuse a band whose evidence does not name its statistic. A relative objective's band is the
+construct and its host together, not their difference: the resample is moved by the hold's
+level for a benchmark objective and by nothing for `marginal_wf_contribution_bps`,
+`marginal_net_edge_bps` and `marginal_wf_sharpe`, so their `objective_ci90` and its `high > 0`
+clause read the combined run. Composition never reuses an attached construct's band.
 
 `walk_forward_consistency` reads the research window alone: in how many of its folds the
-objective was positive, held to `min_positive_folds`. It once also required the certification
-estimate to beat the worst research fold, and that clause was deleted rather than made
-optional, because it measured nothing. Four research folds and a certification window a fold
-long are five draws of one quantity, so the certification draw is the lowest of the five a
-fifth of the time whatever the edge is, and selection inflates the research folds besides:
+objective was positive, held to `min_positive_folds`. It is required of every plan, with its
+count set, and judged at a stall before the certification window is read, so a best positive in
+fewer folds than the count reads no certification window. The count is the planner's, from one
+to the workspace's `[research] folds`; no rule asks every fold to be positive. It once also
+required the certification estimate to beat the worst research fold, and that clause was
+deleted rather than made optional, because it measured nothing. Four research folds and a
+certification window a fold long are five draws of one quantity, so the certification draw is
+the lowest of the five a fifth of the time whatever the edge is, and selection inflates the
+research folds besides:
 simulated in October 2026 on the layout of an operator's 153 certificates — the planner had
 chosen the gate for every one of them — the clause passed a true edge about 0.42 of the time
 after fifty trials and 0.24 after five hundred, whatever its size, and more certification
 data lowered it. A clause whose pass rate does not move with the quantity it
 tests only refuses sound candidates at random, and a parameter that switched it on would only
 offer a planner those refusals. Whether the certification window holds the edge is
-`embargoed_window`'s question, asked against the research estimate.
+`embargoed_window`'s question, asked against the research estimate. The folds the gate counts
+are the selected best's, which selection inflated, so after a search it refuses little:
+simulated, at zero edge the best of fifty passes `min_positive_folds` 3 with probability 0.98
+and 4 with 0.60, and an edge confined to one fold passes 3 at 0.97. `positive_folds` asks the
+same count of every card's own folds, before anything is selected on them.
+
+`overfit_probability` asks whether the search's selection holds out of sample: the probability
+of backtest overfitting, estimated by combinatorially symmetric cross-validation after Bailey,
+Borwein, López de Prado and Zhu (2014). The trials are the cards of the hypothesis's family that
+ran and traded — the set the corrections read — one row per strategy: the newest card of its
+bytes whose stored measurement shares the grid of the subject's newest card, the same window,
+periods, host and benchmark, and its reading, the capital, account currency and venue model its
+run was struck under, so two byte strings are two rows however alike their results, and identical
+results only tie. The reading is asked because the rows are ranked against each other: one book
+struck at another capital or charged under another cost model is another number, and rows a
+shift of reading sets apart rank apart on both halves of every split, so the pick holds its rank
+out of sample for the shift's sake and the estimate falls toward a pass. What a stored run does not hold is not
+asked, and a card that differs only there is a row: the warmup sessions it was fed before the
+window, and the budget a `sizing` rule sized it to — its pinned file's, or an attached
+construct's host's — with the bar sizes an overlay loads beside its host's. The research window is cut into `S = 2 × half_blocks` equal calendar blocks
+and every row, `N` of them, is scored on each by the objective's own fold arithmetic — a block that holds no
+period scores zero, as a fold does. For each of the `C(S, S/2)` ways of choosing half the
+blocks, the row with the best mean over that half — the first, where two tie — is the one the
+search would have picked; its mean over the other half is ranked among every row's, ties at
+their midrank, and the split is overfit when that rank `r` puts `r / (N + 1)` at or below a
+half. The estimate is the share of splits that are overfit, held to `max_pbo`. It deviates from
+the authors in one respect: a half's value is the mean of its blocks' values, kanso's own metric
+arithmetic, rather than the statistic recomputed over the half's concatenated periods. Its
+evidence states the estimate and the ceiling, the blocks and splits, the rows and which is the
+subject's, `oos_loss` — the share of splits whose pick lost out of sample, which judges nothing —
+and the search it could not read: `searched` and `prior_trials`, the draws the correction counts,
+the settings a declared grid adds being no row since nothing measured them here, and `excluded`,
+the strategies that made no row, by why their newest card did not — `unmeasured`,
+`other_objective`, `off_grid`, a window a re-pin moved or a family member's own,
+`other_reading`, a card from before `[research] capital`, `[research] broker` or
+`portfolio.yaml` was edited or before a re-pin moved the costs, and `unreadable`. It prices the search's current stretch alone, where the correction counts every
+draw. It reads stored measurements and runs nothing, so a stall judges it in the lane — on a
+card measured under other `[research]` settings or another criteria version too, which it reads
+none of — and the certification child reads the same matrix; it judges nothing without two
+rows, or with a grid holding fewer period ends than blocks. Reading them decodes each trial's
+measurement, one at a time, and keeps nothing of it but its block values, so the memory it
+takes is the grid's measurement and one trial's at a time, however many cards the search has,
+and the time grows with the cards and with what each holds — a scalper's thousands of trades a
+card cost more to read than a daily strategy's dozens. A stall
+whose plan carries the gate pays it in the lane and again in the child when it passes; one it
+refuses in the lane starts no child, so the child's run of the research window is spared —
+which is why the lane judges it rather than leaving it to the child as it leaves the plateau.
+`half_blocks` sets its own block count: `[research] folds` is unchanged by it. It is the planner's to include, from 2 to 8 `half_blocks` and
+`max_pbo` from 0 to 0.25, and it carries no `deflates`: it complements the correction and
+never replaces it.
+
+It prices the selection, not the edge. Measured on seeded synthetic matrices, forty to a cell
+(`tests/criteria/test_overfit_probability.py`, which fails when a cell moves): a block's value
+in units of the standard error of a trial's value over the whole window, so its noise is the
+root of the block count; `noise` carries no edge, `one row at` puts one trial three or six of
+those errors above noise, and `a climb to` puts one there and every other below it by a uniform
+share of the edge, the shape of a hill climb whose edits are worse than its best. Each cell is
+the share of matrices whose estimate was at or under 0.1, 0.25 and 0.5:
+
+```
+trials  drawn               half_blocks 2   half_blocks 4   half_blocks 8
+     2  noise               0.20 0.20 0.42  0.17 0.20 0.42  0.15 0.35 0.55
+     2  one row at 3        0.78 0.78 0.93  0.70 0.75 0.90  0.62 0.80 0.93
+     2  one row at 6        1.00 1.00 1.00  1.00 1.00 1.00  1.00 1.00 1.00
+     2  a climb to 3        0.55 0.55 0.72  0.25 0.38 0.62  0.25 0.42 0.68
+     2  a climb to 6        0.78 0.78 0.85  0.47 0.62 0.75  0.55 0.60 0.80
+    50  noise               0.03 0.15 0.68  0.03 0.10 0.55  0.00 0.12 0.60
+    50  one row at 3        0.30 0.55 0.90  0.05 0.38 0.78  0.10 0.50 0.93
+    50  one row at 6        0.95 1.00 1.00  0.93 1.00 1.00  0.97 1.00 1.00
+    50  a climb to 3        0.12 0.57 0.88  0.10 0.40 0.88  0.10 0.57 0.97
+    50  a climb to 6        0.60 0.82 1.00  0.70 0.93 1.00  0.85 0.97 1.00
+   500  noise               0.00 0.10 0.60  0.00 0.05 0.45  0.00 0.03 0.40
+   500  one row at 3        0.10 0.28 0.70  0.07 0.25 0.80  0.00 0.07 0.65
+   500  one row at 6        0.65 0.88 1.00  0.95 1.00 1.00  0.68 0.93 0.97
+   500  a climb to 3        0.20 0.50 0.85  0.07 0.60 1.00  0.03 0.55 0.97
+   500  a climb to 6        0.70 0.95 1.00  0.88 1.00 1.00  0.95 1.00 1.00
+```
+
+A value every trial adds to every block moves no rank, so trials that all share one edge score
+what noise scores, draw for draw, whatever the edge: a search of near-copies of one idea is
+refused as often as noise is. Noise passed 0.5 in 16 to 27 of forty at every
+size and block count, so a plan could carry the gate there and price almost nothing — the
+reason `max_pbo` stops at 0.25, where noise passed in at most 14 of forty with two trials and 6
+with fifty or five hundred, and one trial six errors above noise in 35 or more at every size. A
+climb to 6 passed 0.25 in 33 or more of forty with fifty trials or more and a climb to 3 in 16
+to 24; one trial at 3 among five hundred, about the largest of that many draws of noise, in 3 to
+11. With two trials the ranks are one above the other or a tie, and `half_blocks` 2 makes six
+splits, so the estimate moves in sixths. A daily lane that trades rarely holds no trade in many
+of a fine grid's blocks, each scoring zero under a per-trade objective, so fewer blocks suit it.
 
 `entry_timing` asks whether the certification window's trades earned more than the same trades
 placed at other times. The null is the whole trade schedule **circularly shifted by whole
@@ -2971,7 +3557,7 @@ subject's own value is the same arithmetic at offset 0, its own instants reprice
 the runner's own figure recorded beside it (`observed_runner_bps_per_trade`). A trade's profit
 is its fills' flows less those costs and nothing else, at offset 0 as in every draw — no
 funding of a perpetual, no cash in lieu of a split — so the runner's figure, which carries both,
-can differ from the subject's own by them (backlog row 320). The statistic is the mean net
+can differ from the subject's own by them. The statistic is the mean net
 profit per trade in basis points of the capital, and
 `p = (1 + #{draws ≥ observed}) / (1 + D)`, a draw that kept no trade counted among those at or
 above; the gate passes at `p ≤ max_p`. Being long a rising index earns the drift at any time,
@@ -2991,9 +3577,9 @@ instrument the window holds no bar, print or quote of fails it naming the instru
 subject any of whose trades could not be priced at its own instants — a fill struck before the
 first reading of its instrument's session, a timer's at 09:30 where the first one-minute bar
 closes at 09:31, one struck on a quote before the session's first bar of a name the window
-holds bars of, which it is priced from (backlog row 323), or one a venue latency carried past
+holds bars of, which it is priced from, or one a venue latency carried past
 New York midnight from a point published before it, where its instrument published nothing
-between the midnight and the fill (backlog row 325) — since a book judged on the trades
+between the midnight and the fill — since a book judged on the trades
 that could be priced would leave the rest's timing untested; and a trade spanning more than
 half the window's sessions, its first and its last both counted, fails it with `draws: 0`.
 The certification runner hands it a reader of the window that reads the certification window
@@ -3004,10 +3590,10 @@ gate, and spared like the plateau's runs when `embargoed_window` has refused the
 evidence is `observed_bps_per_trade`, `observed_runner_bps_per_trade`, `trades`, the null's
 `null_mean`, `null_sd`, `null_p95` and `null_max`, `draws`, `empty_draws`, `dropped_mean` (the
 trades a draw dropped for crossing the window's end or landing where no price was, on average —
-an equity's leg on a weekend a round-the-clock name of the universe printed on (backlog row
-322), or a leg of a series published on another clock than New York's moved across a change of
+an equity's leg on a weekend a round-the-clock name of the universe printed on, or a leg of a
+series published on another clock than New York's moved across a change of
 clocks: a coin's daily bar at 00:00 UTC is 19:00 New York in winter and 20:00 in summer, so a
-winter fill at 19:00 finds no reading at or before it on a summer session (backlog row 324)),
+winter fill at 19:00 finds no reading at or before it on a summer session),
 `min_attainable_p`, `p`, `max_p`, `sessions` and `min_offset` and `max_offset`. A failure on a
 missing price records its `reason`, with `unpriced`, the instruments the window holds no price
 of, or `observed_dropped`, how many of the subject's trades could not be priced at their own
@@ -3055,16 +3641,20 @@ writes none. The count is struck from the certificates each time, so certificate
 before kanso counted looks count at once; a certificate records the
 count standing when it is written, taken under the lock its row is written under, so two
 certifications of one lineage judged at once are two looks, in the order they were written —
-save two of one subject under one pin, plan and engine, which collide (`docs/backlog.md` row
-294).
+save two of one subject under one pin, plan and engine judged at once: both pass the repeat
+check, which runs before judging, and the second counts look 2, writes its file over the
+first's and then fails on the certificate's key (`sqlite3.IntegrityError`), so the store holds
+look 1 while the file beside it says look 2.
 
 The count judges nothing. At every look each gate that judges, the search correction
 included, judges by the threshold of the plan its hypothesis has pinned when the look is
-made, and so does a stall's precheck, in the lane and in the child. A correction that judges
-by a threshold passes a search with no edge with a chance of about the threshold's complement
-at that look, so the lineage's chance of a false pass over its looks at one window is up to
-the sum of each look's own complement — not the threshold, and as good as the correction's
-own probability, which is a normal approximation. Over `L` looks whose corrections all judged
+made — the correction raised for its own earlier readings of the search, below — and so does
+a stall's precheck, in the lane and in the child. A correction that judges by a threshold
+passes a search with no edge with a chance of at most the threshold's complement at that
+look, so the lineage's chance of a false pass over its looks at one window is up to the sum
+of each look's own complement — not the threshold, and as good as the correction's own
+probability: the reality check's, measured at or under the complement, where the trials kept
+their series, and the expected maximum's where they did not, which holds no such size. Over `L` looks whose corrections all judged
 by one threshold that sum is `L × (1 − threshold)`; it is more where an earlier plan, or a
 sibling's, sat lower, and a look whose correction judged nothing adds up to one: one judged
 under a plan that carried no correction, as one made before the search's second draw is,
@@ -3080,7 +3670,44 @@ look is therefore a decision, and it stays the planner's: it is shown the looks 
 correction judged and by none where it judged nothing — and shown neither those thresholds
 nor which looks skipped — and that the threshold it sets adds its complement at every look
 its plan judges where the correction judges, and up to one where it skips, and sets that
-threshold inside the gate's range at a plan or a replan, as it always does. The certificate
+threshold inside the gate's range at a plan or a replan, as it always does.
+
+**A search read again is priced for its readings.** The correction judges the search behind a
+best at every stall's precheck and on every certificate, each time on the draws it had then,
+and a search read again on more draws has another chance to pass. Each judgement is a reading
+— one per count of draws, of the hypothesis or of any it derives from, read off the stalls'
+prechecks and the certificates (`kanso.certify.looks.readings`) — and the correction strikes
+each at `threshold ** (1 / S)`, `S` the sum over every reading so far, this one among them, of
+the share of the draws it was the first to read, `(nⱼ − nⱼ₋₁) / nⱼ`: struck there as if each
+were the last, every reading so far passes a search of independent noise with the threshold's
+complement together. Struck as each was, at its own level, they pass it with
+`1 − Π levelⱼ ** aⱼ`, which runs above the complement and, where every reading was struck so,
+stays under `1 − threshold ** (1 + ln S)` — at 0.95, 0.085 over five readings evenly spaced,
+0.096 over ten, 0.112 over thirty, where one is 0.05 (`tests/criteria/test_readings.py`). A
+reading recorded before readings were priced was held to the threshold itself and adds its
+whole share, so over a first `S₀` of share struck that way the chance stays under
+`1 − threshold ** (S₀ + ln (S / S₀))` instead: on soxmr's recorded searches 0.149 over
+`smr_daily_ext`'s readings, 0.118 over `smr_relval`'s. `family_wise` and `readings_bound` are
+struck from the level each reading was held to, so they are the chance, not a bound on it. The expected
+maximum this replaced was measured passing a search of noise 0.0054 of the time over ten
+prechecks at 0.95: across readings this is looser, by design, and the planner is shown how
+much — `readings` and `readings_bound`, the realised chance over the readings already taken,
+beside `looks`. The evidence records `readings`, `reading_share` (`S`), `level` and
+`family_wise`, that chance with this reading among them; `min_probability` (`min_dsr`) stays
+the plan's threshold. A reading at the count already read — a certificate after its own
+precheck — is that reading, and a reading recorded before readings were priced is taken at its
+threshold. The readings are taken as reads of one growing set of draws, and the store as it
+stands when each is made, and both are approximations. A reading is taken to hold every draw of
+the one before, which an ancestor that keeps searching after a descendant was drafted from it
+breaks, so the descendant is priced a little low; readings are told apart by their count of
+draws alone, so a re-pin that reads the search again at a count already read is priced
+nothing; and the store is read outside the lock a look is counted under, so two
+certifications of one family judged at once do not price each other. At 999 resamples a level
+above 0.999 — a threshold of 0.999 raised for any reading, or 0.99 once `S` passes about ten —
+is not held exactly: the subject passes only past every resampled maximum, which noise does one
+time in a thousand.
+
+The certificate
 records its look (`holdout`: the window, the look and the lineage), which `cert run` and
 `cert show` print on a `hold-out` line, and `kanso status` gives each hypothesis the looks
 its lineage has taken:
@@ -3152,11 +3779,16 @@ made before this release recorded no read and are not counted. Nor are screens, 
 windows — a member's certificate, replay or stage window that reads days inside a sibling's
 forward window but before its own forward start, or a card replayed or certified under the file
 its run pinned where the registered file's forward start is earlier — replays of a
-certification window, and the passes within one version — each an open row in
-`docs/backlog.md`; nor looks across lineages, a replay of
+certification window, and the passes within one version; nor looks across lineages, a replay of
 one hypothesis over days inside the forward window of another that trades the same names and
 has no `derived_from` link to it among them; nor a version's attached constructs, for its stage
-reads and its `--strategy` replays are charged to its sleeve's lineage alone.
+reads and its `--strategy` replays are charged to its sleeve's lineage alone. Nor are an
+attached construct's cards and certification run where its research or certification window
+reaches its host's forward start: they read the host sleeve's forward days as backtests. A free
+screen whose window lies wholly after a hypothesis's certification end is clear, so it can read
+that hypothesis's forward window and decide what is written next; and a replay of a
+certification window is kept from choosing or tuning anything only by the `kanso-replay`
+skill's instruction.
 
 The count judges nothing. At every monitoring pass `forward_holdout` judges a paper version by
 the `resolve` and `min_fraction` of the plan its sleeve has pinned at that pass, whatever look
@@ -3193,25 +3825,118 @@ the embargo has no exception for feedback.
 The certified bytes are written beside the certificate as `<sha7>.py`, so a certified
 subject travels with the files even where `state.db` does not.
 
-Four gates read what the others cannot. `deflated_contribution` is the multiple-testing
-control for a run scored on a contribution, and `deflated_edge` for one scored on a per-trade
-edge, where `deflated_sharpe` skips: the research estimate in basis points per period or per
-trade, against the expected maximum of the search — as many draws as it had candidates and
-declared settings (`prior_trials`), from the spread of its trials in the same units — over
-the estimate's own error, the one its card carried, reported as a probability and held to
-`min_probability` — at a stall, on research data before the certification window is read
-(above). The trials' spread is read robustly, as
-1.4826 times the median absolute deviation of their metrics, so a few trials that blew up — a
-rule that traded itself to ruin, a seed that fired once — do not widen the search past any
-candidate the selection weighed; the spread it used is in the evidence as `trial_spread_bps`.
-`deflated_sharpe` deflates a Sharpe the same way, by the Sharpe's own error and the plain
-spread of its trials, all out of annualised units. Which of the three a plan carries is not
-the planner's to choose once the hypothesis has two draws, cards and declared settings
-together (above). `min_event_days` is a card gate counting the distinct sessions any fill
-fell on, for a rule that fires on a regime or an
-event and could put its whole sample into a handful of days that `min_trades` would count as
-many. `cost_scenario` re-prices the
-recorded fills under another cost model stated key for key as `costs:` is — a per-share
+The search correction is one gate per objective. `deflated_contribution` is the
+multiple-testing control for a run scored on a contribution, `deflated_edge` for one scored on
+a per-trade edge, and `deflated_sharpe` for one scored on a Sharpe, each skipping on the
+others: the
+research estimate — in basis points per period or per trade, or the annualised Sharpe — over
+the error its card carried, held against the best the search behind it throws up when none of
+its trials has an edge, reported as a probability (`dsr` under `deflated_sharpe`) and held to
+the threshold the plan pins — at a stall, on research data before the certification window is
+read (above). Which of the three a plan carries is not the planner's to choose once the
+hypothesis has two draws, cards and declared settings together (above).
+
+**Where the store kept the trials' series, the null is resampled from them: a reality
+check** (White 2000, studentized as Hansen 2005). Every trial whose newest card kept a
+measurement on the subject's grid and its reading — the rows `overfit_probability` reads, with
+the cards it excludes and why — is a row of per-period atoms: each period's return on the
+capital, its return, or the summed edges and count of the trades closing in it, beside the
+host's or the hold's run every row is differenced against. One resample draws period positions
+by the stationary bootstrap — blocks of consecutive periods of mean length the cube root of
+the window's periods, rounded up, wrapping at its end — the same positions for every row and
+for the run against, so what the trials and the market share period by period is drawn with
+them, and each position keeps its fold. On it every row's estimate and error are the
+objective's own arithmetic (`objective.compute`'s, which a test holds them to on the identity
+resample), the estimate recentred at the value the resampling's own population gives it — the
+window's mean, its Sharpe, its trade-weighted edge, so no row has an edge there while a short
+fold's skewed Sharpe keeps the bias a real one has — and divided by that resample's own error,
+held to no less than a quarter of the error the row reads on the whole window. A row that reads
+no error on a resample has no t there, as a card that reads none is never a subject; and one
+that drew under a sixteenth of its variance — a trial that traded on four periods, drawn with
+its small loss and without its large one — would read as a steady earner no window of it could
+be: on soxmr's recorded searches such rows set the bar at 9.7 and 43 errors, and the floor and
+the rule set it at 3.4. On searches of dense noise the floor changes no verdict. A row whose
+own returns persist, which blocks of the cube root of the window do not carry whole, has its
+resampled deviations widened by the root of its flat-top long-run variance over the stationary
+bootstrap's own variance of its mean, both over the lags Politis and White's rule reads
+dependence at, where the second falls short — never narrowed, and not at all where no
+dependence is read (`widest` in the evidence). The row is first split into the rows' common
+part, their mean, at its own loading, and its own part, each widened by its own ratio: a factor
+every trial shares dilutes each trial's own dependence out of what the whole row shows. Each
+part is also read as an AR(1) at its first autocorrelation less Kendall's bias — the rows' own
+parts at their mean, since a window of 44 periods shows none of a dependence 200 rows show
+together — and widened by the larger ratio.
+The null is the maximum of those t over the rows, resample by resample, 999 of them; the
+probability is the share of resamples whose maximum fell below the subject's own t, and the
+gate passes when it reaches the threshold, which is the estimate reaching `bar_bps` (`bar`),
+the t at which it would, times the error. The draws are seeded from the statistic, the block
+and the rows, so the lane's precheck, the certification child and the certificate read one
+null to the last bit; the evidence records `method` `reality_check`, `resamples`, `block`,
+`seed`, `rows`, `subject_row` and `excluded`. Searches of noise — independent trials, trials
+that are one another twice over, clones of one, a shared factor, trials of unequal scale, cash
+beside them, skew from nought to −1, four folds to twelve, 44 periods to 250, sixty trials to
+two hundred — pass at or under the complement of the threshold within the draws' error, which
+`tests/criteria/test_reality.py` holds for each objective. The size is measured only on the
+searches that test builds: it is not shown to hold where an unstored draw is far more volatile
+or heavier-tailed than every stored row, and dependence of another shape than an AR(1) — long
+memory, a season — is not measured. Measured on 2026-11-30, cloned trials over 680 skewed
+periods passed noise 0.057 of 3,900 searches at 0.95, two of the draws' errors above the
+complement, which neither the skew nor the block length explains. Every trial is recentred
+however poor, as White's check does and Hansen's consistent one does not, which costs power
+rather than size: measured the same day, noise passed none of 600 searches whose trials mostly
+sat in cash or traded on a few periods of many.
+
+**Every trial the rows do not hold is still priced.** A card that kept no measurement, one on
+another grid or reading, one scored under another objective, and the settings a declared grid
+adds are draws of the search the store never kept: their count — the search's draws less the
+family's cards whose bytes a row holds — is `unstored`, and each is priced as one more draw of
+the rows' own null, independent of them, which is the conservative assumption for draws that
+move together at zero or above: the probability is multiplied, once per draw, by the
+share of every row's resampled t below the subject's, never more than the normal's. The two
+parts are in the evidence as `stored_probability` and `unstored_probability`.
+
+**Where no grid of series can be read, the expected maximum judges.** A subject
+whose newest card kept no measurement — every card of a store from before cards kept them, and
+every one of a workspace that has none — a relative objective whose run against closes its
+periods at other instants, a fold holding no period, or a trade closing outside every fold:
+the gate takes the expected maximum of the search, as many draws as it had candidates and
+declared settings, from the spread of its trials in the same units, over the estimate's own
+error, as it did before this rule, held to the level the readings raise the threshold to
+(below), as the reality check is; `method` says `expected_maximum` and `resampled` why. So does
+a search whose stored rows cannot price the draws they do not hold: where unstored draws stand
+beside fewer than twenty stored rows — on a short skewed window, the subject selected into a
+handful of rows thins their pooled right tail (one stored row of five passed noise 0.084 over
+44 periods of skew −1 at 0.95, five of twenty-five 0.075, where twenty of a hundred held 0.050)
+— or fewer than ten of the rows' pooled resampled t lie at or beyond the bar those draws set
+(`tail`), where the bar would sit in the normal's tail, which a t of a short skewed window
+outruns — with one stored row among 200 trials noise passed 0.22, with five 0.096 — so the
+expected maximum prices every draw instead. And so does a search whose trials'
+returns persist past what the widening carries: where the windows hold fewer than fifteen
+independent periods (`effective_periods`) — the periods over the ratio of long-run variance to
+variance, of the rows' common part or of the median row's own — or a research window holds
+fewer than fifteen periods at all. Resampled in blocks of the cube root of the window an AR(1)
+at φ 0.8 over 44 periods passed noise up to 0.27, where the expected maximum held 0.044. There
+the
+trials' spread is read robustly, as 1.4826 times the median absolute deviation of their
+metrics, so a few trials that blew up — a rule that traded itself to ruin, a seed that fired
+once — do not widen the search past any candidate the selection weighed; the spread it used is
+in the evidence as `trial_spread_bps`. The expected maximum holds no size: measured on
+2026-11-30 at 0.95 on 200 trials of noise over 44 periods, it passed 0.003 of searches whose
+trials shared one scale, 0.047 at a pairwise correlation of 0.9, 0.096 where half the trials
+were three times as volatile and 0.20 where a tenth were five times — the robust spread reads
+the many, and the best is one of the few — and over 44 periods whose returns persisted as an
+AR(1) at φ 0.9, about two independent periods, it passed 0.099. `deflated_sharpe` deflates a
+Sharpe the same way there, by the Sharpe's own error and the plain spread of its trials, all
+out of annualised units. Here the trials are priced as independent draws, and the loop that
+made them is not a sampler: every proposal starts from the current best, so a run's cards are
+a path, fewer independent trials stand behind the count than it states, and the spread read
+across a clustered path is narrower than the spread of the space searched. The two errors enter one product in opposite directions, so the sign of their net is
+not known; and a trial whose book repeats another's counts as a whole draw.
+
+Two gates read what the others cannot. `min_event_days` is a card gate counting the distinct
+sessions any fill fell on, for a rule that fires on a regime or an event and could put its
+whole sample into a handful of days that `min_trades` would count as many. `cost_scenario`
+re-prices the recorded fills under another cost model stated key for key as `costs:` is — a per-share
 commission, a flat rate, a maker's rate or per-share charge, a slippage in ticks, a fixed
 width, the sell-side fees — through the runner's own per-fill
 arithmetic on each fill's recorded notional, quantity, price and multiplier, recomputes the
@@ -3233,9 +3958,10 @@ pointer to source that might change — it is a closed record of four things.
   backtest, a replay and a live node all load — one class everywhere, so the thing that was
   measured and the thing that trades cannot drift apart.
 - **`pins`**: what it was certified under — the kanso version, the engine version, the
-  criteria version, the plan version, the data snapshot and the resolved venue model, each
-  field of which records its origin as `default`, `config` (`[research]` in `kanso.toml`),
-  `broker`, `venue_override` (`venues.<MIC>` in `portfolio.yaml`) or `hypothesis`.
+  criteria version, the plan version, the data snapshot and the resolved venue model, whose
+  `account`, `currency` and `costs` each record the origin of the last layer that stated them,
+  as `default`, `config` (`[research]` in `kanso.toml`), `broker`, `venue_override`
+  (`venues.<MIC>` in `portfolio.yaml`) or `hypothesis`.
 - **`expectation`**: what composition measured by running that implementation over the
   sleeve's certification window — the objective's value and its error (`se`), the return
   periods it was read over (`periods`), the bootstrap's ninety-percent interval and the
@@ -3269,10 +3995,18 @@ is the bytes it was certified with or it is nothing.
 A version's life is `composed → paper → promotable → live → retired`. At most one version of
 a strategy per stage; a replaced version is retired. A sleeve certified again composes its
 next version and the paper stage replaces the one it holds, so an overlay composed onto the
-old version leaves the stage with it until it certifies against the new one. The same bytes
-certified again under the same engine return the version they already have, whatever its
-position or state; under a new engine they compose a new one, since a version is deployed
-only on the engine it was measured on.
+old version leaves the stage with it until it certifies against the new one. A version names
+each attached hypothesis once. An attached construct certified again — with other bytes, or the
+same under another engine — while its host's latest version already carries it is refused at
+composition, on the automatic path as a `deploy_blocked` escalation; it attaches again only to a
+host version that does not carry it yet, such as the next one its host's sleeve composes. The
+same bytes certified again under the same engine return the version they already have, whatever
+its position or state; under a new engine they compose a new one, since a version is deployed
+only on the engine it was measured on. Two certifications of one hypothesis that both pass and
+finish at once — a lane's stall and a `kanso cert run` by hand, under another engine or plan —
+both compose the same next version, and the second fails on the version's key
+(`sqlite3.IntegrityError`) after its certificate is written: that certificate is never composed
+or deployed, and a later `cert run` refuses it as a repeat.
 
 ## Stages
 
@@ -3301,7 +4035,13 @@ trades the stage under 20 ms on a level-two book, and two versions on one venue 
 certified under different latencies, or one on a book and one without, are refused at
 `deploy` (exit 2) before the stage is written, and at `promote` before an approval is
 recorded when the live stage could not hold the version, rather than run on whichever
-venue came first.
+venue came first. One venue applies every version's feed, so under a stated latency a command
+lands at the first point after its delay whichever version asked the venue for that point, and
+under `touch` and `through` it fills on the book a mate's bars set: measured on 2026-10-10, a
+market buy that alone filled at 9.52 on its next quote filled at 9.58, a mate's one-minute bar
+close, under `touch`. So a version's stage fills differ from its certificate's wherever a mate
+asks the venue for points of its instruments the version does not; under either print rule
+`deploy` refuses mates that between them ask one instrument for `bar` and for `quote`.
 
 **A stage node runs in the process that deploys it** — yours, under
 `kanso portfolio deploy`, `promote`, `demote` and `strat retire` — **except a demotion the
@@ -3356,7 +4096,7 @@ the paper stage by itself, every deploy
 restarts it, and a certificate of new bytes composes a new version that replaces the one on
 paper and resumes its week, this is what keeps a stopped week stopped with no one asked; a
 week stopped on paper does not carry to live at a promotion, nor one stopped on live to paper
-at a demotion (`docs/backlog.md` row 282). Each window records what the target did in it
+at a demotion. Each window records what the target did in it
 (Card) — a window that resumed a stopped week lists its stop again, with what it dropped under
 it, and fills nothing under it — and `monitor run` joins a version's windows'
 records into one, each week and each stop once though two windows traded in it, so a paper or
@@ -3438,8 +4178,8 @@ a command or a fill sent on the message bus, which the book does not hear, and t
 book's handler off the bus; an event applied to an order by hand; and kanso's private sends,
 which send whatever they are handed as the order kanso is sending, and which the book lets
 through as that. A strategy the gate did not pass is held to the run-time layers alone — in
-a book of one at no latency and at 20 ms each of those routes went out (`docs/backlog.md`
-row 210) — and so is one that reaches them by a spelling the gate does not follow (row 211):
+a book of one at no latency and at 20 ms each of those routes went out — and so is one that
+reaches them by a spelling the gate does not follow (*The embargo*):
 the book still refuses its orders through the engine's own methods, but a buy of a million
 sent on the bus, reached by a name held in a string through `pickle` or the engine's
 `resolve_path`, each handed out by an allowed module, passed the gate sized or not, and
@@ -3447,9 +4187,8 @@ bought a million more in a book of one and alone, at no latency and at 20 ms. An
 one out of the book's gross at once with no latency stated, since the cancel lands before
 anything further is matched. The session clock is New York's for every member, whatever its
 venue. A member is run at the book's capital and window; one with an attached
-construct, a `book` policy or a level-two book is refused. No stage holds a book yet:
-`portfolio.yaml` names no shared block and a stage node runs no ledger, which is the next
-step (`docs/backlog.md`).
+construct, a `book` policy or a level-two book is refused. No stage holds a book:
+`portfolio.yaml` names no shared block and a stage node runs no ledger.
 
 A version whose sleeve declares a `benchmark` has the hold of its first leg run beside the
 stage rather than inside it: once the node stops, the backtest runner runs the hold over the
@@ -3478,7 +4217,10 @@ out-performs its certification is not reproducing what was certified. Of the sle
 constraints it judges `max_drawdown` and `maintenance_margin` on the stage's own run, and a
 breach of either is a fail. `forward_holdout`, below, holds the forward window to the certified
 value as `embargoed_window` held the certification window to research's. `docs/cli.md` has the
-pass.
+pass. The realised objective is read on the capital of the version's first window for its
+whole tenure: when the limits shrink a version's share while it keeps its `joined_at`, `deploy`
+strikes the expectation again at the new share, while every window's returns are still divided
+by the capital it joined at.
 
 **The band is a prediction band for the paper window, not a confidence band of the
 certification.** The realised value and the certified one are two estimates of one quantity,
@@ -3500,7 +4242,10 @@ version that is what was certified landed inside 0.54 of the time over ten sessi
 below up to 0.18 of the time. `expected` is the certified value scaled to the folds the window
 filled, since the objective scores a fold holding nothing as zero; a window that filled no
 fold — a per-trade edge's that closed no trade — strikes no band either, since it realises
-zero whatever the version is.
+zero whatever the version is. The certified value is taken to have filled every fold of its own
+window: one struck over a certification window that left a fold empty — the Monday-to-Sunday
+week in four folds under *Certification, the plan and the certificate* — is that diluted value,
+and a paper window that fills its folds is centred on it as if it were not.
 
 Its coverage is nominal — ninety percent, a normal approximation — and the evidence states it
 with the band, the periods it was struck for and what each fold held (`fold_periods`, against
@@ -3508,7 +4253,7 @@ with the band, the periods it was struck for and what each fold held (`fold_peri
 0.87 to 0.94 of the time on normal, Student-t3 and sparse books of every family at every
 length that strikes a band — 0.98 for a per-trade edge trading a few times a week over five
 sessions — and 0.82 to 0.85 on a contribution whose periods are autocorrelated at 0.3; regime
-shifts were not simulated (`docs/backlog.md`). The interval
+shifts were not simulated. The interval
 composition recorded — the bootstrap's band of the certification value — is not what paper is
 judged against: a version behaving exactly as certified lands inside it 26% of the time over
 five sessions against 122 and 76% even over 122, and above it as often as below. A short paper
@@ -3518,7 +4263,11 @@ until its paper window has grown enough — for a Sharpe, four periods a fold wh
 chose. `live_drift` holds a live version to the lower end of the band struck for its rolling
 window — opened back through its live tenure until it strikes one — which a version behaving
 as certified falls below nominally one time in twenty, 0.014 to 0.075 of the time a look in
-simulation.
+simulation. Each monitor pass is a fresh look over an overlapping rolling window, and nothing
+spends that one in twenty across passes, so a live version behaving as certified is demoted
+sooner or later by repetition alone. The bootstrap resamples periods or sessions independently
+and ignores the serial correlation the objective's error allows for, so its `mdd_p95`
+understates the drawdown of a book whose returns persist.
 
 **The forward window is an extra check, never a replacement.** A version reaches paper only
 from a certificate, and nothing about certification changes. `forward_holdout`, required in
@@ -3548,16 +4297,19 @@ no dispersion, is one no window judges. Every pass states the window's power bes
 `resolves = 2.49 × se_fwd`, the true value a one-sided five-percent test detects four times in
 five, `pass_at_expected = Φ((expected − bar) / se_fwd)` and `pass_at_zero = Φ(−bar / se_fwd)`;
 at a `min_fraction` of zero a version with no edge at all passes half the time once judged, and
-the evidence says so in numbers. It reads only what the version did from midnight of the
-hypothesis's `windows.forward.start` on — under a per-trade objective no trade opened before it,
-wherever it closed; under a returns objective every period from it on, so what a position opened
-before it made after it counts; and, under a return period that does not divide a day on a stage
-that opened before it, not the first period that may have opened before it, nor, under a
-per-trade objective, a trade closed inside a period not counted, wherever it opened, since a
-trade belongs to the period holding its close — over every window the version has closed on the
-stage since it first joined: a redeploy adds a window and restarts nothing. With no stage
-record, no expectation, or an expectation that records no error or period count, it skips and
-says so, as `paper_forward` does.
+the evidence says so in numbers. `pass_at_zero` is the chance at one pass. Once the gate has
+judged it judges again at every monitoring pass, and a version is marked `promotable` at the
+first pass at which every paper gate passes, so the chance that `forward_holdout` passes a
+version with no edge at some pass is higher than `pass_at_zero`, and nothing states that
+chance. It reads only what the version did from midnight of the hypothesis's `windows.forward.start` on — under a per-trade objective no
+trade opened before it, wherever it closed; under a returns objective every period from it on,
+so what a position opened before it made after it counts; and, under a return period that does
+not divide a day on a stage that opened before it, not the first period that may have opened
+before it, nor, under a per-trade objective, a trade closed inside a period not counted,
+wherever it opened, since a trade belongs to the period holding its close — over every window
+the version has closed on the stage since it first joined: a redeploy adds a window and
+restarts nothing. With no stage record, no expectation, or an expectation that records no error
+or period count, it skips and says so, as `paper_forward` does.
 
 **What it costs is time, and at a low trade rate a great deal of it.** A mean's error falls as
 the root of the periods behind it, so the wait to judge grows as `resolve²` and as the square

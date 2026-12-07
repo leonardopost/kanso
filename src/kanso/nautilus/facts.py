@@ -501,10 +501,10 @@ the print on both sides all the same (above). Measured, the same buy at 9.50 aga
 at 9.49: a seller's print, or one with no aggressor, fills it at 9.50; a buyer's does not, at
 any probability. Once a command lands, though, the research path matches every resting order
 again against the book, where the print stands as both sides, so there a buyer's print
-through a resting buy fills it, and fills all of it; the node's venue does not
-(`docs/backlog.md` row 154). A bar's own prints carry no such label — the engine walks them
-as book updates — so this bites only on trade data, which is why a trade file that records
-no side is loaded as `NO_AGGRESSOR` and never given one.
+through a resting buy fills it, and fills all of it; the node's venue does not. A bar's own
+prints carry no such label — the engine walks them as book updates — so this bites only on
+trade data, which is why a trade file that records no side is loaded as `NO_AGGRESSOR` and
+never given one.
 
 **A book's changes of one instant reach the venue and the strategy whole only as one
 `OrderBookDeltas`.** Fed one `OrderBookDelta` at a time, the backtest engine hands each to
@@ -630,9 +630,9 @@ engine's own methods past kanso's (`kanso.nautilus.book.BookLedger.heard`). A co
 fill a strategy sends on the bus itself, to `ExecEngine.execute`, `RiskEngine.execute` or
 `ExecEngine.process`, goes past those methods, an event it applies to an order with
 `Order.apply` sends no command at all, and a subscriber it takes off the bus hears nothing:
-in a book each went out unrefused (`docs/backlog.md` row 210), and only the integrity scan
-refuses them, in a researched strategy and by the names they are spelt with
-(`kanso.criteria.integrity`; what it does not follow is `docs/backlog.md` row 211).
+in a book each went out unrefused, and only the integrity scan refuses them, in a researched
+strategy and by the names they are spelt with (`kanso.criteria.integrity`, which names the
+spellings it does not follow).
 
 **Every change to a strategy's orders and positions reaches it as an event before any handler
 of its runs again.** `ExecutionEngine._handle_event` applies an order event to the order, and
@@ -832,8 +832,8 @@ way, and a broker claim that stops holding is a broken binding like any other.
 from __future__ import annotations
 
 import tempfile
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from itertools import count
 from typing import Any, cast
@@ -960,21 +960,55 @@ def _check_config_cls_attribute() -> tuple[bool, str]:
 # --- catalog -----------------------------------------------------------------
 
 
-def _sample_equity() -> object:
+def _sample_equity(symbol: str = "AAPL", **fields: Any) -> Any:
+    """A share of `symbol` on `XNAS` in USD, in cents, one a lot, with whatever `fields` adds."""
     from nautilus_trader.model.identifiers import InstrumentId, Symbol
     from nautilus_trader.model.instruments import Equity
     from nautilus_trader.model.objects import Currency, Price, Quantity
 
     return Equity(
-        instrument_id=InstrumentId.from_str("AAPL.XNAS"),
-        raw_symbol=Symbol("AAPL"),
+        instrument_id=InstrumentId.from_str(f"{symbol}.XNAS"),
+        raw_symbol=Symbol(symbol),
         currency=Currency.from_str("USD"),
         price_precision=2,
         price_increment=Price.from_str("0.01"),
         lot_size=Quantity.from_int(1),
         ts_event=0,
         ts_init=0,
+        **fields,
     )
+
+
+@contextmanager
+def _engine(engine: Any = None, /, **venue: Any) -> Iterator[Any]:
+    """`engine`, or a backtest engine that logs nothing, with a NETTING margin venue `XNAS`
+    funded with 1,000,000 USD, `venue` adding to its arguments or replacing them; disposed
+    of on the way out, whatever happened inside."""
+    from nautilus_trader.backtest.engine import BacktestEngine
+    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
+    from nautilus_trader.model.currencies import USD
+    from nautilus_trader.model.enums import AccountType, OmsType
+    from nautilus_trader.model.identifiers import Venue
+    from nautilus_trader.model.objects import Money
+
+    if engine is None:
+        engine = BacktestEngine(
+            config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True))
+        )
+    try:
+        engine.add_venue(
+            **{
+                "venue": Venue("XNAS"),
+                "oms_type": OmsType.NETTING,
+                "account_type": AccountType.MARGIN,
+                "base_currency": USD,
+                "starting_balances": [Money(1_000_000, USD)],
+                **venue,
+            }
+        )
+        yield engine
+    finally:
+        engine.dispose()
 
 
 def _check_order_is_closed_after_a_terminal_event() -> tuple[bool, str]:
@@ -989,7 +1023,7 @@ def _check_order_is_closed_after_a_terminal_event() -> tuple[bool, str]:
     factory = OrderFactory(
         trader_id=TraderId("T-1"), strategy_id=StrategyId("S-1"), clock=TestClock()
     )
-    order = factory.market(_sample_equity().id, OrderSide.BUY, Quantity.from_int(1))  # type: ignore[attr-defined]
+    order = factory.market(_sample_equity().id, OrderSide.BUY, Quantity.from_int(1))
     fresh = bool(order.is_closed)
     order.apply(
         OrderDenied(
@@ -1010,6 +1044,21 @@ def _check_order_is_closed_after_a_terminal_event() -> tuple[bool, str]:
     )
 
 
+_MINUTE_NS = 60_000_000_000
+
+
+def _minute_type() -> Any:
+    """The one-minute external bar type of the sample equity."""
+    from nautilus_trader.model.data import BarSpecification, BarType
+    from nautilus_trader.model.enums import AggregationSource, BarAggregation, PriceType
+
+    return BarType(
+        _sample_equity().id,
+        BarSpecification(1, BarAggregation.MINUTE, PriceType.LAST),
+        AggregationSource.EXTERNAL,
+    )
+
+
 def _probe_fills(quantity: int, *, finer: bool) -> list[tuple[float, float]]:
     """The fills of one market order from a minute handler, with or without a 1s grain.
 
@@ -1017,34 +1066,23 @@ def _probe_fills(quantity: int, *, finer: bool) -> list[tuple[float, float]]:
     101 and 102 halfway through the first two minutes, each 1,000 shares. The order goes
     in from the second minute's handler.
     """
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
     from nautilus_trader.model.data import Bar, BarSpecification, BarType
     from nautilus_trader.model.enums import (
-        AccountType,
         AggregationSource,
         BarAggregation,
-        OmsType,
         OrderSide,
         PriceType,
     )
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity = _sample_equity()
-    minute = BarType(
-        equity.id,  # type: ignore[attr-defined]
-        BarSpecification(1, BarAggregation.MINUTE, PriceType.LAST),
-        AggregationSource.EXTERNAL,
-    )
+    minute = _minute_type()
     second = BarType(
-        equity.id,  # type: ignore[attr-defined]
+        equity.id,
         BarSpecification(1, BarAggregation.SECOND, PriceType.LAST),
         AggregationSource.EXTERNAL,
     )
-    minute_ns = 60_000_000_000
 
     def bar(bar_type: object, ts: int, close: float) -> object:
         return Bar(
@@ -1067,38 +1105,26 @@ def _probe_fills(quantity: int, *, finer: bool) -> list[tuple[float, float]]:
             self.subscribe_bars(minute)
 
         def on_bar(self, bar_: object) -> None:
-            if not self.fills and int(bar_.ts_event) == 2 * minute_ns:  # type: ignore[attr-defined]
+            if not self.fills and int(bar_.ts_event) == 2 * _MINUTE_NS:  # type: ignore[attr-defined]
                 self.submit_order(
-                    self.order_factory.market(
-                        equity.id,  # type: ignore[attr-defined]
-                        OrderSide.BUY,
-                        Quantity.from_int(quantity),
-                    )
+                    self.order_factory.market(equity.id, OrderSide.BUY, Quantity.from_int(quantity))
                 )
 
         def on_order_filled(self, event: object) -> None:
             self.fills.append((float(event.last_qty), float(event.last_px)))  # type: ignore[attr-defined]
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
-        points = [bar(minute, i * minute_ns, 10.0 + i) for i in range(1, 4)]
+        points = [bar(minute, i * _MINUTE_NS, 10.0 + i) for i in range(1, 4)]
         if finer:
-            points += [bar(second, i * minute_ns + minute_ns // 2, 100.0 + i) for i in range(1, 3)]
+            points += [
+                bar(second, i * _MINUTE_NS + _MINUTE_NS // 2, 100.0 + i) for i in range(1, 3)
+            ]
         engine.add_data(points)
         probe = Probe()
         engine.add_strategy(probe)
         engine.run()
         return probe.fills
-    finally:
-        engine.dispose()
 
 
 def _check_exchange_matches_on_the_finest_grain() -> tuple[bool, str]:
@@ -1121,18 +1147,53 @@ def _check_market_order_walks_one_increment_past_a_quarter_of_volume() -> tuple[
     )
 
 
-_MINUTE_NS = 60_000_000_000
+def _quote(
+    instrument_id: Any,
+    bid: float,
+    ask: float,
+    ts: int,
+    published: int | None = None,
+    sizes: tuple[int, int] = (100, 100),
+) -> object:
+    """A quote of `bid` and `ask` in cents showing `sizes`, stamped `ts` and published then or
+    at `published`."""
+    from nautilus_trader.model.data import QuoteTick
+    from nautilus_trader.model.objects import Price, Quantity
+
+    return QuoteTick(
+        instrument_id,
+        Price(bid, 2),
+        Price(ask, 2),
+        Quantity.from_int(sizes[0]),
+        Quantity.from_int(sizes[1]),
+        ts,
+        ts if published is None else published,
+    )
 
 
-def _minute_type() -> Any:
-    """The one-minute external bar type of the sample equity."""
-    from nautilus_trader.model.data import BarSpecification, BarType
-    from nautilus_trader.model.enums import AggregationSource, BarAggregation, PriceType
+def _print(
+    instrument_id: Any,
+    price: float,
+    size: int,
+    side: Any,
+    trade_id: str,
+    ts: int,
+    published: int | None = None,
+) -> object:
+    """A print of `size` at `price` in cents by the aggressor `side`, stamped `ts` and published
+    then or at `published`."""
+    from nautilus_trader.model.data import TradeTick
+    from nautilus_trader.model.identifiers import TradeId
+    from nautilus_trader.model.objects import Price, Quantity
 
-    return BarType(
-        _sample_equity().id,  # type: ignore[attr-defined]
-        BarSpecification(1, BarAggregation.MINUTE, PriceType.LAST),
-        AggregationSource.EXTERNAL,
+    return TradeTick(
+        instrument_id,
+        Price(price, 2),
+        Quantity.from_int(size),
+        side,
+        TradeId(trade_id),
+        ts,
+        ts if published is None else published,
     )
 
 
@@ -1148,7 +1209,7 @@ def _limit_points(kind: str, *prices: float, side: Any = None) -> list[object]:
     from nautilus_trader.model.identifiers import TradeId
     from nautilus_trader.model.objects import Price, Quantity
 
-    instrument_id = _sample_equity().id  # type: ignore[attr-defined]
+    instrument_id = _sample_equity().id
     if kind == "quote":
         pairs = [(9.99, 10.01), *zip(prices[::2], prices[1::2], strict=True)]
         return [
@@ -1198,13 +1259,7 @@ def _limit_points(kind: str, *prices: float, side: Any = None) -> list[object]:
 
 
 def _probe_resting_limit(
-    prob: float,
-    points: list[object],
-    side: str,
-    *,
-    quantity: int = 10,
-    liquidity_consumption: bool = False,
-    modules: tuple[object, ...] = (),
+    prob: float, points: list[object], side: str, **options: Any
 ) -> list[tuple[object, ...]]:
     """The fills of one limit order resting from the first point's handler.
 
@@ -1214,15 +1269,8 @@ def _probe_resting_limit(
     `liquidity_consumption`, and it loads `modules`. Each fill is its quantity, its price and
     its liquidity side.
     """
-    price = 10.5 if side == "SELL" else 9.5
     (fills,) = _probe_resting_limits(
-        prob,
-        points,
-        side,
-        (price,),
-        quantity=quantity,
-        liquidity_consumption=liquidity_consumption,
-        modules=modules,
+        prob, points, side, (10.5 if side == "SELL" else 9.5,), **options
     )
     return fills
 
@@ -1240,13 +1288,9 @@ def _probe_resting_limits(
     """The fills of one limit order of `quantity` at each of `prices`, all on `side`, all
     submitted in that order from the first point's handler: each order's fills, in the
     order of `prices`, as `_probe_resting_limit` reports one order's."""
-    from nautilus_trader.backtest.engine import BacktestEngine
     from nautilus_trader.backtest.models import FillModel
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide, liquidity_side_to_str
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.enums import OrderSide, liquidity_side_to_str
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -1264,7 +1308,7 @@ def _probe_resting_limits(
             self.subscribe_trade_ticks(equity.id)
             self.subscribe_quote_ticks(equity.id)
 
-        def _rest(self) -> None:
+        def on_bar(self, point: object) -> None:
             if not self.sent:
                 self.sent = True
                 for index, price in enumerate(prices):
@@ -1277,14 +1321,7 @@ def _probe_resting_limits(
                     self.orders[order.client_order_id] = index
                     self.submit_order(order)
 
-        def on_bar(self, bar_: object) -> None:
-            self._rest()
-
-        def on_trade_tick(self, tick: object) -> None:
-            self._rest()
-
-        def on_quote_tick(self, tick: object) -> None:
-            self._rest()
+        on_trade_tick = on_quote_tick = on_bar
 
         def on_order_filled(self, event: Any) -> None:
             self.fills[self.orders[event.client_order_id]].append(
@@ -1295,26 +1332,17 @@ def _probe_resting_limits(
                 )
             )
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-            fill_model=FillModel(prob_fill_on_limit=prob),
-            liquidity_consumption=liquidity_consumption,
-            modules=list(modules),
-        )
+    with _engine(
+        fill_model=FillModel(prob_fill_on_limit=prob),
+        liquidity_consumption=liquidity_consumption,
+        modules=list(modules),
+    ) as engine:
         engine.add_instrument(equity)
         engine.add_data(points)
         probe = Probe()
         engine.add_strategy(probe)
         engine.run()
         return probe.fills
-    finally:
-        engine.dispose()
 
 
 def _both_ways(kind: str, prices: tuple[float, ...], side: str) -> dict[float, list[Any]]:
@@ -1354,13 +1382,9 @@ def _probe_cancel_in_flight(latency_ns: int) -> tuple[str, bool, str, float]:
     """A buy resting at 9.50, cancelled at minute three; a seller's print at 9.49 at minute
     four. Returns the order's status and `is_closed` just after the cancel was sent, and its
     status and filled quantity at the end."""
-    from nautilus_trader.backtest.engine import BacktestEngine
     from nautilus_trader.backtest.models import LatencyModel
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide, order_status_to_str
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.enums import OrderSide, order_status_to_str
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -1386,16 +1410,9 @@ def _probe_cancel_in_flight(latency_ns: int) -> tuple[str, bool, str, float]:
                 self.cancel_order(self.order)
                 self.sent = (order_status_to_str(self.order.status), bool(self.order.is_closed))
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-            latency_model=LatencyModel(base_latency_nanos=latency_ns) if latency_ns else None,
-        )
+    with _engine(
+        latency_model=LatencyModel(base_latency_nanos=latency_ns) if latency_ns else None
+    ) as engine:
         engine.add_instrument(equity)
         engine.add_data(_limit_points("trade", 10.0, 10.0, 9.49, 10.0))
         probe = Probe()
@@ -1407,8 +1424,6 @@ def _probe_cancel_in_flight(latency_ns: int) -> tuple[str, bool, str, float]:
             order_status_to_str(order.status),
             float(order.filled_qty),
         )
-    finally:
-        engine.dispose()
 
 
 def _check_a_cancel_in_flight_leaves_the_order_to_fill() -> tuple[bool, str]:
@@ -1438,14 +1453,9 @@ def _probe_handed_events(latency_ns: int) -> tuple[list[str], list[tuple[object,
     once the order is in the cache, the order's event count then and whether the event was
     the order's last; and whether every list `Order.events` handed back on the way is a
     prefix of the last one, and a list of its own."""
-    from nautilus_trader.backtest.engine import BacktestEngine
     from nautilus_trader.backtest.models import LatencyModel
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.data import TradeTick
-    from nautilus_trader.model.enums import AccountType, AggressorSide, OmsType, OrderSide
-    from nautilus_trader.model.identifiers import TradeId, Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.enums import AggressorSide, OrderSide
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -1491,27 +1501,19 @@ def _probe_handed_events(latency_ns: int) -> tuple[list[str], list[tuple[object,
                 self.modify_order(self.order, price=price)
 
     points = [
-        TradeTick(
+        _print(
             equity.id,
-            Price(price, 2),
-            Quantity.from_int(10),
+            price,
+            10,
             AggressorSide.SELLER if price < 10.0 else AggressorSide.BUYER,
-            TradeId(f"P-{index}"),
-            (index + 1) * _MINUTE_NS,
+            f"P-{index}",
             (index + 1) * _MINUTE_NS,
         )
         for index, price in enumerate((10.0, 10.0, 9.51, 10.0, 9.5, 10.0, 9.51, 10.0, 9.5, 10.0))
     ]
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-            latency_model=LatencyModel(base_latency_nanos=latency_ns) if latency_ns else None,
-        )
+    with _engine(
+        latency_model=LatencyModel(base_latency_nanos=latency_ns) if latency_ns else None
+    ) as engine:
         engine.add_instrument(equity)
         engine.add_data(points)
         probe = Probe()
@@ -1523,8 +1525,6 @@ def _probe_handed_events(latency_ns: int) -> tuple[list[str], list[tuple[object,
             for seen, later in zip(probe.lists, [*probe.lists[1:], final], strict=True)
         )
         return [type(event).__name__ for event in final], probe.handed, grown
-    finally:
-        engine.dispose()
 
 
 def _check_an_order_hands_its_strategy_each_event_as_its_last() -> tuple[bool, str]:
@@ -1559,12 +1559,8 @@ def _check_cancel_all_orders_takes_what_is_open_and_what_is_in_flight() -> tuple
     the engine marks an order open at the venue `PENDING_CANCEL` at once. On the backtest it
     also cancels one still in flight, left as it is; one a node has not yet sent it skips,
     which is why kanso hands it the orders only when none is still `INITIALIZED`."""
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide, order_status_to_str
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.enums import OrderSide, order_status_to_str
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -1591,23 +1587,13 @@ def _check_cancel_all_orders_takes_what_is_open_and_what_is_in_flight() -> tuple
                 self.cancel_all_orders(equity.id)
                 self.sent = tuple(order_status_to_str(order.status) for order in self.orders)
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
         engine.add_data(_limit_points("trade", 10.0, 10.0))
         probe = Probe()
         engine.add_strategy(probe)
         engine.run()
         seen = (*probe.sent, *(order_status_to_str(order.status) for order in probe.orders))
-    finally:
-        engine.dispose()
     return seen == ("PENDING_CANCEL", "SUBMITTED", "CANCELED", "CANCELED"), (
         "a buy resting at 9.00, and a second sent in the handler that then called "
         f"cancel_all_orders, read (resting, in flight, once cancelled; then both at the end) = "
@@ -1644,14 +1630,9 @@ def _probe_changes_reach_their_strategy(latency_ns: int) -> _Announced:
     it reads every order of its own (status, filled, left, closed) and every position (signed
     quantity, closed, events) from the cache, and compares them with what it read as its last
     handler, an event's or a quote's, ended; and it reads each position's snapshot list."""
-    from nautilus_trader.backtest.engine import BacktestEngine
     from nautilus_trader.backtest.models import LatencyModel
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.data import QuoteTick
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide, order_status_to_str
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.enums import OrderSide, order_status_to_str
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -1747,27 +1728,12 @@ def _probe_changes_reach_their_strategy(latency_ns: int) -> _Announced:
 
     touches = [(9.99, 10.01)] * 5 + [(9.95, 9.97)] * 3 + [(9.99, 10.01)] * 11
     points = [
-        QuoteTick(
-            equity.id,
-            Price(bid, 2),
-            Price(ask, 2),
-            Quantity.from_int(100),
-            Quantity.from_int(100),
-            (index + 1) * _MINUTE_NS,
-            (index + 1) * _MINUTE_NS,
-        )
+        _quote(equity.id, bid, ask, (index + 1) * _MINUTE_NS)
         for index, (bid, ask) in enumerate(touches)
     ]
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-            latency_model=LatencyModel(base_latency_nanos=latency_ns) if latency_ns else None,
-        )
+    with _engine(
+        latency_model=LatencyModel(base_latency_nanos=latency_ns) if latency_ns else None
+    ) as engine:
         engine.add_instrument(equity)
         engine.add_data(points)
         probe = Probe()
@@ -1777,8 +1743,6 @@ def _probe_changes_reach_their_strategy(latency_ns: int) -> _Announced:
             len(engine.cache.position_snapshot_bytes(position_id))
             for position_id in engine.cache.position_snapshot_ids()
         )
-    finally:
-        engine.dispose()
     return _Announced(
         compared=len(probe.entries),
         distinct=len({now for _, _, now in probe.entries}),
@@ -1867,12 +1831,8 @@ def _probe_a_flip_on_the_bus() -> tuple[list[tuple[str, str]], list[tuple[str, s
     order they happened, each fill the strategy's `events.fills.*` subscriber heard and each
     fill it was handed, as (where, event id); and every fill the positions hold at the end, as
     (event id, instrument, trade id), with the event ids the bus carried named `heard N`."""
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Quantity
+    from nautilus_trader.model.enums import OrderSide
+    from nautilus_trader.model.objects import Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -1905,15 +1865,7 @@ def _probe_a_flip_on_the_bus() -> tuple[list[tuple[str, str]], list[tuple[str, s
                     self.order_factory.market(equity.id, side, Quantity.from_int(quantity))
                 )
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
         engine.add_data(_limit_points("trade", 10.0, 10.0, 10.0))
         probe = Probe()
@@ -1925,8 +1877,6 @@ def _probe_a_flip_on_the_bus() -> tuple[list[tuple[str, str]], list[tuple[str, s
             for event in position.events
         ]
         return probe.order, sorted(set(held))
-    finally:
-        engine.dispose()
 
 
 def _check_a_fill_is_heard_on_its_topic_before_its_strategy_and_a_flip_keeps_its_trade_id() -> (
@@ -1959,12 +1909,8 @@ def _probe_close_after_a_sale(sold: int) -> tuple[bool, str, float, float, float
     """A long of 10; then, in one handler, a sale of `sold` at market and `close_position`.
     Returns the close's (is_reduce_only, status, quantity, filled) and the net position at
     the end."""
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide, order_status_to_str
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Quantity
+    from nautilus_trader.model.enums import OrderSide, order_status_to_str
+    from nautilus_trader.model.objects import Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -1990,15 +1936,7 @@ def _probe_close_after_a_sale(sold: int) -> tuple[bool, str, float, float, float
                 (position,) = self.cache.positions_open(strategy_id=self.id)
                 self.close_position(position)
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
         engine.add_data(_limit_points("trade", 10.0, 10.0, 10.0))
         engine.add_strategy(Probe())
@@ -2011,8 +1949,6 @@ def _probe_close_after_a_sale(sold: int) -> tuple[bool, str, float, float, float
             float(close.filled_qty),
             float(engine.portfolio.net_position(equity.id)),
         )
-    finally:
-        engine.dispose()
 
 
 def _check_a_close_is_reduce_only_and_the_venue_holds_it_to_the_position() -> tuple[bool, str]:
@@ -2044,12 +1980,10 @@ def _probe_two_strategies_in_one_name() -> tuple[object, ...]:
     position as the cache answers it by (instrument, strategy), and the net position."""
     from decimal import Decimal
 
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig, StrategyConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide
-    from nautilus_trader.model.identifiers import StrategyId, Venue
-    from nautilus_trader.model.objects import Money, Quantity
+    from nautilus_trader.config import StrategyConfig
+    from nautilus_trader.model.enums import OrderSide
+    from nautilus_trader.model.identifiers import StrategyId
+    from nautilus_trader.model.objects import Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -2095,15 +2029,7 @@ def _probe_two_strategies_in_one_name() -> tuple[object, ...]:
                     self.order_factory.market(equity.id, OrderSide.SELL, Quantity.from_int(10))
                 )
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
         engine.add_data(_limit_points("trade", 10.0, 10.0))
         first = Probe("A", 10)
@@ -2111,8 +2037,6 @@ def _probe_two_strategies_in_one_name() -> tuple[object, ...]:
         engine.add_strategy(Probe("B", 5))
         engine.run()
         return first.before, read(engine.cache, engine.portfolio)
-    finally:
-        engine.dispose()
 
 
 def _check_a_netting_position_is_one_strategy_s_in_one_instrument() -> tuple[bool, str]:
@@ -2141,12 +2065,9 @@ def _probe_a_reduce_only_close_beside_a_mate() -> tuple[dict[str, float], ...]:
     sells 5 and `B` buys 100; on the fifth `B` closes its own; on the sixth each closes its
     own, `A` first. Returns the open positions by id with their signed quantities, read at
     the third, fourth, sixth and seventh prints, before anything is sent there."""
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig, StrategyConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Quantity
+    from nautilus_trader.config import StrategyConfig
+    from nautilus_trader.model.enums import OrderSide
+    from nautilus_trader.model.objects import Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -2177,15 +2098,7 @@ def _probe_a_reduce_only_close_beside_a_mate() -> tuple[dict[str, float], ...]:
             self.submit_order(self.order_factory.market(equity.id, side, Quantity.from_int(qty)))
 
     close = ("close", 0)
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
         engine.add_data(_limit_points("trade", *(10.0,) * 6))
         engine.add_strategy(Probe("A", {1: ("buy", 10), 3: close, 4: ("sell", 5), 6: close}))
@@ -2194,8 +2107,6 @@ def _probe_a_reduce_only_close_beside_a_mate() -> tuple[dict[str, float], ...]:
         )
         engine.run()
         return tuple(seen)
-    finally:
-        engine.dispose()
 
 
 def _check_a_reduce_only_close_is_held_to_the_name_s_first_position() -> tuple[bool, str]:
@@ -2223,13 +2134,9 @@ def _probe_subscription_order() -> tuple[list[str], list[str]]:
     quote at minute one, a print at minute two. Returns the tags in the order the print
     reached them, and the order a bus calls handlers subscribed `second` and `third` at
     priority zero and then `first` at priority one."""
-    from nautilus_trader.backtest.engine import BacktestEngine
     from nautilus_trader.common.component import MessageBus, TestClock
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig, StrategyConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType
-    from nautilus_trader.model.identifiers import TraderId, Venue
-    from nautilus_trader.model.objects import Money
+    from nautilus_trader.config import StrategyConfig
+    from nautilus_trader.model.identifiers import TraderId
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -2252,23 +2159,13 @@ def _probe_subscription_order() -> tuple[list[str], list[str]]:
         def on_trade_tick(self, tick: object) -> None:
             heard.append(self.order_id_tag)
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
         engine.add_data(_limit_points("quote")[:1])
         engine.add_data(_limit_points("trade", 10.0)[1:])
         engine.add_strategy(Probe("A", late=True))
         engine.add_strategy(Probe("B", late=False))
         engine.run()
-    finally:
-        engine.dispose()
     bus = MessageBus(trader_id=TraderId("KANSO-001"), clock=TestClock())
     called: list[str] = []
     for name, priority in (("second", 0), ("third", 0), ("first", 1)):
@@ -2282,12 +2179,9 @@ def _probe_subscription_order() -> tuple[list[str], list[str]]:
 def _probe_two_takers_on_one_touch() -> list[tuple[str, float, float]]:
     """Two strategies each buying 80 at market on the first quote, 9.99/10.01 showing 100 a
     side, on one level-one venue; returns each fill as (tag, quantity, price)."""
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig, StrategyConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Quantity
+    from nautilus_trader.config import StrategyConfig
+    from nautilus_trader.model.enums import OrderSide
+    from nautilus_trader.model.objects import Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -2311,22 +2205,12 @@ def _probe_two_takers_on_one_touch() -> list[tuple[str, float, float]]:
         def on_order_filled(self, event: Any) -> None:
             fills.append((self.order_id_tag, float(event.last_qty), float(event.last_px)))
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
         engine.add_data(_limit_points("quote", 9.99, 10.01))
         engine.add_strategy(Probe("A"))
         engine.add_strategy(Probe("B"))
         engine.run()
-    finally:
-        engine.dispose()
     return fills
 
 
@@ -2365,15 +2249,12 @@ def _probe_refused_on_the_bus(
     each refusal; three more quotes follow. Returns each refused event's type with whether
     the cache held its order then, every order the cache holds at the end as (quantity,
     price, status, filled), and how many calls its own `submit_order` saw."""
-    from nautilus_trader.backtest.engine import BacktestEngine
     from nautilus_trader.backtest.models import LatencyModel
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
     from nautilus_trader.core.uuid import UUID4
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide, order_status_to_str
+    from nautilus_trader.model.enums import OrderSide, order_status_to_str
     from nautilus_trader.model.events import OrderInitialized, OrderPendingUpdate
-    from nautilus_trader.model.identifiers import ClientOrderId, StrategyId, Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.identifiers import ClientOrderId, StrategyId
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.model.orders import MarketOrder, OrderList
     from nautilus_trader.trading.strategy import Strategy
 
@@ -2436,16 +2317,9 @@ def _probe_refused_on_the_bus(
                         send()
                 self.refusing = False
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-            latency_model=LatencyModel(base_latency_nanos=latency_ns) if latency_ns else None,
-        )
+    with _engine(
+        latency_model=LatencyModel(base_latency_nanos=latency_ns) if latency_ns else None
+    ) as engine:
         engine.add_instrument(equity)
         engine.add_data(_limit_points("quote", *(9.99, 10.01) * 4))
         probe = Probe()
@@ -2470,8 +2344,6 @@ def _probe_refused_on_the_bus(
             for order in engine.cache.orders()
         ]
         return refused, held, probe.overridden
-    finally:
-        engine.dispose()
 
 
 def _check_an_order_and_a_modify_are_heard_on_the_bus_before_they_are_routed() -> tuple[bool, str]:
@@ -2541,41 +2413,18 @@ def _stale_points(kind: str, minute: int) -> list[object]:
     """A market quoted 9.99/10.01 at minute one and 9.98/10.00 at minute three, then, published
     at minute four and stamped at `minute`, a quote of 9.45/9.48 or a seller's print at 9.48:
     beyond a buy resting at 9.50, and older than the book when `minute` is under three."""
-    from nautilus_trader.model.data import QuoteTick, TradeTick
     from nautilus_trader.model.enums import AggressorSide
-    from nautilus_trader.model.identifiers import TradeId
-    from nautilus_trader.model.objects import Price, Quantity
 
-    instrument_id = _sample_equity().id  # type: ignore[attr-defined]
-
-    def quoted(bid: float, ask: float, ts_event: int, ts_init: int) -> object:
-        return QuoteTick(
-            instrument_id,
-            Price(bid, 2),
-            Price(ask, 2),
-            Quantity.from_int(100),
-            Quantity.from_int(100),
-            ts_event,
-            ts_init,
-        )
-
+    instrument_id = _sample_equity().id
     stamped, published = minute * _MINUTE_NS, 4 * _MINUTE_NS
     late = (
-        quoted(9.45, 9.48, stamped, published)
+        _quote(instrument_id, 9.45, 9.48, stamped, published)
         if kind == "quote"
-        else TradeTick(
-            instrument_id,
-            Price(9.48, 2),
-            Quantity.from_int(100),
-            AggressorSide.SELLER,
-            TradeId("P-1"),
-            stamped,
-            published,
-        )
+        else _print(instrument_id, 9.48, 100, AggressorSide.SELLER, "P-1", stamped, published)
     )
     return [
-        quoted(9.99, 10.01, _MINUTE_NS, _MINUTE_NS),
-        quoted(9.98, 10.0, 3 * _MINUTE_NS, 3 * _MINUTE_NS),
+        _quote(instrument_id, 9.99, 10.01, _MINUTE_NS),
+        _quote(instrument_id, 9.98, 10.0, 3 * _MINUTE_NS),
         late,
     ]
 
@@ -2609,10 +2458,8 @@ def _check_a_reset_level_one_book_applies_the_next_point() -> tuple[bool, str]:
     next quote or print does not set again, and lets the engine apply it."""
     from nautilus_trader.backtest.config import SimulationModuleConfig
     from nautilus_trader.model.book import OrderBook
-    from nautilus_trader.model.data import QuoteTick, TradeTick
+    from nautilus_trader.model.data import QuoteTick
     from nautilus_trader.model.enums import AggressorSide, BookType
-    from nautilus_trader.model.identifiers import TradeId
-    from nautilus_trader.model.objects import Price, Quantity
 
     from kanso.nautilus.availability import NAME, Availability
 
@@ -2625,31 +2472,12 @@ def _check_a_reset_level_one_book_applies_the_next_point() -> tuple[bool, str]:
         )
         for kind in ("quote", "print")
     }
-    instrument_id = _sample_equity().id  # type: ignore[attr-defined]
-
-    def quoted(bid_size: int) -> object:
-        return QuoteTick(
-            instrument_id,
-            Price(9.9, 2),
-            Price(10.0, 2),
-            Quantity.from_int(bid_size),
-            Quantity.from_int(400),
-            2 * _MINUTE_NS,
-            4 * _MINUTE_NS,
-        )
-
+    instrument_id = _sample_equity().id
+    stamps = (2 * _MINUTE_NS, 4 * _MINUTE_NS)
     points = {
-        "a quote": quoted(300),
-        "a print": TradeTick(
-            instrument_id,
-            Price(10.05, 2),
-            Quantity.from_int(89),
-            AggressorSide.NO_AGGRESSOR,
-            TradeId("P-9"),
-            2 * _MINUTE_NS,
-            4 * _MINUTE_NS,
-        ),
-        "a quote with no bid": quoted(0),
+        "a quote": _quote(instrument_id, 9.9, 10.0, *stamps, sizes=(300, 400)),
+        "a print": _print(instrument_id, 10.05, 89, AggressorSide.NO_AGGRESSOR, "P-9", *stamps),
+        "a quote with no bid": _quote(instrument_id, 9.9, 10.0, *stamps, sizes=(0, 400)),
     }
     same: dict[str, bool] = {}
     for name, point in points.items():
@@ -2688,36 +2516,13 @@ def _check_a_reset_level_one_book_applies_the_next_point() -> tuple[bool, str]:
 def _probe_by_size(order_qty: int, print_sizes: tuple[int, ...]) -> list[float]:
     """The fill quantities of a resting buy at 9.50 met by successive sellers' prints at 9.50,
     each of the given size, under `prob_fill_on_limit` one."""
-    from nautilus_trader.model.data import TradeTick
     from nautilus_trader.model.enums import AggressorSide
-    from nautilus_trader.model.identifiers import TradeId
-    from nautilus_trader.model.objects import Price, Quantity
 
-    instrument_id = _sample_equity().id  # type: ignore[attr-defined]
-    points: list[object] = [
-        TradeTick(
-            instrument_id,
-            Price(10.0, 2),
-            Quantity.from_int(100),
-            AggressorSide.BUYER,
-            TradeId("P-0"),
-            _MINUTE_NS,
-            _MINUTE_NS,
-        )
-    ]
+    instrument_id = _sample_equity().id
+    points = [_print(instrument_id, 10.0, 100, AggressorSide.BUYER, "P-0", _MINUTE_NS)]
     for index, size in enumerate(print_sizes, start=1):
         ts = (index + 1) * _MINUTE_NS
-        points.append(
-            TradeTick(
-                instrument_id,
-                Price(9.5, 2),
-                Quantity.from_int(size),
-                AggressorSide.SELLER,
-                TradeId(f"P-{index}"),
-                ts,
-                ts,
-            )
-        )
+        points.append(_print(instrument_id, 9.5, size, AggressorSide.SELLER, f"P-{index}", ts))
     fills = _probe_resting_limit(1.0, points, "BUY", quantity=order_qty)
     return [float(qty) for qty, _, _ in fills]  # type: ignore[arg-type]
 
@@ -2834,12 +2639,8 @@ def _check_a_quote_at_a_level_one_limit_fills_it_again_at_every_quote() -> tuple
 def _probe_market_on(points: list[object], quantity: int, on: int) -> list[tuple[object, ...]]:
     """The fills of one market buy of `quantity` sent from the handler of the `on`-th point,
     counted from one, as its quantity, its price and its liquidity side."""
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.enums import AccountType, OmsType, OrderSide, liquidity_side_to_str
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Quantity
+    from nautilus_trader.model.enums import OrderSide, liquidity_side_to_str
+    from nautilus_trader.model.objects import Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -2854,18 +2655,14 @@ def _probe_market_on(points: list[object], quantity: int, on: int) -> list[tuple
             self.subscribe_trade_ticks(equity.id)
             self.subscribe_quote_ticks(equity.id)
 
-        def _count(self) -> None:
+        def on_trade_tick(self, tick: object) -> None:
             self.seen += 1
             if self.seen == on:
                 self.submit_order(
                     self.order_factory.market(equity.id, OrderSide.BUY, Quantity.from_int(quantity))
                 )
 
-        def on_trade_tick(self, tick: object) -> None:
-            self._count()
-
-        def on_quote_tick(self, tick: object) -> None:
-            self._count()
+        on_quote_tick = on_trade_tick
 
         def on_order_filled(self, event: Any) -> None:
             self.fills.append(
@@ -2876,52 +2673,23 @@ def _probe_market_on(points: list[object], quantity: int, on: int) -> list[tuple
                 )
             )
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
         engine.add_data(points)
         probe = Probe()
         engine.add_strategy(probe)
         engine.run()
         return probe.fills
-    finally:
-        engine.dispose()
 
 
 def _check_a_print_is_the_level_one_book_until_the_next_quote() -> tuple[bool, str]:
     """What a taker sent on a print is matched against: the print, on both sides of the
     book, and one increment past it for what the print does not cover."""
-    from nautilus_trader.model.data import QuoteTick, TradeTick
     from nautilus_trader.model.enums import AggressorSide
-    from nautilus_trader.model.identifiers import TradeId
-    from nautilus_trader.model.objects import Price, Quantity
 
-    instrument_id = _sample_equity().id  # type: ignore[attr-defined]
-    quote = QuoteTick(
-        instrument_id,
-        Price(9.97, 2),
-        Price(10.03, 2),
-        Quantity.from_int(1_000),
-        Quantity.from_int(1_000),
-        _MINUTE_NS,
-        _MINUTE_NS,
-    )
-    printed = TradeTick(
-        instrument_id,
-        Price(10.0, 2),
-        Quantity.from_int(100),
-        AggressorSide.SELLER,
-        TradeId("P-1"),
-        2 * _MINUTE_NS,
-        2 * _MINUTE_NS,
-    )
+    instrument_id = _sample_equity().id
+    quote = _quote(instrument_id, 9.97, 10.03, _MINUTE_NS, sizes=(1_000, 1_000))
+    printed = _print(instrument_id, 10.0, 100, AggressorSide.SELLER, "P-1", 2 * _MINUTE_NS)
     on_quote = _probe_market_on([quote], 300, 1)
     on_print = _probe_market_on([quote, printed], 300, 2)
     holds = on_quote == [(300.0, 10.03, "TAKER")] and on_print == [
@@ -2955,21 +2723,15 @@ def _check_liquidity_consumption_withholds_a_repeated_print() -> tuple[bool, str
 def _probe_queue(ahead: int, print_sizes: tuple[int, ...], *, queue_position: bool) -> list[int]:
     """The fill instants (in seconds) of a buy of 300 at 10.00 joining a level that already
     shows `ahead` on a level-two book, then met by sellers' prints of the given sizes."""
-    from nautilus_trader.backtest.engine import BacktestEngine
     from nautilus_trader.backtest.models import FillModel
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.data import BookOrder, OrderBookDelta, TradeTick
+    from nautilus_trader.model.data import BookOrder, OrderBookDelta
     from nautilus_trader.model.enums import (
-        AccountType,
         AggressorSide,
         BookAction,
         BookType,
-        OmsType,
         OrderSide,
     )
-    from nautilus_trader.model.identifiers import TradeId, Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -2985,17 +2747,7 @@ def _probe_queue(ahead: int, print_sizes: tuple[int, ...], *, queue_position: bo
     ]
     for index, size in enumerate(print_sizes):
         ts = (2 + index) * second
-        points.append(
-            TradeTick(
-                equity.id,
-                Price(10.0, 2),
-                Quantity.from_int(size),
-                AggressorSide.SELLER,
-                TradeId(f"T-{index}"),
-                ts,
-                ts,
-            )
-        )
+        points.append(_print(equity.id, 10.0, size, AggressorSide.SELLER, f"T-{index}", ts))
 
     class Probe(Strategy):  # type: ignore[misc]
         def __init__(self) -> None:
@@ -3007,7 +2759,7 @@ def _probe_queue(ahead: int, print_sizes: tuple[int, ...], *, queue_position: bo
             self.subscribe_order_book_deltas(equity.id)
             self.subscribe_trade_ticks(equity.id)
 
-        def _join(self) -> None:
+        def on_order_book_deltas(self, point: object) -> None:
             if not self.sent:
                 self.sent = True
                 self.submit_order(
@@ -3016,36 +2768,23 @@ def _probe_queue(ahead: int, print_sizes: tuple[int, ...], *, queue_position: bo
                     )
                 )
 
-        def on_order_book_deltas(self, deltas: object) -> None:
-            self._join()
-
-        def on_trade_tick(self, tick: object) -> None:
-            self._join()
+        on_trade_tick = on_order_book_deltas
 
         def on_order_filled(self, event: Any) -> None:
             self.filled_at.append(int(event.ts_event) // second)
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-            fill_model=FillModel(prob_fill_on_limit=1.0),
-            book_type=BookType.L2_MBP,
-            trade_execution=True,
-            queue_position=queue_position,
-        )
+    with _engine(
+        fill_model=FillModel(prob_fill_on_limit=1.0),
+        book_type=BookType.L2_MBP,
+        trade_execution=True,
+        queue_position=queue_position,
+    ) as engine:
         engine.add_instrument(equity)
         engine.add_data(points)
         probe = Probe()
         engine.add_strategy(probe)
         engine.run()
         return probe.filled_at
-    finally:
-        engine.dispose()
 
 
 _MS = 1_000_000
@@ -3053,39 +2792,18 @@ _MS = 1_000_000
 
 def _tape_quote(bid: float, ask: float, ms: int, ask_size: int = 1_000) -> object:
     """A quote of the sample equity `ms` milliseconds after the first minute, 1,000 on the bid."""
-    from nautilus_trader.model.data import QuoteTick
-    from nautilus_trader.model.objects import Price, Quantity
-
-    ts = _MINUTE_NS + ms * _MS
-    return QuoteTick(
-        _sample_equity().id,  # type: ignore[attr-defined]
-        Price(bid, 2),
-        Price(ask, 2),
-        Quantity.from_int(1_000),
-        Quantity.from_int(ask_size),
-        ts,
-        ts,
-    )
+    instrument_id = _sample_equity().id
+    return _quote(instrument_id, bid, ask, _MINUTE_NS + ms * _MS, sizes=(1_000, ask_size))
 
 
 def _tape_print(price: float, size: int, ms: int, side: Any = None) -> object:
     """A print of the sample equity `ms` milliseconds after the first minute, with no aggressor
     unless `side` names one."""
-    from nautilus_trader.model.data import TradeTick
     from nautilus_trader.model.enums import AggressorSide
-    from nautilus_trader.model.identifiers import TradeId
-    from nautilus_trader.model.objects import Price, Quantity
 
-    ts = _MINUTE_NS + ms * _MS
-    return TradeTick(
-        _sample_equity().id,  # type: ignore[attr-defined]
-        Price(price, 2),
-        Quantity.from_int(size),
-        AggressorSide.NO_AGGRESSOR if side is None else side,
-        TradeId(f"P-{ms}"),
-        ts,
-        ts,
-    )
+    instrument_id = _sample_equity().id
+    side = AggressorSide.NO_AGGRESSOR if side is None else side
+    return _print(instrument_id, price, size, side, f"P-{ms}", _MINUTE_NS + ms * _MS)
 
 
 def _probe_script(
@@ -3102,21 +2820,15 @@ def _probe_script(
     immediate-or-cancel, or a `market` order. Each fill
     is its instant in milliseconds after the first minute, its quantity, its price and its
     liquidity side; beside them the reasons of every rejection and each order's last status."""
-    from nautilus_trader.backtest.engine import BacktestEngine
     from nautilus_trader.backtest.models import LatencyModel
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
     from nautilus_trader.model.enums import (
-        AccountType,
         BookType,
-        OmsType,
         OrderSide,
         TimeInForce,
         liquidity_side_to_str,
         order_status_to_str,
     )
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -3133,7 +2845,7 @@ def _probe_script(
             self.subscribe_trade_ticks(equity.id)
             self.subscribe_quote_ticks(equity.id)
 
-        def _point(self) -> None:
+        def on_trade_tick(self, point: object) -> None:
             self.seen += 1
             for kind, side, quantity, price in script.get(self.seen, []):
                 order_side = OrderSide.BUY if side == "BUY" else OrderSide.SELL
@@ -3152,11 +2864,7 @@ def _probe_script(
                 self.sent.append(order)
                 self.submit_order(order)
 
-        def on_trade_tick(self, tick: object) -> None:
-            self._point()
-
-        def on_quote_tick(self, tick: object) -> None:
-            self._point()
+        on_quote_tick = on_trade_tick
 
         def on_order_filled(self, event: Any) -> None:
             self.fills.append(
@@ -3171,28 +2879,21 @@ def _probe_script(
         def on_order_rejected(self, event: Any) -> None:
             self.rejected.append(str(event.reason))
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-            book_type=BookType.L1_MBP,
-            bar_execution=True,
-            trade_execution=True,
-            fill_model=fill_model,
-            latency_model=LatencyModel(
-                base_latency_nanos=latency_ms * _MS,
-                insert_latency_nanos=0,
-                update_latency_nanos=0,
-                cancel_latency_nanos=0,
-            )
-            if latency_ms
-            else None,
-            modules=list(modules),
+    with _engine(
+        book_type=BookType.L1_MBP,
+        bar_execution=True,
+        trade_execution=True,
+        fill_model=fill_model,
+        latency_model=LatencyModel(
+            base_latency_nanos=latency_ms * _MS,
+            insert_latency_nanos=0,
+            update_latency_nanos=0,
+            cancel_latency_nanos=0,
         )
+        if latency_ms
+        else None,
+        modules=list(modules),
+    ) as engine:
         engine.add_instrument(equity)
         engine.add_data(points)
         probe = Probe()
@@ -3206,8 +2907,6 @@ def _probe_script(
                 for order in probe.sent
             ],
         }
-    finally:
-        engine.dispose()
 
 
 def _answering(fills: Any = None, taker: Any = None) -> Any:
@@ -3643,14 +3342,10 @@ def _probe_book_batch(*, batched: bool) -> tuple[list[tuple[int, float | None]],
     from the first call, then an instant that adds an offer at 10.00 and deletes it: each
     call's delta count and the best offer the cache showed it, and the fill instants (in
     seconds). Fed a delta at a time, or as one `OrderBookDeltas` per instant."""
-    from nautilus_trader.backtest.engine import BacktestEngine
     from nautilus_trader.backtest.models import FillModel
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
     from nautilus_trader.model.data import BookOrder, OrderBookDelta, OrderBookDeltas
-    from nautilus_trader.model.enums import AccountType, BookAction, BookType, OmsType, OrderSide
-    from nautilus_trader.model.identifiers import Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.enums import BookAction, BookType, OrderSide
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity: Any = _sample_equity()
@@ -3698,27 +3393,18 @@ def _probe_book_batch(*, batched: bool) -> tuple[list[tuple[int, float | None]],
         def on_order_filled(self, event: Any) -> None:
             self.filled_at.append(int(event.ts_event) // second)
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-            fill_model=FillModel(prob_fill_on_limit=1.0),
-            book_type=BookType.L2_MBP,
-            trade_execution=True,
-            queue_position=True,
-        )
+    with _engine(
+        fill_model=FillModel(prob_fill_on_limit=1.0),
+        book_type=BookType.L2_MBP,
+        trade_execution=True,
+        queue_position=True,
+    ) as engine:
         engine.add_instrument(equity)
         engine.add_data(points)
         probe = Probe()
         engine.add_strategy(probe)
         engine.run()
         return probe.calls, probe.filled_at
-    finally:
-        engine.dispose()
 
 
 def _check_a_book_batch_is_matched_once() -> tuple[bool, str]:
@@ -3753,65 +3439,30 @@ def _probe_book_check(*, validate: bool) -> str | None:
     """Two names on a level-two venue, handed as kanso hands a stream: one call of book
     changes, the first name's ahead of the second's, then the second name's print alone, all
     added with `validate`. What `run` raised, or `None` when it ran."""
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.data import BookOrder, OrderBookDelta, TradeTick
+    from nautilus_trader.model.data import BookOrder, OrderBookDelta
     from nautilus_trader.model.enums import (
-        AccountType,
         AggressorSide,
         BookAction,
         BookType,
-        OmsType,
         OrderSide,
     )
-    from nautilus_trader.model.identifiers import InstrumentId, Symbol, TradeId, Venue
-    from nautilus_trader.model.instruments import Equity
-    from nautilus_trader.model.objects import Currency, Money, Price, Quantity
+    from nautilus_trader.model.objects import Price, Quantity
 
     first: Any = _sample_equity()
-    second = Equity(
-        instrument_id=InstrumentId.from_str("MSFT.XNAS"),
-        raw_symbol=Symbol("MSFT"),
-        currency=Currency.from_str("USD"),
-        price_precision=2,
-        price_increment=Price.from_str("0.01"),
-        lot_size=Quantity.from_int(1),
-        ts_event=0,
-        ts_init=0,
-    )
+    second: Any = _sample_equity("MSFT")
 
     def change(name: Any, ts: int) -> object:
         order = BookOrder(OrderSide.BUY, Price(10.0, 2), Quantity.from_int(100), 0)
         return OrderBookDelta(name.id, BookAction.ADD, order, 0, 0, ts, ts)
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-            book_type=BookType.L2_MBP,
-        )
+    with _engine(book_type=BookType.L2_MBP) as engine:
         engine.add_instrument(first)
         engine.add_instrument(second)
         engine.add_data([change(first, 1), change(second, 2)], validate=validate, sort=False)
-        printed = TradeTick(
-            second.id,
-            Price(10.0, 2),
-            Quantity.from_int(10),
-            AggressorSide.SELLER,
-            TradeId("T-1"),
-            3,
-            3,
-        )
+        printed = _print(second.id, 10.0, 10, AggressorSide.SELLER, "T-1", 3)
         engine.add_data([printed], validate=validate, sort=False)
         engine.sort_data()
         return _raises(engine.run)
-    finally:
-        engine.dispose()
 
 
 def _check_the_book_check_reads_the_first_point_of_a_call() -> tuple[bool, str]:
@@ -3837,13 +3488,9 @@ def _probe_mixed_call(*, runs: bool) -> list[tuple[str, int]]:
     stream: a validated `add_data` call for each run of one type, or, with `runs` off, a
     validated call for the first run of each kind and one unvalidated call for the rest. The
     handlers a strategy was called in, with each point's `ts_init`."""
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
-    from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.data import CustomData, QuoteTick, TradeTick
-    from nautilus_trader.model.enums import AccountType, AggressorSide, OmsType
-    from nautilus_trader.model.identifiers import ClientId, TradeId, Venue
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.data import CustomData
+    from nautilus_trader.model.enums import AggressorSide
+    from nautilus_trader.model.identifiers import ClientId
     from nautilus_trader.trading.strategy import Strategy
 
     from kanso.nautilus.cross_section import MARKER_TYPE, KansoCrossSection
@@ -3852,26 +3499,10 @@ def _probe_mixed_call(*, runs: bool) -> list[tuple[str, int]]:
     client = ClientId("KANSO")
 
     def quote(ts: int) -> object:
-        return QuoteTick(
-            equity.id,
-            Price(10.0, 2),
-            Price(10.01, 2),
-            Quantity.from_int(100),
-            Quantity.from_int(100),
-            ts,
-            ts,
-        )
+        return _quote(equity.id, 10.0, 10.01, ts)
 
     def trade(ts: int) -> object:
-        return TradeTick(
-            equity.id,
-            Price(10.0, 2),
-            Quantity.from_int(10),
-            AggressorSide.BUYER,
-            TradeId(f"T-{ts}"),
-            ts,
-            ts,
-        )
+        return _print(equity.id, 10.0, 10, AggressorSide.BUYER, f"T-{ts}", ts)
 
     def marker(ts: int) -> object:
         return CustomData(MARKER_TYPE, KansoCrossSection(n=1, ts_event=ts, ts_init=ts))
@@ -3900,15 +3531,7 @@ def _probe_mixed_call(*, runs: bool) -> list[tuple[str, int]]:
         def on_data(self, data: Any) -> None:
             self.calls.append(("marker", int(data.ts_init)))
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine() as engine:
         engine.add_instrument(equity)
         grouped: list[list[object]] = []
         for point in stream:
@@ -3933,8 +3556,6 @@ def _probe_mixed_call(*, runs: bool) -> list[tuple[str, int]]:
         engine.add_strategy(probe)
         engine.run()
         return probe.calls
-    finally:
-        engine.dispose()
 
 
 def _check_an_unvalidated_call_takes_points_of_several_types() -> tuple[bool, str]:
@@ -3997,26 +3618,21 @@ def _alternating_closes(
     """A run closing one position per bar across two instruments, in `engine` or in one of
     the engine's defaults: the trades it made, and what `read` found in the engine once the
     run had ended."""
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
     from nautilus_trader.model.currencies import USD
     from nautilus_trader.model.data import Bar, BarSpecification, BarType
     from nautilus_trader.model.enums import (
-        AccountType,
         AggregationSource,
         BarAggregation,
-        OmsType,
         OrderSide,
         PriceType,
     )
     from nautilus_trader.model.identifiers import InstrumentId, Symbol, Venue
     from nautilus_trader.model.instruments import Equity
-    from nautilus_trader.model.objects import Money, Price, Quantity
+    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     venue = Venue("XNAS")
     names = [InstrumentId(Symbol(symbol), venue) for symbol in ("AAA", "BBB")]
-    minute_ns = 60_000_000_000
 
     def equity(instrument_id: InstrumentId) -> Equity:
         return Equity(
@@ -4059,23 +3675,12 @@ def _alternating_closes(
             )
             self.held = target
 
-    if engine is None:
-        engine = BacktestEngine(
-            config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True))
-        )
-    try:
-        engine.add_venue(
-            venue=venue,
-            oms_type=OmsType.NETTING,
-            account_type=AccountType.MARGIN,
-            base_currency=USD,
-            starting_balances=[Money(1_000_000, USD)],
-        )
+    with _engine(engine) as engine:
         points = []
         for index in range(bars):
             name = names[index % 2]
             engine.add_instrument(equity(name)) if index < 2 else None
-            ts = (index + 1) * minute_ns
+            ts = (index + 1) * _MINUTE_NS
             points.append(
                 Bar(
                     bar_type(name),
@@ -4093,8 +3698,6 @@ def _alternating_closes(
         engine.add_strategy(strategy)
         engine.run()
         return strategy.trades, None if read is None else read(engine)
-    finally:
-        engine.dispose()
 
 
 def _probe_recorded_closes(*, recorded: bool) -> tuple[int, int, int, object]:
@@ -4279,8 +3882,6 @@ def _check_files_keep_an_instant_in_file_order() -> tuple[bool, str]:
     back through `query(files=...)` whole and in five spans cut at instants."""
     from nautilus_trader.model.data import TradeTick
     from nautilus_trader.model.enums import AggressorSide
-    from nautilus_trader.model.identifiers import TradeId
-    from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.persistence.catalog.parquet import ParquetDataCatalog
 
     equity: Any = _sample_equity()
@@ -4292,15 +3893,7 @@ def _check_files_keep_an_instant_in_file_order() -> tuple[bool, str]:
         cohort += 1
     stamps = stamps[:30_000]
     prints = [
-        TradeTick(
-            equity.id,
-            Price(10.0, 2),
-            Quantity.from_int(1),
-            AggressorSide.BUYER,
-            TradeId(str(index)),
-            ts,
-            ts,
-        )
+        _print(equity.id, 10.0, 1, AggressorSide.BUYER, str(index), ts)
         for index, ts in enumerate(stamps)
     ]
     with tempfile.TemporaryDirectory() as directory:
@@ -4338,20 +3931,10 @@ def _check_files_keep_an_instant_in_file_order() -> tuple[bool, str]:
 
 def _sale(name: str, ts: int) -> Any:
     """One print of `name` at `ts`, a nanosecond count serving as both timestamps."""
-    from nautilus_trader.model.data import TradeTick
     from nautilus_trader.model.enums import AggressorSide
-    from nautilus_trader.model.identifiers import InstrumentId, TradeId
-    from nautilus_trader.model.objects import Price, Quantity
+    from nautilus_trader.model.identifiers import InstrumentId
 
-    return TradeTick(
-        InstrumentId.from_str(name),
-        Price(10.0, 2),
-        Quantity.from_int(1),
-        AggressorSide.BUYER,
-        TradeId("1"),
-        ts,
-        ts,
-    )
+    return _print(InstrumentId.from_str(name), 10.0, 1, AggressorSide.BUYER, "1", ts)
 
 
 def _check_a_series_is_filed_in_its_own_directory() -> tuple[bool, str]:
@@ -5235,28 +4818,16 @@ def _probe_oversized_limit(account_type: object) -> tuple[list[tuple[object, ...
     handler the strategy submits a BUY limit for 100,000 shares at 10.00. The events the
     order raised, and its final status name.
     """
-    from nautilus_trader.backtest.engine import BacktestEngine
-    from nautilus_trader.config import BacktestEngineConfig, LoggingConfig
     from nautilus_trader.model.currencies import USD
-    from nautilus_trader.model.data import Bar, BarSpecification, BarType
+    from nautilus_trader.model.data import Bar
     from nautilus_trader.model.enums import (
-        AggregationSource,
-        BarAggregation,
-        OmsType,
         OrderSide,
-        PriceType,
     )
-    from nautilus_trader.model.identifiers import Venue
     from nautilus_trader.model.objects import Money, Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
 
     equity = _sample_equity()
-    minute = BarType(
-        equity.id,  # type: ignore[attr-defined]
-        BarSpecification(1, BarAggregation.MINUTE, PriceType.LAST),
-        AggregationSource.EXTERNAL,
-    )
-    minute_ns = 60_000_000_000
+    minute = _minute_type()
 
     class Probe(Strategy):  # type: ignore[misc]
         def __init__(self) -> None:
@@ -5270,7 +4841,7 @@ def _probe_oversized_limit(account_type: object) -> tuple[list[tuple[object, ...
         def on_bar(self, bar_: object) -> None:
             if self.order is None:
                 self.order = self.order_factory.limit(
-                    equity.id,  # type: ignore[attr-defined]
+                    equity.id,
                     OrderSide.BUY,
                     Quantity.from_int(100_000),
                     Price(10.0, 2),
@@ -5283,15 +4854,7 @@ def _probe_oversized_limit(account_type: object) -> tuple[list[tuple[object, ...
         def on_order_filled(self, event: object) -> None:
             self.events.append(("filled", float(event.last_qty), float(event.last_px)))  # type: ignore[attr-defined]
 
-    engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
-    try:
-        engine.add_venue(
-            venue=Venue("XNAS"),
-            oms_type=OmsType.NETTING,
-            account_type=account_type,
-            base_currency=USD,
-            starting_balances=[Money(1_000, USD)],
-        )
+    with _engine(account_type=account_type, starting_balances=[Money(1_000, USD)]) as engine:
         engine.add_instrument(equity)
         engine.add_data(
             [
@@ -5302,8 +4865,8 @@ def _probe_oversized_limit(account_type: object) -> tuple[list[tuple[object, ...
                     Price(9.5, 2),
                     Price(10.0, 2),
                     Quantity.from_int(1_000_000),
-                    ts_event=i * minute_ns,
-                    ts_init=i * minute_ns,
+                    ts_event=i * _MINUTE_NS,
+                    ts_init=i * _MINUTE_NS,
                 )
                 for i in range(1, 4)
             ]
@@ -5312,8 +4875,6 @@ def _probe_oversized_limit(account_type: object) -> tuple[list[tuple[object, ...
         engine.add_strategy(probe)
         engine.run()
         return probe.events, str(probe.order.status_string())
-    finally:
-        engine.dispose()
 
 
 def _check_margin_account_skips_the_balance_check() -> tuple[bool, str]:
@@ -5344,9 +4905,7 @@ def _check_zero_instrument_margin_yields_zero_margin() -> tuple[bool, str]:
 
     from nautilus_trader.accounting.margin_models import LeveragedMarginModel
     from nautilus_trader.model.enums import PositionSide
-    from nautilus_trader.model.identifiers import InstrumentId, Symbol
-    from nautilus_trader.model.instruments import Equity
-    from nautilus_trader.model.objects import Currency, Price, Quantity
+    from nautilus_trader.model.objects import Price, Quantity
 
     model = LeveragedMarginModel()
     quantity, price = Quantity.from_int(100_000), Price.from_str("10.00")
@@ -5369,18 +4928,7 @@ def _check_zero_instrument_margin_yields_zero_margin() -> tuple[bool, str]:
     unrated: Any = _sample_equity()
     rates = (float(unrated.margin_init), float(unrated.margin_maint))
     at_zero = asked(unrated)
-    rated = Equity(
-        instrument_id=InstrumentId.from_str("AAPL.XNAS"),
-        raw_symbol=Symbol("AAPL"),
-        currency=Currency.from_str("USD"),
-        price_precision=2,
-        price_increment=Price.from_str("0.01"),
-        lot_size=Quantity.from_int(1),
-        margin_init=Decimal("0.5"),
-        margin_maint=Decimal("0.25"),
-        ts_event=0,
-        ts_init=0,
-    )
+    rated = _sample_equity(margin_init=Decimal("0.5"), margin_maint=Decimal("0.25"))
     at_rate = asked(rated)
     holds = (
         rates == (0.0, 0.0)
@@ -5561,6 +5109,17 @@ _NOT_A_URL = "http://[::1"
 name is resolved or any socket opened, so the check reaches nothing."""
 
 
+async def _sent(client: Any, keys: list[str] | None) -> str:
+    """What one request `client` sends to `_NOT_A_URL` naming `keys` ended in."""
+    from nautilus_trader.core import nautilus_pyo3
+
+    try:
+        await client.request(nautilus_pyo3.HttpMethod.GET, _NOT_A_URL, keys=keys)
+    except Exception as exc:  # the only outcome: the string is no URL
+        return type(exc).__name__
+    return "answered"  # pragma: no cover - nothing can answer it
+
+
 def _check_http_client_meters_named_keys() -> tuple[bool, str]:
     import asyncio
     import time
@@ -5570,20 +5129,10 @@ def _check_http_client_meters_named_keys() -> tuple[bool, str]:
 
     client = nautilus_pyo3.HttpClient(default_quota=nautilus_pyo3.Quota.rate_per_second(10))
 
-    def sent(keys: list[str] | None) -> str:
-        async def once() -> str:
-            try:
-                await client.request(nautilus_pyo3.HttpMethod.GET, _NOT_A_URL, keys=keys)
-            except Exception as exc:  # the only outcome: the string is no URL
-                return type(exc).__name__
-            return "answered"  # pragma: no cover - nothing can answer it
-
-        return asyncio.run(once())
-
     def timed(keys: list[str] | None) -> tuple[float, set[str]]:
         start = time.monotonic()
         with ThreadPoolExecutor(3) as pool:
-            outcomes = set(pool.map(lambda _: sent(keys), range(12)))
+            outcomes = set(pool.map(lambda _: asyncio.run(_sent(client, keys)), range(12)))
         return time.monotonic() - start, outcomes
 
     unnamed, _ = timed(None)
@@ -5608,15 +5157,8 @@ def _check_http_client_meters_keyed_quotas() -> tuple[bool, str]:
     )
 
     def timed(keys: list[str]) -> tuple[float, set[str]]:
-        async def once() -> str:
-            try:
-                await client.request(nautilus_pyo3.HttpMethod.GET, _NOT_A_URL, keys=keys)
-            except Exception as exc:  # the only outcome: the string is no URL
-                return type(exc).__name__
-            return "answered"  # pragma: no cover - nothing can answer it
-
         start = time.monotonic()
-        outcomes = {asyncio.run(once()) for _ in range(6)}
+        outcomes = {asyncio.run(_sent(client, keys)) for _ in range(6)}
         return time.monotonic() - start, outcomes
 
     slow, outcomes = timed(["slow/v1", "slow"])
@@ -6339,7 +5881,6 @@ def verify() -> list[Fact]:
         try:
             holds, evidence = check()
         except Exception as exc:
-            facts.append(Fact(claim=claim, holds=False, evidence=f"{type(exc).__name__}: {exc}"))
-            continue
+            holds, evidence = False, f"{type(exc).__name__}: {exc}"
         facts.append(Fact(claim=claim, holds=holds, evidence=evidence))
     return facts

@@ -1,6 +1,7 @@
 id: cost_stress
 kind: gate
 stage: cert
+books: true
 required: false
 meaningful_when: "Informative where costs are non-zero: recomputed from recorded fills, it asks whether the edge is real. Charges are multiplied and maker rebates divided; a book's financing carry stays as recorded."
 params: {mult_a: float, mult_b: float}

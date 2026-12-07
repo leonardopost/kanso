@@ -369,6 +369,22 @@ def test_a_depth_sleeve_is_refused_the_clock_and_a_book_of_its_own_asking(line: 
     assert scan(source)
 
 
+def test_a_class_pattern_reads_its_keywords_as_attributes_under_depth_too() -> None:
+    """`case object(subscribe_order_book_deltas=f)` reads the attribute as `.attr` would, so a
+    pattern is refused what the attribute is, on the line the pattern is on."""
+    source = (
+        "class Strategy:\n"
+        "    def on_start(self):\n"
+        "        match self:\n"
+        "            case object(subscribe_order_book_deltas=asked):\n"
+        "                asked()\n"
+    )
+
+    assert scan(source) == []
+    (problem,) = scan(source, depth=True)
+    assert problem.startswith("line 4: attribute '.subscribe_order_book_deltas' is denied under")
+
+
 def test_an_attached_construct_under_depth_may_not_subscribe_the_book() -> None:
     source = (
         "from nautilus_trader.model.identifiers import InstrumentId\n"
@@ -402,6 +418,8 @@ def test_an_attached_construct_under_depth_may_not_subscribe_the_book() -> None:
         'shown = "{0._depth_books[DEMO.XNAS][1].keys}".format(self)',
         'shown = "{0.price:{1.cache}}".format(tick, self)',
         'shown = "{0.__dict__}".format(self)',
+        "match self:\n    case object(__class__=found):\n        pass",
+        "match self:\n    case object(cache=found):\n        pass",
     ],
 )
 def test_a_denied_name_reached_by_another_spelling_is_refused(source: str) -> None:
@@ -1294,19 +1312,19 @@ def test_every_route_past_the_strategy_s_own_methods_is_refused_sized_or_not(
     body: str, refused: str, sized: bool
 ) -> None:
     """Each sent an order, a modify or a fill to the venue in a book at no latency and at
-    20 ms, where the book did not refuse it, and alone (`docs/backlog.md` rows 209 and 210);
+    20 ms, where the book did not refuse it, and alone;
     the scan refuses each by the name it is spelt with, whatever the hypothesis declares."""
     for depth in (False, True):
         problems = scan(ROUTE_HEAD + body, sized=sized, depth=depth)
         assert any(refused in problem for problem in problems), problems
 
 
-ROW_211 = "docs/backlog.md row 211: a route the scan does not follow yet"
+UNFOLLOWED = "a spelling the scan does not follow, listed in kanso.criteria.integrity"
 """Why each case below is an expected failure: a route the scan does not see yet. Each is strict,
 so the day the scan refuses one it passes, the suite fails, and the marker comes off."""
 
 
-@pytest.mark.xfail(strict=True, reason=ROW_211)
+@pytest.mark.xfail(strict=True, reason=UNFOLLOWED)
 @pytest.mark.parametrize(
     "source",
     [
@@ -1345,12 +1363,11 @@ so the day the scan refuses one it passes, the suite fails, and the marker comes
 def test_what_an_allowed_import_hands_out_is_refused_when_it_is_out_of_reach(source: str) -> None:
     """The allow-list matches a path, and an allowed leaf can hold what is not allowed — a
     module, or a class or a function defined in one — while `import a.b` binds the package
-    `a`, whose other submodules are not allowed. Each of these passes the scan today
-    (`docs/backlog.md` row 211); resolving them without importing anything is a follow-up."""
+    `a`, whose other submodules are not allowed. Each of these passes the scan today."""
     assert scan(source) != []
 
 
-@pytest.mark.xfail(strict=True, reason=ROW_211)
+@pytest.mark.xfail(strict=True, reason=UNFOLLOWED)
 @pytest.mark.parametrize(
     "source",
     [
@@ -1362,7 +1379,7 @@ def test_what_an_allowed_import_hands_out_is_refused_when_it_is_out_of_reach(sou
 )
 def test_numpy_s_other_file_functions_are_refused(source: str) -> None:
     """numpy is allowed whole, and `DENIED_NUMPY_FILE` names only some of what in it reaches a
-    file; these pass the scan today (`docs/backlog.md` row 211)."""
+    file; these pass the scan today."""
     assert scan(source) != []
 
 
@@ -1394,8 +1411,8 @@ def test_numpy_s_other_file_functions_are_refused(source: str) -> None:
 def test_what_an_allowed_leaf_hands_out_of_its_own_package_passes(source: str) -> None:
     """The engine's and kanso's allowed leaves hand out what they define elsewhere in their
     own package by design — the engine's enums come from its Rust bindings, `Decision` from
-    kanso's hooks — and a name the file binds again is the file's own: whatever closes row
-    211 must still pass each of these."""
+    kanso's hooks — and a name the file binds again is the file's own: whatever resolves the
+    spellings the scan does not follow must still pass each of these."""
     assert scan(source) == []
 
 

@@ -61,6 +61,20 @@ def test_every_named_table_exists(store: StateStore) -> None:
     assert store.tables() == sorted(TABLES)
 
 
+def test_no_table_declares_a_foreign_key_into_cards(store: StateStore) -> None:
+    """`cards` has been rebuilt by migration twice (`0005_redundant_cards.sql`,
+    `0015_runner_up_cards.sql`), and migrations run with foreign keys on, so a row of another
+    table naming a card by a foreign key would fail the next rebuild. A table that names a card
+    — `measured_by` does — names it by its id and declares nothing."""
+    referencing = [
+        table
+        for table in TABLES
+        for row in store.connection.execute(f"PRAGMA foreign_key_list({table})")
+        if row["table"] == "cards"
+    ]
+    assert referencing == []
+
+
 def test_wal_and_busy_timeout_are_set(store: StateStore) -> None:
     journal = store.connection.execute("PRAGMA journal_mode").fetchone()[0]
     assert str(journal).lower() == "wal"

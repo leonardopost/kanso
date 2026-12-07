@@ -32,11 +32,10 @@ from __future__ import annotations
 from typing import ClassVar, Final
 
 from kanso.criteria.context import Gate, GateContext, number, skipped, verdict
-from kanso.criteria.objectives import REGISTRY, Objective
+from kanso.criteria.gates import NO_OBJECTIVE, _objective
 from kanso.schemas import GateResult
 
 NO_CHOICE: Final = "no latency multiples were chosen, so no slower route was run"
-NO_OBJECTIVE: Final = "the hypothesis carries no objective to measure"
 NO_RERUN: Final = "no re-run of the subject under another cost model was supplied"
 NO_LATENCY: Final = (
     "the venue model states no latency, so there is no route to slow; state costs.latency_ms "
@@ -98,11 +97,6 @@ class _LatencyStress:
             all(run["metric"] >= floor for run in runs),
             {**reading, "floor": floor, "n_backtests": len(runs), "runs": runs},
         )
-
-
-def _objective(ctx: GateContext) -> Objective | None:
-    ref = ctx.hyp.objective
-    return None if ref is None else REGISTRY.get(ref.id)
 
 
 def _latency_ms(ctx: GateContext) -> float:

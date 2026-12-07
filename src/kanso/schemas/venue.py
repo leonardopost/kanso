@@ -80,8 +80,10 @@ where the model is resolved, naming the venue, so no table reaches a hypothesis 
 state one. Unset, `dated` is left out of what the model dumps, as the rate is. Which row and
 which part a fill pays is `kanso.nautilus.costs.dated_half_spread`'s to say.
 
-The resolved model records the origin of every field, so a number on a card, a certificate
-or a strategy version is always traceable to the venue that produced it.
+The resolved model records the origin of each block — `account`, `currency` and `costs` —
+rather than of each field (`Origins`): a number on a card, a certificate or a strategy
+version is traceable to the venue that produced it, and its block to the last layer that
+stated anything in it, which for a cost need not be the layer that set that number.
 
 An execution client declares how its capital is funded and which clock it runs on. Those
 two declarations are what forbid real money off the live stage and a historical replay
@@ -371,7 +373,12 @@ class VenueOverride(VenueDeclaration):
 
 
 class Origins(KansoModel):
-    """Where each field of a resolved venue model came from."""
+    """Where each block of a resolved venue model came from, not each field.
+
+    `account`, `currency` and `costs` carry one origin each, and `costs` carries the last
+    layer that stated any cost in it: a broker that declares only its commission is recorded
+    as the origin of the default slippage and spread beside it too.
+    """
 
     account: Origin
     currency: Origin

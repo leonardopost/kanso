@@ -17,19 +17,17 @@ they all answered, which is the same shape `doctor` uses for a workspace that is
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
 import typer
 
 from kanso import models
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.errors import Exit
 from kanso.workspace import Workspace
 
 app = typer.Typer(help="The model register and the models on it.", no_args_is_help=True)
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 
 
 @app.command("check")
@@ -75,14 +73,12 @@ def _check(ws: Workspace) -> Report:
         for task, route in routing.items()
     ]
     for result in results:
-        mark = "ok" if result.ok else "fail"
         lines.append(
             field(
-                mark,
+                "ok" if result.ok else "fail",
                 f"{result.id} · {result.protocol} · {'/'.join(result.tiers)} · "
                 f"{result.latency_ms:.0f}ms · {result.detail}",
             )
         )
     lines.append(field("models", f"{len(results) - len(failed)}/{len(results)} answered"))
-    code = Exit.PRECONDITION if failed else Exit.OK
-    return Report(data=data, lines=tuple(lines), code=code)
+    return Report(data=data, lines=tuple(lines), code=Exit.PRECONDITION if failed else Exit.OK)

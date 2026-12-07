@@ -2,10 +2,11 @@
 
 Two kinds of thing live here. An **objective** is the one scalar a run optimises, chosen
 for a hypothesis by a deterministic predicate rather than by an agent, and computed
-fold-wise so that every metric arrives with the standard error the keep rule must clear. A
-**gate** is a test with a verdict and its evidence, carrying no default and no threshold:
-which gates run, and with which values inside the declared ranges, is decided at runtime —
-by the classifier for the card stage, by the planner for certification, paper and live.
+fold-wise so that every metric arrives with its standard error, and a card's difference
+from the run's best with the error the keep rule must clear. A **gate** is a test with a
+verdict and its evidence, carrying no default and no threshold: which gates run, and with
+which values inside the declared ranges, is decided at runtime — by the classifier for the
+card stage, by the planner for certification, paper and live.
 
 Both are declared as YAML in `library/`, and that catalogue is what the agents read. The
 framework's own opinions are only the structural invariants: the objective set is total,
@@ -37,6 +38,7 @@ from kanso.criteria.integrity import (
 from kanso.criteria.library import (
     applicable_objectives,
     catalogue,
+    check_folds,
     check_params,
     criteria_version,
     gates,
@@ -44,8 +46,10 @@ from kanso.criteria.library import (
     pending_required,
     plan_complaints,
     plannable,
+    plannable_for,
     required_card_gates,
     resolve_bound,
+    resolved_ranges,
     validate_plan,
 )
 from kanso.criteria.objectives import SHARPE_FAMILY, Objective
@@ -62,6 +66,7 @@ __all__ = [
     "plan_complaints",
     "pending_required",
     "plannable",
+    "plannable_for",
     "ALLOWED_IMPORTS",
     "DENIED_ATTRIBUTES",
     "DENIED_BUILTINS",
@@ -81,6 +86,7 @@ __all__ = [
     "Trade",
     "applicable_objectives",
     "catalogue",
+    "check_folds",
     "check_params",
     "criteria_version",
     "drawdown_pct",
@@ -90,6 +96,7 @@ __all__ = [
     "periods_per_year",
     "required_card_gates",
     "resolve_bound",
+    "resolved_ranges",
     "sharpe",
     "standard_error",
     "validate_plan",

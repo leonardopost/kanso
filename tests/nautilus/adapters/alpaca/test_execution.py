@@ -132,7 +132,7 @@ from kanso.nautilus.adapters.alpaca.factory import EXEC_CLIENT_FACTORY, AlpacaEx
 from kanso.nautilus.adapters.alpaca.parsing import ISSUER, trade_id
 from kanso.workspace import Workspace, init
 
-from . import ACCOUNT_NUMBER, LIVE_KEY, PAPER_KEY, SECRET, order, position
+from . import ACCOUNT_NUMBER, LIVE_KEY, PAPER_KEY, SECRET, body, order, position
 
 TRADER = TraderId("KANSO-LIVE")
 STRATEGY = StrategyId("Sleeve-demo-1")
@@ -238,11 +238,6 @@ class Wire:
     def paths(self, method: str | None = None) -> list[str]:
         """The paths that were actually asked for."""
         return [one.path for one in self.sent if method is None or one.method == method]
-
-
-def body(payload: Any, status: int = 200) -> Response:
-    """A response carrying `payload` as JSON."""
-    return Response(status=status, body=json.dumps(payload).encode())
 
 
 def wire(*, host: str = PAPER_HOST, account_row_: Mapping[str, Any] | None = None) -> Wire:
@@ -560,7 +555,7 @@ def test_a_transport_with_no_signature_at_all_is_refused_the_same_way() -> None:
 
 
 def test_a_transport_that_carries_a_body_is_returned_as_it_stands() -> None:
-    """The shared connection is used, never wrapped: one quota per account."""
+    """The client's connection is used as it stands, never wrapped in a second quota."""
     transport = wire()
     assert sender(transport) is transport
 
@@ -850,8 +845,8 @@ def test_a_query_that_finds_no_account_publishes_nothing(node: Node) -> None:
     assert len(node.states) == 1
 
 
-def test_disconnecting_closes_nothing_because_the_connection_is_shared(node: Node) -> None:
-    """The transport belongs to the workspace and outlives any one client."""
+def test_disconnecting_closes_nothing(node: Node) -> None:
+    """The transport is a call with no close of its own, so there is nothing to close."""
     node.connect()
     assert node.run(node.client._disconnect()) is None
 

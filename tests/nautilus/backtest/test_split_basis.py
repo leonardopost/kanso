@@ -1242,8 +1242,8 @@ def test_a_book_keeps_its_record_for_a_split_on_the_bus_alone(monkeypatch) -> No
     (`_refuse_members`), so the record a book keeps where a split is declared is its bus half
     alone (`Struck.points`): its venues load no part of it, and each fill it hears it numbers
     and strikes at no instant, while the split it orders among them is applied to the held
-    position. `_refuse_members`, `execute_book`, `sandbox.attach` and `docs/backlog.md` row 260
-    once said a book's venues kept each name's last point wherever a split was declared."""
+    position. `_refuse_members`, `execute_book` and `sandbox.attach` once said a book's venues
+    kept each name's last point wherever a split was declared."""
     from kanso.nautilus import actions
     from kanso.nautilus.struck import Struck, StruckPart
 

@@ -28,7 +28,7 @@ from typing import Annotated, Any
 
 import typer
 
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.data import commands
 from kanso.data.registry import Survey
@@ -41,7 +41,6 @@ app = typer.Typer(
 instruments_app = typer.Typer(help="The instrument registry.", no_args_is_help=True)
 app.add_typer(instruments_app, name="instruments")
 
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 LoaderOption = Annotated[str, typer.Option("--loader", metavar="ID", help="Which loader to run.")]
 SpecOption = Annotated[Path, typer.Option("--spec", metavar="FILE", help="The loader's spec file.")]
 
@@ -204,8 +203,7 @@ def _load(
         )
         if written.shortfall:
             lines.append(indent(written.shortfall))
-        for replaced in written.replaced:
-            lines.append(indent(f"replaced {replaced}"))
+        lines += [indent(f"replaced {replaced}") for replaced in written.replaced]
     lines.append(field("total", f"{len(result.written)} dataset(s) · {result.rows} rows"))
     return Report(data=result.payload(), lines=tuple(lines))
 
@@ -225,14 +223,12 @@ def _show(ws: Workspace) -> Report:
         resolution = f" {item.resolution}" if item.resolution else ""
         spans = ", ".join(f"{start}..{end}" for start, end in item.spans)
         lines.append(f"{item.instrument} {item.type}{resolution} · {spans} · {item.rows} rows")
-        for manifest in item.datasets:
-            lines.append(
-                indent(f"{manifest.dataset_id} · {manifest.source} · {manifest.row_count} rows")
-            )
-        for start, end in item.empty:
-            lines.append(indent(f"answered empty {start}..{end}"))
-        for start, end in item.gaps:
-            lines.append(indent(f"gap {start}..{end}"))
+        lines += [
+            indent(f"{manifest.dataset_id} · {manifest.source} · {manifest.row_count} rows")
+            for manifest in item.datasets
+        ]
+        lines += [indent(f"answered empty {start}..{end}") for start, end in item.empty]
+        lines += [indent(f"gap {start}..{end}") for start, end in item.gaps]
     lines.append(field("total", f"{data['datasets']} dataset(s) · {data['rows']} rows"))
     return Report(data=data, lines=tuple(lines))
 
@@ -275,10 +271,8 @@ def _backfill(
         lines.append(
             f"{fetch.chunk.start}..{fetch.chunk.end} {fetch.instrument} {fetch.type} → {detail}"
         )
-    summary = f"{result.requests} chunk(s)"
-    lines.append(
-        field("total", f"{summary} · {'planned' if dry_run else f'{result.rows} rows written'}")
-    )
+    done = "planned" if dry_run else f"{result.rows} rows written"
+    lines.append(field("total", f"{result.requests} chunk(s) · {done}"))
     return Report(data=result.payload(), lines=tuple(lines))
 
 
@@ -320,7 +314,9 @@ def _adapters(ws: Workspace, check: bool) -> Report:
             lines.append(indent(f"quota {item.quota}"))
         if item.loaders:
             lines.append(indent(f"loaders {', '.join(item.loaders)}"))
-        lines += [indent(f"{name}: {origin or 'unset'}") for name, origin in _origins(item)]
+        lines += [
+            indent(f"{name}: {item.origins.get(name) or 'unset'}") for name in item.credentials
+        ]
     lines += [line for survey in surveys for line in _reach_lines(survey)]
     lines += [indent(note) for note in notes]
     # A configured key the vendor will not accept is a precondition failure, not a
@@ -336,11 +332,6 @@ def _credentials(item: commands.Registered) -> str:
         return "no credential"
     resolved = sum(1 for name in item.credentials if item.origins.get(name) is not None)
     return f"{resolved}/{len(item.credentials)} credentials resolve"
-
-
-def _origins(item: commands.Registered) -> list[tuple[str, str | None]]:
-    """Each declared variable and where it resolves from — `.env`, `environment`, nowhere."""
-    return [(name, item.origins.get(name)) for name in item.credentials]
 
 
 def _reach_lines(survey: Survey) -> list[str]:

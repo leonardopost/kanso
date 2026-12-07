@@ -60,7 +60,7 @@ import hmac
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from typing import TYPE_CHECKING, Any, Final, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 from kanso import creds
 from kanso.errors import Exit, KansoError, PreconditionError
@@ -236,15 +236,18 @@ def _graded(
 ) -> AccountCheck:
     """The two answers read and set against what is charged, as one graded check."""
     sent = len(answers)
+
+    def graded(
+        status: Literal["ok", "warn", "fail"], detail: str, remedy: str | None = None
+    ) -> AccountCheck:
+        return AccountCheck(ID, status, detail, requests=sent, items=tuple(items), remedy=remedy)
+
     for path, answer in answers.items():
         if not answer.listed:
-            return AccountCheck(
-                ID,
+            return graded(
                 "fail",
                 f"{ID}'s account did not answer {path} as the exchange's API does "
                 f"({answer.said()})",
-                requests=sent,
-                items=tuple(items),
                 remedy=f"check {', '.join(credential_names(LIVE_CLIENT))}, and that "
                 f"[adapters.{ID}] region names the host of the account's entity: another "
                 "entity's host answers that the key does not exist",
@@ -254,12 +257,9 @@ def _graded(
     read = _rates(fee)
     if read is None:
         fields = ", or ".join(f"{taker} and {maker}" for taker, maker in RATES)
-        return AccountCheck(
-            ID,
+        return graded(
             "fail",
             f"{ID}'s account answered {TRADE_FEE} with no readable rate in {fields}",
-            requests=sent,
-            items=tuple(items),
             remedy="re-run `kanso doctor --check-adapters`; if it repeats, the exchange has "
             "changed the answer and this check no longer reads it",
         )
@@ -272,12 +272,9 @@ def _graded(
         f"{ID}: the account's fee tier reads {_pair(pays)} on USDT-margined swaps ({where})",
     ]
     if mode == SPOT_MODE:
-        return AccountCheck(
-            ID,
+        return graded(
             "fail",
             f"{ID}'s account is in spot mode (acctLv 1) and trades no perpetual",
-            requests=sent,
-            items=tuple(items),
             remedy="switch the account to futures mode on the exchange, then run `kanso doctor "
             "--check-adapters` again: a spot-mode account's answer for swaps need not be the "
             "rate it pays once it can trade them",
@@ -288,13 +285,7 @@ def _graded(
     )
     charging = f"{_bp(charged['commission_bps'])} and {_bp(charged['maker_bps'])}"
     if pays == charged:
-        return AccountCheck(
-            ID,
-            "ok",
-            f"{ID}'s account pays what the declaration and portfolio.yaml charge",
-            requests=sent,
-            items=tuple(items),
-        )
+        return graded("ok", f"{ID}'s account pays what the declaration and portfolio.yaml charge")
     items += [
         f"{ID}: state this in portfolio.yaml, merged into any venues.{VENUE} entry already there:",
         "  venues:",
@@ -308,21 +299,13 @@ def _graded(
         "change it there too"
     )
     if any(pays[name] > charged[name] for name in FIELDS):
-        return AccountCheck(
-            ID,
-            "fail",
-            f"{paying}; the declaration and portfolio.yaml charge {charging}",
-            requests=sent,
-            items=tuple(items),
-            remedy=remedy,
+        return graded(
+            "fail", f"{paying}; the declaration and portfolio.yaml charge {charging}", remedy
         )
-    return AccountCheck(
-        ID,
+    return graded(
         "warn",
         f"{paying}, less than the declaration and portfolio.yaml charge ({charging})",
-        requests=sent,
-        items=tuple(items),
-        remedy=remedy,
+        remedy,
     )
 
 

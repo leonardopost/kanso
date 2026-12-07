@@ -1044,7 +1044,7 @@ def test_a_buyer_s_print_leaves_the_two_paths_judging_a_limit_alike(
         touched_node, touched = scripted(
             points, script, "touch", latency_ms, names=(INSTRUMENT, str(OTHER))
         )
-        assert fills_of(touched) != fills_of(touched_node), "row 154 parts them under touch"
+        assert fills_of(touched) != fills_of(touched_node), "under touch one path matches again"
 
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
@@ -1076,7 +1076,7 @@ def test_a_print_with_no_aggressor_then_a_buyer_s_leave_the_two_paths_alike(
 
     assert node.intents == engine.intents
     assert fills_of(engine) == fills_of(node) == [(500, 100.0, 9.56, M)]
-    assert fills_of(touched) != fills_of(touched_node), "row 154 parts them under touch"
+    assert fills_of(touched) != fills_of(touched_node), "under touch one path matches again"
 
 
 SPLIT = {"splits": [{"ex_date": "2024-03-05", "ratio": 0.1}]}

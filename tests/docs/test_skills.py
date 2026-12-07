@@ -229,7 +229,11 @@ def test_the_certify_skill_says_a_stall_its_correction_refuses_is_spared() -> No
     precheck, it would report a missing certificate as a fault, or certify by hand a best the
     search correction had already refused on research data."""
     text = skill(PACKAGED, "kanso-certify")
-    assert "passes on research data. One it refuses is **spared**" in text
+    assert "pass on research data. One they refuse is **spared**" in text
+    for gate in ("walk_forward_consistency", "overfit_probability", "research_plateau", "`gates`"):
+        assert gate in text, gate
+    assert "It prices the selection, not the edge" in text
+    assert "never judged again" in text
     assert "`hypotheses[].last_stall.precheck`" in text
     assert "`kanso cert run` by hand is never spared" in text
     # `measured` is whether the research window was run for the precheck; the child runs it
@@ -299,9 +303,23 @@ def test_the_research_skill_says_a_stall_s_certification_can_be_spared() -> None
     """An agent driving the loop reads what a stall leads to here; told only that a keep above
     zero is certified, it would report a spared stall's missing certificate as a fault."""
     text = skill(PACKAGED, "kanso-research")
-    assert "unless the plan's search correction refuses it on research data, which **spares**" in (
-        text
-    )
+    assert (
+        "unless a research gate of the plan — its search correction, `walk_forward_consistency`, "
+        "`overfit_probability` where the plan carries it, or `research_plateau` — refuses it on "
+        "research data, which **spares**"
+    ) in text
+
+
+def test_the_hypothesis_skill_states_every_fold_positive_as_the_operator_s_value() -> None:
+    """An agent asked for an edge that recurs writes the card gate from here; told nothing of
+    the count, it would leave the gate bare, which `hyp validate` refuses, or pick a count the
+    operator never stated."""
+    text = skill(PACKAGED, "kanso-hypothesis")
+    assert "`required_constraints: [{id: positive_folds, params: {min_positive_folds: N}}]`" in text
+    assert "N is the operator's, never yours" in text
+    classify = skill(PACKAGED, "kanso-classify")
+    assert "`positive_folds` holds a card to a positive objective" in classify
+    assert "never carried by default" in classify
 
 
 def test_the_data_skill_says_where_a_split_s_ex_date_is_dated() -> None:
@@ -372,6 +390,23 @@ def test_the_research_skill_states_the_exploration_default_the_package_ships() -
         f" decides: the template writes {default}, 0 is never, and a workspace initialised on"
         " 0.8.0 to 0.13.x states 0"
     ) in text
+
+
+def test_the_research_skill_states_that_a_park_is_off_until_the_operator_sets_it() -> None:
+    """The agent reading this skill is the one an operator asks why a hypothesis waits behind
+    every other: it is told to read the key in `kanso.toml`, which the template writes as
+    never, where to read whether a park holds now rather than what a stall recorded, that a
+    lifted park leaves a row already waiting at −3 where it is, and that a park ends nothing."""
+    default = ResearchConfig().park_after_stalls
+    text = skill(PACKAGED, "kanso-research")
+    assert (
+        "`[research] park_after_stalls` — read it in the workspace's `kanso.toml`: the template"
+        f" writes {default}, 0 is never —"
+    ) in text
+    assert "Whether it holds now is `kanso status --json` → `hypotheses[].parked`" in text
+    assert "a lifted park moves no row" in text, "a row waiting at −3 when a re-pin lifts it"
+    assert "`hypotheses[].last_stall.parked`" in text
+    assert "A park ends, retires and removes nothing" in text
 
 
 def test_every_page_that_says_what_a_warmup_counts_dates_a_point_by_its_market() -> None:
@@ -480,7 +515,9 @@ def test_the_replay_skill_says_a_forward_replay_is_a_look_and_names_its_one_exem
 
 
 def test_the_research_skill_says_a_forward_replay_is_a_look() -> None:
-    """Row 331's scenario is a research agent reading forward data back into a seed."""
+    """A research agent that reads forward data back into a seed takes a look at the lineage's
+    forward window, and the look is counted; the skill says it never reads that window to
+    decide a seed."""
     text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-research"))
     assert "Never read the forward window to decide a seed, a filter or a program edit" in text
     assert "is a counted look at the lineage's forward window" in text
@@ -505,3 +542,38 @@ def test_the_certify_skill_names_the_forward_looks_and_that_they_move_no_bar() -
     assert "`inputs.forward_looks` counts the looks at the hypothesis's **forward window**" in text
     assert "a pinned plan is not asked again as looks accrue" in text
     assert "is the planner's answer at a plan or a replan" in text
+
+
+def test_the_certify_skill_and_cli_page_qualify_the_readings_bound_and_fallback_rules() -> None:
+    """`family_wise` and `readings_bound` stay under `1 − threshold ** (1 + ln S)` only where
+    every reading was struck under `threshold ** (1 / S)` — pre-existing readings struck at
+    `threshold` carry their whole share and can exceed it — and `cert run` states all three
+    fallback causes, the raised `level` under either method, and the reality check's evidence."""
+    text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
+    assert (
+        "under `1 − threshold ** (1 + ln S)` where every reading was struck under this rule, "
+        "while pre-existing readings struck at `threshold` carry their whole share and can exceed "
+        "it"
+    ) in text
+    assert "both 0 on a sleeve book" in text
+    assert "fewer than 20 `rows`, or `tail` under 10 on `unstored` draws" in text
+    for key in ("`tail`", "`effective_periods`", "`widest`"):
+        assert key in text, key
+
+    cli_lines = page("cli.md").splitlines()
+    plan_row = next(line for line in cli_lines if line.startswith("| `kanso cert plan"))
+    run_row = next(line for line in cli_lines if line.startswith("| `kanso cert run"))
+    assert (
+        "under `1 − threshold ** (1 + ln S)` where every reading was struck under this rule, "
+        "while pre-existing readings struck at `threshold` carry their whole share and can exceed "
+        "it"
+    ) in plan_row
+    assert "on a `sleeve_book`" in plan_row
+    for stated in (
+        "`rows` is under 20 or `tail` under 10 on unstored draws",
+        "`effective_periods` is under 15",
+        "held under either method to `level = threshold ** (1 / S)`",
+        "`widest`",
+        "pre-existing readings struck at `threshold` carry their whole share",
+    ):
+        assert stated in run_row, stated

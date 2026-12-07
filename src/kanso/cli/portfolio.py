@@ -34,9 +34,9 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
-from kanso.cli.strat import target
+from kanso.cli.strat import TargetArgument, target
 from kanso.errors import ValidationError
 from kanso.portfolio import demote as demote_version
 from kanso.portfolio import deploy as deploy_stage
@@ -51,11 +51,6 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.workspace import Workspace
 
 app = typer.Typer(help="The stages, their capital and what runs on them.", no_args_is_help=True)
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-TargetArgument = Annotated[
-    str, typer.Argument(metavar="STRATEGY[@V]", help="A strategy id, optionally a version.")
-]
 
 NAME = 18
 """Width of the version-name column of the human stage listing."""

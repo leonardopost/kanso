@@ -10,7 +10,8 @@ than from whatever its file says today — together with how that overlaps the h
 being classified. A construct that attaches to a sleeve can be chosen only where a
 certified sleeve exists and one that attaches to the book only where the book holds
 something, so which constructs can attach is computed rather than left to be inferred
-from the catalogue.
+from the catalogue. A file that names `members` is a sleeve book and can be nothing else, and
+a file that names none can be anything but one.
 
 **What can be measured.** Which objectives can measure this hypothesis follows from it and
 the construct's objective mode through the toolbox's own applicability predicate, and which
@@ -34,11 +35,10 @@ attach to, and saying so with empty facts is honest where inventing them would n
 
 from __future__ import annotations
 
-from math import isfinite
 from typing import TYPE_CHECKING, Any, Final
 
 from kanso.classify.construct import PORTFOLIO, catalogue
-from kanso.criteria import applicable_objectives, resolve_bound
+from kanso.criteria import applicable_objectives, resolved_ranges
 from kanso.criteria import catalogue as toolbox
 from kanso.schemas import (
     CriteriaItem,
@@ -93,7 +93,7 @@ def features(ws: Workspace, store: StateStore, hyp: Hypothesis) -> dict[str, Any
         "resolution": hyp.resolution,
         "universe": list(hyp.universe),
         "certified": specs,
-        "attachable": attachable(ws, specs),
+        "attachable": _for_book(hyp, attachable(ws, specs)),
         "constructs": construct_catalogue(ws),
         "objectives": objectives(hyp, folds),
         "card_gates": card_gates(hyp, folds),
@@ -119,6 +119,18 @@ def attachable(ws: Workspace, specs: Sequence[dict[str, Any]]) -> dict[str, list
         elif hosts:
             open_to[item.id] = [PORTFOLIO] if item.needs_host == PORTFOLIO else list(hosts)
     return open_to
+
+
+BOOK: Final = "sleeve_book"
+"""The construct a file that names `members` is, and that no other file is."""
+
+
+def _for_book(hyp: Hypothesis, open_to: dict[str, list[str]]) -> dict[str, list[str]]:
+    """What a sleeve book's file can be: a `sleeve_book` alone, since it names members; and
+    what any other file can be: everything but that, since it names none."""
+    if hyp.members is not None:
+        return {BOOK: []} if BOOK in open_to else {}
+    return {name: hosts for name, hosts in open_to.items() if name != BOOK}
 
 
 def construct_catalogue(ws: Workspace) -> list[dict[str, Any]]:
@@ -184,23 +196,8 @@ def _measurable(
         **extra,
         "meaningful_when": item.meaningful_when,
         "params": dict(item.params),
-        "ranges": _ranges(item, hyp, folds),
+        "ranges": resolved_ranges(item, hyp, folds),
     }
-
-
-def _ranges(item: CriteriaItem, hyp: Hypothesis, folds: int) -> dict[str, dict[str, float | None]]:
-    """Each declared range as two numbers on this hypothesis's scale; `None` is open."""
-    return {
-        name: {
-            "min": _finite(resolve_bound(low, hyp, folds)),
-            "max": _finite(resolve_bound(high, hyp, folds)),
-        }
-        for name, (low, high) in item.ranges.items()
-    }
-
-
-def _finite(value: float) -> float | None:
-    return value if isfinite(value) else None
 
 
 def _strategies(ws: Workspace) -> list[StrategyFile]:

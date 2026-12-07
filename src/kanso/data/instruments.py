@@ -376,10 +376,6 @@ def _integer(value: object) -> int:
     return int(_decimal(value))
 
 
-def _text(value: object) -> str:
-    return str(value)
-
-
 def _price(value: object) -> Any:
     from nautilus_trader.model.objects import Price
 
@@ -520,10 +516,10 @@ _COERCE: dict[str, Callable[[object], Any]] = {
     "margin_maint": _decimal,
     "maker_fee": _decimal,
     "taker_fee": _decimal,
-    "underlying": _text,
-    "isin": _text,
-    "exchange": _text,
-    "tick_scheme_name": _text,
+    "underlying": str,
+    "isin": str,
+    "exchange": str,
+    "tick_scheme_name": str,
     "info": _info,
 }
 """How a YAML scalar becomes the engine type each constructor argument requires."""
@@ -866,8 +862,7 @@ def _catalog(ws: Workspace) -> Any:
 
 def read_store(ws: Workspace) -> dict[str, object]:
     """Every definition the catalog holds, keyed by its content address."""
-    held: list[object] = list(_catalog(ws).instruments())
-    return {definition_checksum(item): item for item in held}
+    return {definition_checksum(item): item for item in _catalog(ws).instruments()}
 
 
 def current_definitions(ws: Workspace) -> dict[str, object]:

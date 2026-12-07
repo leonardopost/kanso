@@ -62,10 +62,14 @@ as a check that reads no point can go.
 (`kanso.criteria.integrity`), and `kanso.nautilus.strategy`, which it may import, binds
 from here only `session_of` and `Session` — a function of an integer and the plain values it
 returns — so a strategy is handed New York time as values (`KansoStrategy.session`) and never
-the zone it was read in. What a strategy can still reach past what it is handed — the zone's
-class through `splits`, a timestamp the engine converts — is `docs/backlog.md` rows 253 and
-254, and what its import can change in what every sleeve beside it is handed — a store on
-`kanso.nautilus.strategy.session_of` or on `Session` — is row 256. So a harness rule reads
+the zone it was read in. The integrity scan, which refuses by spelling, does not stop what a
+strategy can still reach past what it is handed — the zone's class through `splits`, which
+`kanso.nautilus.strategy` binds (`splits.ZoneInfo("America/New_York")`), and New York's clock
+through a timestamp the engine converts
+(`unix_nanos_to_dt(self.data_time).tz_convert("America/New_York")`) — nor what its import can
+change in what every sleeve beside it is handed: a store on
+`kanso.nautilus.strategy.session_of` or on `Session`, such as
+`Session.segment = property(lambda self: "rth")`. So a harness rule reads
 New York time as `segment_of` and `minute_of` give it, a plain tuple and an integer, and
 never as an attribute of a `Session`.
 

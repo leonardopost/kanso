@@ -85,7 +85,7 @@ from typing import ClassVar, Final
 from kanso.certify.power import RESOLVES
 from kanso.criteria.band import SHARPE_FOLD, dispersion, prediction, to_resolve
 from kanso.criteria.context import Gate, GateContext, number, skipped, verdict
-from kanso.criteria.objectives import REGISTRY
+from kanso.criteria.gates import NO_OBJECTIVE, _objective
 from kanso.criteria.run import NS_PER_DAY, CardRun, midnight_ns
 from kanso.monitor.stage import StageRecord
 from kanso.schemas import GateResult
@@ -93,7 +93,6 @@ from kanso.schemas import GateResult
 NO_PARAMS: Final = "no resolve or min_fraction was chosen, so there is nothing to judge by"
 NO_STAGE: Final = "no stage record was supplied, so there is no paper window to read"
 NO_EXPECTATION: Final = "the version carries no expectation, so there is no certified value"
-NO_OBJECTIVE: Final = "the hypothesis carries no objective to measure"
 NO_DISPERSION: Final = (
     "the version's expectation records no error or period count, so no forward error can be "
     "struck; the stage's next deploy measures it again"
@@ -125,7 +124,7 @@ class _ForwardHoldout:
             return skipped(self.id, NO_STAGE)
         if ctx.expectation is None:
             return skipped(self.id, NO_EXPECTATION)
-        objective = None if ctx.hyp.objective is None else REGISTRY.get(ctx.hyp.objective.id)
+        objective = _objective(ctx)
         if objective is None:
             return skipped(self.id, NO_OBJECTIVE)
         recorded = dispersion(ctx.expectation)

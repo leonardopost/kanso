@@ -676,6 +676,8 @@ def plans(draw: st.DrawFn) -> CertificationPlan:
             prior_trials=draw(st.integers(0, 500)),
             looks=draw(st.integers(0, 50)),
             forward_looks=draw(st.integers(0, 50)),
+            readings=draw(st.integers(0, 50)),
+            readings_bound=draw(st.floats(0.0, 1.0)),
         ),
         gates=[
             PlannedGate(id=gid, stage=stage, params=draw(PARAMS), rationale=draw(SAFE_TEXT))
@@ -1034,11 +1036,14 @@ def criteria_items(draw: st.DrawFn) -> CriteriaItem:
             ranges[name] = (low, low + draw(NON_NEGATIVE))
     impl = draw(st.from_regex(r"\A[a-z_][a-z0-9_]{1,8}(\.[a-z_][a-z0-9_]{1,8}){1,3}\Z"))
     if kind == "gate":
+        stage = draw(st.sampled_from(["card", "cert", "paper", "live"]))
         return CriteriaItem(
             id=draw(CATALOGUE_IDS),
             kind="gate",
-            stage=draw(st.sampled_from(["card", "cert", "paper", "live"])),
+            stage=stage,
             required=draw(st.booleans()),
+            # Only a cert gate is judged before the certification window is read.
+            reads=draw(st.none() | st.just("research")) if stage == "cert" else None,
             meaningful_when=draw(SAFE_TEXT),
             params=params,
             ranges=ranges,

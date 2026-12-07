@@ -20,7 +20,7 @@ from nautilus_trader.model.objects import Price, Quantity
 from kanso.nautilus.sizing import UNFUNDED_ORDER, SizingError
 from kanso.nautilus.strategy import KansoStrategy, _entry_units
 
-from .conftest import DEEP, DEMO, HEDGE, MINUTE_NS, SECOND_NS, bar, equity, flat, quote
+from .conftest import DEEP, DEMO, HEDGE, MINUTE_NS, SECOND_NS, bar, equity, flat, intents, quote
 from .test_sleeve import config
 
 DEMO_SHARES = 10_000.0
@@ -61,10 +61,6 @@ class Enters(KansoStrategy):
 
     def after(self, bars: int) -> None:
         return
-
-
-def intents(run) -> list[tuple[str, str, float]]:
-    return [(i.instrument_id, i.side, i.qty) for i in run.strategy.intents]
 
 
 def test_an_unsized_entry_takes_the_room_the_limits_leave(backtest) -> None:

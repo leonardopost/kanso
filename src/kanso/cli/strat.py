@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 import typer
 
 from kanso import strategy as strategies
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.errors import ValidationError
 from kanso.portfolio import retire as retire_version
@@ -36,7 +36,6 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
 
 app = typer.Typer(help="Composed strategies and their versions.", no_args_is_help=True)
 
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 TargetArgument = Annotated[
     str, typer.Argument(metavar="STRATEGY[@V]", help="A strategy id, optionally a version.")
 ]

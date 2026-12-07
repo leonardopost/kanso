@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from kanso.nautilus.adapters.alpaca import ID
 from kanso.nautilus.adapters.alpaca.config import Response
+from kanso.workspace import Workspace
 
 PAPER_KEY = "PKTESTNOTASECRET0000"
 LIVE_KEY = "AKTESTNOTASECRET0000"
@@ -259,6 +261,11 @@ class Replay:
     ) -> Response:
         self.asked.append(Asked(method, url, dict(params), dict(headers), tuple(keys)))
         return self.answer(url, params)
+
+
+def configured(ws: Workspace, **table: object) -> Workspace:
+    """The same workspace with an `[adapters.alpaca]` table."""
+    return replace(ws, config=ws.config.model_copy(update={"adapters": {ID: table}}))
 
 
 def body(payload: Any, status: int = 200) -> Response:

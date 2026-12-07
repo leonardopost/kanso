@@ -19,7 +19,6 @@ invented and every answer is a frozen body.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -34,7 +33,7 @@ from kanso.data.adapters.massive.survey import FUTURES_PRODUCT, MARKET_NOTE, TAR
 from kanso.data.registry import Reach
 from kanso.workspace import Workspace, init
 
-from . import Replay, bar, definition, missing, nothing, refused, served
+from . import Replay, bar, definition, futures_answer, missing, nothing, refused, served
 
 TODAY = date(2026, 10, 29)
 """The day the survey runs on. Frozen: a probe's recent window is measured from today, and
@@ -52,15 +51,6 @@ CONTRACTS = "/v3/reference/options/contracts"
 TICKERS = "/v3/reference/tickers"
 FUTURES_CONTRACTS = "/futures/v1/contracts"
 FUTURES_AGGS = "/futures/v1/aggs/"
-
-FUTURES = Path(__file__).parent / "fixtures" / "futures"
-"""Futures answers recorded from the live source on 2026-10-29 (`provenance.json` there)."""
-
-
-def futures_answer(name: str) -> Response:
-    files = json.loads((FUTURES / "provenance.json").read_text("utf-8"))["files"]
-    return Response(status=int(files[name]["status"]), body=(FUTURES / name).read_bytes())
-
 
 LISTINGS = {
     "/v3/reference/splits": "splits",

@@ -24,8 +24,9 @@ module because a strategy names it — its only import is kanso's own strategy b
 module's import-time code runs in the card's child process, never in the process that gates
 it.
 
-**Identifiers** are refused wherever they appear — as a name, as an attribute or as an
-import alias — so that a denied capability cannot be reached by a second route. That
+**Identifiers** are refused wherever they appear — as a name, as an attribute, as the
+keyword of a class pattern (`case object(__class__=c)` reads `__class__`) or as an import
+alias — so that a denied capability cannot be reached by a second route. That
 covers the builtins that open files, evaluate strings or reach attributes by name; the
 modules that reach the filesystem, the process or the network; the introspection dunders
 that walk from any object to any other — to an attribute by a name held in a string, to an
@@ -139,7 +140,7 @@ handed to a module-level function, or kept as `me = self` — is refused as well
 price of seeing the rest.
 
 **What the scan does not see** is a spelling it does not follow, and each of these reaches
-what the rules above refuse when it is spelt directly (`docs/backlog.md` row 211):
+what the rules above refuse when it is spelt directly:
 
 * the engine's class held under the name `self` — the first parameter of a module-level
   function handed `Strategy` — whose `submit_order` is the engine's own, which in a book the
@@ -167,7 +168,7 @@ what the rules above refuse when it is spelt directly (`docs/backlog.md` row 211
   one made in a function, one `type()` builds — and a class whose base the scan does not
   resolve to a harness class: one held under an assigned name (`Base = KansoStrategy`) or read
   off an attribute other than its own name (`KansoStrategy.config_cls`). The rules on the
-  base's names and on `bar_resolution` read no such class (`docs/backlog.md` row 246); a
+  base's names and on `bar_resolution` read no such class; a
   `Config` default of `bar_resolution` is refused where the runner builds the class, whatever
   its spelling.
 
@@ -659,8 +660,8 @@ stage only where the file states one. A `Config` the scan does not reach is held
 the runner builds the class, and for a default alone
 (`kanso.nautilus.strategy.refuse_own_bar_resolution`). Not every field kanso sets from the file
 is held here: a `Config` default of `depth`, `data_by_instrument` or `session_scope` stands on a
-stage and not on a card too (`docs/backlog.md` row 243), and a binding that hides any other
-field is read in kanso's place (row 245)."""
+stage and not on a card too, and a binding that hides any other field is read in kanso's
+place."""
 
 BODIED: Final = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 """The nodes whose body binds in a scope of its own, while their decorators, defaults,
@@ -765,20 +766,26 @@ def scan(
             problem = _identifier_problem(node.id, node.lineno, "a name")
             if problem is not None:
                 problems.append(problem)
-        elif isinstance(node, ast.Attribute) and node.attr in DENIED_ATTRIBUTES:
-            why = WHY.get(node.attr)
-            problems.append(
-                f"line {node.lineno}: attribute '.{node.attr}' is denied"
-                + ("" if why is None else f", because {why}")
-            )
-        elif isinstance(node, ast.Attribute) and depth and node.attr in DENIED_UNDER_DEPTH:
-            problems.append(
-                f"line {node.lineno}: attribute '.{node.attr}' is denied under depth, "
-                f"because {WHY_DEPTH}"
-            )
+        elif isinstance(node, ast.Attribute):
+            problems.extend(_attribute_problems(node.attr, node.lineno, depth=depth))
+        elif isinstance(node, ast.MatchClass):
+            # `case object(__class__=c)` reads the attribute a keyword names, as `.attr` does.
+            for attribute in node.kwd_attrs:
+                problems.extend(_attribute_problems(attribute, node.lineno, depth=depth))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             problems.extend(_format_problems(node.value, node.lineno, depth=depth))
     return sorted(set(problems), key=problems.index)
+
+
+def _attribute_problems(attribute: str, lineno: int, *, depth: bool) -> Iterator[str]:
+    """What reading `attribute` breaks: a denied attribute, or one denied under `depth`."""
+    if attribute in DENIED_ATTRIBUTES:
+        why = WHY.get(attribute)
+        yield f"line {lineno}: attribute '.{attribute}' is denied" + (
+            "" if why is None else f", because {why}"
+        )
+    elif depth and attribute in DENIED_UNDER_DEPTH:
+        yield f"line {lineno}: attribute '.{attribute}' is denied under depth, because {WHY_DEPTH}"
 
 
 def _format_fields(text: str) -> Iterator[str]:
@@ -1093,7 +1100,11 @@ def _receiver_problems(tree: ast.Module) -> list[str]:
             return
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             positional = [*node.args.posonlyargs, *node.args.args]
-            if held is not None and positional and not _static(node) and not _classwide(node):
+            if (
+                held is not None
+                and positional
+                and not _decorated(node, "staticmethod", "classmethod")
+            ):
                 scope = (positional[0].arg, frozenset(held))
             for child in ast.iter_child_nodes(node):
                 visit(child, scope, None)
@@ -1125,14 +1136,6 @@ def _receiver_problems(tree: ast.Module) -> list[str]:
 
     visit(tree, (None, frozenset()), None)
     return found
-
-
-def _classwide(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Whether the method is a `classmethod`, whose first parameter is the class."""
-    return any(
-        isinstance(decorator, ast.Name) and decorator.id == "classmethod"
-        for decorator in node.decorator_list
-    )
 
 
 class Clash(NamedTuple):
@@ -1186,10 +1189,9 @@ def owned(base: type) -> frozenset[str]:
     engine's `on_*` handlers.
     """
     names = set(dir(base))
-    for klass in base.__mro__:
-        if klass.__module__.partition(".")[0] == "kanso":
-            tree = ast.parse(inspect.getsource(klass))
-            names.update(store.attr for store in _stores(tree, "self"))
+    for klass in _kanso_classes(base):
+        tree = ast.parse(inspect.getsource(klass))
+        names.update(store.attr for store in _stores(tree, "self"))
     return frozenset(
         name
         for name in names
@@ -1221,8 +1223,8 @@ def _harness_classes(
     alias or as a module's attribute — or by naming a top-level class of the file that reaches
     one; every top-level class of the file in that line, a mixin included, is held to the same
     base. A class nested in a block or a function, one `type()` builds and one whose base is
-    held under an assigned name or read off another attribute are not reached
-    (`docs/backlog.md` row 246). The bases are the strategy's and the modifier's (`_bases`)
+    held under an assigned name or read off another attribute are not reached. The bases
+    are the strategy's and the modifier's (`_bases`)
     unless `roots` names others.
     """
     harness = {base.__name__: base for base in roots or _bases()}
@@ -1270,7 +1272,7 @@ def _bindings(node: ast.ClassDef) -> Iterator[tuple[int, str, str]]:
         if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
             yield statement.lineno, statement.name, f"'def {statement.name}'"
             positional = [*statement.args.posonlyargs, *statement.args.args]
-            if positional and not _static(statement):
+            if positional and not _decorated(statement, "staticmethod"):
                 owner = positional[0].arg
                 for store in _stores(statement, owner):
                     yield store.lineno, store.attr, f"binding '{owner}.{store.attr}'"
@@ -1289,10 +1291,11 @@ def _bindings(node: ast.ClassDef) -> Iterator[tuple[int, str, str]]:
                     yield name.lineno, name.id, f"binding '{name.id}' on the class"
 
 
-def _static(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Whether the method is a `staticmethod`, whose first parameter is not the instance."""
+def _decorated(node: ast.FunctionDef | ast.AsyncFunctionDef, *names: str) -> bool:
+    """Whether the method carries one of these decorators: a `staticmethod`, whose first
+    parameter is not the instance, or a `classmethod`, whose first parameter is the class."""
     return any(
-        isinstance(decorator, ast.Name) and decorator.id == "staticmethod"
+        isinstance(decorator, ast.Name) and decorator.id in names
         for decorator in node.decorator_list
     )
 

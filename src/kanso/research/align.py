@@ -331,12 +331,9 @@ def problems(hyp: Hypothesis, source: bytes) -> list[str]:
             found.extend(_constant(stated, node))
         elif isinstance(node, ast.Call):
             found.extend(_call(stated, node))
-        elif isinstance(node, ast.Attribute):
-            problem = stated.data_type(node.attr, node.lineno)
-            if problem is not None:
-                found.append(problem)
-        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            problem = stated.data_type(node.name, node.lineno)
+        elif isinstance(node, ast.Attribute | ast.FunctionDef | ast.AsyncFunctionDef):
+            name = node.attr if isinstance(node, ast.Attribute) else node.name
+            problem = stated.data_type(name, node.lineno)
             if problem is not None:
                 found.append(problem)
     return sorted(set(found), key=found.index)

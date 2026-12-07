@@ -27,14 +27,12 @@ from typing import Annotated, Any
 import typer
 
 from kanso import inbox
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.research import explore
 from kanso.workspace import Workspace
 
 app = typer.Typer(help="Unread escalations, and acknowledging one.", invoke_without_command=True)
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 
 KIND, SUBJECT = max(map(len, inbox.KINDS)) + 1, 20
 """Widths of the kind and subject columns of the human list.

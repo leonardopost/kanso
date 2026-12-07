@@ -29,7 +29,7 @@ from typing import Annotated, Final
 
 import typer
 
-from kanso.cli.context import STATE_DB, global_json, open_workspace, store
+from kanso.cli.context import STATE_DB, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field
 from kanso.criteria import criteria_version
 from kanso.errors import PreconditionError
@@ -38,8 +38,6 @@ from kanso.state import Footprint
 from kanso.workspace import LANE_ROOT, Workspace
 
 app = typer.Typer(help="The state store.", no_args_is_help=True)
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 
 PRUNED: Final = "signatures_pruned"
 """The event a prune appends: how many books went, how many stayed, and where the copy is."""

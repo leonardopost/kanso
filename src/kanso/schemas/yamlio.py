@@ -61,11 +61,7 @@ def dump_yaml(obj: BaseModel) -> str:
     """Render a model as the YAML a workspace file holds, `schema` first, no nulls."""
     data = obj.model_dump(mode="json", by_alias=True, exclude_none=True)
     return yaml.safe_dump(
-        data,
-        sort_keys=False,
-        default_flow_style=False,
-        allow_unicode=True,
-        width=100,
+        data, sort_keys=False, default_flow_style=False, allow_unicode=True, width=100
     )
 
 

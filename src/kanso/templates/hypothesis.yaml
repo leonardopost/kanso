@@ -70,12 +70,12 @@ data_requirements: [bar]           # bar|quote|trade|book|<any registered custom
                                    # of it — with takers filled on the last quote until a print trades outside it; the print
                                    # rules need quote and trade, no book, and no bars beside an instrument's
                                    # quotes; under them a market order with no quote in force is refused, and a
-                                   # taker past the displayed size walks a tick or rests at its limit
-                                   # (docs/backlog.md row 158). kanso's simulated venues only. At tick resolution a
+                                   # taker past the displayed size walks a tick or rests at its limit (docs/workspace.md,
+                                   # limit_fill). kanso's simulated venues only. At tick resolution a
                                    # maker_bps or maker_per_share under touch or through is refused: those rules credit
                                    # a resting limit with no queue ahead of it
 # capital: 100000                  # backtest starting balance; default kanso.toml research.capital
-# sizing:                          # yours: classification never touches it. Scope: changing it clears `best`
+# sizing:                          # yours: kanso never writes it; the classifying model reads it with the rest of the file. Scope: changing it clears `best`
 #   mode: full_book                # every entry is the whole budget in one instrument, floor(budget / (price x multiplier)) whole lots with the
 #   budget: 100000                 # round trip reserved; one instrument held at a time; every exit the whole position; submit_entry
 #                                  # and submit_exit take no size. `kanso hyp validate` refuses (exit 3) unless
@@ -93,7 +93,7 @@ windows:                           # dates YYYY-MM-DD; certification.start ≥ r
   research:      {start: , end: }
   certification: {start: , end: }
   forward:       {start: }         # no end; paper/live replay starts here
-# warmup:                          # yours: classification never touches it. Scope: changing it clears `best`
+# warmup:                          # yours: kanso never writes it; the classifying model reads it with the rest of the file. Scope: changing it clears `best`
 #   sessions: 20                   # the last N sessions (days of a universe name's market it printed on at the
 #                                  # sleeve's grain — the host's, for an attached construct — while that market was
 #                                  # open, each point dated on the market's own clock, so a US equity's evening
@@ -111,10 +111,10 @@ windows:                           # dates YYYY-MM-DD; certification.start ≥ r
 #                                  # by, summed over the derived_from family; n_trials stays kanso's cards
 #   source: evidence/grid.md       # the evidence, a file inside the workspace named from its root (exit 3 otherwise)
 #   sha256:                        # `shasum -a 256 evidence/grid.md`; `hyp validate` and `hyp add` check it (exit 3)
-# benchmark:                       # yours: classification never touches it. Scope: changing it, or the universe's order, clears `best`
+# benchmark:                       # yours: kanso never writes it; the classifying model reads it with the rest of the file. Scope: changing it, or the universe's order, clears `best`
 #   hold: first_leg                # the objective becomes wf_sharpe_vs_hold: the Sharpe over buying universe[0] on the
 #                                  # first print and never exiting, run by the same runner; a day or longer, sleeve or alpha only
-# book:                            # yours: classification never touches it. Scope: changing any key clears `best`
+# book:                            # yours: kanso never writes it; the classifying model reads it with the rest of the file. Scope: changing any key clears `best`
 #   reset: monthly                 # monthly | none. At the first period end of each calendar month the book returns to
 #                                  # `capital`: a surplus moves to a cushion outside the book, a deficit is restored from
 #                                  # it while it lasts, never borrowed. Returns are struck before the transfer
@@ -124,7 +124,7 @@ windows:                           # dates YYYY-MM-DD; certification.start ≥ r
 #                                  # worst prices, as a percentage of their gross; `hyp validate` refuses (exit 3) a
 #                                  # floor above 100 / max_leverage. A reset or a carry needs a margin account (exit 3)
 # period_target:                   # yours: kanso never writes it into this file, though a `hyp explore` draft is the
-#                                  # model's whole file and can drop it (backlog row 277). Scope: changing it clears
+#                                  # model's whole file and can drop it. Scope: changing it clears
 #                                  # `best`. Every key is required and none has a default
 #   period: week                   # the one period built
 #   opens: "Mon 04:00"             # the weekday and New York wall time each week opens at; daylight saving moves it with
@@ -136,7 +136,7 @@ windows:                           # dates YYYY-MM-DD; certification.start ≥ r
 #                                  # strategy reads self.period_stopped. Not beside book.reset: monthly, benchmark or a
 #                                  # book in data_requirements (exit 3)
 #   of: capital                    # capital | period_open: the equity the week opened at, struck at the last week's end
-# depth:                           # yours: classification never touches it. Scope: changing it clears `best`. Needs `book`
+# depth:                           # yours: kanso never writes it; the classifying model reads it with the rest of the file. Scope: changing it clears `best`. Needs `book`
 #   every_ms: 100                  # in data_requirements and refuses `quote` (exit 3). The venue sees every change; the
 #   levels: 3                      # strategy's on_order_book_deltas sees the top `levels` a side as of each multiple of
 #                                  # every_ms, and on_quote_tick level one on every instant the top moved

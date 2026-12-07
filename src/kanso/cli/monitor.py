@@ -21,11 +21,11 @@ otherwise be told that the watch itself broke.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Any
 
 import typer
 
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent, stopped, verdict
 from kanso.monitor import run_once
 
@@ -34,8 +34,6 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.workspace import Workspace
 
 app = typer.Typer(help="The pass that watches every deployed version.", no_args_is_help=True)
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 
 MARK, GATE = 6, 22
 """Widths of the verdict and gate-id columns of the human gate lists."""

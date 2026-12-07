@@ -37,7 +37,7 @@ from kanso.research import records
 from kanso.schemas import Certificate, DateWindow, Holdout
 from kanso.state import StateStore
 from kanso.workspace import Workspace
-from tests.certify.test_precheck import TIGHT, best_with, plan_of, searched
+from tests.certify.test_precheck import STRONG, TIGHT, best_with, plan_of, searched
 from tests.certify.test_run import (
     CERT_GATES,
     SEARCHED,
@@ -579,7 +579,7 @@ def test_the_lane_s_precheck_is_held_to_the_plan_s_threshold_at_any_look(
 ) -> None:
     """The lane reads the same verdict, on the same evidence, before the lineage's first look
     at its window and after it."""
-    sha = best_with(ws, store, *TIGHT)
+    sha = best_with(ws, store, *TIGHT, run=STRONG)
     first = precheck(ws, store, HYP_ID, sha, plan_of(ws))
     looked(ws, store, HYP_ID, 1)
 
@@ -605,6 +605,122 @@ def test_the_child_certifies_a_best_its_correction_passes_whatever_look_it_is(
     assert made is not None and child.passed and not child.spared and child.measured
     assert child.evidence == deflation(made) and child.evidence["min_dsr"] == 0.9
     assert made.holdout is not None and made.holdout.look == 2
+
+
+# --- the correction's own readings of the search ----------------------------
+
+
+def test_the_stall_the_readings_are_read_off_is_the_scheduler_s() -> None:
+    from kanso.research import scheduler
+
+    assert looks_module.STALLED == scheduler.STALLED
+
+
+def test_a_reading_is_each_count_the_correction_judged_at_by_the_lowest_level_struck_there(
+    ws: Workspace, store: StateStore
+) -> None:
+    """Prechecks on stalls — listing every reading, or one before stalls listed them — and
+    certificates are readings where the correction judged; a skip, another gate and a detail
+    kanso did not write are none. A reading recorded before readings were priced was struck at
+    its threshold."""
+    classify(ws, store, DOCUMENT, REVERTING)
+    gate = SEARCHED["id"]
+    judged = {"gate": gate, "judged": True, "pass": False}
+    store.event(
+        looks_module.STALLED,
+        HYP_ID,
+        {"precheck": {"gates": [{**judged, "evidence": {"trials": 5, "level": 0.96}}]}},
+    )
+    store.event(
+        looks_module.STALLED,
+        HYP_ID,
+        {"precheck": {**judged, "evidence": {"trials": 8, "min_dsr": 0.9}}},
+    )
+    store.event(
+        looks_module.STALLED,
+        HYP_ID,
+        {"precheck": {"gate": gate, "judged": False, "evidence": {"trials": 9, "level": 0.9}}},
+    )
+    store.event(looks_module.STALLED, HYP_ID, {"precheck": {**judged, "evidence": {"trials": "x"}}})
+    store.event(looks_module.STALLED, HYP_ID, {"precheck": "not an object"})
+    store.connection.execute(
+        "INSERT INTO events (ts, kind, subject, detail) VALUES ('2026-01-01T00:00:00Z', ?, ?, '{')",
+        (looks_module.STALLED, HYP_ID),
+    )
+    made = looked(ws, store, HYP_ID, 1)
+    certificate.write(
+        ws,
+        store,
+        made.model_copy(
+            update={
+                "strategy_sha": sha256(b"# another\n").hexdigest(),
+                "gates": [
+                    *made.gates,
+                    made.gates[0].model_copy(
+                        update={"id": gate, "evidence": {"trials": 5, "min_dsr": 0.95}}
+                    ),
+                ],
+            }
+        ),
+        b"# another\n",
+    )
+
+    assert looks_module.readings(store, HYP_ID, gate) == (
+        looks_module.Reading(5, 0.95),
+        looks_module.Reading(8, 0.9),
+    )
+    assert looks_module.readings(store, HYP_ID, "deflated_edge") == ()
+
+
+def test_a_later_reading_of_the_search_is_struck_above_the_plan_s_threshold(
+    ws: Workspace, store: StateStore
+) -> None:
+    """The lane's precheck after a certificate of the same best on fewer draws is a second
+    reading of the search: it is struck at `threshold ** (1 / S)`, records both readings and
+    the chance a search of noise passed either, and a reading at the count the certificate was
+    struck at is the certificate's own."""
+    sha = best_with(ws, store, *TIGHT, run=STRONG)
+    plan = plan_of(ws)
+    first = precheck(ws, store, HYP_ID, sha, plan)
+    made = looked(ws, store, HYP_ID, 1)
+    certificate.write(
+        ws,
+        store,
+        made.model_copy(
+            update={
+                "strategy_sha": sha256(b"# read before\n").hexdigest(),
+                "gates": [
+                    made.gates[0].model_copy(
+                        update={"id": SEARCHED["id"], "evidence": dict(first.evidence)}
+                    )
+                ],
+            }
+        ),
+        b"# read before\n",
+    )
+    again = precheck(ws, store, HYP_ID, sha, plan)
+    for index in range(5):
+        a_card(
+            ws,
+            store,
+            FLAT + f"# searched since {index}\n".encode(),
+            seq=20 + index,
+            metric=TIGHT[0] - (index + 1) * 0.001,
+            best=False,
+        )
+
+    later = precheck(ws, store, HYP_ID, sha, plan)
+
+    assert first.evidence["readings"] == 1 and first.evidence["level"] == 0.9
+    assert again.evidence == first.evidence, "the certificate's count is this reading's own"
+    n, m = first.evidence["trials"], later.evidence["trials"]
+    share = 1 + (m - n) / m
+    assert (later.evidence["readings"], later.evidence["reading_share"]) == (2, share)
+    assert later.evidence["level"] == 0.9 ** (1 / share) and later.evidence["min_dsr"] == 0.9
+    assert later.evidence["family_wise"] == pytest.approx(
+        1 - 0.9 ** (n / n) * later.evidence["level"] ** ((m - n) / m)
+    )
+    assert later.passed is (later.evidence["dsr"] >= later.evidence["level"])
 
 
 # --- the window the subject is read on ---------------------------------------
