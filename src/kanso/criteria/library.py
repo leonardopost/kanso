@@ -361,16 +361,30 @@ def _measured(kind: str, value: ParamValue) -> float:
 
 
 _YOURS: Final = "; the values are yours, inside their ranges"
-"""Said by `check_params` beside a parameter a `together` item lacks, to whoever chose the
-values — the planner, the classifier, the operator's own `required_constraints` — and left
-off what is said of a plan already pinned (`as_pinned`)."""
+"""Said by `check_params` beside a parameter a `together` item lacks, and by `plan_complaints`
+beside a guarding gate a plan leaves out, to whoever chose the values — the planner, the
+classifier, the operator's own `required_constraints` — and left off what is said of a plan
+already pinned (`as_pinned`)."""
+
+_YOURS_ONE: Final = "; the value is yours, inside its range"
+"""Said to the planner beside a search correction it named without its threshold, and left off
+what is said of a plan already pinned (`as_pinned`)."""
+
+_YOURS_WIDTH: Final = "; the width is yours, above zero and inside its range"
+"""Said to the planner beside a `cost_scenario` on a hypothesis charged a dated spread that
+states no width above zero, and left off what is said of a plan already pinned
+(`as_pinned`)."""
 
 
 def as_pinned(problem: str) -> str:
-    """A `check_params` complaint as said of a plan already pinned, without telling its reader
-    the values are theirs: they are the planner's, and the way out is a replan. What the
-    monitor's outcome and `cert plan`'s and `cert run`'s refusal of a pinned plan say."""
-    return problem.removesuffix(_YOURS)
+    """A complaint of `check_params` or `plan_complaints` as said of a plan already pinned,
+    without telling its reader a value is theirs: the values are the planner's, and the way
+    out is a replan. What the monitor's outcome and `cert plan`'s, `cert run`'s and
+    `validate_plan`'s refusal of a pinned plan say. A complaint ends with one of the three at
+    most."""
+    for owned in (_YOURS, _YOURS_ONE, _YOURS_WIDTH):
+        problem = problem.removesuffix(owned)
+    return problem
 
 
 def check_params(
@@ -553,7 +567,7 @@ def plan_complaints(
         chosen = next(gate.params for gate in included if gate.id == correction)
         complaints.extend(
             f"gates.{correction}.{name}: is not set, and the search correction judges nothing "
-            "without its threshold; the value is yours, inside its range"
+            f"without its threshold{_YOURS_ONE}"
             for name in offered[correction].params
             if name not in chosen
         )
@@ -563,7 +577,7 @@ def plan_complaints(
     guards = "" if hyp.objective is None else f"is required for {hyp.objective.id}, its objective"
     complaints.extend(
         f"gates: {gate_id} {guards}, and every plan for it includes the gate with every "
-        "parameter set; the values are yours, inside their ranges"
+        f"parameter set{_YOURS}"
         for gate_id in guarded
         if gate_id in offered and gate_id not in named
     )
@@ -573,7 +587,7 @@ def plan_complaints(
             complaints.append(f"excluded.{left.id}: is not a gate in the toolbox")
         elif left.id not in offered:
             why = NOT_A_BOOK if left.id in runnable else NO_IMPLEMENTATION
-            complaints.append(f"excluded.{left.id}: {why}, so it was never yours to exclude")
+            complaints.append(f"excluded.{left.id}: {why}, so a plan neither names nor excludes it")
         elif item.required:
             complaints.append(f"excluded.{left.id}: is required and cannot be left out")
         elif left.id == correction:
@@ -586,8 +600,7 @@ def plan_complaints(
         complaints.extend(
             f"gates.{gate.id}.fixed_bps: is {gate.params.get('fixed_bps', 'not set')}, and "
             f"{hyp.id} is charged a dated spread, which a scenario cannot state: one without a "
-            "fixed_bps above zero re-prices every fill at no spread at all; the width is yours, "
-            "above zero and inside its range"
+            f"fixed_bps above zero re-prices every fill at no spread at all{_YOURS_WIDTH}"
             for gate in included
             if gate.id == COST_SCENARIO and not _positive(gate.params.get("fixed_bps"))
         )
@@ -626,10 +639,11 @@ def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, 
 
     The raising form of `plan_complaints`, which is the one rule set: two validators that
     had to agree would eventually not. The search it is checked against is the one the plan
-    records it was made behind, `inputs.n_trials` and `inputs.prior_trials` together.
+    records it was made behind, `inputs.n_trials` and `inputs.prior_trials` together. Its
+    reader did not choose the plan's values, so it is not told they are theirs (`as_pinned`).
     """
     model = plan if isinstance(plan, CertificationPlan) else CertificationPlan.model_validate(plan)
     searched = model.inputs.n_trials + model.inputs.prior_trials
     problems = plan_complaints(model.gates, model.excluded, hyp, folds, searched)
     if problems:
-        raise ValidationError("; ".join(problems))
+        raise ValidationError("; ".join(as_pinned(problem) for problem in problems))

@@ -127,7 +127,7 @@ CERT_GATES: list[dict[str, Any]] = [
         "id": "embargoed_window",
         "stage": "cert",
         "params": {"min_fraction": 0.0},
-        "rationale": "the one out-of-sample test",
+        "rationale": "the certification window, past the embargo",
     },
     {
         "id": "publication_lag",

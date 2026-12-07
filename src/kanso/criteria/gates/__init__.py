@@ -182,10 +182,14 @@ class _MaxHold:
     behind: it is timed from its first fill to the window's last period end.
 
     An attached construct's fills are not separable from its host's, so it is timed on
-    what it added to its host at each period end (`_own`): every stretch of consecutive
-    period ends holding the same sign is one position, its calendar length whole periods
-    rounded from the span and its trading length the ends it spans. That reading sees only
-    period ends, so it is a floor on the hold, never a ceiling, and the yaml says so.
+    what it added to its host at each period end (`_own`), and the yaml says so: every
+    stretch of consecutive period ends holding the same sign is one position, its trading
+    length the ends it spans and its calendar length one period more than the whole periods
+    between its first end and its last. That reading sees only period ends, and reads every
+    holding of one sign at consecutive ends as one position, so the calendar length is no
+    exact hold: an unbroken hold across a stretch ran longer than the span of its ends and
+    shorter than the span to the ends either side, and a leg closed and reopened between two
+    ends is read as one hold across both.
     """
 
     id: ClassVar[str] = "max_hold"
@@ -690,9 +694,9 @@ class _MaintenanceMargin:
 
     Each period's end-of-period holdings are valued at the period's adverse extreme — a
     long at its lowest low, a short at its highest high — so the ratio is a floor on what
-    a margin desk would have read, like `max_hold`'s, not an intra-period measurement of
-    what was held when. The floor is the operator's `book.maintenance_pct`, and the gate
-    carries no parameter of its own, as `max_drawdown` carries none.
+    a margin desk would have read, not an intra-period measurement of what was held when.
+    The floor is the operator's `book.maintenance_pct`, and the gate carries no parameter
+    of its own, as `max_drawdown` carries none.
     """
 
     id: ClassVar[str] = "maintenance_margin"
@@ -2167,8 +2171,18 @@ def _resample_sessions(
     return np.concatenate(statistics), np.concatenate(drawdowns)
 
 
+NO_DEPLOYED_BOOK: Final = (
+    "no deployed book was supplied to correlate against: this version supplies none, whatever "
+    "is deployed"
+)
+
+
 class _BookCorrelation:
-    """The candidate's returns are not another deployed book's returns again."""
+    """The candidate's returns are not another deployed book's returns again.
+
+    No caller in this version supplies `GateContext.deployed`, so the gate skips wherever it is
+    planned, while versions run on a stage as much as before any does, and its yaml says so.
+    """
 
     id: ClassVar[str] = "book_correlation"
 
@@ -2177,7 +2191,7 @@ class _BookCorrelation:
         if ceiling is None:
             return skipped(self.id, "no ceiling was chosen, so no correlation was required")
         if not ctx.deployed:
-            return skipped(self.id, "nothing is deployed to correlate against")
+            return skipped(self.id, NO_DEPLOYED_BOOK)
         own = dict(zip(ctx.run.period_ends_ns, ctx.run.returns, strict=True))
         found: dict[str, float] = {}
         for book in ctx.deployed:

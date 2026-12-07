@@ -14,17 +14,21 @@ the gate does not read each fill's own charge.
 
 **The realised half is a fact about the broker, and only a broker can report it.** A fill
 carries the price it printed at but not the price the order was worth at the instant it was
-sent, so no arithmetic on the run recovers what the fill gave up; the figure is measured by
-the execution client and reaches the gate on the stage record. Where the stage record carries
-none, nothing was measured, and the gate says so rather than deriving a number that would only
-restate the model.
+sent, so no arithmetic on the run recovers what the fill gave up; the figure is the execution
+client's to measure, and it reaches the gate on the stage record. Where the stage record
+carries none, nothing was measured, and the gate says so rather than deriving a number that
+would only restate the model. **In this version that is every record, so the gate never
+judges:** no client records an order's reference price when it is sent, and the monitor sets
+no `realised_slippage_bps` on the record it builds (`kanso.monitor.run`), so the gate skips on
+every stage, and its yaml tells the planner so.
 
-**The gate measures only where the fills are brokered.** A simulated venue realises the
+**The gate would measure only where the fills are brokered.** A simulated venue realises the
 modelled cost by construction, so a comparison against it compares a number with itself; and an
 execution client this build cannot resolve to a declaration may be a simulated one, so it is no
 safer to judge. Both skip. What is left — a broker's paper account and a broker's real one —
 both print against the live tape, and both are worth measuring: paper is where fill quality is
-learned before real capital is at stake.
+learned before real capital is at stake. No stage runs a broker client this kanso ships: each
+runs on the wall clock, which a stage node refuses (`kanso.portfolio.clients.check_runnable`).
 
 **The comparison is one-sided, like every drift test here.** Fills better than the model are
 not a fault, so only excess above the stated allowance fails.

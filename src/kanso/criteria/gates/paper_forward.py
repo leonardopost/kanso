@@ -6,8 +6,8 @@ fails if any of them answers badly.
 
 **Has enough of the stage's clock passed?** The plan names a floor two ways — an absolute
 minimum and a multiple of the hypothesis's own holding period — and the longer of the two is
-what must have elapsed since the version joined the stage. Both readings come from the stage
-clock, so a stage replaying at speed zero is measured in market time like every other.
+what must have elapsed since the version first joined the stage. Both readings come from the
+stage clock, so a stage replaying at speed zero is measured in market time like every other.
 
 **Did it do what composition said it would?** Composition measured the version over the
 sleeve's certification window, at the capital the stage holds it at, and recorded the
@@ -41,8 +41,7 @@ lane directory that a deployment does not have.
 A redeploy closes a window and restarts nothing: the run and the clock this gate reads are
 every window the version has closed on the stage since it first joined, joined into one
 (`kanso.monitor.realised`), so `elapsed_s` runs from the first window's start and the band is
-struck over every window. The library file's `meaningful_when`, which the planner reads while
-it chooses `min_duration`, says a redeploy restarts it; it does not.
+struck over every window.
 """
 
 from __future__ import annotations

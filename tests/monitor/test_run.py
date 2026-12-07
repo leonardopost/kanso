@@ -263,11 +263,12 @@ def test_a_version_already_promotable_keeps_its_mark_under_a_plan_without_the_fo
     assert inbox.unread(store) == []
 
 
-def test_a_redeploy_adds_a_window_the_forward_check_reads_and_restarts_nothing(
+def test_a_redeploy_adds_a_window_both_paper_gates_read_and_restarts_nothing(
     ws: Workspace, store: StateStore
 ) -> None:
     """A redeploy closes one window and opens another; the monitor joins every window the
-    version has closed on the stage since it first joined, so the forward check reads both."""
+    version has closed on the stage since it first joined, so `paper_forward`'s clock runs from
+    the first window's start and both paper gates read both windows."""
     deploy(ws, store, run=rising_run(), value=RISING, se=RISING)
     write_book(store, "paper", run=rising_run(start=date(2024, 3, 21)), session_id="session-2")
 
@@ -276,6 +277,9 @@ def test_a_redeploy_adds_a_window_the_forward_check_reads_and_restarts_nothing(
     forward = next(result for result in judged.gates if result.id == "forward_holdout")
     assert forward.evidence["window"] == ["2024-03-01", "2024-04-09"]
     assert forward.evidence["periods"] == 40
+    paper = next(result for result in judged.gates if result.id == "paper_forward")
+    assert paper.evidence["elapsed_s"] == pytest.approx(40 * 86_400), "forty days, not twenty"
+    assert paper.evidence["n_periods"] == 40
 
 
 # --- the live stage -----------------------------------------------------------

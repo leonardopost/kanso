@@ -9,10 +9,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 from math import inf, nan
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+import kanso
 from kanso.criteria import catalogue, gates
 from kanso.criteria.gates.fill_quality_drift import gate
 from kanso.criteria.run import NS_PER_DAY, CardRun, midnight_ns
@@ -219,3 +221,24 @@ def test_the_toolbox_entry_resolves_to_this_gate() -> None:
     assert item.params == {"max_excess_bps": "float", "min_fills": "int"}
     assert item.ranges == {"max_excess_bps": (0, 50), "min_fills": (10, 10000)}
     assert gates()["fill_quality_drift"] is gate
+
+
+def test_the_toolbox_entry_tells_the_planner_it_never_judges_in_this_version() -> None:
+    """The gate judges only a record carrying `realised_slippage_bps`, and nothing in the
+    package but the record's declaration and the gate that reads it names the field: the
+    monitor never sets it, so the gate skips on every stage. The text the planner reads while
+    it chooses its live gates once said it judged a broker's paper or real fills. The scan
+    fails the day something sets the field, so that the text changes with it."""
+    told = catalogue()["fill_quality_drift"].meaningful_when
+    package = Path(kanso.__file__).parent
+    naming = sorted(
+        path.relative_to(package).as_posix()
+        for path in package.rglob("*.py")
+        if "realised_slippage_bps" in path.read_text(encoding="utf-8")
+    )
+
+    assert told is not None
+    assert told.startswith("Never judges in this version: ")
+    assert "it skips on every stage" in told
+    assert "Only where fills are brokered" not in told
+    assert naming == ["criteria/gates/fill_quality_drift.py", "monitor/stage.py"]
