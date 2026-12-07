@@ -1749,8 +1749,8 @@ def _as_pinned(ws: Workspace, snapshot_id: str) -> bool:
     recorded for it.
 
     A snapshot id is derived from those checksums, and a load that supersedes a pinned dataset
-    over the same span keeps the dataset's id and writes a manifest with a new checksum
-    (`docs/backlog.md` row 232), so a run under the same snapshot id can read other bytes. No
+    over the same span keeps the dataset's id and writes a manifest with a new checksum,
+    so a run under the same snapshot id can read other bytes. No
     card is judged on a stored run, and none vouched for, while that is so."""
     try:
         pinned = cast(

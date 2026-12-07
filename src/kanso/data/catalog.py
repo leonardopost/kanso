@@ -26,10 +26,10 @@ snapshot naming the old dataset stops supporting a certification, since the work
 longer describes what it pinned, only when the successor's id differs: over the old
 dataset's own span it keeps that id, so it rewrites the pinned dataset under it, and a
 snapshot taken before it still covers the series until `kanso data snapshot` takes a newer
-one (`docs/backlog.md` row 232). That is the one way a pinned mistake is corrected, and the
-refusal says so. Data no snapshot has named yet is still refused an overlapping write, but
-that refusal is lifted by an explicit replace, because a destructive default on a command
-that reads like an import is the wrong default.
+one. That is the one way a pinned mistake is corrected, and the refusal says so. Data no
+snapshot has named yet is still refused an overlapping write, but that refusal is lifted by
+an explicit replace, because a destructive default on a command that reads like an import
+is the wrong default.
 
 **Availability is checked at the door.** Every point must satisfy `ts_init >= ts_event`,
 and a dataset declaring a delayed publication must carry timestamps a declared rule
@@ -624,7 +624,7 @@ def _clear(
             "cannot be rewritten",
             remedy=f"load it again with --supersedes {frozen[0]} to put this dataset in its "
             "place; every snapshot naming the old one then stops supporting a certification, "
-            "only when the successor's id differs (docs/backlog.md row 232)",
+            "only when the successor's id differs: over the old one's span it keeps that id",
         )
     others = [m for m in clashing if m.dataset_id != supersedes]
     if others and not replace:
@@ -806,8 +806,8 @@ def _unknown_files(
     if dataset == supersedes:
         again += (
             f" without --supersedes {dataset}: every snapshot naming it then stops supporting "
-            "a certification only when the new dataset's id differs, as after a supersede "
-            "(docs/backlog.md row 232), and the new dataset records no predecessor"
+            "a certification only when the new dataset's id differs, as after a supersede, "
+            "and the new dataset records no predecessor"
         )
     return PreconditionError(
         f"{dataset}: no run of the files in {filed} hashes to the checksum its manifest "

@@ -515,7 +515,9 @@ def test_the_replay_skill_says_a_forward_replay_is_a_look_and_names_its_one_exem
 
 
 def test_the_research_skill_says_a_forward_replay_is_a_look() -> None:
-    """Row 331's scenario is a research agent reading forward data back into a seed."""
+    """A research agent that reads forward data back into a seed takes a look at the lineage's
+    forward window, and the look is counted; the skill says it never reads that window to
+    decide a seed."""
     text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-research"))
     assert "Never read the forward window to decide a seed, a filter or a program edit" in text
     assert "is a counted look at the lineage's forward window" in text

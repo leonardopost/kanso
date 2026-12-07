@@ -38,8 +38,11 @@ decision, expressed as the minimum duration and the horizon multiple this gate m
 other card-stage constraint is recorded as not a paper test — `strategy_integrity` inspects a
 lane directory that a deployment does not have.
 
-A redeploy flattens the stage and restarts the clock, so the window this gate measures is the
-one since the current join and not the whole life of the version.
+A redeploy closes a window and restarts nothing: the run and the clock this gate reads are
+every window the version has closed on the stage since it first joined, joined into one
+(`kanso.monitor.realised`), so `elapsed_s` runs from the first window's start and the band is
+struck over every window. The library file's `meaningful_when`, which the planner reads while
+it chooses `min_duration`, says a redeploy restarts it; it does not.
 """
 
 from __future__ import annotations

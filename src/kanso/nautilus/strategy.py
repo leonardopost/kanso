@@ -38,8 +38,8 @@ helpers is still on the record. One that bypasses the overrides is not: the engi
 `submit_order` or `submit_order_list` called on its class, as `Strategy.submit_order(self,
 order)`, or through `super(KansoStrategy, self)`, records no intent and is asked nothing.
 `strategy_integrity` refuses a researched strategy that reaches a method this class
-overrides that way as it is spelt (`kanso.criteria.integrity`; what it does not follow is
-`docs/backlog.md` row 211), and a book refuses the order itself before the engine routes it
+overrides that way as it is spelt (`kanso.criteria.integrity`, which names the spellings it
+does not follow), and a book refuses the order itself before the engine routes it
 (below).
 
 **It sizes.** The cost-aware helpers `submit_entry` and `submit_exit` choose a quantity
@@ -55,7 +55,7 @@ kanso's `modify_order` hands the modify to the engine's own unchanged, so a modi
 an entry's quantity, or moves a resting entry to a price at which it opens more, goes out as
 it is; the room reads the order at its new size and price from its next read on. A sizing
 rule denies a researched strategy `modify_order` (`kanso.criteria.integrity`); an unsized
-sleeve alone may call it (`docs/backlog.md` row 123). In a book it is refused.
+sleeve alone may call it. In a book it is refused.
 
 **It counts its orders, and holds itself to its account's rate.** Every command it asks of
 the venue — a submit per order, a modify, a cancel per order — is counted on the data clock
@@ -96,8 +96,7 @@ refuses what it did before the keys existed, on both paths, its count of the com
 aside. So a cancel of an order the engine was never handed is held back and sent once the
 strategy submits that same object, as `_hold_cancel` holds the cancel of any order not yet
 handed over, and the backtest engine answers it as not found, the order resting and filling,
-where a node obeys it, the order cancelled: the two paths part there as they did before
-(`docs/backlog.md` row 236).
+where a node obeys it, the order cancelled: the two paths part there as they did before.
 
 **It holds a sleeve to its hypothesis's period target.** A runner hands the harness the
 `period_target` its hypothesis declares (`kanso.nautilus.cross_section.target`), never on the
@@ -205,7 +204,7 @@ or a fill sent on the bus, an event applied to an order, an order handed to `_su
 itself — only `strategy_integrity` refuses, in a researched strategy, by the names each is
 spelt with (`kanso.criteria.integrity`); reached by a spelling it does not follow, such as a
 name held in a string through a module an allowed import hands out, each is refused by
-nothing (`docs/backlog.md` row 211).
+nothing.
 
 **It shows a `depth` sleeve the book its account would see.** Under the hypothesis's `depth`
 every change of a level-two book still reaches both venues, but the author is handed only
@@ -2906,7 +2905,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         params: dict[str, object] | None = None,
     ) -> None:
         """Hand the engine's own `modify_order` the modify unchanged, for a sleeve run alone: it
-        is held neither to the room nor to what the book funds (`docs/backlog.md` row 123).
+        is held neither to the room nor to what the book funds.
         In a book it is refused (`_check_booked`), since it would move an order the book or
         `submit_exit` sized past what either left it.
 
@@ -4272,7 +4271,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         cancels only what was sent does. With no rate stated such a cancel is held back as any
         order not yet handed over is, as before the keys existed, and sent once the strategy
         submits that same object, which the backtest engine answers as not found and a node
-        obeys (`docs/backlog.md` row 236).
+        obeys.
         """
         self._forget(order.instrument_id.value, order.side, priced_only=True)
         if _never_rests(order) or (self._command_bucket is not None and self._never_sent(order)):
@@ -4412,10 +4411,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         order never submitted at all. Its cancel is sent once the order leaves `INITIALIZED`.
         For an order never submitted that the strategy then submits, that same object, the two
         paths part there: the backtest engine answers the cancel as not found, and the order
-        rests and fills, where a node obeys it (`docs/backlog.md` row 236). Under a stated
-        `orders_per_minute` an order never handed to the engine is not held here:
-        `cancel_order` sends nothing for it (`_never_sent`), so a strategy whose entries the
-        rate drops does not keep every one it cancels.
+        rests and fills, where a node obeys it. Under a stated `orders_per_minute` an order
+        never handed to the engine is not held here: `cancel_order` sends nothing for it
+        (`_never_sent`), so a strategy whose entries the rate drops does not keep every one it
+        cancels.
         """
         current = self._current(order)
         if current.status != OrderStatus.INITIALIZED:
@@ -4615,8 +4614,15 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         counts in full like any order working there. A child whose parent is in another name
         is left out until that parent fills: the venue holds it pending and an exit at market
         cannot cancel it, so counted it would keep the exit of its own name from going out
-        for as long as the other name's parent rests (`docs/backlog.md` row 206 says what the
-        count leaves out).
+        for as long as the other name's parent rests. What the count leaves out, the parent's
+        fill releases at the child's own quantity, so a child larger than the bracket entry it
+        closes, or one whose parent is in another name, carries an exit at market sent beside
+        it past flat. Measured at 0 and at 20 ms: on 2026-10-17, a long of 100 that sent a buy
+        of 10 one-triggers-other with a marketable sale of 200 under it, and an exit at market,
+        sold 300 of the 110 it held; on 2026-10-18, a sale of 100 one-triggers-other under a
+        sale in another name, and an exit at market on a later quote, sold 200 of a long of 100
+        once the other name's sale filled. A sizing rule denies a researched strategy
+        `submit_order_list`, and in a book a member's list is refused as `book_entry`.
 
         In nautilus_trader 1.231.0 the venue keeps a child `SUBMITTED` with no venue order id
         while its parent is accepted or triggered, and processes it on the parent's first
@@ -4903,9 +4909,9 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         the venue applied there — as the extraction reads it (`kanso.nautilus.backtest.Marks`).
         A fill already booked is struck again, and the difference booked.
 
-        The engine hands a sleeve a fill before the point the venue made it on (row 212 of
-        `docs/backlog.md`), so a fill a quote made arrives against the quote before that one,
-        and is put right here, when its quote is delivered."""
+        The engine hands a sleeve a fill before the point the venue made it on, so a fill a
+        quote made arrives against the quote before that one, and is put right here, when its
+        quote is delivered."""
         for event_id, event in self._open_fills.items():
             if event.instrument_id.value != key or int(event.ts_event) < ts_ns:
                 continue

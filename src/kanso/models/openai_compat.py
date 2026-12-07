@@ -24,8 +24,9 @@ running on the operator's own machine speaks too. The facts this client relies o
   rules rather than by a response. The second is not met today — `classify.construct`
   leaves `host` and `params` out of `required`, and `classify.constraints[]` leaves out
   `params` — so a strict server may refuse `classify` for a reason the Anthropic wire
-  does not have. `docs/backlog.md` row 57 holds that half open; what closes it is a
-  measurement, since making the two keys required changes what a model must answer.
+  does not have. It is left so on purpose: what closes it is a measurement — a 200 or a 400
+  from a server that speaks the protocol — since making the two keys required changes what a
+  model must answer.
 * Thinking depth is `reasoning_effort`, a `low` / `medium` / `high` scale that kanso's own
   effort maps onto one for one. A server with no reasoning control ignores the field.
 * The output cap is `max_tokens`. The newer `max_completion_tokens` is not universally

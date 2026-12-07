@@ -375,8 +375,8 @@ def test_a_process_that_cannot_vouch_judges_nothing_on_a_stored_run_and_records_
 ) -> None:
     """A lane runs the parent half of a card with the code it loaded, so once the disk holds
     other code it has no runner (`kanso.rerun.runner`); and a dataset rewritten under the
-    snapshot's id carries another checksum than the snapshot recorded (`docs/backlog.md` row
-    232). Either way the card is replayed and vouches for nothing."""
+    snapshot's id carries another checksum than the snapshot recorded. Either way the card is
+    replayed and vouches for nothing."""
     run = loop.begin(ws, store, registered)
     card(ws, store, registered, run, REVERTING)
     started = replays(monkeypatch)

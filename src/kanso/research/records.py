@@ -29,8 +29,17 @@ certificates an `n_trials` of 7 and 8 against roughly a thousand backtests run a
 selected over — a hundredfold in the count they deflate by. What a correlated trial is
 worth is not settled by counting it: the metric enters the spread as well as the count,
 and a set dominated by repeats of one book narrows the spread faster than the count
-widens the term beside it. `docs/backlog.md` row 59 holds the measurement of both
-directions and the reason nothing else changes here. `candidates` counts those cards under
+widens the term beside it. Measured against the gate's own arithmetic
+(`kanso.criteria.gates.expected_maximum`), repeats move the bar either way: twenty distinct
+cards set it at 0.836 and twenty repeats of the best beside them raise it to 0.963, while
+nine distinct cards set it at 0.519 and the 991 repeats one live hypothesis produced lower
+it to 0.181. The count and the spread enter the bar biased in opposite directions, so the
+sign of the net error is not known. Nothing else changes here, because an effective number
+of trials fitted to one search is a threshold chosen after seeing its result; where the
+store kept the trials' per-period series, the search correction resamples them together
+instead (`kanso.criteria.reality`), so how they move together is drawn rather than
+assumed, and the expected maximum judges only where they cannot be resampled.
+`candidates` counts those cards under
 every objective: a card gate that holds one card's edge to the width of the search behind it
 needs how many draws there were and no spread, so it has no units to keep apart.
 `prior_trials` is the draws no card made: the settings a hypothesis's family declares tried
@@ -52,7 +61,7 @@ moves the run's, because a keep is a keep of its run; it moves the hypothesis's 
 the keep beats it, or when the hypothesis's best is already this run's own — a run that
 owns it may rewind it, another run may only better it. So a run re-seeded from a lesser
 keep climbs its own ancestry, and a drift rewind in one run leaves what another run earned
-standing (`docs/backlog.md` row 61).
+standing.
 
 A **signature** is what a judged run held, day by day: for each UTC day the run measured
 a period end in, the sorted (instrument, sign, at-an-end) marks of that day. Both of the
@@ -662,9 +671,9 @@ def trial_metrics(store: StateStore, hyp_id: str, objective_id: str) -> list[flo
     candidate the selection could have chosen, and it is here because the deflation prices
     the candidates the search ran, not the ones a reader would call distinct. Whether
     trials that repeat each other should count for less than a whole one is the same
-    question the hill-climbing path raises and is open on the same terms
-    (`docs/backlog.md` row 59) -- an answer would be one stated rule with its own test,
-    never a set quietly narrowed until a bar is passed.
+    question the hill-climbing path raises and is open on the same terms -- an answer
+    would be one stated rule with its own test, never a set quietly narrowed until a bar
+    is passed.
     """
     rows = _trial_rows(store, hyp_id)
     scored = _objectives_of(store, rows)
@@ -1462,7 +1471,10 @@ def matched_book(
     (`2026-09-18T01:16:57Z`); a candidate that matched nothing because the table was empty
     measures the table and not the matcher.
     What a card pays here is the size of the pool and the shape a book is parsed into, and
-    neither is the ordering (`docs/backlog.md` row 89).
+    neither is the ordering. Every judged card stores its book (`record_signature`), so the
+    pool under one set of pins grows by a book for each strategy judged under them, and
+    nothing bounds it: a bound on what a card compares against changes which repeats are
+    refused, which makes it a decision about the rule and not an optimisation.
 
     Both clauses make the refusal, because the premise is both clauses. Two strategies
     that held the same book on nearly every shared day made the same bets, and the

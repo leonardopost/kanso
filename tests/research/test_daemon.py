@@ -1710,7 +1710,7 @@ def test_a_baseline_killed_for_its_clock_waits_in_the_queue_until_what_it_ran_on
     moved: str, ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Until this a lane put such a hypothesis back and began it again after `BACKOFF_S`, on
-    the same inputs, to be killed again a budget later (`docs/backlog.md` row 73)."""
+    the same inputs, to be killed again a budget later."""
     hyp_id = classify(ws, store, DOCUMENT)
     scheduler.enqueue(store, hyp_id)
     killed_for_its_clock(monkeypatch)

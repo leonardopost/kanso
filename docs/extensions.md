@@ -411,7 +411,7 @@ that registers types, loaders and constructs imports in a card as it does anywhe
 `research begin` pins the type like any series: each instrument of the universe needs a
 dataset of it whose served span covers both windows and the warmup. A daily series does. A
 sparse series of announcements does not yet — its span runs from its first point to its
-last, and an empty one is refused (`docs/backlog.md` row 92).
+last, and an empty one is refused.
 
 ### A construct
 

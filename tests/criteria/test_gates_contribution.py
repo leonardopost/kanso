@@ -72,7 +72,7 @@ def test_a_wider_or_noisier_search_deflates_a_contribution_further() -> None:
 
 
 def test_the_search_is_counted_across_objectives_and_spread_in_one() -> None:
-    """Row 173: a hypothesis re-pinned from a per-trade edge to a contribution carries the
+    """A hypothesis re-pinned from a per-trade edge to a contribution carries the
     strategy three hundred cards chose, and its deflation used to price two. The count of
     draws is every card that ran and traded, under any objective; the spread is still read
     off the cards in this objective's units alone."""

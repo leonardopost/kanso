@@ -1344,9 +1344,9 @@ def searched_then_switched(ws: Workspace, store: StateStore, *, after: int) -> s
 def test_the_carried_strategy_is_not_certified_before_two_cards_score_it(
     ws: Workspace, store: StateStore
 ) -> None:
-    """Row 173: the re-pin cleared the best, the carried bytes became the next run's baseline
-    and its best, and the first certificate deflated it by one trial — which skipped, and a
-    skip passes — while it was stamped with the four cards behind it."""
+    """A re-pin to another objective cleared the best, the carried bytes became the next run's
+    baseline and its best, and the first certificate deflated it by one trial — which skipped,
+    and a skip passes — while it was stamped with the four cards behind it."""
     searched_then_switched(ws, store, after=1)
 
     with pytest.raises(PreconditionError) as refused:

@@ -1229,7 +1229,7 @@ def rewound_and_ended(ws: Workspace, store: StateStore, hyp_id: str) -> tuple[Wo
 def test_a_direction_an_earlier_run_was_rewound_for_reaches_the_next_run_s_proposer(
     ws: Workspace, store: StateStore, prepared_hyp: str, recorded: Recorder
 ) -> None:
-    """Backlog row 300: a proposal back into a direction an earlier run was refused was
+    """A proposal back into a direction an earlier run was refused was
     carded, a trial, before a check could rewind it — counted in a live workspace on
     2026-11-17, one hypothesis changed its exit in eight keeps across runs. The next run's
     proposer is told the direction on every call, in the half a provider caches, and is told
@@ -1869,7 +1869,7 @@ def test_a_keep_is_judged_before_the_next_proposal_whatever_the_clock_says(
 def test_a_keep_followed_by_a_spell_of_misses_stalls_on_a_judged_best(
     ws: Workspace, store: StateStore, prepared_hyp: str, verdict: dict[str, Any]
 ) -> None:
-    """Backlog row 90: misses count toward `stall_k` and not toward `align_every`, so a keep
+    """Misses count toward `stall_k` and not toward `align_every`, so a keep
     followed by a spell of them stalled with no check after it, was certified, and became the
     next run's base, which no check judges. Now the stall comes after the keep's verdict: an
     aligned keep is certified as judged, and a drifted one is rewound before the stall reads

@@ -555,7 +555,7 @@ def test_a_transport_with_no_signature_at_all_is_refused_the_same_way() -> None:
 
 
 def test_a_transport_that_carries_a_body_is_returned_as_it_stands() -> None:
-    """The shared connection is used, never wrapped: one quota per account."""
+    """The client's connection is used as it stands, never wrapped in a second quota."""
     transport = wire()
     assert sender(transport) is transport
 
@@ -845,8 +845,8 @@ def test_a_query_that_finds_no_account_publishes_nothing(node: Node) -> None:
     assert len(node.states) == 1
 
 
-def test_disconnecting_closes_nothing_because_the_connection_is_shared(node: Node) -> None:
-    """The transport belongs to the workspace and outlives any one client."""
+def test_disconnecting_closes_nothing(node: Node) -> None:
+    """The transport is a call with no close of its own, so there is nothing to close."""
     node.connect()
     assert node.run(node.client._disconnect()) is None
 

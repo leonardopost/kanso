@@ -87,7 +87,8 @@ certification of such a best, at every stall. Any other fault of a moved run —
 kanso's own refusals, a catalog that could not be read, a process out of memory — says
 nothing of the move, and refuses the certification as an unmoved run's does (`_ran`). A run
 of the certification window that raises, a move of it included, still refuses the
-certification (`docs/backlog.md` row 342).
+certification, and leaves no certificate: the look it took at the window is counted by
+nothing (`kanso.certify.looks`), so the looks there count one fewer than were taken.
 
 **A gate that moves the trades in time reads the window once more.** `entry_timing` prices
 the subject's trades at other sessions (`kanso.criteria.timing`), at prices the run does not
@@ -767,7 +768,7 @@ def unpriced(store: StateStore, hyp_id: str, objective_id: str, n_trials: int) -
     fewer than two cards in those units has no spread to price it by, and a deflation that
     cannot read its spread skips, which passes — the route a strategy carried across a re-pin
     to another objective took to an uncorrected certificate as the first card scored under
-    its new one (`docs/backlog.md` row 173), and the route a declared grid would take on the
+    its new one, and the route a declared grid would take on the
     first card of its hypothesis. `n_trials` is kanso's count of the family's cards; the
     declared settings are added to it here.
     """
@@ -1007,7 +1008,7 @@ def _research_context(
     (`kanso.certify.looks.readings`), none on a sleeve book — read from the store as it stands,
     so the lane's precheck, the child's and the certificate the child writes, none of which
     records a reading before the child has judged, are handed the same, while another
-    certification of the family judged at the same time is not seen (`docs/backlog.md` row 353).
+    certification of the family judged at the same time is not seen.
     Nothing the certification window yields is set: no dataset facts, no volume, no cost re-run, no
     session prices and no replay. `rerun`, where given, runs the subject over the research
     window again with parameters moved.

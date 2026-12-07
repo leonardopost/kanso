@@ -98,9 +98,15 @@ none of 5,400 seeded runs of two names that send entries, market orders, modifie
 from their fill handlers, where under `touch` most such runs part. They still part on a few
 tapes: where a sleeve cancels, most of them tapes the engine's own rules part as well; on one
 tape of a generator with a split and an exit that cancels what rests, whose script sends no
-cancel; and on some the two record one instant's fills in another order (`docs/backlog.md`
-rows 105, 162 and 163). Nothing is copied, re-stamped or reordered: the sleeve is handed every
-point it was, at the same `data_time`.
+cancel; and on some the two record one instant's fills in another order. Of the tapes only
+the print rules part, one is traced: a sleeve's cancel sent right behind its own modify
+overtakes it on the node, whose modify goes through the live risk engine's queue and whose
+cancel goes straight to the execution engine's, where the backtest engine lands the modify
+first; the others are not. A node's fills were not always reproducible on a loaded machine
+either: measured on 2026-10-10 under v0.15.0, 37 of 12,600 seeded runs made 21 processes at a
+time parted between the paths in the batch and agreed when run again alone, and what the
+node's fills depend on there is not established. Nothing is copied, re-stamped or reordered:
+the sleeve is handed every point it was, at the same `data_time`.
 
 **A stage's flatten is filled.** A stage node closes every position after its window's last
 point, and no point follows to bring a quote: a close refused there would leave the stage
@@ -111,7 +117,7 @@ there a market order the quote in force cannot fill — none in force after a pr
 or one showing nothing on the side the close takes — is answered nothing at all, which the
 engine fills from its own book: the last print, or the quote, at that point's price and the
 rest one increment past it, exactly as `touch` closes it. Where that book is empty too, the engine
-refuses the close under every rule (`docs/backlog.md`).
+refuses the close under every rule.
 
 **A split restates the model's own quote.** The corporate actions restate an instrument's book
 in the new share count past the venue's modules, so the module cannot see it; the model's last

@@ -3,9 +3,11 @@
 This repository is the `kanso` framework: a released Python package, versioned by semver.
 It is its own reference. `docs/` states what every part of it guarantees and refuses, the
 tests state it again in a form that fails when it stops being true, and the two are changed
-together or not at all. There is no design document, no decision log and no build plan; if
-something is true of kanso and is written down nowhere, that is a gap in `docs/` or in the
-suite, and the fix is to close it rather than to write a note.
+together or not at all. There is no design document, no decision log, no backlog and no build
+plan; if something is true of kanso and is written down nowhere, that is a gap in `docs/` or in
+the suite, and the fix is to close it rather than to write a note. A known limitation is one
+such truth: it is stated on the `docs/` page beside the behaviour it limits, and pinned by a
+test there.
 
 `docs/maintainers.md` is the other side of this file: repositories, the development loop,
 promoting an extension upstream, releases, and running the daemon as a service. Maintainer

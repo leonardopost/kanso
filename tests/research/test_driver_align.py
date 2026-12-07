@@ -434,8 +434,8 @@ def test_a_lane_still_on_the_file_a_drift_rewound_it_to_is_not_asked_again(
 def test_a_rewind_with_no_keep_of_its_own_leaves_another_run_s_best_standing(
     ws: Workspace, store: StateStore
 ) -> None:
-    """Backlog row 61: the run's best is the run's to clear; the hypothesis's belongs to
-    the run that earned it."""
+    """The run's best is the run's to clear; the hypothesis's belongs to the run that
+    earned it."""
     scripted(ws)
     hyp_id = started(ws, store)
     write_lane(ws, hyp_id, REVERTING)
@@ -968,7 +968,7 @@ def test_the_judge_is_told_how_to_read_earlier_runs_and_what_can_return() -> Non
 def test_earlier_directions_are_one_line_each_newest_first_and_once(
     store: StateStore, ws: Workspace
 ) -> None:
-    """Backlog row 300: a proposal walked back into a direction an earlier run of its
+    """A proposal walked back into a direction an earlier run of its
     hypothesis was rewound for and was carded, a trial, before a check could rewind it. The
     proposer is shown each such direction as one line: a reason two earlier runs gave under the
     newer run's tag; an empty reason, a drift whose run is not on record and this run's own

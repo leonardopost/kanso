@@ -1124,7 +1124,7 @@ def test_the_cadence_written_into_the_file_is_the_one_the_node_sweeps_at(ws: Wor
     assert made._interval == 60.0
 
 
-def test_the_builder_takes_the_adapters_one_shared_connection_by_default(ws: Workspace) -> None:
+def test_the_builder_builds_a_rate_limited_connection_by_default(ws: Workspace) -> None:
     """Three clients with three connections would be three times the published limit."""
     prepared = with_credentials(configured(ws, feed="sip", requests_per_minute=60))
     made = data_client(prepared, PAPER_CLIENT, **parts(ws))

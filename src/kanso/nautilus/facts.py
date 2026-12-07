@@ -501,10 +501,10 @@ the print on both sides all the same (above). Measured, the same buy at 9.50 aga
 at 9.49: a seller's print, or one with no aggressor, fills it at 9.50; a buyer's does not, at
 any probability. Once a command lands, though, the research path matches every resting order
 again against the book, where the print stands as both sides, so there a buyer's print
-through a resting buy fills it, and fills all of it; the node's venue does not
-(`docs/backlog.md` row 154). A bar's own prints carry no such label — the engine walks them
-as book updates — so this bites only on trade data, which is why a trade file that records
-no side is loaded as `NO_AGGRESSOR` and never given one.
+through a resting buy fills it, and fills all of it; the node's venue does not. A bar's own
+prints carry no such label — the engine walks them as book updates — so this bites only on
+trade data, which is why a trade file that records no side is loaded as `NO_AGGRESSOR` and
+never given one.
 
 **A book's changes of one instant reach the venue and the strategy whole only as one
 `OrderBookDeltas`.** Fed one `OrderBookDelta` at a time, the backtest engine hands each to
@@ -630,9 +630,9 @@ engine's own methods past kanso's (`kanso.nautilus.book.BookLedger.heard`). A co
 fill a strategy sends on the bus itself, to `ExecEngine.execute`, `RiskEngine.execute` or
 `ExecEngine.process`, goes past those methods, an event it applies to an order with
 `Order.apply` sends no command at all, and a subscriber it takes off the bus hears nothing:
-in a book each went out unrefused (`docs/backlog.md` row 210), and only the integrity scan
-refuses them, in a researched strategy and by the names they are spelt with
-(`kanso.criteria.integrity`; what it does not follow is `docs/backlog.md` row 211).
+in a book each went out unrefused, and only the integrity scan refuses them, in a researched
+strategy and by the names they are spelt with (`kanso.criteria.integrity`, which names the
+spellings it does not follow).
 
 **Every change to a strategy's orders and positions reaches it as an event before any handler
 of its runs again.** `ExecutionEngine._handle_event` applies an order event to the order, and

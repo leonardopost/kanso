@@ -274,7 +274,7 @@ def test_the_same_bytes_certified_under_another_engine_compose_a_new_version(
     certified_filter(ws, store)
     assert compose(ws, store, FILTER_ID).version == 3
     certified_filter(ws, store, nautilus_version="9.9.9")
-    # The latest version already carries the filter: docs/backlog.md row 68.
+    # The latest version already carries the filter, and a version attaches a hypothesis once.
     with pytest.raises(ValidationError, match="names a hypothesis twice"):
         compose(ws, store, FILTER_ID)
 

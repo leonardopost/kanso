@@ -1847,7 +1847,7 @@ def test_a_probe_measures_what_a_card_of_the_run_records_and_records_nothing(
 ) -> None:
     """A repeat check means something only if the probe's number and book are the ones a card
     of the run would have recorded, and the probe leaves no trace a card would: otherwise it
-    is a card by another name (`docs/backlog.md` row 85)."""
+    is a card by another name."""
     run = loop.begin(ws, store, registered)
     room = lanes.prepare(ws.path("runs", "op", ".probe"))
     setup = loop.setup_of(ws, store, run)

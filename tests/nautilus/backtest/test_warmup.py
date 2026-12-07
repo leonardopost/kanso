@@ -522,7 +522,7 @@ def daily(first: date, last: date) -> tuple[list[date], list[object]]:
     summer — and on the UTC date after the session's own.
 
     The window's opening is measured: for the consolidated US tape it is midnight New York,
-    05:00Z in winter and 04:00Z in summer (`docs/backlog.md` row 20), and the vendor's bulk
+    05:00Z in winter and 04:00Z in summer, and the vendor's bulk
     loader records one session's measured at 2026-08-03 04:00Z, in nanoseconds in its store
     and in milliseconds in its REST answer (`kanso.data.adapters.massive.loaders.bulk`). A
     bar is stamped at its window's start plus its size, with `ts_init == ts_event`
