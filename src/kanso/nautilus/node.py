@@ -35,7 +35,7 @@ quote is in force, the node tells the venue it is closing (`kanso.nautilus.tape.
 close the quote in force cannot fill is filled from the engine's own book, as `touch` fills it.
 Where that book shows nothing on the side the close takes either — a last quote showing nothing
 there — the venue refuses the close under every rule and the stage stops still holding the
-position (`docs/backlog.md` row 164, which records both).
+position.
 
 **A benchmark is run beside the stage, not inside it.** A version whose sleeve is measured
 against a hold of its first leg has that hold produced after the node stops, by the backtest
@@ -828,13 +828,12 @@ async def _closed(
     after the flatten, an entry's fill was never closed, under every rule. An order a fill
     handler sends in answer to that landing, or to the flatten's own fill, is not closed: it
     lands with the flatten, which was sized before it, or after it, and the stage stops holding
-    what it fills, or with it in flight (`docs/backlog.md` row 164). Only then is each
-    venue's fill model told the node is closing (`kanso.nautilus.tape.closing`): under the
-    print rules a market order is refused where no quote is in force, as after a print outside
-    the last quote, and no point follows the window's last to bring one, so the close is
-    filled from the engine's own book there, as `touch` fills it. The close is stamped from the
-    window's last point, so under a latency it comes due at the instant the first advance
-    reached, and the second lands it.
+    what it fills, or with it in flight. Only then is each venue's fill model told the node is
+    closing (`kanso.nautilus.tape.closing`): under the print rules a market order is refused
+    where no quote is in force, as after a print outside the last quote, and no point follows
+    the window's last to bring one, so the close is filled from the engine's own book there,
+    as `touch` fills it. The close is stamped from the window's last point, so under a latency
+    it comes due at the instant the first advance reached, and the second lands it.
     """
     for venue in venues:
         venue.advance_past_latency()

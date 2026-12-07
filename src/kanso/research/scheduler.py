@@ -23,8 +23,8 @@ newest `stalled` event — parked, on the best the hypothesis still holds, and n
 `best_cleared` nor such a re-pin since — rather than written once there, because every return
 to the queue goes through `requeue` and most are not stalls: a lane failing mid-run puts a
 hypothesis back at −1, a baseline that would not run at −2, `recover` at whatever the claim
-recorded, and a band written only at the stall would be lifted by the next of them
-(`docs/backlog.md` row 62). So every return agrees with the stall until a keep moves the best,
+recorded, and a band written only at the stall would be lifted by the next of them.
+So every return agrees with the stall until a keep moves the best,
 a re-pin moves the scope or adds a card gate — clearing the best where there is one, and
 recording `rescoped` on its `repinned` event whether or not there is
 (`kanso.hyp.registry.RESCOPED`) — or `research begin --from-workspace` clears the best — a best
@@ -515,7 +515,7 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
     wherever one was. A research gate that judged nothing spares nothing. A stall the child
     spares writes no certificate, so the best is not `judged` and a later stall of it starts
     a child again; where it was the plateau that refused, that child runs the research window
-    and its moves again to the same refusal (`docs/backlog.md` row 343).
+    and its moves again to the same refusal.
 
     The verdict says where the hypothesis stands and ends nothing: a pass certifies it and a
     fail returns it to research, and either way it is requeued at −1, or −3 while parked

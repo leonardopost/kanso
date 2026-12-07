@@ -104,7 +104,10 @@ one hook:
 `Decision.neutral(construct)` is the identity for that part — the answer that leaves the
 host exactly as it was. It is what the shipped stub returns, which is why the baseline card
 of an attached construct scores zero: the modifier changed nothing, and a relative objective
-differences the combined run against the host's own.
+differences the combined run against the host's own. `min_trades` is not differenced: it counts
+every trade of the combined run, the host's included, so the neutral answer clears any floor
+at or below the host's own count. A floor that asks a modifier for trades of its own sits
+above the host's count, and a host that composes a new version moves that count.
 
 **An overlay has two clocks.** `evaluate` runs once inside every host **entry**, before
 the host's order and any exit it placed in the same handler have filled, and answers
@@ -122,7 +125,9 @@ what an order fills against. `ctx.book` is the host sleeve's own signed position
 left out — and `ctx.clips` is what the overlays hold the same way. `ctx.balance` is the host
 sleeve's account at that moment, as `self.balance` reads it. On an unsized host, a hedge leg that
 opens or grows exposure is cut to the room the book can fund, like an entry, with the legs
-submitted before it counted; what it closes is never cut.
+submitted before it counted; what it closes is never cut. A leg in a name the host has seen
+no price for is placed at the quantity asked, uncut, since there is no price to size it at;
+once it fills the harness marks it at its own cost until the name prints.
 
 **A sized overlay names clips.** When its hypothesis declares `sizing`, the overlay answers
 `Decision(clips=(Clip(instrument, side),))` and the harness sizes the clip to the overlay's
@@ -133,7 +138,11 @@ refused on a sized overlay and `Clip` on one without a budget, statically by
 A budgeted overlay attaches to a budgeted host (`kanso hyp validate` pairs them, and holds
 the overlay's book to the ceilings its own file declares), its `capital` is the whole book
 its cards run on, and the host's own share and the overlay's clips are told apart even in
-one name, so the host's exit never takes a clip with it. At a host flip the overlay is
+one name, so the host's exit never takes a clip with it. The clips are told apart by each
+clip order's filled quantity, which a split does not restate, so a clip held open across an
+ex-date its venue applies is attributed at the share count it was filled in — the host's own
+share and the clip's `FLAT` both read that old count — until it is taken off. At a host flip
+the overlay is
 asked through `evaluate` with the leg the host is entering and its clips in view, and legs
 it answers there settle with the flip at one price; a flatten left to `on_data` lands one
 cohort later, which on a daily host under a one-second overlay is the next morning's first
@@ -202,7 +211,12 @@ exists; the construct's next run pins the new version, and `kanso research begin
 comes on its own: a sleeve that composes a new version puts every hypothesis attached to
 it that is idle — neither running, nor queued, nor held by a lane — back in the queue, with
 a `host_composed` event naming the version, so an overlay registered against a host that
-was not yet composed under its rule begins the moment the host is.
+was not yet composed under its rule begins the moment the host is. The host version is part
+neither of a certificate's identity nor of the scope a best is kept under. The same construct
+bytes under the same pinned file, plan and engine are refused as already certified when its
+next run measures them against the host's new version, so certifying them there takes a
+replan or another engine; and a best measured against the old version stands until a card
+against the new one beats it, unless `--from-workspace` clears it.
 
 ## `sleeve_book`: a book of researched sleeves
 
@@ -296,6 +310,10 @@ capital and its fills are re-priced by one model, so a member whose periods clos
 instants or whose costs were another schedule's is not combined in this version. The members
 may sit on different snapshots; each is run on its own. The criteria version they share is
 recorded in the composition; the book card's own measurement records the kanso that scored it.
+A criteria version does not pin the build of kanso that struck a measurement, so members
+carded under one criteria version by different builds are combined by the book card as one
+arithmetic; certification runs every member again under the installed kanso, so a
+certificate's numbers are one build's.
 The card holds one member per lineage again, against the hypotheses registered since the book
 was, and refuses a composition the book already carded under the same pins — its file and this
 kanso's criteria — which would be one draw recorded twice.
@@ -319,11 +337,18 @@ subject:
   `books: true` — a gate whose arithmetic reads the book's combined run, or a part this
   version supplies member by member — and the planner is shown those alone; paper and live
   gates are offered as for every hypothesis, since stages run them, and no stage runs a book
-  in this version;
+  in this version. `maintenance_margin`, `intraday_drawdown`, `leg_edge`,
+  `overfit_probability`, `book_correlation` and `deflated_edge` do not declare it, so neither
+  a book's constraints nor its plan can name them: the combined run keeps no worst margin
+  ratio and no period stops, fills merged from several members are no one member's replay, a
+  leg is a member's, and the overfit matrix ranks a subject among trials it is not one of;
 * each member is run again exactly as its own certification would run it — its pinned
   hypothesis bytes, snapshot and venue model — over the research window, then the
   certification window, and the book's run of each window is their combination at the pinned
-  weights;
+  weights. The certification window's combination is struck after the window is read, so
+  members whose runs there close their periods at other instants — though their research runs
+  agreed, which `kanso book card` checks — stop `kanso cert run` with a refusal after the
+  hold-out was read: no certificate is written and no look is counted;
 * `research_plateau` and `param_plateau` move each member's own parameters, named
   `<member>.<field>`, re-running that member alone; `latency_stress` re-runs every member under
   the moved latency; `parity_replay` replays every member on both code paths and passes when
@@ -456,7 +481,8 @@ remedy: classify onto a runnable construct, or implement the execution seam
 Worth knowing before you plan on it: the same subject has an open measurement gap on the
 deployed side. A fill recorded in a run carries the cost kanso's extraction charged, not the
 price the order gave up against a reference, which is why the `fill_quality_drift` live gate
-skips on every stage today. `docs/backlog.md` entry 22 lists what closes it.
+skips on every stage today: no client records an order's reference price at submission, so
+nothing sets the realised slippage the gate reads.
 
 ### `allocation`
 
@@ -605,6 +631,12 @@ warmup are the strategy's own arithmetic. The bootstrap band a certificate and a
 record for it is the resampled Sharpe of the strategy's trades less the hold's fold-wise
 Sharpe, a band of differences; the paper and live gates compare a realised difference with
 the band they strike from the expectation's value — a difference — and its paired error.
+The band's width is the strategy's alone: the hold's fold-wise Sharpe is a constant under the
+resample, since a hold that never sells closes no trade to draw beside the strategy's. Without
+a monthly `book` reset the hold's book compounds across months as the strategy's does, so the
+difference is not one of fixed notionals; on a stage the hold is sized to the sleeve's budget,
+so a version carrying a sized overlay is set against a hold of the sleeve's share; and
+`first_leg` is the one hold, so a pair, a basket or an index cannot be named.
 A screen asks the same question of a daily state before a lane exists: a `condition` measure that declares
 `benchmark: hold` sets each cell's positions against holding its follower by the difference of
 the two Sharpes over the window, with the paired error this objective's is, the difference fold

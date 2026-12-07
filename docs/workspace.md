@@ -166,7 +166,7 @@ that is wrong; exit 4 is an operator act that is missing rather than a fault.
 | `models check` or `cert plan` with no `models.yaml` | 2 · there is no default plan |
 | edit a file under `strategies/<id>/impl/<version>/` | 3 · at `deploy` and at `replay`, before either runs it |
 | `deploy` a stage whose `kill_switch` is on | 2 · the switch is yours |
-| `deploy` a `clock: wall` client, or feed one `data: replay` | 2 · no stage node runs one in 0.1.0 |
+| `deploy` a `clock: wall` client, or feed one `data: replay` | 2 · no stage node in this version runs one |
 | `deploy` a real-capital client on the paper stage | **4** · it may be configured only on live |
 | `promote --live` without `--as NAME` | **4** · the approval is the name |
 
@@ -196,7 +196,13 @@ killed for it passes the hypothesis over until it, or another of what that basel
 moves (`docs/cli.md`, The daemon and the queue), and a lane reads `kanso.toml` when it starts,
 so a budget raised under a running daemon reaches its lanes after `kanso research stop` and
 `kanso research start`. A stall's certification is the exception: its plan, its precheck and
-the child that certifies read the file again at the stall (`docs/cli.md`, Certification).
+the child that certifies read the file again at the stall (`docs/cli.md`, Certification). A
+baseline killed for this budget is refused as `the baseline card of ID did not run: budget:`
+and whatever the child wrote before it was killed — most often `no output`, since a card's
+engine logs nothing — with the remedy to fix `strategy.py` and begin again, which names
+neither the budget nor this key. Neither the refusal nor its `baseline_failed` event records
+the wall the child took, its peak memory or how far through the window it got, so a hung
+child and a slow one read the same.
 
 `[research] align_every` is the drift clock, and it is a backstop: under `kanso research run`
 and the daemon every keep is checked as it is made, one `align_check` call per keep and
@@ -267,8 +273,11 @@ defaults rather than refusing.
 nothing else declares. A venue's model is resolved in a fixed order of precedence — the
 shipped defaults, then these two `[research]` keys, then the broker's declaration, then
 `venues.<MIC>` in `portfolio.yaml`, then the hypothesis's own `costs` — and every card,
-certificate and version records where each field came from as one of `default`, `config`,
-`broker`, `venue_override` or `hypothesis`. So a broker's declared currency still wins over
+certificate and version records where each block came from, as one of `default`, `config`,
+`broker`, `venue_override` or `hypothesis`: `account`, `currency` and `costs` carry one origin
+each, and `costs` carries the last layer that stated any cost in it. A broker that declares
+only its commission and order rate therefore reports the slippage and spread beside them as
+`broker`, though they are the shipped defaults. So a broker's declared currency still wins over
 `[research] currency`: to trade a venue the broker serves in another currency, override it
 under `venues.<MIC>`. A value that restates the shipped default (`margin`, `USD`) is not a
 layer and leaves the origin at `default`, which is why a workspace that never touched these
@@ -456,7 +465,8 @@ margin for — counts every card of the hypothesis and of every hypothesis it de
 transitively (`docs/concepts.md`, Card). A file that names none counts its own, as every file
 did before the key existed; one that names a hypothesis the workspace has not registered is
 refused (exit 3), since a parent with no cards in the store would price the search by more
-than it was while counting nothing. Classification neither reads nor writes it.
+than it was while counting nothing. Classification never writes it, though the classifying
+model reads it with the rest of the file.
 
 ```yaml
 derived_from: [sox_main]     # this idea was chosen by sox_main's research, so its 412 cards are trials here too
@@ -502,7 +512,11 @@ it inherits its cards; a block two members state from one evidence file — the 
 once, so give each grid its own evidence file. It is a count with no units: the deflation
 still reads what a draw with no edge does from kanso's own cards scored under the objective,
 and a certification behind one such card is still refused until a second is scored. The `n_trials` a card and a
-certificate are stamped with stays kanso's own cards.
+certificate are stamped with stays kanso's own cards. It prices the grid this hypothesis's
+seed was chosen from and nothing more: choosing which of several pre-registered grids seed
+hypotheses at all — the few ideas of a library that looked best — is priced by no count,
+because each hypothesis declares only its own grid and kanso holds no count shared across
+the hypotheses one library seeded where no `derived_from` joins them.
 
 `source` is a file inside the workspace, named relative to its root — copy the evidence in,
 under `evidence/` say, and commit it with the rest. `kanso hyp validate` and `kanso hyp add`
@@ -557,8 +571,7 @@ both paths the limits and `self.held(id)` are read with the sleeve's own unfille
 orders applied, so the same flip fits at leverage one either way: the exit in flight frees
 the room the entry takes, and the venue settles both at one price, the exit first.
 `modify_order` is neither cut nor refused for a sleeve run alone: kanso hands the modify to
-the engine's own unchanged, and an entry grown or re-priced by it is held to no ceiling until
-kanso holds it to one (`docs/backlog.md` row 123).
+the engine's own unchanged, and an entry grown or re-priced by it is held to no ceiling.
 **In a book a member sends orders only through `submit_entry` and `submit_exit`.** It may
 cancel its orders. At run time the book refuses each of these as `book_entry`, naming the
 member, before the engine routes it, whichever handler sends it, `on_order_submitted` included: `submit_order`,
@@ -568,11 +581,11 @@ returns, the engine's `close_position`, and the engine's own `submit_order`,
 `super(KansoStrategy, self)` — which the book hears as the engine hands the order to the bus
 (`docs/concepts.md`, *Stages*). What goes past both — a command or a fill sent on the message
 bus, an event applied to an order by hand, an order handed to kanso's private `_submitted` —
-the book does not refuse (`docs/backlog.md` row 210); `strategy_integrity` refuses it before
+the book does not refuse; `strategy_integrity` refuses it before
 anything runs, in a researched strategy, sized or not, with kanso's own sends and a method
-kanso overrides reached past it, by the names each is spelt with — the spellings it does not
-follow, what an allowed module holds from elsewhere among them, are open (`docs/backlog.md`
-row 211). A sleeve run alone is held to none of it at run time (`docs/backlog.md` row 209).
+kanso overrides reached past it, by the names each is spelt with, so a spelling it does not
+follow — what an allowed module holds from elsewhere among them — passes (`docs/concepts.md`,
+*The embargo*, lists each). A sleeve run alone is held to none of it at run time.
 **A sleeve's position is its own, never its account's.** `self.held(id)`, `submit_exit`, an
 owed exit and the classification of an order as an entry or an exit read the position the
 engine keeps for the sleeve's own strategy in the name, not the account's net position, which
@@ -595,7 +608,16 @@ full from the start, since the parent's fill releases it to close more; it stops
 its parent, having filled nothing, can no longer fill, since the engine then cancels the child
 with it. A child whose parent is in another name counts once that parent has filled any of it:
 before then the venue holds it pending and an exit at market cannot cancel it, so counting it
-would hold the exit back for as long as the parent rests (`docs/backlog.md` row 206).
+would hold the exit back for as long as the parent rests. So two hand-built lists can still
+take a sleeve run alone past flat. A bracket whose stop-loss or take-profit is larger than its
+entry does, since the venue releases a child at its own quantity: measured on 2026-10-17 at 0
+and at 20 ms, on a long of 100, a buy of 10 one-triggers-other with a sale of 200 under it,
+both marketable, and an exit at market in the same handler sold 300, a short of 190. So does a
+child whose parent is in another name, which that parent's fill releases after the exit was
+sized: measured on 2026-10-18, a sale of 100 one-triggers-other under a sale in another name,
+and an exit at market on a later quote, sold 200 of a long of 100 once the other name's sale
+filled. A `sizing` rule denies a researched strategy `submit_order_list`, and in a book a
+member's list is refused as `book_entry`.
 An exit asked for from a handler the backtest engine runs inside another order's submission,
 such as `on_order_submitted`, counts that order as working, as a node, which hands the event
 over only once the submission has returned, always did.
@@ -610,8 +632,14 @@ exit at market is owed at any latency, and paid once the venue holds that order 
 owed exit has cancelled it. An order the venue holds whose modify has not been answered yet,
 one sent in the same handler among them, counts too, and an exit at market does not cancel it
 at once: on a node a cancel sent in the handler that sent the modify would overtake it, where
-the backtest lands the modify first.
-With no latency stated it cancels it as the venue answers the modify; under a latency it
+the backtest lands the modify first. Such an order counts at the quantity it held before its
+modify, so on a sleeve with no sizing rule, outside a stopped week, an exit asked for behind a
+modify that grows a resting exit, before the venue answers that modify, is sized against the
+smaller order, and the two can sell past flat: measured on 2026-11-15 at no latency and at
+10 ms, on a long of 1,000, a resting sale of 500 modified to 1,000 and an exit asked for in the
+same handler sold 1,500. A stopped week reads such an order at the most any modify kanso
+sent of it asked, less what it has filled, wherever that is more than the order still holds.
+With no latency stated the exit cancels it as the venue answers the modify; under a latency it
 cancels it on the next point, before the sleeve's handler for it, whether or not the venue
 has answered the modify by then, and the cancel still lands behind the modify, which was
 stamped first and waits the same latency. So on both paths the modify lands first, filling
@@ -627,13 +655,27 @@ on the window's last never. A resting order whose cancel the venue refused is ca
 emulator holds** (one sent with an `emulation_trigger`) has not reached the venue: it counts
 until it is cancelled, an exit at market cancels it with the resting ones, and its cancel
 takes it out at once, at any latency; `cancel_orders` cancels it on its own, through the
-emulator, and batches the rest. An attached exit rule closes through the same market exit.
+emulator, and batches the rest. Two limit orders the emulator holds linked one-updates-other
+end the run when both are released and one is filled in part: the emulator releases a limit
+to the venue as a market order, and nautilus_trader 1.231.0's matching engine then updates the
+other to what the filled one leaves, which it refuses for a market order with a `ValueError`,
+so the card is a `crash` whose traceback names the engine — measured on 2026-10-17 on the raw
+engine; held by the venue, the same pair runs. And the emulator resizes a one-triggers-other
+child it holds to what its parent filled before it releases it, whatever the child's own
+quantity: measured on 2026-10-18 at 0 and at 20 ms, on a long of 1,000, a sale of 700
+one-triggers-other with a sale of 300, both emulated, sold 1,400 — a short of 400 — where the
+same pair held by the venue sold 1,000. Neither list can be sent under a `sizing` rule, which
+denies a researched strategy `submit_order_list`, or by a member of a book, whose list is
+refused as `book_entry`. An attached exit rule closes through the same market exit.
 `self.held(id)` applies the sleeve's market orders in flight and no limit or stop order, so
 a sleeve whose exit rests at the ask reads the whole position there until the exit fills; an
 exit sized from it is cut to what the working ones leave.
 `self.balance` is what the sleeve's account is worth at that moment — the capital, less what
 its fills paid and were charged, plus its positions marked at the last print — the number the
-equity curve strikes at each period end, and one a strategy may size from. Reading it on every
+equity curve strikes at each period end, and one a strategy may size from. Where a held name
+printed twice at one instant the card marks it at the greater price and `self.balance` at the
+one delivered last, so at a period end whose last instant holds two prints of a held name the
+two can differ. Reading it on every
 bar costs what the sleeve's orders gained since the last read, however long they have lived,
 so a resting order moved on every bar need not be re-posted to keep a card fast; re-posting
 does not save memory either, since the engine keeps every order's events for the run
@@ -665,19 +707,25 @@ not — one that overrides a harness method or binds any other name its base cla
 the harness's own sends (`_submitted`, `_close` and the rest), reaches a method the harness
 overrides past it, as `Strategy.submit_order(self, order)`, reaches the message bus
 (`msgbus`, `_msgbus`) or applies an event to an order by hand (`.apply`), each as it is spelt
-(`docs/concepts.md`, *The embargo*, and `docs/backlog.md` row 211), with the line and what to
+(`docs/concepts.md`, *The embargo*), with the line and what to
 write instead; what the scan cannot see — a second
 instrument while one is held, the other side of a held name — is refused inside the handler,
 the run stops, and the card is a `discard` whose `sizing` gate carries the rule, the
 instrument, the instant and the book held. `position_size` under the rule judges entry fills
 over the budget, gathered per order, and is the backstop that should never fire. Classification
-never touches the key. `kanso hyp validate` refuses (exit 3) a budget above what
+never writes the key, though the classifying model reads it with the rest of the file. `kanso
+hyp validate` refuses (exit 3) a budget above what
 `max_position_pct` or `max_leverage` admits, a rule on a `filter` or an `exit`, a budgeted
 overlay on an unbudgeted host or the reverse, an overlay whose host budget and own budget
 together exceed what its own `capital × max_leverage` funds or whose host budget exceeds its
 own position ceiling, and a filter or exit rule whose `resolution` is not its host's. An
 overlay's `capital` is the whole book its cards run on — host budget and its own — and its
-clips are sized to its own budget (`docs/constructs.md`).
+clips are sized to its own budget (`docs/constructs.md`). The pairing is checked when the
+overlay is validated and added, not when its host is re-pinned. An overlay's cards,
+certificates and replays read the host's budget from its registered file, so a host
+re-registered without `sizing` under an overlay admitted with a budget runs unsized and reads
+a clip held in one of its own names as a negative position of its own once the venue is flat;
+under a `period_target`, a week stopped after the flatten closed that clip never lifts.
 
 **`fixed_params` names the numbers that are not knobs.** Every numeric field an author adds
 to the strategy's `Config` is a parameter the `param_plateau` gate moves a little each way
@@ -713,6 +761,11 @@ sleeve under it is that version's — those four naming the generated module, wi
 research from the file of the hypothesis the version was certified from, the host's under a
 construct, the same way and certify the best it finds. `research begin` of such a construct
 reports its host as not running, with the module, the refusal and that remedy.
+`kanso portfolio deploy` builds a version's sleeve configuration from its manifest by
+resolving the `Config` class's annotations, so a `Config` that annotates a field with a name
+that resolves nowhere at run time — a type imported only under `if TYPE_CHECKING:`, which
+`strategy_integrity` admits, or a misspelt quoted name — runs its cards and composes, and
+`portfolio deploy` raises `NameError` loading the version.
 Before any card runs, `strategy_integrity` reads the body of a top-level class of the file that
 names `KansoConfig` among its bases — as itself, through an import alias or as a module's
 attribute — or names a top-level class of the file that does, and discards the file where that
@@ -725,7 +778,11 @@ hands the strategy's own reads of the field a size the file does not state, but 
 the sleeve subscribes them at the size kanso set, on a card, in a book and on a stage alike,
 through the config a book or a stage node rebuilds with other fields replaced. A binding that
 hides another field kanso sets — `resolution` as a tuple's target, say — is read in kanso's
-place (`docs/backlog.md` row 245).
+place. `depth`, `data_by_instrument` and `session_scope` are set from the hypothesis too, but
+neither the runner nor `strategy_integrity` refuses a `Config` default of them: a card sets all
+three from the file whatever it states, and a stage's manifest carries `depth` only where the
+file states one and the other two never, so a `Config` default of either of the two, or of
+`depth` under a file that states none, stands on a stage and not on its card.
 
 **`warmup` is yours, and it is scope.** A strategy's indicators start empty, so without it
 the first sessions of every window are spent filling them and the run is measured cold;
@@ -774,10 +831,18 @@ card, a certificate, a replay and a stage node all warm on the same rule; a stag
 warms on the sessions at or before its clock — its own session among them once a point of
 it is, so a clock on an evening's last bar re-feeds `sessions` whole ones on every night
 of the week — and a stage-mate's prefix warms nobody else: a version on a stage is handed
-only the sessions its own file asks for, whatever the versions beside it declare.
+only the sessions its own file asks for, whatever the versions beside it declare. Because the
+sessions are counted across the universe, a name on a sparser calendar — an equity beside a
+coin — is warmed on fewer of its own sessions than `sessions` states. On a stage restart the
+measured window holds the points after the clock and not the re-fed prefix, so a name that
+last printed in the prefix is marked at nothing until it prints again, where a card, a
+certificate, a replay and a first deploy mark it at that print.
 `research begin` refuses (exit 2) when the catalog holds fewer sessions before the window
 than the file asks for, naming what it found, and the snapshot it pins must cover the
-prefix as well as the two windows. Adding the key re-pins the hypothesis under a new sha
+prefix as well as the two windows. The catalog is read back at most thirty-two times
+`sessions` in calendar days, so a series with a hole wider than that is refused rather than
+reached past, the refusal naming the span it read and how far back to load. Adding the key
+re-pins the hypothesis under a new sha
 and clears `best`, exactly as `sizing` does, and a certificate earned cold refuses to
 compose under it. The window's own bounds are unchanged: the upper bound of every window
 is what it was, and only the data fed before it widens. An attached construct declares the
@@ -837,7 +902,11 @@ replay read them so, and `kanso replay parity` holds. A version's manifest recor
 card did — though not only the series its card did: the manifest carries neither
 `data_by_instrument` nor `session_scope`, so a stage sleeve subscribes every required type of
 every name — the signal's quotes and prints, the traded name's bars — as it does for any file
-that narrows what an instrument is asked for (`docs/backlog.md` row 239). A bar is stamped at
+that narrows what an instrument is asked for. A replay builds the sleeve from the hypothesis its
+target pins, as a card's runner does, not from the manifest, so neither `kanso replay parity`
+nor the `parity_replay` gate sees what a stage sleeve subscribes past its card; and a stage,
+fed the distinct series of every version it runs, hands a stage-mate's bars of a name in this
+sleeve's universe, at the size it reads bars at, to this sleeve's `on_bar`. A bar is stamped at
 its close and the window is merged by `ts_init` with a stable sort, so a minute's bar reaches
 the sleeve among the ticks at the instant the minute ended, ahead of a quote or a print of that
 same instant. The sleeve's sessions — what `warmup` counts — are still the days its quotes or
@@ -845,8 +914,7 @@ prints were printed on while their market was open, not the days a signal's bars
 signal that trades round the clock — a future's twenty-three hours, a coin's twenty-four —
 moves the sleeve outside the traded name's session too: an order sent then is filled at that
 name's last quote or print, since the simulated venue keeps no market hours, and every UTC day
-that holds a point, a weekend's included, is a session of the run's digest and its period ends
-(`docs/backlog.md` row 241).
+that holds a point, a weekend's included, is a session of the run's digest and its period ends.
 `kanso hyp validate` refuses (exit 3) a tick file that requires `bar` and states no
 `bar_resolution` — before the key existed such a file passed `hyp validate` and `hyp add`, and
 `research begin` refused it for want of a snapshot at `tick` (exit 2), so no card ran — a
@@ -855,11 +923,20 @@ An attached construct states its host's `bar_resolution`, as it states its host'
 because its cards run the host underneath it; so an overlay with a bar clock of its own is
 refused (exit 3) over a host that reads bars beside ticks — a file at a bar-size resolution
 states no size for the host's bars — with the host's resolution and `bar_resolution` as the
-remedy (`docs/backlog.md` row 240), and over a host at `quote` or `trade` that kind required in
+remedy, and over a host at `quote` or `trade` that kind required in
 `data_requirements` and in every `data_by_instrument` entry that asks for more than `bar`, since
 a file at either resolution requires it and a name asked for bars alone carries no feed to ask
-it for; a filter or an exit rule off such a host's grain is given that remedy alone — attached as an overlay instead, it is refused with a bar clock and
-raises while subscribing with any other (row 244). A construct that states a `bar_resolution`
+it for; a filter or an exit rule off such a host's grain is given that remedy alone. Over a
+host at `tick` the remedy names no feed, since the host may read trades, quotes or a book, so a
+file that required `bar` alone and follows it is left at `tick` requiring none of the three,
+which is refused (exit 3) with `data_requirements: resolution 'tick' needs 'trade', 'quote' or
+'book' to be required` and no remedy. Attached as an overlay instead, a filter or an exit rule
+off such a host's grain is refused with a bar clock; with any other clock, requiring `bar` at
+the host's `bar_resolution`, `kanso hyp validate` admits it and its card raises while
+subscribing, asking the host for bars at the overlay's clock, which is no bar size. An overlay
+with a bar clock over a host at `tick`, `quote` or `trade` that reads no bars is admitted too,
+and its card raises the same way, asking the host for bars at the host's own resolution. A
+construct that states a `bar_resolution`
 its host does not is refused (exit 3) naming what the host reads: over a tick host that reads
 no bars the remedy drops the bars with the key — and a name it asked for bars alone, from
 `data_by_instrument` and the universe, since a name left asking for nothing is refused too — and
@@ -871,7 +948,12 @@ grain first, naming `resolution`, with the one remedy that takes the host's reso
 the same — and, over a host at `quote` or `trade`, requires that kind in `data_requirements` and
 in every `data_by_instrument` entry that asks for more than `bar` — every entry left where the
 bars are dropped — since a file at either resolution requires it and asks some instrument for
-it. Adopting,
+it. One that states none, off the grain of a host at `quote` or `trade` that reads no bars, is
+refused naming `resolution` with the remedy `set resolution to quote, or attach as an overlay`
+(or `trade`), which names no kind to require: followed as worded by a file that does not
+already require the host's kind, it is refused in turn (exit 3) with `data_requirements:
+resolution 'quote' must also be required` and no remedy, since a file at `quote` or `trade`
+requires that kind. Adopting,
 changing or dropping the key re-pins the hypothesis and clears `best` with a `best_cleared`
 naming `bar_resolution`; a row pinned before it existed reads as stating none. A tick file
 that requires `bar` and was registered before the key existed fails `kanso doctor`'s
@@ -992,7 +1074,8 @@ through it. `kanso hyp validate` refuses (exit 3) a floor above
 carry on a venue whose account is `cash`, which can neither fund a restore nor hold a
 borrowed notional; and an attached construct whose `book` is not its host's, because its
 cards run the host under its own file's policy and its version is deployed under the
-host's. Classification never touches the key.
+host's. Classification never writes the key, though the classifying model reads it with the
+rest of the file.
 
 On a paper or live stage the node restarts flat at the version's capital every window, as
 it always has. What carries across a restart is the policy's own state, read from the
@@ -1105,14 +1188,14 @@ the span they share. Where no reading of the new `opens` comes between the old w
 that point, the new reading's week holds the stop, whichever way the reading moved — from
 `Mon 04:00` to `Mon 09:30` with a pre-market point before Monday's 09:30, or from `Fri 16:00` to
 `Mon 04:00` with a point after Friday's 16:00 — and the window trades in it, as a window that
-opens mid-week trades first in a week opened before it (`docs/backlog.md` row 284). A week the
+opens mid-week trades first in a week opened before it. A week the
 restart resumes past is let go, and the window's first week opens at the capital as any run's
 does; so does the week after a resumed one that the window was handed no point of. The week is
 the strategy's, not the version's: a new version that replaces one on the stage — which a
 passing certificate composes and deploys to paper with no one asked — resumes the week the
 version before it left, read at its own share, while a strategy on a stage it has not run on
 begins no week, and a week stopped on one stage does not carry to the other at a promotion or a
-demotion (`docs/backlog.md` row 282). `monitor run` joins a version's windows' records, a stop
+demotion. `monitor run` joins a version's windows' records, a stop
 two windows list as one.
 
 What the rule does not do, said here so a card is read as it ran:
@@ -1130,16 +1213,17 @@ What the rule does not do, said here so a card is read as it ran:
   being reached. Measured on 2026-10-30 over the first second of nine opens of SPY, QQQ and
   IWM, 1,744 of 4,791 prints lay outside the quote in force; one NVDA print of a single share
   took a card's balance from −0.9 to −54 bp of its book. On bars it reads each bar's close.
-- A clip an overlay holds is its own, and is not flattened (`docs/backlog.md` row 268).
+- A clip an overlay holds is its own, and is not flattened: a stopped week sends no clip that
+  would open, and leaves one already open to the overlay, whose profit and loss still moves
+  the `balance` the target reads.
 - `cost_stress` and `cost_scenario` re-price the recorded fills and keep the path, so the
   weeks a card stopped stand as recorded, though a cheaper scenario would have stopped more of
-  them and a dearer one fewer (row 269).
+  them and a dearer one fewer.
 - A stage window a halt ends — a version on the stage raised and the node stopped itself — is
   not flattened, and the week it leaves open is read where the halt left the sleeve: what it
   holds never closed and marked at the last price it was handed. The window's own marks run on
   past that point, the one the halt came at among them, so a week they take past its target is
-  resumed short of it, and the next window, which restarts flat after that point, enters in it
-  (row 283).
+  resumed short of it, and the next window, which restarts flat after that point, enters in it.
 
 `kanso hyp validate` refuses (exit 3) a missing key, a zone other than `America/New_York` — a
 run's return periods are cut from a UTC midnight, which meets a week's opening only where no
@@ -1160,9 +1244,9 @@ Monday, or on Tuesday to Saturday — whose evening before trades past the UTC m
 week's points across two of the objective's. An attached construct states its host's
 `period_target` exactly, as it does its `book`. A shared book refuses a member that declares one
 (exit 2). kanso never writes the key into your file, and the classifying model reads it with
-the rest of the file (`docs/backlog.md` row 278); a candidate `kanso hyp explore` drafts is a
+the rest of the file; a candidate `kanso hyp explore` drafts is a
 file the model writes whole, which can drop the parent's key or change it, and nothing compares
-the two before `hyp add` (row 277). `period_stopped` is a name the sleeve base owns: a
+the two before `hyp add`. `period_stopped` is a name the sleeve base owns: a
 `strategy.py` that binds it is refused, as one that binds `session` is.
 
 **`depth` is yours too, and scope.** A hypothesis that holds a level-two `book` hands every
@@ -1213,7 +1297,8 @@ either: a loader that keeps the top K of an archive leaves a level pushed past K
 size rather than deleting it, so past K the book holds stale levels. `kanso hyp validate` refuses (exit 3) `depth` on a
 hypothesis whose `data_requirements` does not list `book`, and one that also lists `quote`,
 because a quote series would be a second source of `on_quote_tick` that neither the strategy
-nor a replay could tell apart. Classification never touches the key.
+nor a replay could tell apart. Classification never writes the key, though the classifying
+model reads it with the rest of the file.
 
 `costs` is optional, with one case the scaffold's comment names: a hypothesis whose
 `data_requirements` do not include `quote` has no quotes to take a spread from, so it must
@@ -1281,10 +1366,12 @@ order a fill handler sends while the venue applies an instant's points fills at 
 has applied so far. Each recorded fill keeps that instant as `price_ts_ns`. The last row stays
 in force, so a certification window or a stage past the table pays the table's last year,
 which no measurement past it moved. No calendar of early closes is read: a fill between an
-early close and 16:00 pays `rth` (`docs/backlog.md` row 257). A daily bar is stamped at the
+early close and 16:00 pays `rth`. A daily bar is stamped at the
 next New York midnight, so a fill at its close reads as overnight on its session's date and
 pays the larger of `pre` and `post`, which is less than `rth` where a row states its `rth`
-wider than both; no rule holds a row's parts to an order (row 266).
+wider than both; no rule holds a row's parts to an order and `kanso hyp validate` compares
+none, so a name whose row states its `rth` wider than both is under-charged at a daily close,
+fill and reserve alike.
 
 The rows are each a year's median, in force from that year's first day, so a strategy that read
 one would know a width the market had not shown yet. They are stated in the hypothesis's own
@@ -1308,20 +1395,23 @@ explorer (`hyp explore`, which writes a `strategy.py` of a new hypothesis) are s
 comments, and a candidate the explorer writes keeping the line that stands for them keeps the
 parent's rows of the names its own universe lists, in force from on or before its own research
 window's last day: one that trades fewer names than its parent, or researches less, could not
-drop a row it was never shown. What a sleeve
+drop a row it was never shown. The withholding is the prompt's alone: `kanso research begin`
+writes the pinned `hypothesis.yaml` into the lane directory whole, rows included, and
+`program.md` has an agent working there read it first, so an agent that writes `strategy.py`
+itself reads every row. What a sleeve
 reserves when it sizes is the largest width any row of the name states for the part of the
 session the point it is handling is in — every year's, so it reads the same on any day — and
 `cost_rate`, which names no instrument, the largest of every row and part; under a latency a
-fill priced in a later part than it was sized in can pay more than that (row 261). A
+fill priced in a later part than it was sized in can pay more than that. A
 `full_book` entry places its budget over one plus twice the rate it reserves, so one sized in a
 part an earlier year was wide in places well short of its budget, however narrow its own year's
-row (row 265). What a fill was charged still reaches the strategy once it fills, through
-`balance`, as every charge does (row 262). A `cost_scenario` on such a hypothesis states a
+row. What a fill was charged still reaches the strategy once it fills, through
+`balance`, as every charge does. A `cost_scenario` on such a hypothesis states a
 `fixed_bps` above zero, which re-prices every fill at that flat width: a scenario's parameters
 are numbers and cannot carry a table, and one without the width, or at zero, would re-price
 every fill at no spread, so `cert plan` and `cert run` refuse it. A screen whose model is
-dated, from its own `costs` or a bound hypothesis's, is refused (exit 3; row 259), and a shared
-book refuses a member charged one (exit 2; row 260).
+dated, from its own `costs` or a bound hypothesis's, is refused (exit 3), and a shared
+book refuses a member charged one (exit 2).
 
 `costs.maker_bps` charges a fill that rested on the book apart from the rest:
 
@@ -1407,7 +1497,10 @@ as every sale does. It is applied where every cost is, once, in the runner's ext
 rest, and a rebate reserves nothing of its own; `cost_stress` multiplies it with the rest and
 divides it where it is a rebate; `cost_scenario` states it key for key. A screen's hurdle is
 two taker fills, so neither maker key moves it. A fill a broker reports with no liquidity
-side is charged as a taker's (`docs/backlog.md` row 94). Unset unless a layer states it, so
+side is charged as a taker's, and the `alpaca` adapter reports every fill so, since the order
+updates it reads carry no side: a maker's schedule never applies to a fill it reports. No such
+fill reaches a stage in this version, since `deploy` refuses a `clock: wall` execution client
+(`docs/adapters.md`, *What is not wired yet*). Unset unless a layer states it, so
 no number moves for a model that does not name it.
 
 `costs.slippage_ticks` charges a fill that took liquidity in the instrument's own ticks, the way
@@ -1445,7 +1538,11 @@ hurdle charges it whole on both of its taker fills. Zero unless stated, so no nu
 a model that does not name it. It states as a cost what the simulated venue does not do to
 the price: the venue fills a taker at the touch it matched, and this key is the tick past it
 the account pays, applied in the extraction like every other charge rather than by moving
-the fill (`docs/backlog.md` row 157).
+the fill. So it does not know what the venue already did to the price: a market order's rest
+that the venue walks one increment past the top level it filled pays that increment in its
+price and the stated ticks on top, and a fill at an official open or close, which has no
+touch, pays them as any taker's fill does — one tick of a cent being, by arithmetic, 0.32 to
+0.81 bp of notional at closes of $123 to $316.
 
 `costs.sell_fee_bps` and `costs.sell_fee_per_share` charge every sale on top of the rest,
 whoever the venue reports the fill as:
@@ -1503,7 +1600,7 @@ whose trigger and follower are read as different feeds of different names writes
 A rule a layer states is not held to the names, and draws no such warning: a stated print rule
 over a name asked for one feed is
 admitted, and a market order in a name asked for `trade` alone, or a resting limit in one
-asked for `quote` alone, never fills there (`docs/backlog.md` row 223). On a tape `touch` credits a
+asked for `quote` alone, never fills there. On a tape `touch` credits a
 resting limit with no queue ahead of it, all that is left of it from any point beyond its
 price and the size a quote shows again at every quote that shows it, and the card's fill
 ratio, maker share and per-trade edge read those credits; the print rule credits it only from
@@ -1552,7 +1649,7 @@ tick version that states no rule and holds quotes and prints resolves to `print_
 one researched on bars to `touch`, so the two meet that refusal on one venue unless both state
 `touch` or `through`; a tick version that states a maker schedule cannot, since on the top of
 the book at tick resolution only a print rule admits one, and a version on bars alone cannot state a print
-rule, so those two never share a venue and one of them is retired (`docs/backlog.md` row 225).
+rule, so those two never share a venue and one of them is retired.
 A tick version's `latency_ms` is above zero, so beside a bar version at zero it meets the
 latency refusal below as well.
 
@@ -1582,7 +1679,11 @@ up to the size it shows, never against a print standing as the book: a limit fil
 further than its own price, so a buy limit never pays above its limit, and its rest stays on the
 book at its price under the rule above; a market order's rest walks one increment past the
 touch, as the engine walks any market order larger than the top level, so a rule that sizes a
-taker down to the displayed size is the sleeve's to apply, from the quote it is handed. A limit
+taker down to the displayed size is the sleeve's to apply, from the quote it is handed.
+Neither print rule has an auction rule: a print never prices a taker, so a market-on-open or
+market-on-close order is not filled at the official print, and an exit sent to take a
+session's open or close print does not fill there. Data that carries the official price as a
+quote locked at it was measured to fill such an exit there under `touch` and `through`. A limit
 sent immediate-or-cancel (`TimeInForce.IOC`) takes what that quote shows within its limit and
 is cancelled for the rest — cancelled whole when the quote shows nothing it can take — and one
 sent fill-or-kill fills whole from it or is cancelled, so neither ever rests for a print. The
@@ -1613,7 +1714,13 @@ not ask an instrument for `bar` beside `quote` — a bar walks the engine's own 
 through its prices, past the quote a taker fills on, so a market order sent on a bar that
 traded over the ask would fill at that ask — though an instrument asked for bars alone, a
 signal, is admitted beside the traded ones (`data_by_instrument`); `kanso hyp validate` refuses
-it otherwise (exit 3), naming `costs.limit_fill`. A resolution that is a bar size, `1m` say,
+it otherwise (exit 3), naming `costs.limit_fill`. Its remedy asks each instrument that carries
+quotes for `quote` and `trade` alone, so followed as worded by a file that also requires a
+type besides the market feeds — the `funding` a perpetual requires, the series a
+`session_scope` reads, `corporate_action` — it can leave that type asked of no instrument,
+which is refused in turn (exit 3), as `data_requirements: no instrument is asked for funding
+once data_by_instrument is read` is over a perpetual: keep each such type in the lists of the instruments it belongs
+to. A resolution that is a bar size, `1m` say,
 requires `bar` of some instrument, so a hypothesis whose names all carry quotes researches under
 either rule at `resolution: tick`, asking them for `quote` and `trade`: asking each for `quote`
 and `trade` alone at `1m` leaves `bar` asked of nothing, which is refused too. One stage venue
@@ -1643,9 +1750,9 @@ costs:
 ```
 
 Four parts of a taker rule that waits for the first quote at or after its delay and sizes a
-clip down to the displayed size are approximated, and `docs/backlog.md` row 158 records each: a
+clip down to the displayed size are approximated: a
 taker whose first point after its delay is a print fills on the quote before it (measured on
-five sessions at 20 ms, 133 of 4,456 market orders, 26 of them priced otherwise, −6 to +5
+2026-10-10 on five sessions at 20 ms, 133 of 4,456 market orders, 26 of them priced otherwise, −6 to +5
 ticks); a market order's rest past the displayed size walks one increment and pays
 `slippage_ticks` on top; a marketable limit's rest past the displayed size is not sized down but
 rests at its own limit, through the quotes that show the market under it, and a later print
@@ -1659,10 +1766,12 @@ window's last point is a market order no later point can bring a quote for. What
 sent on that point and still had in flight under a latency lands first, under the rule — a
 market order with no quote in force refused — so an entry it fills is closed with the rest,
 under every rule; an order a fill handler sends in answer to that landing, or to the flatten's
-own fill, is not, and the stage can stop holding what it fills (`docs/backlog.md` row 164). Then, under either print rule, a close the quote in force cannot fill — none
+own fill, is not, and the stage can stop holding what it fills. Then, under either print rule, a close the quote in force cannot fill — none
 in force after a print outside it — is filled from the engine's own book, at the last print, as
 `touch` closes it; a last quote showing nothing on the side the close takes refuses it under
-every rule, and the stage stops still holding the position (`docs/backlog.md` row 164).
+every rule, and the stage stops still holding the position. Simulated execution keeps no
+position across a restart, so in either case the next window starts flat and nothing realises
+what the stage stopped holding.
 `kanso doctor` checks every engine behaviour the rule rests on but two as an engine fact, and
 the rule itself as kanso loads it; the two — the instants the venue stamps an acceptance, a
 stop's trigger and a modify with, which rank a print's shares, and a stage flatten's fallback to
@@ -1713,7 +1822,17 @@ left then, on every later point after the strategy's own handler has run, until 
 whole — so a sleeve that cancels and exits once is closed once the cancel lands, and one that
 re-posts on every point replaces the owed exit with its own. An order sent on a session's
 last point under a latency reaches the book on the next session's first, and one sent on the
-window's last point reaches it after the window has ended and never fills, owed or not. An owed exit is forgotten when
+window's last point reaches it after the window has ended and never fills, owed or not. One
+sent before the window's last point that lands on it fills there on the research path where it
+is marketable, and never on the replay node, which ends the window with it unfilled — an
+exit's position still open, an entry's never opened. `kanso replay parity` compares intents,
+and that order's was recorded when it was sent, alike on both paths, so it calls such a window
+identical although the two paths' fills, positions and equity differ. It parts only where the
+sleeve, seeing the fill on one path and not the other, sends something else on that last
+point, and under a `period_target` where the order is a stopped week's flatten, at that
+flatten's fill in the two paths' `period_stops` records. Measured on 2026-11-15 at 10 ms: an exit sent on the bar stamped 16:02
+that landed on the window's last bar, stamped 16:05, filled at that bar's close in a card and
+not at all on the node. An owed exit is forgotten when
 the position is flat or has changed sides and when the sleeve asks for another exit in the
 name. A cancel on that side takes back only an owed exit that has a price, as it would have
 taken back the limit order itself; an owed exit at market stands for an order the venue
@@ -1752,7 +1871,7 @@ it, as the engine's cancel of the name cancels every order open in it. A cancel 
 itself sends right behind a
 modify of an order the venue already holds is not held back, as an exit at market's is: on a node it overtakes the
 modify, where the backtest lands the modify first and fills it if it is marketable, so the
-two paths can differ there (`docs/backlog.md`). Zero, the
+two paths can differ there. Zero, the
 default, configures no latency model at all, so a venue model that states none is built
 exactly as it was before the key existed. Like every cost it is inherited — a broker's
 declaration, then `venues.<MIC>.costs`, then the hypothesis — and it is part of the
@@ -1837,7 +1956,7 @@ waits for its tokens or an exit owed for want of a token waits for one (below). 
   kanso owes, and one is owed a side of a name, so a second `submit_exit` asked past the rate
   while the first is still owed replaces it rather than adding to it, unless the first was an
   exit rule's, which its host's ask neither replaces nor adds to: asked twice for half the
-  position, the rate owes one half, and the other stays held (`docs/backlog.md` row 237);
+  position, the rate owes one half, and the other stays held;
 - **any other exit is refused** — one the strategy built itself, at market or at a limit,
   good till cancelled, for the day, immediate-or-cancel, fill-or-kill or good till a date, a
   stop, a post-only or part-displayed limit, an order sized in the quote's currency, an
@@ -1918,7 +2037,7 @@ holds where the two paths already part: a cancel of an order the engine was neve
 held back, as the cancel of any order not yet handed to the venue is, and sent once the
 strategy submits that same order, which the research engine answers as not found, the order
 resting and filling, and a node obeys, cancelling it — so a card fills what a replay's or a
-stage's node does not (`docs/backlog.md` row 236). The handling above, where such a cancel is
+stage's node does not. The handling above, where such a cancel is
 neither sent nor held, is a stated rate's.
 
 **A print at a resting limit's price fills it by its own size**, and no more: a buy of 320
@@ -2019,7 +2138,7 @@ stall of a run begun before it counts toward a park (`[research] park_after_stal
 `kanso classify` re-pins on the same terms, so
 classifying onto another construct, or with another gate, clears it too. The windows are not scope:
 moving the research window keeps `best`, and later cards are compared with a best measured
-over other days (`docs/backlog.md` row 149). The cards and their blobs stay in state, and
+over other days. The cards and their blobs stay in state, and
 `strategy.py` still holds the best-so-far bytes, so the next `research begin` starts from
 them.
 
@@ -2078,7 +2197,7 @@ researches. A free screen states `window` instead, and may state `costs` per ven
 | `clock` | `grid`, the step a `grid` estimator samples on, and `hours`: `overlap`, or `{tz, span}` in a named time zone so daylight saving moves it |
 | `measures` | each one of the measure library's: `lead_lag` (`from`, `to`, `estimator: grid` or `hy`, `lags`), `response` (`trigger`, `followers`, `side: with` or `against`, `horizons`, `latency_ms`) or `catch_up` (`leader`, a leg or derived leg; `followers`, never the leader alone; `within`, the trailing span the gap is measured over; `fit: window` or `first_fold` and `beta_over`, where and at what return span the follower's response to its leader is fitted; `enter_bp`, the gap and implied move that open a position; `close`, the share of the entry gap at which it has caught up, each at least 0 and under 1; `stop`, the multiple of it at which it has failed, each over 1; `max_hold`, the safety cap; `latency_ms`) or `condition` (`tests`, name → `{signal, when, against, entry, exit, hold, side}`: a declared signal; `when`, exactly one of `gt`, `ge`, `lt`, `le`, `eq`, `ne` and a number, the favoured state; `against`, under a contrast only, a comparison no number meets together with `when`, or `rest`; `entry` and `exit`, `open` or `close`, the session's first or last point, a period running from the previous session's when they are not `open → close`; `hold`, `while` or `{sessions: k}`; `side`, `long` or `short`, the position the favoured state takes. Then `followers`, a leg or a group of catalog legs, never a derived one; `payoff: contrast` or `long_flat`; `null_by: sign_flip` with `block`, at least every fixed hold, or `circular`, which takes every shift and refuses a `block`; `demean`, a list of `weekday`, `month`, `third_friday_week`, `pre_holiday` and `{turn_of_month: [last, first]}`, `[]` for the window's mean alone; `controls`, declared 0/1 signals, `[]` for none, each read as of the period's exit — the session's open or close, as the test exits — so a point every session, its `ts_init` at or before that exit and its `ts_event` on the session's date in the clock's zone, which a table stamped at midnight UTC on its date is not west of Greenwich; `latency_ms`, how long before the entry the decision is made; and, optional, `mde_power`, and `benchmark: hold`, under `circular` only (exit 3 under `sign_flip`), which sets every cell's positions against buying its follower and keeping it as well and has a verdict judge the cell by that (`condition.hold` below). The null's key is `null_by` and never `null`, which YAML reads as a key that is no value, and a file spelling it so is refused by that key's place (exit 3). Each cell is `condition/<test>/<follower>/<null_by>`, and two measures making one key are refused, so one set of tests can be measured once under each null) |
 | `verdict` | optional, never defaulted: `alpha` (family-wise, over a measure's cells), `min_sessions`, and for a cell that trades — `response` or `catch_up` — `min_margin_bp` (gross per event less the hurdle) and `min_events_per_day`, both stated whatever the measures; an `alpha` below 2^(1 − `min_sessions`), the smallest p that many sessions can give, is refused (exit 3). A `condition` cell trades too, and is judged on its positions' margin and events a day, and on its `mean`, which must be above zero: its p ranks |t| and so is two-sided, and its `mean` is positive when the effect is on the side the test declares, so a cell whose p clears `alpha` with its `mean` at or under zero fails, `mean … bp is against the declared side` — over a hold of several sessions a round trip's gross is mostly the follower's drift, so the margin alone does not catch it; a cell of a measure that declares `benchmark: hold` is judged by the hold in place of its contrast's p and mean, and needs its `condition.hold.p` and `p_above_hold` both at or under `alpha`, failing as `p … against random timing above alpha …` or `p … that its Sharpe … beats the hold's … above alpha …`; its null's own floor refuses an `alpha` below 2^(1 − J) over the J blocks of `block` sessions in `min_sessions`, or under `circular` below 1/`min_sessions`, the floor of a family of `min_sessions` sessions — the fewest a cell is judged on, so the worst case: a family holding more has a lower one |
-| `costs` | a free screen's, per venue, in the `costs` shape `hypothesis.yaml` takes: what its hurdles are struck under, as the last layer over the workspace's venue model; a bound screen is charged its hypothesis's. A `latency_ms` here is ignored: a response's latency is its measure's `latency_ms`, which `kanso screen draft` carries into the hypothesis. An `orders_per_minute` prices nothing a screen measures, and `kanso screen draft` carries it into the hypothesis as stated. A `spread: dated` here, or on a bound screen's hypothesis, is refused (exit 3): a hurdle strikes no fill, so there is no instant to read a row at, and the remedy is a flat `fixed_bps` (`docs/backlog.md` row 259) |
+| `costs` | a free screen's, per venue, in the `costs` shape `hypothesis.yaml` takes: what its hurdles are struck under, as the last layer over the workspace's venue model; a bound screen is charged its hypothesis's. A `latency_ms` here is ignored: a response's latency is its measure's `latency_ms`, which `kanso screen draft` carries into the hypothesis. An `orders_per_minute` prices nothing a screen measures, and `kanso screen draft` carries it into the hypothesis as stated. A `spread: dated` here, or on a bound screen's hypothesis, is refused (exit 3): a hurdle strikes no fill, so there is no instant to read a row at, and the remedy is a flat `fixed_bps`. A bound screen refused because a traded leg read as `bar` or `trade` has no width under `spread: quotes` is told to state `fixed_bps` under `costs.<MIC>`, a block a bound screen may not carry; its width belongs in its hypothesis's `costs` or under `venues.<MIC>.costs` in `portfolio.yaml` |
 
 Each parameter of a measure has the range the measure library declares, and `kanso screen
 validate` refuses one outside it (exit 3):
@@ -2112,7 +2231,10 @@ validate` refuses one outside it (exit 3):
 A result is rendered beside the screen as `<sha7>-s<snap7>-v<ver7>.yaml` — the screen's bytes,
 the snapshot and the measure library's version, the three pins its record in `state.db` is
 keyed by. It is a rendering: editing it changes nothing, and `kanso screen show` reads the
-record. The loader specs a run's fetches were made with are kept under `specs/`.
+record. The loader specs a run's fetches were made with are kept under `specs/`. A leg is
+fetched for every day of the window its own market trades, whatever sessions the screen's
+`clock` reads: a round-the-clock perpetual screened beside a weekday equity session is
+fetched for its weekends too.
 
 A result lists every series it read in `series` — a signal's under its custom type's id, with the
 signals that read it — states in `assumptions`, one sentence a measure in the order declared,
@@ -2196,6 +2318,13 @@ own status arrives as `<model>: the provider answered 504`; kanso giving up firs
 `<model>: the request did not complete (ReadTimeout)`, which names nothing the shim was
 doing.
 
+The `openai_compat` protocol has never been driven against a server that speaks it: what it
+sends follows that protocol's published rules, not a measured response. It sends each task's
+schema under `strict: true`, which requires every property of an object to be listed as
+required, and `classify` leaves a construct's `host` and `params`, and a constraint's
+`params`, optional, so a strict server may refuse `classify` where the `anthropic` protocol
+answers it.
+
 A workspace with no register is refused where a model is actually needed:
 
 ```
@@ -2208,6 +2337,11 @@ remedy: write models.yaml, or run `kanso init` in a fresh directory
 knowing: `research begin`, `research card` and `cert run` against a pinned plan all run to
 completion with `models.yaml` moved out of the way. The model is in the proposer's seat, not
 in the measurement.
+
+`kanso research run` reads the register at its first model call, not before. On a hypothesis
+with no active run it begins one first: the baseline card runs and the hypothesis moves to
+`researching`. A missing register, or one with a tier no model serves, is therefore refused
+after the baseline is spent, and the run it began stays active until `kanso research end`.
 
 ## `instruments.yaml`
 
@@ -2222,6 +2356,17 @@ resolution actually changed them. `sources` is the vendor's own key, by referenc
 and it is what that adapter is asked for: an entry may be filed under any key and a
 hypothesis may name it by its qualified id, and the vendor is still asked for its own
 spelling. An entry with no key for the configured adapter is asked for as it was named.
+
+A universe names an instrument by its `nautilus_id`. `kanso hyp validate` and `kanso hyp add`
+also accept an entry's key, since both resolve the universe through the file's keys, but the
+data is loaded, resolved and snapshotted under the `nautilus_id`, so a universe naming a key
+that differs from it — `BTCUSDT-PERP` in the perpetual example below — is refused at `kanso
+research begin` (exit 2) with `no snapshot covers` the key and the remedy to load the data and
+take a snapshot, which is already done. An instrument id is one series, and nothing continues
+one instrument under another id across a ticker change: a series renamed mid-window is two
+instruments, so the new id over the old span is a hole coverage refuses, which a screen's data
+step asks the vendor to fill. Re-file the old id's bars under the new one with a `csv_parquet`
+load, or start the window after the change.
 
 An entry is resolved again through the adapter that resolved it, which `resolved.adapter`
 records. An id nothing has resolved is asked of the one adapter that declares its venue in
@@ -2248,6 +2393,13 @@ request at all, and a vendor that is down or throttling stops no run. An edited 
 therefore changes no run until it is resolved and snapshotted. Only an id the store holds no
 definition of is resolved, in memory, and a run over one is refused by name when its
 snapshot is chosen.
+
+Validation does ask. `kanso hyp validate` and `kanso hyp add` resolve the universe as of the
+research window's first day, because whether each id was listed then is a fact a stored
+definition does not record, and the cache answers only a resolution made as of exactly that
+day. An id resolved as of another day — which is what `kanso data instruments resolve` does
+without `--as-of`, resolving as of today — is asked of the reference adapter once per id at
+every validation.
 
 `manual: true` suppresses resolution entirely and requires you to supply the constructor
 fields yourself. That is the path the file loaders, the synthetic loader and the demo take,
@@ -2523,7 +2675,7 @@ the venue and applies none, though the halted stage still marks the version over
 SOXS's one-for-five of 2011-02-24: a week whose low was a pre-split print of 10.19, holding
 638 shares bought after the split at 53.51, valued them at 10.19 and read a ratio of -55.39%;
 in one count the low is 50.95 and the ratio 68.92%. `corporate_actions` plays no part in it,
-and in nothing else at run time (`docs/backlog.md` row 285).
+and in nothing else at run time.
 
 The schedule is applied by the simulated venue rather than by a strategy, and no researched
 `strategy.py` can read it: it names every split of the instrument's life, including ones
@@ -2663,12 +2815,12 @@ snapshot pinning none is a promise no run can keep.
 
 **A dataset a snapshot names is never rewritten unasked.** Only a load naming it in
 `--supersedes` takes its place, and over the same span that load keeps its id, so it rewrites
-the pinned dataset under that id (`docs/backlog.md` row 232).
+the pinned dataset under that id.
 
 ```
 $ kanso data load --loader synthetic --spec demo.yaml
 error: DEMO.SIM-bar-1m-raw-20250901 is named by a snapshot and cannot be rewritten
-remedy: load it again with --supersedes DEMO.SIM-bar-1m-raw-20250901 to put this dataset in its place; every snapshot naming the old one then stops supporting a certification, only when the successor's id differs (docs/backlog.md row 232)
+remedy: load it again with --supersedes DEMO.SIM-bar-1m-raw-20250901 to put this dataset in its place; every snapshot naming the old one then stops supporting a certification, only when the successor's id differs: over the old one's span it keeps that id
 ```
 
 (exit 2 — and `--replace` gives the identical refusal, which is the point: the flag lifts the
@@ -2680,7 +2832,10 @@ one. A pinned mistake is corrected the same way, in the open: `--supersedes D` l
 take the place of the one pinned dataset `D` it names — its files and its manifest go, as a
 replace's do, and the new dataset records `supersedes: D` — and every snapshot naming `D`
 stops supporting a certification, because the workspace no longer describes what it pinned
-(`cert run` says so by name), only when the successor's id differs; `docs/backlog.md` row 232.
+(`cert run` says so by name), only when the successor's id differs: neither the choice of a
+covering snapshot nor `cert run`'s check of what it supports compares the snapshot's checksums
+with the manifests it names — only research's reuse of a stored run does (`docs/cli.md`,
+`kanso research card`).
 Reloading `demo.yaml` over the same span, as above, writes the same id, so a snapshot taken
 before it still covers the series and still supports a certification, and a run is pinned to it
 until `kanso data snapshot` takes a newer one. Any other pinned dataset the load would overlap is still
@@ -2712,8 +2867,12 @@ The card runs in a process of its own, and the remedy is the one the failure ins
 raised rather than one remedy for every way a baseline can fail — a baseline that fails
 because the strategy raised still says to fix `strategy.py`, and to begin again with
 `--from-workspace` when the strategy that raised was the best card's, since `research begin`
-would otherwise take that blob again. The catalog is a directory you back up, not one you
-prune.
+would otherwise take that blob again. A `.parquet` file placed by hand in a series'
+directory, under a name with an underscore that is not the engine's `<first ts_init>_<last
+ts_init>.parquet`, stops that series being read, written or replaced: nautilus_trader 1.231.0
+raises a `ValueError` parsing the name, and kanso does not check the names before it asks the
+engine. Keep files of your own outside `catalog/`. The catalog is a directory you back up, not
+one you prune.
 
 ## `runs/`
 
@@ -2891,7 +3050,10 @@ different certificate under a different name, so re-certifying an unchanged comm
 engine upgrade is a plain `cert run` and produces a second file rather than overwriting the
 first, and so is certifying the same seed again after `hyp add` re-pinned its file. A
 certificate written before pins were recorded carries no `h<pin7>` in its name and no
-`hypothesis_sha` in its document, and refuses a repeat under any pin.
+`hypothesis_sha` in its document, and refuses a repeat under any pin. kanso's own version is
+not one of the four: after an upgrade that changes what the simulated venue fills, the same
+bytes under the same pinned file, plan version and engine are refused as a repeat, although
+another venue measured the certificate that stands.
 
 Editing a certificate file changes nothing kanso will ever act on: the certificate of record
 is in `state.db` and the YAML is a rendering of it. Change `verdict: pass` to
@@ -2960,8 +3122,8 @@ deployment. Keep your notes elsewhere.
 `1` — recorded on the stage's session and printed by `portfolio show`, and in this version
 it paces nothing: a stage node is a bounded catch-up over the catalog and replays it
 unpaced whatever the value says, so the demo's three months of minute bars pass in seconds
-at `speed: 1`. Only `kanso replay run --speed` paces a replay. The value will take effect
-when a stage node outlives the command that starts it, which the backlog tracks.
+at `speed: 1`. Only `kanso replay run --speed` paces a replay. A stage node in this version
+never outlives the command that starts it, so the value has nothing to pace.
 
 Everything the file can say about a stage's execution reduces to one id, and everything that
 matters about that id is the pair of declarations behind it: `capital` is `simulated`,
@@ -3033,11 +3195,12 @@ remedy: clear stages.live.kill_switch in portfolio.yaml, then deploy again
 (exit 2). The switch is yours; a deployment that cleared it by starting a node would make it
 advisory. `kanso demote` still works with the switch on and leaves the halted stage alone.
 
-In 0.1.0 a `clock: wall` execution client is refused outright (exit 2) — a stage node here is
-a bounded replay of the catalog into kanso's own simulated venue, and running a broker's
-client through it would record a simulated fill as the broker's. So the demo's `sandbox`
-client is the only one a stage can actually run, and the refusals above are what will still
-be standing when the long-running node arrives.
+In this version a `clock: wall` execution client is refused outright (exit 2) — a stage node
+here is a bounded replay of the catalog into kanso's own simulated venue, and running a
+broker's client through it would record a simulated fill as the broker's. Every packaged
+broker's client declares `clock: wall`, so of the clients that ship the demo's `sandbox` is the
+only one a stage can run, and `deploy` checks the stage's kill switch and, for a real-capital
+client, its stage and each version's recorded approval before it reaches this one.
 
 ## `sessions/`
 
@@ -3169,6 +3332,13 @@ detect` prints, and the lanes are counted at that: on a host of 16 cores with on
 seven lanes at one card a turn and three at four (`(16 − 1) // (2 + 4 − 1)`). The plan read
 `cards_per_turn` before this only to divide a lane's memory, so it planned as many lanes at
 eight cards a turn as at one. Re-run `kanso env detect` after changing either key.
+
+`kanso env detect` plans the whole host for the one workspace it runs in and reads no other
+workspace's lanes, so two workspaces on one host each plan the whole host less only its own
+reserve — one core and 4 GB, two and 8 GB when a live stage is colocated — and their daemons
+together run the sum of both plans. Set aside what the other workspace's lanes use with
+`[env] reserved_cores` and `reserved_mem_gb` in each `kanso.toml`; each replaces the default
+reserve rather than adding to it, so include that reserve too, and re-detect.
 
 `mem_per_lane_gb` **replaces** the derived memory per lane rather than raising its floor.
 The derivation charges every lane 1.5× the largest baseline peak any run in the workspace
@@ -3310,3 +3480,8 @@ the machine that will trade. `kanso doctor` names the situation when it meets it
 hypotheses/<id>/hypothesis.yaml` re-registers a hypothesis from its committed best-so-far, a
 certificate on disk stays the certificate of record and a repeat is refused, and
 `kanso promote … --as NAME` is asked again by whoever is present.
+
+**Downgrading kanso is unsupported.** Every workspace file's schema refuses a field it does
+not know, so a file a later kanso wrote with a field it added fails wherever an earlier kanso
+reads it — a strategy file whose expectation records `se`, `periods` and `capital`, as one
+composed or deployed from 0.17 on does, fails under 0.16.

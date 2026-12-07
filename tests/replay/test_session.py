@@ -1613,8 +1613,7 @@ def test_stale_prints_at_the_price_fill_by_their_size_on_both_paths() -> None:
     """A buy of 320 at 9.90 and the four prints: the first used to be skipped, and now each
     print fills by its own size. At no latency only — under 20 ms the buy lands on the first
     print's instant, which the venue used to skip on both paths and now applies, and there
-    the two paths credit the print differently (`docs/backlog.md`, row 154; pinned in
-    `tests/replay/test_parity.py`)."""
+    the two paths credit the print differently (pinned in `tests/replay/test_parity.py`)."""
     node, engine = posted(320, 9.9, STALE_PRINTS)
 
     assert node.intents == engine.intents

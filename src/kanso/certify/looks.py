@@ -272,7 +272,7 @@ def readings(store: StateStore, hyp_id: str, gate: str) -> tuple[Reading, ...]:
     skipped judged nothing and is none. The family is `records.family`, the set whose cards
     the correction counts, so a reading of an ancestor's search is a reading of this one,
     exactly where the ancestor stopped searching before this one was drafted and a little
-    short of its price where it went on (`docs/backlog.md` row 353). The store is read as it
+    short of its price where it went on. The store is read as it
     stands, outside the lock a look is counted under, so two certifications of one family
     judged at once do not price each other. A precheck recorded before stalls listed every
     reading is read off the one reading its own keys state; a detail kanso did not write — a

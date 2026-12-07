@@ -1012,7 +1012,7 @@ def test_a_row_pinned_before_the_objective_joined_the_scope_answers_from_its_col
 
 
 def test_a_card_gate_added_clears_the_best_and_names_it(ws: Workspace, store: StateStore) -> None:
-    """Row 187: a best kept without a gate was never judged by it. Kept across the re-pin
+    """A best kept without a gate was never judged by it. Kept across the re-pin
     that added `edge_per_trade`, it was what the next run started from and what `research
     show` printed, a strategy whose trades lose on average included."""
     register(ws, store, document(**SLEEVE_CLASSIFICATION))

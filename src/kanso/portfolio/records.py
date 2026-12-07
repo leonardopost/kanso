@@ -329,7 +329,7 @@ def target_seed(results: Sequence[StageResult], capital: float) -> PeriodStops |
     the node flattens nothing of, with what the sleeve holds never closed and marked at the
     last price it was handed, so a move the stage's marks reach after that — at the point the
     halt came at, among others — is in no seed, and the next window, restarting flat after
-    that point, never reads it (`docs/backlog.md` row 283). A window that had no week open —
+    that point, never reads it. A window that had no week open —
     an idle stage's, which runs no harness, or one handed no point after its warmup that
     resumed none — moved nothing, so the one before it still holds the answer; one handed no
     point of its own that resumed a week records the week as it resumed it — what it had

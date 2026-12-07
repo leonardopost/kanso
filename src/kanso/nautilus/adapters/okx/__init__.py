@@ -15,9 +15,9 @@ installation, and the public reference by its table.
 `capital: broker_paper` and `okx` declares `capital: real`, and both declare `clock: wall`.
 Those declarations are the safety property: a real-capital client may be configured only
 on the live stage and reaches a version only through `promote --live --as NAME`, and a
-wall-clock client fills against current prices, so a stage node that is a bounded replay of
-the catalog refuses both at deploy (`docs/backlog.md`, the long-running stage node) exactly
-as it refuses every other broker's.
+wall-clock client fills against current prices, so a stage node, which in this version is a
+bounded replay of the catalog and no long-running node, refuses both at deploy exactly as it
+refuses every other broker's.
 
 **Six credential names, resolved independently.** A key, a secret and a passphrase per
 account, each derived by `kanso.creds.standard_name` from the client id it opens. The

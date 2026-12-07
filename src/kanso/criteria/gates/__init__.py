@@ -172,7 +172,7 @@ class _MaxHold:
     day that holds a point, so a weekend or a holiday inside a hold adds nothing where
     nothing is stamped on it. No calendar is read, so below a bar of a day a US equity's
     Friday post-market, stamped past 00:00 UTC, makes Saturday one, and the evening before a
-    weekday holiday the holiday (`docs/backlog.md` row 241). Either limit or both may be
+    weekday holiday the holiday. Either limit or both may be
     set, and a position over either is refused.
 
     A closed position is timed from its entry fill to its exit fill — exact instants, so a
@@ -468,8 +468,8 @@ class _LegEdge:
     instant the fold edge falls on, never the fold's day-rounded `bounds` — an edge inside
     a day would otherwise put that day's spells in two folds. A spell open across a fold
     edge is counted by the fold that closed it, and one still open when the window closes
-    is counted by no fold, because a run carries no mark for a single leg
-    (`docs/backlog.md`). The Sharpe is annualised by the spells the fold actually held per
+    is counted by no fold, because a run carries no mark for a single leg. The Sharpe is
+    annualised by the spells the fold actually held per
     year, as `bootstrap` annualises the trades it resamples; a fold whose spells cannot
     vary — one spell, spells that all returned the same, or spells that returned the same
     but for the last bits of the arithmetic (`SPELL_SPREAD_FLOOR`) — scores zero, as every
@@ -943,7 +943,7 @@ def _searched(ctx: GateContext, metrics: Sequence[float]) -> int:
     from a per-trade edge to a contribution after three hundred cards: its first certificate
     was deflated by one trial and so skipped, and two cards later by the expected maximum of
     two draws rather than of three hundred, seven to thirteen basis points a day of selection
-    left unpriced (`docs/backlog.md` row 173). `trials` is what certification counts — those
+    left unpriced. `trials` is what certification counts — those
     cards and the settings the family declares tried outside kanso, `prior_trials` — and 1
     where nothing did, so the set's own count is the floor.
     """
@@ -1090,7 +1090,7 @@ def priced(trials: int, readings: Sequence[Reading], threshold: float) -> Priced
     The readings are taken to be reads of one growing sequence of draws, each count's among
     the next's; that holds for a hypothesis's own readings, and an ancestor that keeps
     searching after a descendant was drafted from it reads draws the descendant's earlier
-    readings did not (`docs/backlog.md` row 353). A reading at this count or above read no
+    readings did not. A reading at this count or above read no
     draw this one does not, so it adds nothing: a certificate is the same reading as its
     precheck, and with none before, the level is the threshold.
     """
@@ -1843,7 +1843,7 @@ def stressed(run: CardRun, multiplier: float) -> CardRun:
     recorded no half-spread and no `slippage_bps`, since its price carries the spread, so only
     what it did pay — commission, a sale's fees, a taker's `slippage_ticks` — is multiplied:
     the spread in a price is no recorded cost, and on a quoted lane whose model states none of
-    those a touched fill records nothing and no multiple moves it (`docs/backlog.md` row 224).
+    those a touched fill records nothing and no multiple moves it.
     A fill is charged to the return period it falls in; a fill after the last period end
     changed no return and so changes none here. A book policy's `carry` is a rate on borrowed
     notional and not a fill cost, so it is left as recorded. Under a monthly reset the
@@ -1854,8 +1854,7 @@ def stressed(run: CardRun, multiplier: float) -> CardRun:
     record of them (`period_stops`), though a cheaper model would have stopped more of them and
     a dearer one fewer. That record keeps each stop and its equity at the hit, so a stop's
     margin there can be read, but no week's peak P&L, and this gate counts neither the stops a
-    dearer model would have undone nor the weeks a cheaper one would have stopped
-    (`docs/backlog.md` row 269).
+    dearer model would have undone nor the weeks a cheaper one would have stopped.
     """
     ends = run.period_ends_ns
     added = [0.0] * len(ends)

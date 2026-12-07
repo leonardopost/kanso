@@ -1692,8 +1692,8 @@ def test_one_account_currency_across_two_venues_is_admissible(ws: Workspace) -> 
 def test_an_equity_quoted_in_another_currency_than_its_venue_s_account_is_refused(
     ws: Workspace,
 ) -> None:
-    """The row the backlog kept open: a EUR leg on a USD account fills in EUR, and the
-    engine's conversion error is lost to a logger kanso builds bypassed."""
+    """A EUR leg on a USD account fills in EUR, and the engine's conversion error is lost to
+    a logger kanso builds bypassed."""
     write_instruments(ws, "DEMO", "BUND")
 
     failure = refused(ws, document(universe=["DEMO", "BUND"]))
@@ -2414,7 +2414,7 @@ def test_a_contribution_is_admitted_without_entry_timing_among_its_constraints(
 def test_edge_per_trade_with_one_threshold_is_refused_wherever_it_is_named(
     ws: Workspace, where: str, given: dict[str, float], missing: str
 ) -> None:
-    """Row 189: half the rule used to register and then skip on every card, which passes."""
+    """Half the rule used to register and then skip on every card, which passes."""
     half = {"id": "edge_per_trade", "params": given}
     doc = document(**SLEEVE_CLASSIFICATION)
     if where == "constraints":

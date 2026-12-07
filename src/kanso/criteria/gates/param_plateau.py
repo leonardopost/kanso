@@ -54,7 +54,7 @@ Certification's re-run of the research window raises it, so `research_plateau`, 
 plan carries, judges such a strategy rather than refusing every certification of it; a fault
 of the run that is not the strategy's refuses the certification there, and its re-run of the
 certification window refuses the certification whatever raised, as any run of that window
-that raises does (`docs/backlog.md` row 342).
+that raises does, and leaves no certificate to count the look it took (`kanso.certify.run`).
 """
 
 from __future__ import annotations

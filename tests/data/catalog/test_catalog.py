@@ -144,7 +144,10 @@ def test_a_pinned_dataset_cannot_be_overwritten(ws: FakeWorkspace) -> None:
     assert raised.value.remedy is not None
     assert "supersedes" in raised.value.remedy
     # A successor over the same span keeps the id, so the old snapshots still cover.
-    assert "only when the successor's id differs (docs/backlog.md row 232)" in raised.value.remedy
+    assert (
+        "only when the successor's id differs: over the old one's span it keeps that id"
+        in raised.value.remedy
+    )
 
 
 def test_a_supersede_takes_the_place_of_the_pinned_dataset_it_names(ws: FakeWorkspace) -> None:

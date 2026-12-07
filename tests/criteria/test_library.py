@@ -951,7 +951,7 @@ def test_a_per_trade_edge_may_leave_entry_timing_out_or_carry_it() -> None:
 def test_a_gate_whose_parameters_mean_nothing_apart_is_given_all_of_them(
     params: dict[str, float], missing: list[str]
 ) -> None:
-    """Row 189: `edge_per_trade` given one threshold skipped every card it judged."""
+    """`edge_per_trade` given one threshold skipped every card it judged."""
     problems = lib.check_params(catalogue()["edge_per_trade"], params, make_hyp(), 4)
 
     assert [problem.split(":")[0] for problem in problems] == missing

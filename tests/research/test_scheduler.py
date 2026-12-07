@@ -1016,9 +1016,10 @@ def test_stalls_on_different_bests_are_not_one_spell(ws: Workspace, store: State
 def test_the_reseed_passage_survives_a_put_back_and_a_recover(
     ws: Workspace, store: StateStore
 ) -> None:
-    """Backlog row 62 measured that a decision written only at the stall does not survive
-    this workspace; one on the passage is re-written by every return to the queue that
-    precedes a run, and only a run beginning consumes it."""
+    """A decision written only at the stall does not survive a live workspace: a lane that
+    fails mid-run puts the hypothesis back at −1, and one workspace recorded 373 `lane_failed`
+    events against 8 `stalled`. One on the passage is re-written by every return to the queue
+    that precedes a run, and only a run beginning consumes it."""
     hyp_id = classify(ws, store, DOCUMENT)
     scheduler.requeue(store, hyp_id, scheduler.STALL_PRIORITY, reseed_from="b" * 64)
     assert scheduler.dequeue(store, "l1") == hyp_id
@@ -1230,7 +1231,7 @@ def test_a_stall_that_certified_counts_toward_the_spell(ws: Workspace, store: St
 def test_a_parked_hypothesis_whose_lane_fails_mid_run_goes_back_at_minus_three(
     ws: Workspace, store: StateStore
 ) -> None:
-    """The case a band written only at the stall loses: `docs/backlog.md` row 62 measured 373
+    """The case a band written only at the stall loses: a live workspace recorded 373
     `lane_failed` events against 8 `stalled`, and the daemon puts a failed run back at −1."""
     workspace, hyp_id, _ = saturated(ws, store, 2)
     stalls(workspace, store, hyp_id, 2)

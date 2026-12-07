@@ -147,9 +147,10 @@ class Sizing(KansoModel):
     the price, floored to whole lots, with the round-trip cost reserved inside it — at most
     one instrument held at a time, and every exit the whole position. The harness computes
     each quantity: `submit_entry` and `submit_exit` take no size, and an attached overlay
-    names a `Clip` and never a `Hedge`. Operator-owned like `required_constraints`, so
-    classification neither reads nor writes it; and scope, so a `best` earned under one
-    rule is not compared with a card run under another.
+    names a `Clip` and never a `Hedge`. Operator-owned like `required_constraints`: kanso
+    never writes it into the operator's file, and the classifying model reads it with the
+    rest of the file; and scope, so a `best` earned under one rule is not compared with a
+    card run under another.
     """
 
     mode: Literal["full_book"]
@@ -190,9 +191,10 @@ class Benchmark(KansoModel):
     beside unless it does better. The runner produces it — the same engine, costs, splits,
     sizing and warmup as the strategy it is measured against, from a sleeve kanso ships —
     and the objective is the strategy's fold-wise Sharpe minus the hold's, fold by fold.
-    Operator-owned like `sizing`, so classification neither reads nor writes it, and
-    scope: a best that beat nothing is not compared with a card that has to beat a hold,
-    and the leg held is part of it, so reordering the universe moves it too.
+    Operator-owned like `sizing`: kanso never writes it into the operator's file, and the
+    classifying model reads it with the rest of the file; and scope: a best that beat
+    nothing is not compared with a card that has to beat a hold, and the leg held is part of
+    it, so reordering the universe moves it too.
     """
 
     hold: Literal["first_leg"]
@@ -245,9 +247,10 @@ class Depth(KansoModel):
     ask with their sizes — on every instant the top moved, as a quote. That is what an
     account subscribed to an exchange's sampled depth channel and to its top-of-book channel
     sees, and no more. The grid is milliseconds because the duration grammar is whole
-    seconds, as `costs.latency_ms` is. Operator-owned like `book`, so classification neither
-    reads nor writes it; and scope, so a best that read every change is not compared with a
-    card that saw the book a tenth of a second at a time.
+    seconds, as `costs.latency_ms` is. Operator-owned like `book`: kanso never writes it into
+    the operator's file, and the classifying model reads it with the rest of the file; and
+    scope, so a best that read every change is not compared with a card that saw the book a
+    tenth of a second at a time.
     """
 
     every_ms: int = Field(gt=0)
@@ -288,10 +291,9 @@ class PeriodTarget(KansoModel):
     (`kanso.nautilus.strategy.KansoStrategy`). Every key is required and none has a default:
     it is a rule the operator states, not a threshold kanso picks. Operator-owned like
     `sizing`: kanso never writes it into the operator's file, and the classifying model reads
-    it with the rest of the file (`docs/backlog.md` row 278) — though a candidate
-    `kanso hyp explore` drafts is a file the model writes whole, which can drop or change it
-    (row 277); and scope, so a best that traded every week is not compared with a card stopped
-    in some.
+    it with the rest of the file — though a candidate `kanso hyp explore` drafts is a file the
+    model writes whole, which can drop or change it; and scope, so a best that traded every
+    week is not compared with a card stopped in some.
     """
 
     period: Literal["week"]
@@ -493,8 +495,9 @@ class Hypothesis(Versioned):
     search a certificate prices, the trials `edge_per_trade` holds a card to and the
     `n_trials` a certificate is stamped with count every card of the hypothesis and of every
     hypothesis it derives from, transitively. A hypothesis that names none counts its own.
-    Operator-owned: classification neither reads nor writes it, and `kanso hyp validate`
-    refuses a name the workspace has not registered."""
+    Operator-owned: kanso never writes it into the operator's file, and the classifying model
+    reads it with the rest of the file; `kanso hyp validate` refuses a name the workspace has
+    not registered."""
     prior_trials: PriorTrials | None = None
     """The offline grid that chose this hypothesis's seed. Its settings join every count a
     search is priced by — `edge_per_trade`'s margin, the deflation gates' draws, the rule from
@@ -529,11 +532,12 @@ class Hypothesis(Versioned):
         """Every card-stage gate this hypothesis is judged by, the operator's first.
 
         `constraints` is the classifier's, rewritten on every classification.
-        `required_constraints` is the operator's, and classification does not read or
-        write it: `classify` owns three keys of the file and this is a fourth, so it
-        survives a re-classification byte for byte. Where both name a gate the operator's
-        entry stands and the classifier's is dropped, which is the whole of the rule —
-        a model may add to what an operator requires and may not remove or reprice it.
+        `required_constraints` is the operator's: kanso never writes it, and the classifying
+        model reads it with the rest of the file, a classification counting it toward the
+        gates its objective requires. `classify` owns three keys of the file and this is a
+        fourth, so it survives a re-classification byte for byte. Where both name a gate the
+        operator's entry stands and the classifier's is dropped, which is the whole of the
+        rule — a model may add to what an operator requires and may not remove or reprice it.
         """
         required = tuple(self.required_constraints or ())
         named = {ref.id for ref in required}

@@ -237,7 +237,7 @@ def test_a_live_share_below_the_version_s_budgets_is_not_measured(
     ws: Workspace, store: StateStore, promotable: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The live deploy blocks a sized version at a share under its budgets before it would
-    measure anything, so the promotion measures nothing there either (backlog row 185)."""
+    measure anything, so the promotion measures nothing there either."""
     import yaml
 
     from kanso.strategy import impl
