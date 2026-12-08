@@ -6,7 +6,7 @@ import importlib
 import importlib.util
 import inspect
 import pkgutil
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -302,14 +302,23 @@ def test_a_session_is_recorded_in_the_state_store(
     assert row["from_ts"] == FORWARD_START.isoformat()
 
 
-def test_a_replay_appends_one_event(ws: Workspace, store: StateStore, carded_hyp: str) -> None:
-    """The event log records that a replay happened and what it found."""
+def test_a_replay_appends_one_replayed_event_and_its_forward_read(
+    ws: Workspace, store: StateStore, carded_hyp: str
+) -> None:
+    """The event log records that a replay happened and what it found, and — its range
+    reaching the forward window — the read that counts it as a look there, written before
+    the session's row and its `replayed` event."""
+    from kanso.certify.looks import FORWARD_READ
+
     session = replay.run(ws, store, hyp=carded_hyp)
     events = store.events(kind=REPLAYED)
+    (read,) = store.events(kind=FORWARD_READ)
 
     assert [event.subject for event in events] == [session.session_id]
     assert events[0].detail["target"] == session.target
     assert events[0].detail["crashed"] is False
+    assert (read.subject, read.detail["of"]) == (carded_hyp, session.session_id)
+    assert read.event_id < events[0].event_id
 
 
 def test_a_replay_creates_no_card_and_moves_no_best(
@@ -517,3 +526,47 @@ def test_parity_holds_for_a_warmed_target(ws: Workspace, store: StateStore) -> N
 
     assert result.identical, result.divergence and result.divergence.render()
     assert result.compared > 0
+
+
+TARGET = {
+    "period": "week",
+    "opens": "Mon 04:00",
+    "tz": "America/New_York",
+    "target_bp": 1.0,
+    "of": "capital",
+}
+"""A weekly target a single profitable day of the saw-tooth reaches: a basis point."""
+
+
+def test_a_replay_records_what_its_period_target_did_and_parity_compares_it(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A target whose hypothesis declares `period_target` records it on each path's session —
+    every week it traded in and each week it stopped — and the two records are the same, so
+    parity holds and its payload counts them. March 2024 spans the change of clocks on the
+    10th: the weeks open at Monday 04:00 New York, 09:00 UTC before it and 08:00 UTC after,
+    written here as UTC by hand."""
+    targeted = carded(ws, store, doc=document(period_target=TARGET))
+
+    result = replay.parity(ws, store, hyp=targeted)
+
+    node, engine = replay.show(ws, result.node), replay.show(ws, result.engine)
+    assert node.period_stops is not None and node.period_stops.stops
+    assert node.period_stops == engine.period_stops
+    assert node.period_stops.periods == 5, "March 2024 opens five New York weeks"
+    mondays = [(2, 26, 9), (3, 4, 9), (3, 11, 8), (3, 18, 8), (3, 25, 8)]
+    assert node.period_stops.openings == [
+        int(datetime(2024, month, day, hour, tzinfo=UTC).timestamp()) * 10**9
+        for month, day, hour in mondays
+    ]
+    assert result.identical, result.divergence and result.divergence.render()
+    assert result.payload()["node_period_stops"] == {
+        "periods": 5,
+        "stopped": node.period_stops.stopped,
+    }
+
+
+def test_a_replay_of_a_target_with_no_period_target_records_none(
+    ws: Workspace, store: StateStore, carded_hyp: str
+) -> None:
+    assert replay.run(ws, store, hyp=carded_hyp).period_stops is None

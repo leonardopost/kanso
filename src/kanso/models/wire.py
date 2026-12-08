@@ -29,7 +29,7 @@ from kanso import creds
 from kanso.errors import PreconditionError
 from kanso.schemas.models import ModelSpec
 
-__all__ = ["api_key", "as_object", "post"]
+__all__ = ["api_key", "as_object", "count", "post"]
 
 CONNECT_TIMEOUT_S: Final = 15.0
 REQUEST_TIMEOUT_S: Final = 420.0
@@ -136,6 +136,12 @@ def as_object(text: str) -> Mapping[str, object]:
         if isinstance(loaded, dict):
             return loaded
     return {}
+
+
+def count(usage: Mapping[str, object], key: str) -> int:
+    """The token count `usage` reports under `key`, or zero where it reports no integer."""
+    value = usage.get(key)
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _unfenced(text: str) -> str:

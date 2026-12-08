@@ -49,8 +49,9 @@ crashes as any other card does. Before this a kill was owed two repairs like any
 and the proposer was shown the word `memory` or `budget` as the end of its traceback.
 
 **Context is bounded, not summarised.** The stable half of the prompt — the program, the
-hypothesis, the objective's definition, and what the hypothesis tried under earlier pins —
-is byte-identical on every call of a run, so a provider cache hits; the moving half is the
+hypothesis, the objective's definition, what the hypothesis tried under earlier pins, and
+the directions its earlier runs were rewound for — is byte-identical on every call of a run,
+so a provider cache hits; the moving half is the
 current file, the last `context_cards` times `cards_per_turn` cards of the hypothesis under
 the run's pins — so a proposer asked for eight diffs a turn remembers as many turns as one
 asked for one, where twenty cards were two and a half turns of eight — across runs, so a
@@ -78,10 +79,12 @@ number is one comparison only with numbers struck under the same pins, and each 
 struck under others, so none is a number this run can beat. Their ideas count and their
 numbers do not, and they reach nothing that judges. They are fixed for the life of the run —
 a hypothesis has one active run, and every card it adds is under that run's own pins — which
-is why they sit in the half a provider caches rather than beside the recent cards. Nothing
-else of the hypothesis's history reaches the proposer, however much of it exists: no card
-asked under another hypothesis file, no number an earlier card was scored with, and no
-number measured on the certification window.
+is why they sit in the half a provider caches rather than beside the recent cards. So do the
+directions the hypothesis's earlier runs were rewound for, one line each — the run's tag,
+whether it pinned other files than this run, and the reason the check gave — for the same
+reason (`align.directions_before`). Nothing else of the hypothesis's history reaches the
+proposer, however much of it exists: no card asked under another hypothesis file, no number
+an earlier card was scored with, and no number measured on the certification window.
 
 **The search has a phase, and the phase is a rule, not a mood.** Misses since the last
 keep drive it: for the first `[research] local_cards` the proposer is asked for local
@@ -91,12 +94,30 @@ the syntax tree of `strategy.py` with every constant blanked. Then local again, 
 until a keep or a stall. The rule is stated in the instruction and the phase is a fact of
 every call, because a refusal the proposer was never told about is a wasted ladder.
 
-**Drift is checked on a clock, not on suspicion.** Every `align_every` cards the run is
-asked whether it still tests the idea, and a drift rewinds it and carries on — carrying the
-reasons with it. A rewound run told nothing walks back into the drift it was rewound for:
+**Drift is checked on every keep and on a clock, never on suspicion.** Every keep — a card
+that kept, or a turn on its kept slot — is put to the alignment check as it is made, and
+every `align_every` cards the run is asked again whether it still tests the idea; a drift
+rewinds it and carries on — carrying the reasons with it. On the clock alone a drift keep
+was built on for up to `align_every` cards, each a trial `n_trials` counts, before a check
+rewound it — counted in a live workspace on 2026-11-17, 37 `misaligned` rewinds against 61
+keeps past the baseline — and a keep followed by a spell of misses could stall unjudged, be
+certified and become the next run's base, which no check judges. After a keep's check the lane
+holds bytes a check answered for, and every card that does not keep restores it to them, so
+the clock asks no model unless the lane was written by hand: one `align_check` call per keep
+the judge answers, never more than one per card. A keep whose check did not happen — a stop
+came first, which ends the invocation there, or the judge could not answer — is owed
+(`align.owed`), and the next invocation makes that check before it proposes anything; one
+carded by hand and then written over with the base is judged on the run's best, which the
+loop would have put back in the lane at its next card that does not keep. Each
+check first asks whether the run is still open (`loop.ongoing`), so a `research end` that
+landed between a keep and its check lets the lane go rather than failing it.
+
+A rewound run told nothing walks back into the drift it was rewound for:
 measured in a live workspace, one hypothesis was rewound four times in six hours for the
 same complaint, because the file it resumed from said nothing about why the last one went.
-So every drift this run was rewound for reaches the next proposal, newest first.
+So the drifts this run was rewound for reach the next proposal, the newest `DRIFT_LINES`
+first, and the newest `EARLIER_DRIFT_LINES` directions the hypothesis's earlier runs were
+rewound for reach every proposal, in the stable half above.
 
 **A run ends on a stall, and a stall is not an ending.** `stall_k` consecutive non-keeps
 close the run and hand the hypothesis to the scheduler, which certifies what is worth
@@ -113,7 +134,11 @@ import json
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from typing import TYPE_CHECKING, Any, Final, cast
+
+import yaml
+from pydantic import TypeAdapter
 
 from kanso.config import ResearchConfig
 from kanso.criteria import catalogue
@@ -127,12 +152,15 @@ from kanso.research import loop as research_loop
 from kanso.schemas import Card, Hypothesis, RunRecord, Tag, parse_yaml
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
+    from pathlib import Path
+
     from kanso.state import StateStore
     from kanso.workspace import Workspace
 
 __all__ = [
     "CRASH_TAIL_LINES",
     "DRIFT_LINES",
+    "EARLIER_DRIFT_LINES",
     "GATE_LINES",
     "LOCAL",
     "REDUNDANT_LINES",
@@ -140,11 +168,14 @@ __all__ = [
     "REPEATED",
     "STRUCTURAL",
     "TASK",
+    "WITHHELD",
     "NothingNewError",
     "Outcome",
     "coverage",
     "phase",
+    "restored",
     "run",
+    "shown",
 ]
 
 TASK: Final = "propose"
@@ -167,6 +198,15 @@ GATE_LINES: Final = 10
 DRIFT_LINES: Final = 3
 """How many of a run's drift reasons are fed back into the next proposal, newest first, each
 once (`align.rewound_for`)."""
+
+EARLIER_DRIFT_LINES: Final = align.REWOUND_LINES
+"""How many directions the hypothesis's earlier runs were rewound for are fed to every proposal
+of a run, newest first, each once (`align.directions_before`).
+
+The judge's bound and not one of its own: the judge is shown the earlier runs' directions
+inside `align.REWOUND_LINES`, after this run's, so with the same bound here every one it is
+shown is one the proposer was told. Each line is a tag and a reason of at most
+`align.REASON_LIMIT` characters, so the ten cost about 2.5 kB of the cached half."""
 
 REDUNDANT_LINES: Final = 10
 """How many books already measured are fed back into the next proposal, newest first.
@@ -250,9 +290,13 @@ class Outcome:
     ended: bool
     best_sha: str | None
     best_metric: float | None
+    stall: scheduler.Stall | None = None
+    """What the stall this invocation ended on decided (`scheduler.on_stall`), as it returned
+    it; `None` when the run did not stall. It is the caller's to report, since the store's
+    newest `stalled` event is another stall's when this one wrote none."""
 
     def payload(self) -> dict[str, object]:
-        """The outcome as one JSON object."""
+        """The outcome as one JSON object, the stall left to the caller."""
         return {
             "id": self.hyp_id,
             "run_id": self.run_id,
@@ -294,17 +338,30 @@ def run(
     previous call left behind do not count. `None` researches until the run stalls, which
     is what a daemon lane asks for.
 
+    Every keep is put to the alignment check as it is made, before anything else, and the
+    clock's check falls due every `align_every` cards; a keep that falls on the clock is one
+    check. A keep a stop or a judge that could not answer left unjudged, or one carded by
+    hand, is owed (`align.owed`), and is judged before this invocation proposes anything —
+    with `cards=0` too, which then proposes nothing — on the run's best when the lane holds
+    bytes a check has answered for (`_onto_best`). A judge that cannot answer raises the
+    router's refusal after the keep is recorded, and the keep stays owed.
+
     `stop` is asked before every proposal, again before the card a proposal produced, and
-    before an alignment check falls due. A daemon lane passes its own stop request, so a
-    lane told to stop while a model was answering starts neither the card nor another
-    call: the answer in hand is dropped, the lane directory is left as it was, and the run
-    resumes at its next turn. The baseline is a card too, and the runner itself refuses to
-    start one in a process told to stop (`kanso.nautilus.backtest.run_subprocess`).
+    before every alignment check — at the start, only when a check is owed. A daemon lane
+    passes its own stop request, so a lane told to stop while a model was answering starts
+    neither the card nor another call: the answer in hand is dropped, the lane directory is
+    left as it was, and the run resumes at its next turn. A stop asked before a check ends
+    the invocation there, `stopped`, with the check owed, so a `stop` that answers false
+    again later cannot build on a keep no check has judged; only a stall the same card
+    reached ends the run instead, as it would have. The baseline is a card too, and the
+    runner itself refuses to start one in a process told to stop
+    (`kanso.nautilus.backtest.run_subprocess`).
 
     A run the operator ends meanwhile (`research end`) is let go with `TakenError`: asked
     once a proposal is in hand, before it is written into the lane directory the end
-    removed, while its card runs (`research_loop.card`), and before the next proposal. The
-    answer or the card in flight is dropped and nothing is recorded for it.
+    removed, while its card runs (`research_loop.card`), before every alignment check, and
+    before the next proposal. The answer or the card in flight is dropped and nothing is
+    recorded for it.
     """
     lane = lanes.check_lane(lane)
     if records.active(store, hyp_id) is None:
@@ -319,32 +376,57 @@ def run(
     previous = _last_diff(store, active)
     reason = CARDS
 
-    while cards is None or proposed < cards:
+    def judge(*, owed: bool = False) -> None:
+        """One alignment check of a run `research end` has not closed, counted; an owed one
+        on the run's best when the lane was written back by hand (`_onto_best`)."""
+        nonlocal active, checks, drifts, waiting
+        active = research_loop.ongoing(store, active)
+        if owed:
+            _onto_best(store, active, directory)
+        aligned, _ = align.check(ws, store, hyp_id, lane)
+        checks += 1
+        drifts += 0 if aligned else 1
+        waiting = 0
+
+    if align.owed(store, active):
+        if stop():
+            reason = STOPPED
+        else:
+            judge(owed=True)
+
+    while reason == CARDS and (cards is None or proposed < cards):
         if stop():
             reason = STOPPED
             break
         source = align.lane_strategy(store, active, directory)
-        if settings.cards_per_turn > 1 and _repair(store, active, source) is None:
+        batched = settings.cards_per_turn > 1 and _repair(store, active, source) is None
+        if batched:
             research_loop.mem_cap(ws, active, slots=settings.cards_per_turn)
-            try:
+        try:
+            if batched:
                 batch = _propose_batch(ws, store, active, source, previous, lane, misses)
-            except NothingNewError as exc:
-                store.event(
-                    REPEATED,
-                    hyp_id,
-                    {"run_id": active.run_id, "lane": lane, "because": exc.remedy},
+            else:
+                desc, patch, candidate, tags = _propose(
+                    ws, store, active, source, previous, lane, misses
                 )
-                proposed += 1
-                missed += 1
-                misses += 1
-                if misses >= settings.stall_k:
-                    reason = STALLED
-                    break
-                continue
-            if stop():
-                reason = STOPPED
+        except NothingNewError as exc:
+            store.event(
+                REPEATED,
+                hyp_id,
+                {"run_id": active.run_id, "lane": lane, "because": exc.remedy},
+            )
+            proposed += 1
+            missed += 1
+            misses += 1
+            if misses >= settings.stall_k:
+                reason = STALLED
                 break
-            research_loop.ongoing(store, active)
+            continue
+        if stop():
+            reason = STOPPED
+            break
+        research_loop.ongoing(store, active)  # nothing is written into a directory `end` removed
+        if batched:
             made_batch = research_loop.run_batch(
                 ws,
                 store,
@@ -386,66 +468,39 @@ def run(
                 },
             )
             misses = 0 if kept else misses + 1
-            if waiting >= settings.align_every and not stop():
-                aligned, _ = align.check(ws, store, hyp_id, lane)
-                checks += 1
-                drifts += 0 if aligned else 1
-                waiting = 0
-            if misses >= settings.stall_k:
-                reason = STALLED
-                break
-            active = research_loop.ongoing(store, active)
-            continue
-        try:
-            desc, patch, candidate, tags = _propose(
-                ws, store, active, source, previous, lane, misses
-            )
-        except NothingNewError as exc:
-            store.event(
-                REPEATED,
-                hyp_id,
-                {"run_id": active.run_id, "lane": lane, "because": exc.remedy},
-            )
-            proposed += 1
-            missed += 1
-            misses += 1
-            if misses >= settings.stall_k:
-                reason = STALLED
-                break
-            continue
-        if stop():
-            reason = STOPPED
-            break
-        research_loop.ongoing(store, active)  # nothing is written into a directory `end` removed
-        lanes.write_atomic(directory / STRATEGY_FILE, candidate)
-        made: Card | None
-        try:
-            made = research_loop.card(ws, store, hyp_id, desc, lane=lane, tags=tags)
-        except research_loop.RedundantError:
-            made = None
-        proposed += 1
-        waiting += 1
-        previous = patch
-        if made is None:
-            redundant += 1
-            misses += 1
         else:
-            tally[made.status] += 1
-            misses = 0 if made.status == "keep" else misses + 1
-        if waiting >= settings.align_every and not stop():
-            aligned, _ = align.check(ws, store, hyp_id, lane)
-            checks += 1
-            drifts += 0 if aligned else 1
-            waiting = 0
+            lanes.write_atomic(directory / STRATEGY_FILE, candidate)
+            made: Card | None
+            try:
+                made = research_loop.card(ws, store, hyp_id, desc, lane=lane, tags=tags)
+            except research_loop.RedundantError:
+                made = None
+            proposed += 1
+            waiting += 1
+            previous = patch
+            if made is None:
+                redundant += 1
+                misses += 1
+            else:
+                tally[made.status] += 1
+                misses = 0 if made.status == "keep" else misses + 1
+            kept = made is not None and made.status == "keep"
+        due = kept or waiting >= settings.align_every
+        if due and stop():
+            reason = STOPPED
+        elif due:
+            judge()
         if misses >= settings.stall_k:
             reason = STALLED
+        if reason != CARDS:
             break
         active = research_loop.ongoing(store, active)
 
+    stalled: scheduler.Stall | None = None
     if reason == STALLED:
         research_loop.end(ws, store, hyp_id)
         scheduler.hold(store, hyp_id, lane)
-        scheduler.on_stall(ws, store, hyp_id, lane)
+        stalled = scheduler.on_stall(ws, store, hyp_id, lane)
     best_sha, best_metric = records.best_of(store, hyp_id)
     return Outcome(
         hyp_id=hyp_id,
@@ -464,6 +519,7 @@ def run(
         ended=reason == STALLED,
         best_sha=best_sha,
         best_metric=best_metric,
+        stall=stalled,
     )
 
 
@@ -490,37 +546,17 @@ def _propose(
     """
     applied: dict[str, bytes] = {}
     repeat: dict[str, str] = {}
-    current = phase(ws.config.research, misses)
-    skeleton = _skeleton(source) if current == STRUCTURAL else None
+    applies = _applies(ws, store, active, source, misses, repeat)
 
     def judge(data: Mapping[str, object]) -> list[str]:
         complaints: list[str] = []
         if any(character in str(data["desc"]) for character in "\t\r\n"):
             complaints.append(_ONE_LINE)
-        try:
-            candidate = diffs.apply(source, str(data["diff"]))
-        except ValidationError as exc:
-            complaints.append(exc.message)
-            return complaints
-        if candidate == source:
-            complaints.append(_UNCHANGED)
-            return complaints
-        if skeleton is not None and _skeleton(candidate) == skeleton:
-            said = _NO_STRUCTURE.format(misses=misses)
-            repeat.setdefault("complaint", said)
-            complaints.append(said)
-            return complaints
-        seen = _carded(store, active, candidate)
-        if seen is not None:
-            said = _ALREADY_CARDED.format(
-                sha7=str(seen["strategy_sha"])[:7],
-                status=str(seen["status"]),
-                metric=float(seen["metric"]),
-            )
-            repeat.setdefault("complaint", said)
-            complaints.append(said)
-            return complaints
-        applied["source"] = candidate
+        candidate = applies(str(data["diff"]))
+        if isinstance(candidate, str):
+            complaints.append(candidate)
+        else:
+            applied["source"] = candidate
         return complaints
 
     inputs = CallInputs(
@@ -557,8 +593,7 @@ def _propose_batch(
     """
     collected: list[tuple[str, str, bytes, list[Tag]]] = []
     repeat: dict[str, str] = {}
-    current = phase(ws.config.research, misses)
-    skeleton = _skeleton(source) if current == STRUCTURAL else None
+    applies = _applies(ws, store, active, source, misses, repeat)
     width = ws.config.research.cards_per_turn
 
     def judge(data: Mapping[str, object]) -> list[str]:
@@ -570,28 +605,9 @@ def _propose_batch(
             if any(character in str(item.get("desc", "")) for character in "\t\r\n"):
                 complaints.append(_ONE_LINE)
                 continue
-            try:
-                candidate = diffs.apply(source, str(item.get("diff", "")))
-            except ValidationError as exc:
-                complaints.append(exc.message)
-                continue
-            if candidate == source:
-                complaints.append(_UNCHANGED)
-                continue
-            if skeleton is not None and _skeleton(candidate) == skeleton:
-                said = _NO_STRUCTURE.format(misses=misses)
-                repeat.setdefault("complaint", said)
-                complaints.append(said)
-                continue
-            seen_card = _carded(store, active, candidate)
-            if seen_card is not None:
-                said = _ALREADY_CARDED.format(
-                    sha7=str(seen_card["strategy_sha"])[:7],
-                    status=str(seen_card["status"]),
-                    metric=float(seen_card["metric"]),
-                )
-                repeat.setdefault("complaint", said)
-                complaints.append(said)
+            candidate = applies(str(item.get("diff", "")))
+            if isinstance(candidate, str):
+                complaints.append(candidate)
                 continue
             if candidate in seen:
                 continue
@@ -619,6 +635,46 @@ def _propose_batch(
             raise NothingNewError(exc.message, remedy=said) from exc
         raise
     return collected
+
+
+def _applies(
+    ws: Workspace,
+    store: StateStore,
+    active: RunRecord,
+    source: bytes,
+    misses: int,
+    repeat: dict[str, str],
+) -> Callable[[str], bytes | str]:
+    """What a proposed diff makes of `source`: the new bytes, or the complaint that refuses
+    them — a diff that does not apply, changes nothing, moves no structure in the structural
+    phase, or reproduces bytes already carded under the run's pins. The first complaint of the
+    last two kinds is kept in `repeat`, since a ladder that runs out having made one is a miss.
+    """
+    skeleton = _skeleton(source) if phase(ws.config.research, misses) == STRUCTURAL else None
+
+    def applies(diff: str) -> bytes | str:
+        try:
+            candidate = diffs.apply(source, diff)
+        except ValidationError as exc:
+            return exc.message
+        if candidate == source:
+            return _UNCHANGED
+        if skeleton is not None and _skeleton(candidate) == skeleton:
+            said = _NO_STRUCTURE.format(misses=misses)
+            repeat.setdefault("complaint", said)
+            return said
+        seen = _carded(store, active, candidate)
+        if seen is None:
+            return candidate
+        said = _ALREADY_CARDED.format(
+            sha7=str(seen["strategy_sha"])[:7],
+            status=str(seen["status"]),
+            metric=float(seen["metric"]),
+        )
+        repeat.setdefault("complaint", said)
+        return said
+
+    return applies
 
 
 def _max_seq(store: StateStore, run_id: str) -> int:
@@ -670,8 +726,8 @@ def _batched_repair(
 
 
 def _stable(ws: Workspace, store: StateStore, active: RunRecord) -> dict[str, object]:
-    """The facts that do not move for the life of a run: the blobs it pinned, and what the
-    hypothesis tried under earlier pins.
+    """The facts that do not move for the life of a run: the blobs it pinned, what the
+    hypothesis tried under earlier pins, and the directions its earlier runs were rewound for.
 
     The earlier cards are as fixed as the blobs. They are cards of runs other than this
     one, a hypothesis has at most one active run, and every card it records is under that
@@ -684,12 +740,20 @@ def _stable(ws: Workspace, store: StateStore, active: RunRecord) -> dict[str, ob
     `cards_per_turn` mid-run moves this half once. A hypothesis with no earlier cards is
     sent neither key, and its stable facts are the bytes they were before earlier cards
     existed; the instruction above them describes the two keys whether or not they are sent.
+
+    The earlier runs' directions are fixed for the same reason: a drift is recorded only for
+    the active run, so none of another run's can join while this one is open, and the pins
+    their markers compare never move. They keep a reason this run is rewound for too, which
+    this run's own list already carries in the user turn, because dropping it would move this
+    half at every rewind (`align.directions_before`). A hypothesis with none is sent no key.
     """
     hyp = _pinned(store, active)
     settings = ws.config.research
     facts: dict[str, object] = {
         PROGRAM_FILE: store.get_blob(active.program_sha).decode("utf-8", errors="replace"),
-        HYPOTHESIS_FILE: store.get_blob(active.hypothesis_sha).decode("utf-8", errors="replace"),
+        HYPOTHESIS_FILE: shown(
+            store.get_blob(active.hypothesis_sha).decode("utf-8", errors="replace")
+        ),
         "objective": _objective(hyp),
     }
     earlier = _earlier(store, active, settings.context_cards * settings.cards_per_turn)
@@ -698,6 +762,9 @@ def _stable(ws: Workspace, store: StateStore, active: RunRecord) -> dict[str, ob
     tried = _earlier_coverage(store, active)
     if tried:
         facts["earlier_coverage"] = tried
+    refused = align.directions_before(store, active, EARLIER_DRIFT_LINES)
+    if refused:
+        facts["rewound_in_earlier_runs"] = refused
     return facts
 
 
@@ -927,13 +994,6 @@ def _repairable(card: Card) -> bool:
     )
 
 
-def _failed_edge(raw: object) -> bool:
-    """Whether `raw` gate results include a failed `edge_per_trade`."""
-    return any(
-        gate.get("id") == "edge_per_trade" and not gate.get("pass", True) for gate in _gates(raw)
-    )
-
-
 def _objective(hyp: Hypothesis) -> dict[str, object]:
     """The objective a run optimises, with the keep rule and the definition behind it."""
     ref = hyp.objective
@@ -945,6 +1005,80 @@ def _objective(hyp: Hypothesis) -> dict[str, object]:
         "params": ref.params.model_dump(),
         "meaningful_when": None if item is None else item.meaningful_when,
     }
+
+
+WITHHELD: Final = (
+    "{rows} rows, withheld: each is a year's median width, in force from that year's first "
+    "day, so a strategy written from them would know a width before the market showed it; a "
+    "hypothesis.yaml written from this one that keeps this line keeps the rows of the names "
+    "its own universe lists, in force from on or before its own research window's last day"
+)
+"""What a model writing a `strategy.py` is shown in place of a dated spread's rows."""
+
+
+def shown(text: str) -> str:
+    """A pinned `hypothesis.yaml` as a model that writes a `strategy.py` is shown it — the
+    research loop's proposer, and the explorer (`kanso.research.explore`): as pinned, but for a
+    dated spread's rows, which are withheld and the file shown re-rendered without them. The
+    rows reach no `strategy.py` at run time (`kanso.nautilus.cross_section.dated`), and a model
+    shown them could write one that keys on a year's width. A file without them is shown byte
+    for byte, so no other hypothesis's prompt moves."""
+    document = yaml.safe_load(text)
+    costs = document.get("costs") if isinstance(document, dict) else None
+    if not isinstance(costs, dict) or not costs.get("dated"):
+        return text
+    costs["dated"] = WITHHELD.format(rows=len(costs["dated"]))
+    return yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
+
+
+def restored(written: str, pinned: str) -> str:
+    """A `hypothesis.yaml` a model wrote from one it was `shown`, with the rows put back where
+    it kept the line that stood for them: the rows of `pinned`, the file it was shown, that the
+    written file itself admits, and the file re-rendered with them. A hypothesis refuses a row
+    of a name its universe does not list and one in force from after its research window's
+    last day (`Hypothesis`), and a file written to trade fewer names than its parent, or to
+    research less, could not drop a row it was never shown, so both are dropped here — the last
+    row on or before that day stays in force through certification, as in any file. What the
+    written file admits is read as the schema reads it: its universe as the names it lists, and
+    its last day and each row's first as dates, a timestamp at midnight included. A universe
+    that is not a list keeps every name, and a last day or a row's first that does not read as
+    a date keeps every row's date, for the judge to read. A file that states rows of its own, or
+    none, or that is not a mapping of YAML, is returned byte for byte, for the judge to read as
+    written."""
+    try:
+        document = yaml.safe_load(written)
+        source = yaml.safe_load(pinned)
+    except yaml.YAMLError:
+        return written
+    costs = document.get("costs") if isinstance(document, dict) else None
+    kept = source.get("costs") if isinstance(source, dict) else None
+    rows = kept.get("dated") if isinstance(kept, dict) else None
+    if (
+        not isinstance(costs, dict)
+        or not rows
+        or costs.get("dated") != WITHHELD.format(rows=len(rows))
+    ):
+        return written
+    costs["dated"] = _admitted(rows, document)
+    return yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
+
+
+_DAY: Final = TypeAdapter(date)
+"""A date as a hypothesis's schema reads one, from a date, a string or a midnight timestamp."""
+
+
+def _admitted(rows: list[Any], document: Mapping[str, Any]) -> list[Any]:
+    """The rows `document` admits: those of the names its universe lists, where it is a list,
+    in force from on or before its research window's last day, where that day and each row's
+    first read as dates."""
+    names = document.get("universe")
+    if isinstance(names, list):
+        rows = [row for row in rows if row["instrument"] in names]
+    try:
+        end = _DAY.validate_python(document["windows"]["research"]["end"])
+        return [row for row in rows if _DAY.validate_python(row["from"]) <= end]
+    except (KeyError, TypeError, ValueError):
+        return rows
 
 
 def _pinned(store: StateStore, active: RunRecord) -> Hypothesis:
@@ -1024,15 +1158,7 @@ def _redundant_in(store: StateStore, active: RunRecord) -> list[dict[str, object
         " WHERE events.kind IN (?, ?) AND events.subject = ? AND runs.hypothesis_sha = ?"
         " AND runs.snapshot_id = ? AND runs.criteria_version = ?"
         " ORDER BY events.event_id DESC LIMIT ?",
-        (
-            research_loop.REDUNDANT,
-            research_loop.SAME_BOOK,
-            active.hyp_id,
-            active.hypothesis_sha,
-            active.snapshot_id,
-            active.criteria_version,
-            REDUNDANT_LINES,
-        ),
+        (research_loop.REDUNDANT, research_loop.SAME_BOOK, *_pins(active), REDUNDANT_LINES),
     ).fetchall()
     found: list[dict[str, object]] = []
     for row in rows:
@@ -1153,7 +1279,10 @@ def coverage(store: StateStore, active: RunRecord) -> dict[str, dict[str, object
             str(row["status"]),
             str(row["strategy_sha"])[:7],
         )
-        admissible = not _failed_edge(row["gate_results"])
+        admissible = not any(
+            gate.get("id") == "edge_per_trade" and not gate.get("pass", True)
+            for gate in _gates(row["gate_results"])
+        )
         for tag in json.loads(str(row["tags"])):
             counts[tag] = counts.get(tag, 0) + 1
             if admissible and (tag not in best or metric > best[tag][0]):
@@ -1178,6 +1307,24 @@ def _carded(store: StateStore, active: RunRecord, candidate: bytes) -> sqlite3.R
         (*_pins(active), hashlib.sha256(candidate).hexdigest()),
     ).fetchone()
     return row
+
+
+def _onto_best(store: StateStore, run: RunRecord, directory: Path) -> None:
+    """Put the run's best back in the lane when a keep is owed and the lane holds bytes a check
+    has answered for: the run's base, or the bytes the last check left it on.
+
+    A check that finds the lane on those judges nothing and leaves the keep owed
+    (`align.check`), and only a hand puts the lane there with a keep past the checkpoint — an
+    operator who cards a file and writes the base back over it. The loop itself leaves the
+    lane on the run's best after every card that does not keep, so the first such card would
+    put the keep back, and a stall at the next could certify it before any check had judged
+    it. So the lane goes where that card would have put it, before the check, and the check
+    judges the keep. A file written by hand that no check has seen stays: it is what the
+    check judges, as `kanso align check` would.
+    """
+    source = align.lane_strategy(store, run, directory)
+    if hashlib.sha256(source).hexdigest() in (run.base_sha, align.checkpoint(store, run).sha):
+        lanes.restore(store, directory, {STRATEGY_FILE: run.best_sha or run.base_sha})
 
 
 def _trailing_non_keeps(store: StateStore, active: RunRecord) -> int:

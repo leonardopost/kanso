@@ -20,7 +20,13 @@ a late-published point can carry an earlier reference time than its predecessor;
 information the strategy is acting on. On a multi-instrument instant the last prices of
 every name that printed are current before any handler of that grain runs; `data_time`
 still belongs to the event whose handler is running, not to the last arrival of the
-instant.
+instant. `session` is New York time read off it — the segment (`pre`, `rth`, `post` or
+`overnight`), New York date and minute of the day of the instant a nanosecond before
+`data_time`, which for a bar stamped at its close is the last minute the bar covers
+(`kanso.nautilus.clock.session_of`) — so a strategy is handed the market's wall clock as
+values, never the zone it was read in, and reads it alike on every path. Like `data_time`
+it is the reference time's: a point published after it reads the minute it describes, not
+the one its handler runs in and its orders go in at.
 
 **It records every order intent.** `(ts_event, instrument, side, qty, order_type, price?)`
 per submitted order, stamped with `data_time` rather than a wall clock, captured by
@@ -32,8 +38,8 @@ helpers is still on the record. One that bypasses the overrides is not: the engi
 `submit_order` or `submit_order_list` called on its class, as `Strategy.submit_order(self,
 order)`, or through `super(KansoStrategy, self)`, records no intent and is asked nothing.
 `strategy_integrity` refuses a researched strategy that reaches a method this class
-overrides that way as it is spelt (`kanso.criteria.integrity`; what it does not follow is
-`docs/backlog.md` row 211), and a book refuses the order itself before the engine routes it
+overrides that way as it is spelt (`kanso.criteria.integrity`, which names the spellings it
+does not follow), and a book refuses the order itself before the engine routes it
 (below).
 
 **It sizes.** The cost-aware helpers `submit_entry` and `submit_exit` choose a quantity
@@ -49,7 +55,7 @@ kanso's `modify_order` hands the modify to the engine's own unchanged, so a modi
 an entry's quantity, or moves a resting entry to a price at which it opens more, goes out as
 it is; the room reads the order at its new size and price from its next read on. A sizing
 rule denies a researched strategy `modify_order` (`kanso.criteria.integrity`); an unsized
-sleeve alone may call it (`docs/backlog.md` row 123). In a book it is refused.
+sleeve alone may call it. In a book it is refused.
 
 **It counts its orders, and holds itself to its account's rate.** Every command it asks of
 the venue — a submit per order, a modify, a cancel per order — is counted on the data clock
@@ -90,8 +96,63 @@ refuses what it did before the keys existed, on both paths, its count of the com
 aside. So a cancel of an order the engine was never handed is held back and sent once the
 strategy submits that same object, as `_hold_cancel` holds the cancel of any order not yet
 handed over, and the backtest engine answers it as not found, the order resting and filling,
-where a node obeys it, the order cancelled: the two paths part there as they did before
-(`docs/backlog.md` row 236).
+where a node obeys it, the order cancelled: the two paths part there as they did before.
+
+**It holds a sleeve to its hypothesis's period target.** A runner hands the harness the
+`period_target` its hypothesis declares (`kanso.nautilus.cross_section.target`), never on the
+configuration. The weeks are New York's, absolute, each opening at the weekday and wall time
+the key names (`kanso.nautilus.clock.week_opening`), and each is read against its anchor: the
+equity the runner strikes at the last point of the week before, struck when the first point of
+the new one is delivered, after a book policy's period close has booked its carry, so it is the
+card's period-end equity (`_target_turn`); a run's first week, which no warmup turns into, is
+anchored at the capital, unless it is the week a stage restart resumes in (below). At the head
+of every point dispatched — after what the rate held back is sent and before the author's
+handler — and at a finer bar an attached overlay reads, before the overlay is consulted on it,
+the week's P&L, `balance` less the anchor, reaching `target_bp` of the capital or of the anchor
+stops the week: every working order of every name is
+cancelled, and every name the sleeve holds is due (`_target_step`). A name is due again at every
+fill it takes while stopped, so an entry the venue matches after the hit is flattened too, and a
+due name is sent its whole position at market (`submit_exit`) at the first point dispatched after
+it has printed since — never at the price that made it due (`_target_flatten`). The engine
+matches an order in flight after the strategy's handler of the point it lands on when the feed
+is not marked, and before it when it is (`kanso.nautilus.cross_section`), and nautilus_trader
+1.231.0 drains every order in flight at the first point of any name at or after its arrival,
+filling it at its own name's last price: so under a latency the flatten fills at the close of
+the print it was sent at or of the print after, and sent at the hit's own point it could fill
+at the hit's price. Until the next week has opened and every name is flat or wholly on its way
+out at market (`_own_intended`), `submit_entry` returns `None`, dropped before it is sized,
+funded or asked of the rate, and an order `submit_exit` did not size — built by hand, or an
+overlay's leg or clip — is held to the rule `submit_exit` sizes by: it goes only when it is
+sized in shares and closes no more of its name than is left to close once every order of the
+sleeve still working on the closing side has filled, a limit or a stop resting read as if it
+filled (`_target_room`). A list is read order by order, each with the list's orders before it
+applied, and is dropped whole when any of them would not go (`_target_sends`). Anything else —
+an order that opens, one that would carry the position past flat, one beside a working exit
+that already closes what it would, one sized in the quote's currency, one contingent on another
+— is dropped before it is asked of the rate, and an overlay's clip so dropped is taken off the
+clip ledger, as the rate's drop takes one. A modify that asks more than the least an order
+holds or has been asked to hold is dropped whatever it asks above it — a growth, or a regrowth
+behind a shrink the venue has yet to apply — the order staying as it was (`modify_order`),
+since the harness flattens what is held and a stopped week never needs an order larger. What
+is already working is read,
+by `submit_exit` and the flatten too, at the most it could still close (`_target_leaves`): an
+order at no less than the most any modify kanso sent of it asked, whether or not the venue
+has applied it, until the venue closes the order, and an order sized in the quote's currency
+that the venue has not yet turned into shares, as closing all that is held. So nothing the
+sleeve sends while stopped can take it past flat, alone or beside what is already working,
+whatever its modifies the venue has yet to answer. The strategy reads `period_stopped`, and
+nothing else of it. What the rule did is the run's record, read by the runner once the run
+has ended (`_target_record`, `kanso.criteria.run.CardRun.period_stops`): every week the run
+traded in, each stop — the week's opening, anchor and threshold, the hit's instant and
+`balance`, what was dropped unsent, and every fill of an order sent while stopped, whenever it
+landed, with the `balance` after the last — and the week open at the run's last point. A stage
+restart opens, before the author's `on_start`, the week the newest window of its strategy on the
+stage that had one open left open, when it resumes trading inside that week, and as that window
+left it: stopped, or with what it had made struck into the anchor (`_target_resume`). So the
+week is in force from the run's first instant, and whatever the sleeve sends before its first
+point is held to it as anything sent in the week is: a restart holds nothing and nothing is
+working, so a stopped week has nothing to cancel or flatten, and an entry sent from `on_start`
+is dropped rather than resting at the venue to fill in the week.
 
 **It does not apply corporate actions, and must not.** A split is applied by the venue,
 one call before the ex-date's first point is matched (`kanso.nautilus.actions`), because a
@@ -143,7 +204,7 @@ or a fill sent on the bus, an event applied to an order, an order handed to `_su
 itself — only `strategy_integrity` refuses, in a researched strategy, by the names each is
 spelt with (`kanso.criteria.integrity`); reached by a spelling it does not follow, such as a
 name held in a string through a module an allowed import hands out, each is refused by
-nothing (`docs/backlog.md` row 211).
+nothing.
 
 **It shows a `depth` sleeve the book its account would see.** Under the hypothesis's `depth`
 every change of a level-two book still reaches both venues, but the author is handed only
@@ -221,6 +282,7 @@ from nautilus_trader.model.enums import (
     BarAggregation,
     BookAction,
     BookType,
+    ContingencyType,
     LiquiditySide,
     OrderSide,
     OrderStatus,
@@ -237,12 +299,15 @@ from nautilus_trader.model.orders import Order
 from nautilus_trader.trading.strategy import Strategy
 
 from kanso.criteria.run import NS_PER_DAY, day_of
-from kanso.errors import ValidationError
+from kanso.errors import PreconditionError, ValidationError
 from kanso.nautilus import actions, splits
+from kanso.nautilus.clock import Session, session_of
 from kanso.nautilus.costs import (
     BookPolicy,
     at_touch,
     carry,
+    dated_half_spread,
+    dated_reserve_bps,
     fill_cost,
     fixed_half_spread,
     funding_payment,
@@ -289,6 +354,7 @@ from kanso.nautilus.sizing import (
 )
 from kanso.nautilus.tape import Unlit
 from kanso.schemas.duration import is_duration
+from kanso.schemas.run import FlattenFill, OpenPeriod, PeriodStop, PeriodStops
 
 __all__ = [
     "BAR",
@@ -306,6 +372,8 @@ __all__ = [
     "KansoModifierConfig",
     "KansoStrategy",
     "OrderIntent",
+    "Session",
+    "session_of",
     "tunable_fields",
 ]
 
@@ -519,14 +587,11 @@ def tunable_fields(config: StrategyConfig) -> tuple[str, ...]:
     """
     injected = set(KansoConfig.__struct_fields__)
     fixed = set(getattr(config, "fixed_params", ()))
-    names: list[str] = []
-    for name in type(config).__struct_fields__:
-        if name in injected or name in fixed:
-            continue
-        if not _is_number(getattr(config, name, None)):
-            continue
-        names.append(name)
-    return tuple(names)
+    return tuple(
+        name
+        for name in type(config).__struct_fields__
+        if name not in injected and name not in fixed and _is_number(getattr(config, name, None))
+    )
 
 
 def _is_number(value: object) -> bool:
@@ -615,6 +680,11 @@ def _entry_units(qty: float | None, notional: float | None, room: float, unit: f
     if qty is not None and abs(qty) * unit <= cap:
         return abs(qty)
     return cap / unit
+
+
+def _basis(position: Any, applied: Sequence[splits.Split]) -> float:
+    """A position's own split-aware cost, the venue having applied `applied` to its name."""
+    return splits.ledger(splits.moves_of(position, tuple(applied))).basis
 
 
 def _budget_of(modifier: object) -> float:
@@ -844,6 +914,45 @@ class _Tracked:
     """The ids of its fills booked so far."""
 
 
+@dataclass(eq=False, slots=True)
+class _Stopped:
+    """One week the period target stopped, as the harness keeps it while the run goes on
+    (`KansoStrategy._target_record` reads it out as a `PeriodStop`)."""
+
+    opening_ns: int
+    closes_ns: int
+    anchor: float
+    threshold: float
+    hit_ns: int
+    segment: str
+    """The part of the session the minute the hit's point covers falls in, read off its
+    reference time as `KansoStrategy.session` reads it, never off its availability."""
+    equity: float
+    dropped: int = 0
+    fills: list[dict[str, Any]] = field(default_factory=list)
+    """Each fill of an order sent while stopped, as a `FlattenFill` reads it, its `volume`
+    filled in once the sleeve is handed the bar it was priced at (`_target_volume`)."""
+    flat_equity: float | None = None
+
+    def record(self) -> PeriodStop:
+        """The stop as a run records it, its fills in the order they came."""
+        fills = [FlattenFill.model_validate(fill) for fill in self.fills]
+        return PeriodStop.model_validate(
+            {
+                "opening_ns": self.opening_ns,
+                "anchor": self.anchor,
+                "threshold": self.threshold,
+                "hit_ns": self.hit_ns,
+                "segment": self.segment,
+                "equity": self.equity,
+                "dropped": self.dropped,
+                "fills": fills,
+                "flat_equity": self.flat_equity,
+                "carried": bool(fills) and fills[-1].ts_ns >= self.closes_ns,
+            }
+        )
+
+
 class KansoStrategy(Strategy):  # type: ignore[misc]
     """The sleeve: a whole strategy, with its universe and its limits injected."""
 
@@ -927,6 +1036,12 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         rate reads as an entry whatever it does to the position (`_short_of_rate`)."""
         self._kept_quotes = self._charges.get("spread") == "quotes"
         """Whether the spread is the quoted one, which a quote of a name settles that name for."""
+        self._spread_rows: tuple[Any, ...] = ()
+        """The dated spread table a `spread: dated` charges, handed by the runner
+        (`kanso.nautilus.cross_section.dated`) and never on the configuration a strategy reads."""
+        self._spread_struck: Any = None
+        """The venue's record of the instant each fill's price was struck at, handed with the
+        table (`kanso.nautilus.struck`): the one the extraction reads."""
         self._kept_day: tuple[int, date] | None = None
         """The last UTC day a scoped point fell on, and its index from the epoch
         (`_out_of_scope`)."""
@@ -970,6 +1085,61 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         self._sending: Any = None
         """The order `_submitted` is sending, until the engine hands the bus its
         `OrderInitialized` and a book lets it through, once (`_check_booked_event`)."""
+        self._period_target: Any = None
+        """The hypothesis's period target, handed by the runner
+        (`kanso.nautilus.cross_section.target`) and never on the configuration a strategy
+        reads; `None` when it declares none."""
+        self._target_next = 0
+        """The instant the target's week being traded closes and the next opens; zero before
+        the window's first point (`_target_turn`)."""
+        self._target_anchor = 0.0
+        """The equity the runner struck at the last point of the week before this one, or the
+        capital in a run's first week: what the week's P&L is read against."""
+        self._target_threshold = 0.0
+        """The week's P&L at which the sleeve stops: `target_bp` of the capital, or of the
+        anchor under `of: period_open`."""
+        self._target_last_ns = 0
+        """The availability instant of the last point of the week being traded."""
+        self._target_until: int | None = None
+        """While the sleeve is stopped, the instant the week it stopped in closes; `None`
+        while it trades (`period_stopped`)."""
+        self._target_due: dict[str, bool] = {}
+        """While stopped, each name to flatten, and whether it has printed since the hit or
+        since its last fill, whichever is later (`_target_flatten`)."""
+        self._target_dropped = 0
+        """The orders dropped while stopped, each order of a list counted, and each modify."""
+        self._target_asked: dict[object, tuple[Decimal, Decimal]] = {}
+        """Under a period target, each order kanso handed the engine a modify of with a
+        `Quantity`, by its client order id, and the least and the most quantity those modifies
+        asked, kept until the venue closes the order, whether or not it has answered them: a
+        stopped week reads the order at the most it could come to hold (`_target_leaves`) and
+        drops a modify asking more than the least (`modify_order`)."""
+        self._target_open = 0
+        """The opening of the target's week being traded; zero before the window's first
+        point."""
+        self._target_openings: list[int] = []
+        """The opening of every week the run has traded in, in order (`_target_record`)."""
+        self._target_stops: list[_Stopped] = []
+        """Every week the target has stopped, in order, the last the one in force while the
+        sleeve is stopped."""
+        self._target_sent: dict[object, _Stopped] = {}
+        """Each order the sleeve sent while stopped, by client order id, and the stop it was
+        sent under, kept until the venue closes the order: its fills are that stop's
+        (`_target_filled`), whenever they land."""
+        self._target_struck: Any = None
+        """The venue's record of the instant each fill's price was struck at, handed with the
+        target (`kanso.nautilus.struck`): what a stopped week's fills are read at
+        (`_target_filled`)."""
+        self._target_unread: dict[str, list[dict[str, Any]]] = {}
+        """Each name's stopped-week fills priced at a bar the sleeve has yet to be handed,
+        whose volume is read off it when it is (`_target_volume`)."""
+        self._target_staged = False
+        """Whether the order being sent is a stage node's flatten (`_target_close`), which is
+        the stage's and no stop's."""
+        self._target_seed: PeriodStops | None = None
+        """The week a stage restart resumes in, handed with the target only when the restart
+        resumes trading inside it (`kanso.nautilus.backtest.RunRequest.resumed`), and opened
+        when the run starts (`_target_resume`); `None` everywhere else."""
 
     # --- what the hypothesis injected ---------------------------------------
 
@@ -1025,21 +1195,35 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         does not know whether it will rest, so where the model states a maker's rate the
         larger of the two is the one reserved; a rebate reserves nothing of its own. Half of
         the sell-side fee in basis points is reserved on top, because a round trip pays it
-        once and the reserve is struck per side.
+        once and the reserve is struck per side. Under a dated spread the width reserved is the
+        largest of any row of the table at any part of the session, which no day moves
+        (`kanso.nautilus.costs.dated_reserve_bps`); `cost_rate_at` reads one instrument's.
         """
-        costs = self._cfg.venue_model.get("costs")
-        if not isinstance(costs, Mapping):
-            return 0.0
+        return self._cost_rate(None)
+
+    def _cost_rate(self, instrument: str | None) -> float:
+        """`cost_rate`, under a dated spread for `instrument` at the part of the session the
+        point being handled is in, or with none for every instrument and part alike."""
+        costs = self._charges
         bps = float(costs.get("commission_bps") or 0.0) + float(costs.get("slippage_bps") or 0.0)
         if costs.get("spread") == "fixed_bps":
             bps += float(costs.get("fixed_bps") or 0.0)
+        elif costs.get("spread") == "dated":
+            at = None if instrument is None else self._data_time
+            bps += dated_reserve_bps(self._spread_rows, instrument, at)
         maker = _maker_bps(costs)
         if maker is not None:
             bps = max(bps, maker)
         bps += float(costs.get("sell_fee_bps") or 0.0) / 2.0
         return bps / BASIS_POINT
 
-    def cost_rate_at(self, price: float, multiplier: float = 1.0, increment: float = 0.0) -> float:
+    def cost_rate_at(
+        self,
+        price: float,
+        multiplier: float = 1.0,
+        increment: float = 0.0,
+        instrument: InstrumentId | str | None = None,
+    ) -> float:
         """`cost_rate` at a price: the per-share commission, where the model states one, the
         model's `slippage_ticks` of the instrument's price `increment`, and half the per-share
         sell fee are fractions of notional only once the price is known, and a dearer share
@@ -1049,7 +1233,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         them — is the one reserved, as the larger rate is in `cost_rate`; a rebate reserves
         nothing of its own. On a multiplied instrument per share means per contract, and one
         contract's notional is `price x multiplier`, so the fraction is the charge over that,
-        a tick on a contract being worth the increment times the multiplier."""
+        a tick on a contract being worth the increment times the multiplier. Under a dated
+        spread, `instrument` names whose rows are reserved: the largest width any of its rows
+        states for the part of the session the point being handled is in, which no day moves;
+        with none, `cost_rate`'s largest of every row and part."""
         per_share = float(self._charges.get("commission_per_share") or 0.0)
         ticks = float(self._charges.get("slippage_ticks") or 0.0)
         per_share += ticks * increment * multiplier
@@ -1057,9 +1244,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         if maker is not None:
             per_share = max(per_share, maker)
         per_share += float(self._charges.get("sell_fee_per_share") or 0.0) / 2.0
+        rate = self._cost_rate(None if instrument is None else str(instrument))
         if per_share <= 0.0 or price <= 0.0:
-            return self.cost_rate
-        return self.cost_rate + per_share / (price * multiplier)
+            return rate
+        return rate + per_share / (price * multiplier)
 
     @property
     def max_notional(self) -> float:
@@ -1082,6 +1270,46 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         The only time source a strategy may read.
         """
         return self._data_time
+
+    @property
+    def session(self) -> Session:
+        """Where in its New York session the point being handled falls: `segment` (`pre`
+        04:00-09:30, `rth` 09:30-16:00, `post` 16:00-20:00, `overnight` otherwise), `day`
+        (the New York date) and `minute` (of that day), of the instant a nanosecond before
+        `data_time`.
+
+        A bar is stamped at its close, so that is the last minute the bar covers: of
+        one-minute bars, the one stamped 09:30 is `pre`, minute 569; the one stamped 09:31 is
+        the first `rth` bar, minute 570; the one stamped 16:00 the last, minute 959. A point
+        published after its reference time reads the minute it describes, not the one its
+        orders go in at. A function of `data_time` alone (`kanso.nautilus.clock.session_of`),
+        so it reads the same on every path; before the first point it reads the instant before
+        the epoch. It has no setter: `strategy_integrity` refuses a `strategy.py` that binds
+        it. Of a card's or a version's stored bytes, only those a research run begins from are
+        scanned again, so of those made before the name was the base's, run by any other step —
+        certification, composition, a deploy's measurement, a replay, a stage — one that binds
+        `session` ahead of this one in its method resolution order (in the sleeve's own class
+        body, or in a mixin listed before `KansoStrategy`) keeps its own, which shadows this
+        one, and one that assigns `self.session` with no such binding raises at the
+        assignment. So the harness never reads a sleeve's `session`, by whatever name it holds
+        the sleeve: what it reads off New York time it reads off the clock at the instant
+        (`kanso.nautilus.clock`), which no subclass replaces.
+        """
+        return session_of(self._data_time)
+
+    @property
+    def period_stopped(self) -> bool:
+        """Whether the hypothesis's `period_target` has stopped this sleeve: from the point at
+        which its week reached the target until the next week has opened and every name it
+        holds is flat or wholly on its way out at market. While it reads true the harness
+        flattens what the sleeve holds and drops every entry it sends, `submit_entry` returning
+        `None` as a refused filter does; an exit passes when it closes no more than is left to
+        close, never past flat (`_target_sends`), and a modify that asks more than the least
+        the order holds or has been asked to hold is dropped (`modify_order`). Read the
+        position from `held`, never from a flag of the sleeve's own, since the harness may have
+        flattened it. Always false without a target. It has no setter: `strategy_integrity`
+        refuses a `strategy.py` that binds it."""
+        return self._target_until is not None
 
     @property
     def intents(self) -> tuple[OrderIntent, ...]:
@@ -1145,9 +1373,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         2026-10-26, a tick sleeve asked this about fourteen times a point.
         """
         if type(instrument_id) is InstrumentId:
-            key = self._kept_names.get(instrument_id)
-            if key is None:
-                key = _name_of(instrument_id)
+            key = self._kept_names.get(instrument_id) or _name_of(instrument_id)
         else:
             key = str(instrument_id)
         kept = self._kept_intended.get(key)
@@ -1166,11 +1392,11 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         period ends it moves with every fill and every print. It is kept from the fills,
         from the share counts the venue restated at a split and from the cash the split paid
         in lieu of the fraction it left (`_on_restated`), never from the engine's account,
-        whose balance a corporate action leaves quoted in shares no position holds.
-        Two differences are deliberate: a price printed before a split the venue has since
-        applied is restated by the split's ratio, where the card marks it as printed until
-        the name prints again; and a position the sleeve has seen no price for is marked at
-        its own split-aware cost, where the card marks it at the last price its stream holds.
+        whose balance a corporate action leaves quoted in shares no position holds. A price
+        printed before a split the venue has since applied is restated by the split's ratio,
+        as the card restates it. One difference is deliberate: a position the sleeve has seen
+        no price for is marked at its own split-aware cost, where the card marks it at the
+        last price its stream holds.
 
         Entries and an overlay's hedge legs are cut to what the smaller of this and the
         capital can fund, and a strategy may size from it.
@@ -1314,8 +1540,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
                 return qty * mid * multiplier
         traded = self._balance_at_quote_traded.get(key)
         if traded is None:
-            applied = tuple(self._restated.get(key, ()))
-            return qty * splits.ledger(splits.moves_of(position, applied)).basis * multiplier
+            return qty * _basis(position, self._restated.get(key, ())) * multiplier
         price, printed_ns = traded
         if key in self._restated:
             price /= self._restating(key, printed_ns)
@@ -1346,13 +1571,256 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             self._refund()
         if self._filled:
             self._filled = [filled for filled in self._filled if filled[0] >= ts_ns]
-        if self._policy is None or ts_ns < self._anchor_ns or ts_ns < self._trading_from_ns:
+        if ts_ns < self._trading_from_ns:
             return
-        index = (ts_ns - self._anchor_ns) // self._period_ns
-        if self._period_index is not None and index != self._period_index:
-            self._close_period(self._policy, self._period_last_ns)
-        self._period_index = index
-        self._period_last_ns = ts_ns
+        if self._policy is not None and ts_ns >= self._anchor_ns:
+            index = (ts_ns - self._anchor_ns) // self._period_ns
+            if self._period_index is not None and index != self._period_index:
+                self._close_period(self._policy, self._period_last_ns)
+            self._period_index = index
+            self._period_last_ns = ts_ns
+        if self._period_target is not None:
+            self._target_turn(ts_ns)
+
+    def _target_turn(self, ts_ns: int) -> None:
+        """Open the period target's week when a point of a later one is delivered, striking the
+        week's anchor and threshold.
+
+        The anchor is the equity the runner strikes at the last point of the week before
+        (`_book_at`), read after the policy's period close above has booked its carry, so it is
+        the card's period-end equity, carry included, and the gap to the new week's first
+        point counts in the new week. A week turned to with no point of the week before handed
+        is anchored at the capital: a run's first, since no week turns over a warmup prefix,
+        and the one after a week a stage restart resumed in before its first point
+        (`_target_resume`), which the window restarted flat at the capital and held nothing in.
+        The weeks are New York's, absolute, and read off the clock at the instant
+        (`kanso.nautilus.clock.week_opening`), imported here so the module a strategy may
+        import binds no week of its own.
+        """
+        if ts_ns >= self._target_next:
+            from kanso.nautilus.clock import week_opening
+
+            target = self._period_target
+            last_ns = self._target_last_ns
+            anchor = self._book_at(last_ns)[0] if last_ns else self.capital
+            opens, self._target_next = week_opening(ts_ns, target.weekday, minute=target.minute)
+            self._target_open = opens
+            self._target_openings.append(opens)
+            self._target_anchor = anchor
+            base = self.capital if target.of == "capital" else anchor
+            self._target_threshold = target.target_bp / BASIS_POINT * base
+        self._target_last_ns = ts_ns
+
+    def _target_resume(self) -> None:
+        """Open the week a stage restart resumes in, before the author's `on_start`, as the
+        strategy's newest window on the stage that had a week open left it
+        (`kanso.portfolio.records.target_seed`).
+
+        The runner hands the week only when the restart resumes trading inside it — the instant
+        after the stage's clock falls in it (`kanso.nautilus.backtest.RunRequest.resumed`) — so
+        it is the run's first week from its first instant, before any point: whatever the
+        sleeve sends from `on_start` or before its first point is held to it as anything sent
+        in the week is, and nothing reaches the venue that the week would drop. Every stage
+        window restarts flat at the capital, so what the week had made — the P&L that window
+        recorded at its last point, after the node's own flatten or, where a halt ended it,
+        unflattened where the halt left the sleeve (`_target_record`), stated at this window's
+        capital — is struck into the anchor: the capital less it. `balance` less the anchor is
+        then the week's P&L across both windows, read against the threshold the week was
+        struck with, so a week that had made part of its target stops at what is left of it.
+        A week that had stopped is stopped from the start: its stop is listed again, as the
+        window before recorded it, what this window drops under it is counted there, and it is
+        lifted as any stop is, at a point of a later week with the sleeve flat — a restart
+        holds nothing and nothing is working, so there is nothing to cancel or flatten. The week
+        runs from its own opening to its own close (`kanso.nautilus.clock.week_closing`), as it
+        was struck, and not to the close of the week `opens` names now: a re-pin that moved the
+        reading between windows takes effect at the first point past that close, which turns
+        the week as any week turns, into the week of the rule as it stands that holds the point
+        — one the moved reading can have opened before that close, as a window that opens
+        mid-week trades first in a week opened before its first point. Over a warmup prefix
+        the week is open and read for nothing: no hit is read there (`_target_step`), and an
+        entry goes the way of every order sent while warming, dropped unsent and uncounted
+        (`submit_entry`).
+        """
+        seed = self._target_seed
+        if seed is None or seed.last is None:
+            return
+        from kanso.nautilus.clock import week_closing
+
+        last = seed.last
+        self._target_open = last.opening_ns
+        self._target_next = week_closing(last.opening_ns)
+        self._target_openings.append(last.opening_ns)
+        self._target_anchor = self.capital - last.pnl
+        self._target_threshold = last.threshold
+        if not last.stopped:
+            return
+        stop = seed.stops[-1]
+        self._target_until = self._target_next
+        self._target_stops.append(
+            _Stopped(
+                opening_ns=stop.opening_ns,
+                closes_ns=self._target_next,
+                anchor=stop.anchor,
+                threshold=stop.threshold,
+                hit_ns=stop.hit_ns,
+                segment=stop.segment,
+                equity=stop.equity,
+            )
+        )
+
+    def _target_step(self) -> None:
+        """Read the period target at a point being dispatched, before the author's handler.
+
+        While the sleeve trades, the week's P&L — `balance` less the anchor — reaching the
+        threshold stops it: every working order of every name is cancelled, and every name it
+        holds is due to be flattened. While it is stopped each due name is flattened
+        (`_target_flatten`), and the stop is lifted only at a point at or after the next
+        week's opening at which every name is flat or wholly on its way out at market
+        (`_own_intended`), so a new week's entry never meets an old one's leg; the new week's
+        target is read at once. A stop is recorded at the hit with the week's opening, anchor
+        and threshold, the point's availability instant, the part of the session the minute it
+        covers falls in — read off its reference time, `data_time`, as `session` reads it, so a
+        bar published after its close names the minute it describes — and the `balance` there
+        (`_target_record`). Nothing is read at a point of a warmup prefix, which the window
+        does not trade in: the week a stage restart resumes in is open over its warmup
+        (`_target_resume`), and is read from its first point after it.
+        """
+        if self._target_until is not None:
+            self._target_flatten()
+            if self._delivered_ns < self._target_until or any(
+                self._own_intended(instrument_id.value) for instrument_id in self.universe
+            ):
+                return
+            self._target_until = None
+            self._target_due.clear()
+        if (
+            not self._target_next
+            or self._warming()
+            or (equity := self.balance) - self._target_anchor < self._target_threshold
+        ):
+            return
+        self._target_until = self._target_next
+        self._target_stops.append(
+            _Stopped(
+                opening_ns=self._target_open,
+                closes_ns=self._target_next,
+                anchor=self._target_anchor,
+                threshold=self._target_threshold,
+                hit_ns=self._delivered_ns,
+                segment=session_of(self._data_time).segment,
+                equity=equity,
+            )
+        )
+        for instrument_id in self.universe:
+            self.cancel_all_orders(instrument_id)
+            if self._own_filled(instrument_id.value):
+                self._target_due[instrument_id.value] = False
+
+    def _target_flatten(self) -> None:
+        """Send every due name its whole position at market, once it has printed since it was
+        due.
+
+        A name is due from the hit, and again from every fill it takes while the sleeve is
+        stopped — an entry in flight at the hit filling after it, a flatten filling part — so
+        its exit is sent at the first point dispatched after the name printed again, never at
+        the price that made it due, and it is let go once its filled position is flat. An exit
+        is not sent again while the whole position is already on its way out at market.
+        """
+        for key, printed in list(self._target_due.items()):
+            if not self._own_filled(key):
+                del self._target_due[key]
+            elif printed and self._own_intended(key):
+                self.submit_exit(key)
+
+    def _target_drop(self, count: int = 1) -> None:
+        """Count what a stopped week dropped unsent — an entry, each order of a list, a
+        modify — on the run and on the stop in force."""
+        self._target_dropped += count
+        self._target_stops[-1].dropped += count
+
+    def _target_note(self, order: Any) -> None:
+        """Note an order the sleeve is sending while stopped under the stop in force, so its
+        fills are that stop's (`_target_filled`): only an order that closes goes in a stopped
+        week, so they are the fills that take the sleeve flat. A stage node's flatten after its
+        window's last point is the stage's and is not noted (`_target_close`)."""
+        if self._target_until is not None and not self._target_staged:
+            self._target_sent[order.client_order_id] = self._target_stops[-1]
+
+    def _target_filled(self, stop: _Stopped, event: Any) -> None:
+        """Record a fill of an order sent under `stop`, and the `balance` after it.
+
+        Its price is read as struck at the instant the venue's record keeps
+        (`kanso.nautilus.struck`), which every kanso runner of a target loads, dated spread or
+        none, and at the fill's own instant for a name the venue had applied nothing of, or on
+        a sleeve no runner handed a record. It is never read off the stream the sleeve is
+        handed: in nautilus_trader 1.231.0 the engine applies a point to the venue before it
+        hands it to the strategy, so a resting order the venue fills while it applies a point
+        is struck at a point the sleeve has yet to be handed, and the sleeve's last point of
+        the name is the one before. The fill's `volume` is that of the name's bar stamped at
+        the instant, read when the sleeve is handed it.
+        """
+        key = event.instrument_id.value
+        struck = None if self._target_struck is None else self._target_struck.at(event)
+        priced = int(event.ts_event) if struck is None else struck
+        fill: dict[str, Any] = {
+            "ts_ns": int(event.ts_event),
+            "instrument_id": key,
+            "side": order_side_to_str(event.order_side),
+            "qty": float(event.last_qty),
+            "price": float(event.last_px),
+            "price_ts_ns": priced,
+            "segment": session_of(priced).segment,
+            "volume": None,
+        }
+        stop.fills.append(fill)
+        stop.flat_equity = self.balance
+        bar = self._last_bar.get(key)
+        if bar is not None and int(bar.ts_event) == priced:
+            fill["volume"] = float(bar.volume)
+        elif bar is None or int(bar.ts_event) < priced:
+            self._target_unread.setdefault(key, []).append(fill)
+
+    def _target_volume(self, key: str, bar: Bar) -> None:
+        """Read the volume of each of the name's stopped-week fills priced at a bar the sleeve
+        had yet to be handed off the first one it is handed, which is that bar — the venue
+        applies a bar before the strategy is handed it — and let go of them all: a fill priced
+        at a print or a quote of the name keeps no volume."""
+        stamped = int(bar.ts_event)
+        for fill in self._target_unread.pop(key, ()):
+            if fill["price_ts_ns"] == stamped:
+                fill["volume"] = float(bar.volume)
+
+    def _target_record(self) -> PeriodStops | None:
+        """What the period target did over the run, as the run records it
+        (`kanso.criteria.run.CardRun.period_stops`); `None` without a target.
+
+        Read once the run has ended — on a stage node after its own flatten, whose cost is then
+        in the open week's P&L, a flatten that is the stage's and stops no week; on a node a halt
+        ended, which flattens nothing, where the halt left the sleeve: `balance` with what it
+        holds never closed, each name marked at the last price the sleeve was handed of it — a
+        fill struck after that price at that price, never its own — and a name it was handed no
+        price of at all at its own split-aware cost. The open week reads as stopped only when
+        its own stop is in force, not while a stop of the week before waits for the sleeve to be
+        flat. A week a stage restart resumed is open from the run's first instant
+        (`_target_resume`), so a run handed no point after its warmup records it all the same,
+        and records an empty `PeriodStops` only when it resumed none.
+        """
+        if self._period_target is None:
+            return None
+        last = None
+        if self._target_next:
+            last = OpenPeriod(
+                opening_ns=self._target_open,
+                anchor=self._target_anchor,
+                threshold=self._target_threshold,
+                pnl=self.balance - self._target_anchor,
+                stopped=self._target_until == self._target_next,
+            )
+        return PeriodStops(
+            openings=list(self._target_openings),
+            stops=[stop.record() for stop in self._target_stops],
+            last=last,
+        )
 
     def _on_restated(self, restated: Any) -> None:
         """Take in a split the venue has just applied, as `kanso.nautilus.actions` announces it.
@@ -1476,8 +1944,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         for event in later:
             key = event.instrument_id.value
             multiplier = self._multiplier_of(event.instrument_id)
-            qty = float(event.last_qty)
-            signed = qty if event.order_side == OrderSide.BUY else -qty
+            signed = self._signed(event)
             price = self._print_now(key)
             mark = float(event.last_px) if price is None else price
             worth[key] = worth.get(key, 0.0) - signed * mark * multiplier
@@ -1487,6 +1954,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
     # --- lifecycle -----------------------------------------------------------
 
     def _start(self) -> None:
+        self._target_resume()
         self.subscribe_universe()
         self._ledger.update(
             (order.client_order_id, _Tracked(order))
@@ -1612,6 +2080,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         self._printed(key, float(bar.close), int(bar.ts_event), int(bar.ts_init))
         if not self._is_extra_bar(bar):
             self._last_bar[key] = bar
+            if self._target_unread:
+                self._target_volume(key, bar)
             self._observe_price(key, float(bar.close), int(bar.ts_event))
         if self._held():
             self._pending.append((bar, None, None))
@@ -1642,6 +2112,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         ts_event = int(tick.ts_event)
         self._last_print[key] = mid
         self._print_ns[key] = ts_event
+        if key in self._target_due:
+            self._target_due[key] = True
         mark = self._mark_at.get(key)
         if mark is None or ts_init > mark[0] or (ts_init == mark[0] and mid > mark[1]):
             self._mark_at[key] = (ts_init, mid)
@@ -1840,21 +2312,18 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
     def handle_data(self, data: object) -> None:
         if isinstance(data, KansoCrossSection):
             ledger = self._book_ledger
-            if ledger is None:  # a sleeve run alone: what the book's branch does without one
-                if self._pending:
-                    self._flush_one()
-                if not self._pending:
-                    self._consult_due()
-                return
-            ledger.running.append(self)
+            if ledger is not None:
+                ledger.running.append(self)
             try:
                 if self._pending:
                     self._flush_one()
                 if not self._pending:
                     self._consult_due()
-                ledger.marked(self, data)
+                if ledger is not None:
+                    ledger.marked(self, data)
             finally:
-                ledger.running.pop()
+                if ledger is not None:
+                    ledger.running.pop()
             return
         ts_init = getattr(data, "ts_init", None)
         if isinstance(ts_init, int):
@@ -1933,13 +2402,25 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             self._consult_overlay(instrument_id, last_bar=last_bar, price=price)
 
     def _dispatch_bar(self, bar: Bar) -> None:
+        """Hand a bar to the author, then ask for the exits owed and the exit rules; a bar of
+        a finer grain an attached overlay reads is handed to the overlays alone.
+
+        The period target is read at that bar too, but only for its hit (`_target_step`): the
+        bar moves `balance` as any print does, so a week it takes to the target is stopped
+        before the overlays are consulted on it, and a clip they ask there is held to the
+        stopped week. The flatten, and the lift at the next week, wait for a point handed to
+        the author, as what the order rate holds back does."""
         self._data_time = int(bar.ts_event)
         instrument_id = bar.bar_type.instrument_id
         if self._is_extra_bar(bar):
+            if self._period_target is not None and self._target_until is None:
+                self._target_step()
             self._overlay_due = (instrument_id, bar, float(bar.close))
             return
         self._pay_rated()
         self._send_behind_modify()
+        if self._period_target is not None:
+            self._target_step()
         super().handle_bar(bar, False)
         self._pay_owed()
         self._consult_exit(instrument_id)
@@ -1959,6 +2440,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             self._pay_rated()
         if self._behind_modify:
             self._send_behind_modify()
+        if self._period_target is not None:
+            self._target_step()
         super().handle_quote_tick(tick, False)
         if self._owed:
             self._pay_owed()
@@ -1975,6 +2458,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             self._pay_rated()
         if self._behind_modify:
             self._send_behind_modify()
+        if self._period_target is not None:
+            self._target_step()
         super().handle_trade_tick(tick, False)
         if self._owed:
             self._pay_owed()
@@ -1988,6 +2473,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         self._observe(key, int(getattr(data, "ts_event", self._data_time)), None)
         self._pay_rated()
         self._send_behind_modify()
+        if self._period_target is not None:
+            self._target_step()
         super().handle_data(data)
         self._pay_owed()
         if instrument_id is not None:
@@ -2001,6 +2488,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         latest by availability, and of one instant's, the greatest."""
         self._last_print[key] = price
         self._print_ns[key] = ts_event
+        if key in self._target_due:
+            self._target_due[key] = True
         self._balance_at_quote_traded[key] = (price, ts_event)
         held = self._mark_at.get(key)
         if held is None or ts_init > held[0] or (ts_init == held[0] and price > held[1]):
@@ -2151,6 +2640,14 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         self._check_booked(order, "submit_order")
         self._check_hand_built(order)
         kind = self.classify(order)
+        if (
+            self._target_until is not None
+            and closing is None
+            and (opening or not self._target_sends((order,)))
+        ):
+            self._forget_clip(order)
+            self._target_drop()
+            return
         exiting = self._command_bucket is not None and (
             closing is not None or (not opening and kind != ENTRY and not self._opens(order))
         )
@@ -2165,6 +2662,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         self._command_spend(SUBMIT, exiting=exiting)
         self._intents.append(self._intent(order))
         self._track(order)
+        self._target_note(order)
         super().submit_order(order, position_id, client_id, params)
         if kind == ENTRY and not self._hedging:
             self._place_hedges(ctx)
@@ -2184,13 +2682,22 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         the position the sleeve's orders on their way leave (`_opens`) — is dropped whole and
         each of its orders counted as refused, as an entry is; one whose first order is an exit
         is refused, since kanso owes an exit only as `submit_exit` sized it, and an order of a
-        list is not."""
+        list is not.
+
+        While a period target has stopped the sleeve, the list is read order by order, not by
+        its first: it is dropped whole, each order counted, when any of its orders would not go
+        as `submit_order` reads it sent alone after the ones before it (`_target_sends`). So an
+        exit with an entry behind it — the flip of a name written as a list, or another name's
+        entry — sends nothing, and neither does a list whose exits add up past flat."""
         if self._warming():
             return
         orders = list(order_list.orders)  # type: ignore[attr-defined]
         self._check_booked(orders[0], "submit_order_list")
         self._check_hand_built(orders[0])
         kind = self.classify(orders[0])
+        if self._target_until is not None and not self._target_sends(orders):
+            self._target_drop(len(orders))
+            return
         exiting = self._command_bucket is not None and kind != ENTRY and not self._opens(orders[0])
         if not self._command_spend(SUBMIT, len(orders), exiting=exiting, ask=True):
             if not exiting:
@@ -2211,6 +2718,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         for order in orders:
             self._intents.append(self._intent(order))
             self._track(order)
+            self._target_note(order)
         super().submit_order_list(order_list, position_id, client_id, params)
         if kind == ENTRY and not self._hedging:
             self._place_hedges(ctx)
@@ -2398,7 +2906,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         params: dict[str, object] | None = None,
     ) -> None:
         """Hand the engine's own `modify_order` the modify unchanged, for a sleeve run alone: it
-        is held neither to the room nor to what the book funds (`docs/backlog.md` row 123).
+        is held neither to the room nor to what the book funds.
         In a book it is refused (`_check_booked`), since it would move an order the book or
         `submit_exit` sized past what either left it.
 
@@ -2418,16 +2926,47 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         another type — which the rate reads nothing of, so the engine raises its own error for
         it, as it did before the keys existed: in nautilus_trader 1.231.0
         `Strategy.modify_order` takes an `Order` and refuses `None` with `Condition.not_none`
-        (`trading/strategy.pyx`), a `TypeError` either way."""
+        (`trading/strategy.pyx`), a `TypeError` either way. A quantity that is not a
+        `Quantity` — a count of shares as an `int` — is read as a change and asked of the rate
+        as on every hypothesis, and nothing else is read of it, under a period target too: the
+        engine's typed `quantity` parameter refuses it with a `TypeError` naming the argument.
+
+        Under a period target every modify kanso hands the engine with a `Quantity` is noted
+        with the quantity it asks, in any week, kept until the venue closes the order
+        (`_target_asked`): the order reads only the venue's last answer, and under a latency
+        longer than the wait for a name's next print a modify sent before the hit, or a shrink
+        sent while stopped, can still be on its way — the venue applying them in the order
+        sent, the order can still come to hold any quantity asked. While a period target has
+        stopped the sleeve, a modify the engine would send that asks a quantity above the least
+        the order holds or has been asked to hold is dropped before the rate is asked, and
+        counted with the stopped week's drops, on either side and whatever it asks above it: a
+        growth, and a regrowth behind a shrink the venue has yet to apply alike. The order
+        stays as it was, so it can close no more than it could when it went. The harness
+        flattens what the sleeve holds, so a stopped week never needs an order larger."""
         self._check_booked(order, "modify_order")
         if (
             isinstance(order, Order)
             and _modify_sends(order, quantity, price, trigger_price)
             and not self._never_sent(order)
-            and not self._command_spend(MODIFY)
         ):
-            self._drop_rate(MODIFY)
-            return
+            asked = (
+                quantity.as_decimal()
+                if self._period_target is not None and isinstance(quantity, Quantity)
+                else None
+            )
+            key = order.client_order_id
+            if asked is not None:
+                least, most = self._target_asked.get(key, (asked, asked))
+                if self._target_until is not None and asked > min(
+                    least, order.quantity.as_decimal()
+                ):
+                    self._target_drop()
+                    return
+            if not self._command_spend(MODIFY):
+                self._drop_rate(MODIFY)
+                return
+            if asked is not None:
+                self._target_asked[key] = (min(least, asked), max(most, asked))
         super().modify_order(order, quantity, price, trigger_price, client_id, params)
 
     def _hedge_order(self, leg: Hedge) -> object | None:
@@ -2501,7 +3040,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
                 budget,
                 price * multiplier,
                 float(instrument.price_increment) * multiplier,
-                self.cost_rate_at(price, multiplier, float(instrument.price_increment)),
+                self.cost_rate_at(price, multiplier, float(instrument.price_increment), key),
             )
             quantity = self._quantise(instrument, raw)
             if quantity is None:
@@ -2521,11 +3060,19 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         key = order.instrument_id.value  # type: ignore[attr-defined]
         return any(order is held for held in self._clip_orders.get(key, ()))
 
+    def _forget_clip(self, order: object) -> None:
+        """Take an order dropped unsent off the clip ledger, if it is a clip: `_clip_order` keeps
+        a clip before it is sent, and one never sent holds nothing, so kept it would read as
+        in flight for the rest of the run — the overlay's next clip on that side placing
+        nothing, and one on the other side or in another name refused (`clip_direction`,
+        `one_clip`). The rate's drop (`_short_of_rate`) and a stopped week's (`submit_order`)
+        forget one so."""
+        key = order.instrument_id.value  # type: ignore[attr-defined]
+        if self._is_clip(order):
+            self._clip_orders[key] = [held for held in self._clip_orders[key] if held is not order]
+
     def _clips_filled(self, key: str) -> float:
-        orders = self._clip_orders.get(key)
-        if not orders:
-            return 0.0
-        return sum((_signed(order, filled=True) for order in orders), 0.0)
+        return sum((_signed(order, filled=True) for order in self._clip_orders.get(key, ())), 0.0)
 
     def _clips_intended(self, key: str) -> float:
         return self._clips_filled(key) + sum(
@@ -2762,10 +3309,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         """
         if count <= 0:
             return True
-        now = self._data_time
-        if now < self._command_ns:
-            now = self._command_ns
-        self._command_ns = now
+        now = self._command_ns = max(self._data_time, self._command_ns)
         bucket = self._command_bucket
         if bucket is not None:
             if kind != CANCEL and not exiting and (self._waiting() or self._exit_waits()):
@@ -2900,10 +3444,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             self._owe(key, order.side, closing[0], closing[1])
             return
         if not exiting:
-            if self._is_clip(order):
-                self._clip_orders[key] = [
-                    held for held in self._clip_orders[key] if held is not order
-                ]
+            self._forget_clip(order)
             self._drop_rate(SUBMIT)
             return
         if self._hedging or self._is_clip(order):
@@ -2948,6 +3489,119 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             held = self._left(key, held)
         signed = -float(order.quantity) if side == OrderSide.SELL else float(order.quantity)
         return abs(held + signed) >= abs(held)
+
+    def _target_room(self, order: Any) -> Decimal:
+        """What is left to close on an order's side of its name while a period target has
+        stopped the sleeve: the rule `submit_exit` sizes an exit by, never past flat, counting
+        the exits still working, read for an order it did not size.
+
+        The position is read filled, in the scope `classify` reads it in — an unsized sleeve's
+        whole, its overlays' clips in it; under a sizing rule a clip's own, or the sleeve's own
+        without its clips, each a sum of floats read at the name's size precision (`_target_exact`).
+        From it come an exit the rate owes at market (`_left`), which stands for a market order
+        the rate held back, and every order of the same scope still working on the closing side
+        (`_working`): resting at a limit or a stop, read as if it filled, in flight to the
+        venue, or waiting on a cancel that has not landed, each at the most it could still
+        close (`_target_leaves`). On the side that opens, or with nothing held, nothing is
+        left."""
+        key = order.instrument_id.value
+        clip = self.sized and self._is_clip(order)
+        if self.sized:
+            filled = self._clips_filled(key) if clip else self._own_filled(key)
+            net = self._target_exact(order.instrument_id, filled)
+        else:
+            net = self._own_position(order.instrument_id)
+        side = OrderSide.SELL if net > 0 else OrderSide.BUY
+        if not net or order.side != side:
+            return Decimal(0)
+        clipped = {each.client_order_id for each in self._clip_orders.get(key, ())}  # type: ignore[attr-defined]
+        working = [
+            each
+            for each in self._working(key, side, clips=not self.sized or clip)
+            if not clip or each.client_order_id in clipped
+        ]
+        gone = 0.0 if clip else abs(float(net)) - abs(self._left(key, float(net)))
+        held = abs(net)
+        return (
+            held
+            - self._target_exact(order.instrument_id, gone)
+            - self._target_leaves(working, held)
+        )
+
+    def _target_exact(self, instrument_id: InstrumentId, quantity: float) -> Decimal:
+        """A quantity summed or taken apart in floats, read at its name's size precision, so
+        that a sum an ulp short of a quantity held — `0.3 - 0.1` — reads as that quantity."""
+        precision = self.cache.instrument(instrument_id).size_precision
+        return Decimal(repr(round(quantity, precision)))
+
+    def _target_leaves(self, orders: Sequence[Any], held: Decimal) -> Decimal:
+        """What this sleeve's orders still working on the closing side of a position of `held`
+        can close between them, as an exit is sized beside them (`_close`, `_target_room`):
+        outside a stopped week, each order's unfilled quantity (`_leaves`).
+
+        While a period target has stopped the sleeve each is read at the most it could still
+        close. An order kanso handed the engine a modify of with a `Quantity` is read at no
+        less than the most any of those modifies asked (`_target_asked`), less what it has
+        filled, until the venue closes it: the order reads only the venue's last answer, and a
+        modify sent before the hit, or a shrink and a regrowth behind it, can still be on its
+        way when the week stops, under a latency longer than the wait for the name's next
+        print. kanso cannot tell from the order when none is: in nautilus_trader 1.231.0 an
+        order takes a modify while one is pending (`PENDING_UPDATE` to `PENDING_UPDATE`) and
+        returns to the status it had before them at the venue's first answer (`Order.apply` in
+        `model/orders/base.pyx`), and the venue answers some orders with an `OrderUpdated` no
+        modify asked for — a reduce-only order cut to the position, an order in the quote's
+        currency turned into shares (`backtest/engine.pyx`). So a modify the venue refused, or
+        a growth it has since shrunk, is read larger than the order is until it closes, which
+        sizes an exit beside it smaller and never past flat; every order working at the hit is
+        cancelled there, so it closes once its cancel lands. An order sized in the quote's
+        currency that the venue has not yet turned into shares is read as closing all of
+        `held`, since the shares it fills are known only at a price: in nautilus_trader 1.231.0
+        the venue converts a priced or a market order as it takes it, at the order's own price
+        or the best one opposite, and a stop or a trailing order only as it fills
+        (`_convert_quote_to_base_quantity` in `backtest/engine.pyx`). So an order built by hand
+        beside either is not sent, and an exit at market beside either is owed until the venue
+        has answered it."""
+        if self._target_until is None:
+            return _leaves(orders)
+        read = Decimal(0)
+        for order in orders:
+            if order.is_quote_quantity:
+                return held
+            leaves = order.leaves_qty.as_decimal()
+            asked = self._target_asked.get(order.client_order_id)
+            if asked is not None:
+                leaves = max(leaves, asked[1] - order.filled_qty.as_decimal())
+            read += leaves
+        return read
+
+    def _target_sends(self, orders: Sequence[Any]) -> bool:
+        """Whether a stopped week sends orders `submit_exit` did not size — one order, or each
+        of a list: only when each is sized in shares and closes no more of its name than is
+        left to close (`_target_room`) once the list's orders before it in that name have
+        filled, every one of them read as if it filled, as a resting order is. So an order
+        that opens, one that would carry the position past flat into the other side — larger
+        or smaller — one beside a working exit that already closes what it would, one sized
+        in the quote's currency, whose shares are known only at the price it fills at, and one
+        contingent on another — a parent or a child of one-triggers-other, one-cancels-other or
+        one-updates-other — are not sent, alone or in a list (`submit_order`,
+        `submit_order_list`). A child waits on its parent, and one whose parent is in another
+        name is left out of what is working until that parent fills (`_not_yet_live`), so an
+        exit beside it would be sized as if it were not there and both sell once the parent
+        fills; the harness flattens what is held, so a stopped week never needs one."""
+        ahead: dict[str, Decimal] = {}
+        for order in orders:
+            key = order.instrument_id.value
+            asked = order.quantity.as_decimal()
+            room = self._target_room(order) - ahead.get(key, Decimal(0))
+            if (
+                order.is_quote_quantity
+                or order.contingency_type != ContingencyType.NO_CONTINGENCY
+                or order.parent_order_id is not None
+                or asked > room
+            ):
+                return False
+            ahead[key] = ahead.get(key, Decimal(0)) + asked
+        return True
 
     def _left(self, key: str, held: float) -> float:
         """`held`, this sleeve's intended position in a name, once the exit the rate owes on it
@@ -3078,6 +3732,33 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         if self._command_deferred:
             self._send_deferred()
 
+    def _target_close(self, position: Any) -> None:
+        """Close a position for a stage node's flatten after its window's last point, which no
+        stopped week holds.
+
+        The flatten is the stage's, not the sleeve's (`kanso.nautilus.node`), and must go out
+        whole however the week stands, or the stage stops holding a position no restart
+        inherits. Read against what a stopped week leaves to close (`_target_sends`) it would
+        not: that counts an order whose cancel the flatten has just sent and that has not
+        landed under a latency, and an exit the order rate still owes, and leaves out a clip
+        the position carries, so the close was dropped whole and the stage stopped long. It is
+        sent as an exit kanso sized, as `submit_exit` marks its own (`_command_closing`). In
+        nautilus_trader 1.231.0 `Strategy.close_position` sends a reduce-only market order of
+        the position's quantity through `submit_order` (`trading/strategy.pyx`), and the
+        simulated venue holds a reduce-only fill to an open position in the name
+        (`kanso.nautilus.facts`), so it closes no more than is held. Without a target it is
+        `close_position`, sent as before the key existed. Its fills are the stage's and no
+        stop's, so a stopped week records none of them (`_target_note`). A researched strategy
+        may not reach it (`kanso.criteria.integrity.DENIED_TARGET`).
+        """
+        self._command_closing = (None, None)
+        self._target_staged = True
+        try:
+            self.close_position(position)
+        finally:
+            self._command_closing = None
+            self._target_staged = False
+
     # --- cost-aware helpers: where exposure is enforced ---------------------
 
     def submit_entry(
@@ -3134,6 +3815,9 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
                     edge_bp,
                     {"notional": notional, "qty": qty, "price": price},
                 )
+            return None
+        if self._target_until is not None and not self._warming():
+            self._target_drop()
             return None
         if self.sized:
             return self._sized_entry(instrument, resolved_id, resolved_side, notional, qty, price)
@@ -3205,7 +3889,11 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         The child of an exit sent one-triggers-other counts in full from the start: its parent
         is on the same side of the same name, and its fill releases the child to close more.
         A child whose parent is in another name counts once that parent has filled any of it
-        (`_not_yet_live`).
+        (`_not_yet_live`). While a period target has stopped the sleeve each counts at the most
+        it could still close (`_target_leaves`): one kanso sent a modify of, at no less than
+        the most any of those modifies asked until the venue closes it, and one sized in the
+        quote's currency the venue has not yet turned into shares, as closing the whole
+        position.
 
         An exit at market cancels this sleeve's own limit or stop orders resting at the
         venue on the closing side when they would leave it less than asked. With no latency
@@ -3334,7 +4022,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             self.budget,
             reference * multiplier,
             increment * multiplier,
-            self.cost_rate_at(reference, multiplier, increment),
+            self.cost_rate_at(reference, multiplier, increment, key),
         )
         ctx = self._context(instrument_id, side, raw, None, "MARKET")
         self._entry_answers = self._ask_overlays(ctx)
@@ -3415,7 +4103,9 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         clips: bool,
     ) -> object | None:
         """Close up to `qty` of a signed position of `net`, less what this sleeve's orders
-        still working on the closing side will close (`submit_exit` states the rule)."""
+        still working on the closing side will close (`submit_exit` states the rule), read as a
+        stopped week reads them while a period target has stopped the sleeve
+        (`_target_leaves`)."""
         key = instrument_id.value
         self._forget(key, OrderSide.NO_ORDER_SIDE, ruled=self._exiting)
         if net == 0:
@@ -3423,7 +4113,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         side = OrderSide.SELL if net > 0 else OrderSide.BUY
         asked = float(abs(net)) if qty is None else min(abs(qty), float(abs(net)))
         working = self._working(key, side, clips=clips)
-        if price is None and float(abs(net) - _leaves(working)) < asked:
+        if price is None and float(abs(net) - self._target_leaves(working, abs(net))) < asked:
             for order in working:
                 if order.order_type == OrderType.MARKET:
                     continue
@@ -3432,7 +4122,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
                 elif _held_open(order) or order.is_emulated:
                     self.cancel_order(order)
             working = self._working(key, side, clips=clips)
-        quantity = self._quantise(instrument, min(asked, float(abs(net) - _leaves(working))))
+        left = float(abs(net) - self._target_leaves(working, abs(net)))
+        quantity = self._quantise(instrument, min(asked, left))
         sent = 0.0 if quantity is None else float(quantity)
         whole = self._quantise(instrument, asked)
         short = 0.0 if whole is None else float(whole) - sent
@@ -3581,7 +4272,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         cancels only what was sent does. With no rate stated such a cancel is held back as any
         order not yet handed over is, as before the keys existed, and sent once the strategy
         submits that same object, which the backtest engine answers as not found and a node
-        obeys (`docs/backlog.md` row 236).
+        obeys.
         """
         self._forget(order.instrument_id.value, order.side, priced_only=True)
         if _never_rests(order) or (self._command_bucket is not None and self._never_sent(order)):
@@ -3721,10 +4412,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         order never submitted at all. Its cancel is sent once the order leaves `INITIALIZED`.
         For an order never submitted that the strategy then submits, that same object, the two
         paths part there: the backtest engine answers the cancel as not found, and the order
-        rests and fills, where a node obeys it (`docs/backlog.md` row 236). Under a stated
-        `orders_per_minute` an order never handed to the engine is not held here:
-        `cancel_order` sends nothing for it (`_never_sent`), so a strategy whose entries the
-        rate drops does not keep every one it cancels.
+        rests and fills, where a node obeys it. Under a stated `orders_per_minute` an order
+        never handed to the engine is not held here: `cancel_order` sends nothing for it
+        (`_never_sent`), so a strategy whose entries the rate drops does not keep every one it
+        cancels.
         """
         current = self._current(order)
         if current.status != OrderStatus.INITIALIZED:
@@ -3763,6 +4454,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         try:
             if isinstance(event, OrderFilled):
                 self._fill_arrived(event)
+                if self._target_until is not None:
+                    self._target_due[event.instrument_id.value] = False
             self._arrived(event)
             super().handle_event(event)
             client_order_id = getattr(event, "client_order_id", None)
@@ -3775,6 +4468,20 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
                     super().cancel_order(current, client_id, params)
             if client_order_id in self._awaiting:
                 self._answered(client_order_id)
+            if (
+                client_order_id in self._target_asked
+                and self.cache.order(client_order_id).is_closed
+            ):
+                del self._target_asked[client_order_id]
+            stop = self._target_sent.get(client_order_id)
+            if stop is not None:
+                if isinstance(event, OrderFilled):
+                    self._target_filled(stop, event)
+                # nautilus_trader 1.231.0 hands the strategy an order's `OrderInitialized`
+                # before the cache holds the order (measured on a card): nothing to close yet.
+                found = self.cache.order(client_order_id)
+                if found is not None and found.is_closed:
+                    del self._target_sent[client_order_id]
         finally:
             if ledger is not None:
                 ledger.running.pop()
@@ -3874,19 +4581,15 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         `clips` counts the attached overlays' clips as well, for a reading of the whole net
         position rather than the sleeve's own share of it.
         """
-        working = []
-        for entry in self._ledger.values():
-            order = self._current(entry.order)
-            if (
-                order.side != side
-                or order.instrument_id.value != key
-                or self._spent(order)
-                or (not clips and self._is_clip(entry.order))
-                or self._not_yet_live(order)
-            ):
-                continue
-            working.append(order)
-        return working
+        return [
+            order
+            for entry in self._ledger.values()
+            if (order := self._current(entry.order)).side == side
+            and order.instrument_id.value == key
+            and not self._spent(order)
+            and (clips or not self._is_clip(entry.order))
+            and not self._not_yet_live(order)
+        ]
 
     def _spent(self, order: Any) -> bool:
         """Whether an order of this sleeve's can no longer fill: the venue has closed it, the
@@ -3912,8 +4615,15 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         counts in full like any order working there. A child whose parent is in another name
         is left out until that parent fills: the venue holds it pending and an exit at market
         cannot cancel it, so counted it would keep the exit of its own name from going out
-        for as long as the other name's parent rests (`docs/backlog.md` row 206 says what the
-        count leaves out).
+        for as long as the other name's parent rests. What the count leaves out, the parent's
+        fill releases at the child's own quantity, so a child larger than the bracket entry it
+        closes, or one whose parent is in another name, carries an exit at market sent beside
+        it past flat. Measured at 0 and at 20 ms: on 2026-10-17, a long of 100 that sent a buy
+        of 10 one-triggers-other with a marketable sale of 200 under it, and an exit at market,
+        sold 300 of the 110 it held; on 2026-10-18, a sale of 100 one-triggers-other under a
+        sale in another name, and an exit at market on a later quote, sold 200 of a long of 100
+        once the other name's sale filled. A sizing rule denies a researched strategy
+        `submit_order_list`, and in a book a member's list is refused as `book_entry`.
 
         In nautilus_trader 1.231.0 the venue keeps a child `SUBMITTED` with no venue order id
         while its parent is accepted or triggered, and processes it on the parent's first
@@ -3995,13 +4705,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             price = self._price_now(name)
             if price is None:
                 position = positions.get(name)
-                price = (
-                    0.0
-                    if position is None
-                    else splits.ledger(
-                        splits.moves_of(position, tuple(self._restated.get(name, ())))
-                    ).basis
-                )
+                price = 0.0 if position is None else _basis(position, self._restated.get(name, ()))
             total += abs(quantity) * price * self._multiplier_of(name)
         return total
 
@@ -4043,9 +4747,9 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         stated width, or the last quoted one."""
         price = self._last_print.get(key)
         rate = (
-            self.cost_rate_at(price, self._multiplier_of(key), self._increment_of(key))
+            self.cost_rate_at(price, self._multiplier_of(key), self._increment_of(key), key)
             if price
-            else self.cost_rate
+            else self._cost_rate(key)
         )
         if self._charges.get("spread") == "quotes":
             quote = self._last_quote.get(key)
@@ -4206,9 +4910,9 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         the venue applied there — as the extraction reads it (`kanso.nautilus.backtest.Marks`).
         A fill already booked is struck again, and the difference booked.
 
-        The engine hands a sleeve a fill before the point the venue made it on (row 212 of
-        `docs/backlog.md`), so a fill a quote made arrives against the quote before that one,
-        and is put right here, when its quote is delivered."""
+        The engine hands a sleeve a fill before the point the venue made it on, so a fill a
+        quote made arrives against the quote before that one, and is put right here, when its
+        quote is delivered."""
         for event_id, event in self._open_fills.items():
             if event.instrument_id.value != key or int(event.ts_event) < ts_ns:
                 continue
@@ -4273,7 +4977,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             qty,
             float(self._charges.get("commission_bps") or 0.0),
             float(self._charges.get("slippage_bps") or 0.0),
-            self._half_of(quote),
+            self._half_of(quote, event),
             _maker_bps(self._charges),
             float(self._charges.get("commission_per_share") or 0.0),
             maker=maker,
@@ -4286,11 +4990,28 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             touched=self._levelled or at_touch(px, sell=sell, quote=quote),
         )
 
-    def _half_of(self, quote: tuple[float, float] | None) -> float:
-        """Half the spread one fill pays: the stated width, or under `spread: quotes` the half
-        of the quote it is read against — the stated width when there is none before it."""
+    def _half_of(self, quote: tuple[float, float] | None, event: Any) -> float:
+        """Half the spread one fill pays: the stated width, under `spread: quotes` the half of
+        the quote it is read against — the stated width when there is none before it — and
+        under `spread: dated` the half its row states for the instant the venue struck its
+        price at, read off the record the extraction reads (`kanso.nautilus.struck`), or the
+        fill's own where the venue had applied nothing of its name."""
+        spread = self._charges.get("spread")
+        if spread == "dated":
+            if not self._spread_rows or self._spread_struck is None:
+                raise PreconditionError(
+                    f"costs.spread: dated and {self._cfg.hyp_id}'s sleeve was handed no table, "
+                    "so its balance would charge no spread where the runner charges one",
+                    remedy="run the sleeve through a kanso runner, which hands it the table",
+                )
+            at = self._spread_struck.at(event)
+            return dated_half_spread(
+                self._spread_rows,
+                event.instrument_id.value,
+                int(event.ts_event) if at is None else at,
+            )
         fixed = fixed_half_spread(self._charges.get("fixed_bps"))
-        if self._charges.get("spread") != "quotes" or quote is None:
+        if spread != "quotes" or quote is None:
             return fixed
         return quote_half_spread(*quote)
 
@@ -4304,13 +5025,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         one of the sleeve's own names finds the name in the table `held` reads.
         """
         instrument_id = position.instrument_id
-        key = self._kept_names.get(instrument_id)
-        if key is None:
-            key = instrument_id.value
+        key = self._kept_names.get(instrument_id) or instrument_id.value
         price = self._print_now(key)
         if price is None:
-            applied = tuple(self._restated.get(key, ()))
-            price = splits.ledger(splits.moves_of(position, applied)).basis
+            price = _basis(position, self._restated.get(key, ()))
         return float(position.signed_qty) * price * self._multiplier_of(instrument_id)
 
     def _multiplier_of(self, instrument_id: InstrumentId | str) -> float:
@@ -4715,13 +5433,10 @@ def _kept_plain(cls: type) -> bool:
     """
     plain = _PLAIN.get(cls)
     if plain is None:
-        plain = _PLAIN[cls] = False
         for klass in cls.__mro__:
-            if klass is KansoStrategy:
-                plain = _PLAIN[cls] = True
+            if klass is KansoStrategy or not _CONTEXT_READS.isdisjoint(vars(klass)):
                 break
-            if not _CONTEXT_READS.isdisjoint(vars(klass)):
-                break
+        plain = _PLAIN[cls] = klass is KansoStrategy
     return plain
 
 

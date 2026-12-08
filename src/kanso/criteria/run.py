@@ -7,8 +7,9 @@ gates, composition expectations and the realised paper and live objectives alike
 
 The shapes are deliberately flat and immutable: a `Fill` is one execution with the cost
 the runner applied to it, a `Trade` is a closed position with the fills that made it, a
-`FundingPayment` is one perpetual's funding settlement on what was held at it, and a
-`CardRun` is a window's worth of all three plus the period-end equity curve. A position
+`FundingPayment` is one perpetual's funding settlement on what was held at it, an
+`Adjustment` is one split the venue applied to what was held, and a `CardRun` is a window's
+worth of all four plus the period-end equity curve. A position
 still open when the window closes keeps its unrealised profit — and what it paid and was
 paid in funding — in `equity` but is not a trade, because a trade is a closed position.
 
@@ -27,12 +28,13 @@ read, so this arithmetic is the noise floor of the whole loop.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from kanso.errors import ValidationError
-from kanso.schemas import parse_duration
+from kanso.schemas import PeriodStops, parse_duration
 
 NS_PER_SECOND = 1_000_000_000
 NS_PER_DAY = 86_400 * NS_PER_SECOND
@@ -61,12 +63,18 @@ class Held:
     what neither `Fill.notional` (traded value, struck at one price) nor `Trade.notional`
     (opening value, a cost basis) says. One entry per instrument per period, and only for
     an instrument actually held: a flat instrument is not a position.
+
+    `notional` is an absolute, so `below_zero` says what it cannot: that the mark the runner
+    valued the position at was under zero — a future's, say — and the position's worth is
+    `qty` times the notional over `abs(qty)`, turned negative. A holding recorded before
+    runs said so reads as at or above zero.
     """
 
     ts_ns: int
     instrument_id: str
     qty: float
     notional: float
+    below_zero: bool = False
 
 
 @dataclass(frozen=True)
@@ -100,6 +108,15 @@ class Fill:
     record alike; a fill struck at a print or a bar's close inside the quote, or in a name with
     no quote before it, pays both. A fill recorded before the field was kept reads as not
     touched, which is how it was charged.
+
+    `price_ts_ns` is, under a dated spread, the instant the fill's price was struck at — the
+    `ts_event` of its name's last point the venue had applied when it filled, a bar's close or
+    a print's own stamp (`kanso.nautilus.struck`), which under a latency can be another part of
+    the session or another day than the fill's own — whose row and part of the session it was
+    charged (`kanso.nautilus.costs.dated_half_spread`). `None` where no dated spread was
+    charged, and on every fill recorded before the field was kept: no row was read at an
+    instant, so none was kept, and `None` is not the fill's own `ts_ns`, which under a latency
+    is not the instant its price was struck at.
     """
 
     ts_ns: int
@@ -113,6 +130,7 @@ class Fill:
     tick: float = 0.0
     limit: float | None = None
     touched: bool = False
+    price_ts_ns: int | None = None
 
     @property
     def notional(self) -> float:
@@ -139,6 +157,40 @@ class FundingPayment:
     qty: float
     rate: float
     paid: float
+
+
+@dataclass(frozen=True)
+class Adjustment:
+    """One split the venue applied to a position the run held, as the runner booked it.
+
+    `ts_ns` is the instant the venue applied it: the instant the point that carried the
+    market past the split was published at, its `ts_init`, which is when the venue matched
+    that point and every fill it made. `qty` is the signed change the split made to the
+    quantity held — the venue's own `PositionAdjusted.quantity_change`, floored onto the lot,
+    never recomputed from a ratio — and `paid` the cash it paid in lieu of the fraction it
+    left, signed as cash moves: a long is paid and a short pays. `ratio` is the split's,
+    shares held after per share held before, of the split the venue's event names
+    (`kanso.nautilus.splits.applied_by`) — so two splits the venue applies at one point each
+    carry their own — and `None` only for an event that names no split of the schedule the
+    extraction read, which a split the venue applied from that schedule always names.
+    `fills_before` is where it falls among the run's fills of its instrument at `ts_ns`: how
+    many of them the venue had matched before it applied the split, which come first among
+    them in `CardRun.fills`. An order in flight lands at an instant behind its first point,
+    another venue's, say, and a point published at the instant it applied the split can come
+    after another of the name's venue printed before it, so a fill at that instant can be
+    struck in the old shares; one the venue did not order — an adjustment of no split it
+    announced — reads as before them all.
+    The runner books the change into what it holds and the payment into cash at `ts_ns`
+    (`kanso.nautilus.backtest._equity`); a run recorded before runs kept the adjustments
+    carries none, and a reading of it that needs them does without (`fill_path_drawdown_pct`).
+    """
+
+    ts_ns: int
+    instrument_id: str
+    qty: float
+    paid: float
+    ratio: float | None = None
+    fills_before: int = 0
 
 
 @dataclass(frozen=True)
@@ -200,6 +252,26 @@ class CardRun:
     `funding` is every perpetual funding settlement the run booked on a held position, in
     time order — already in the returns and the equity at the end of the period each falls
     in, kept apart because it is a payment on what was held and not a fill cost.
+
+    `adjustments` is every split the venue applied to a held position, in time order (each an
+    `Adjustment`): a quantity no fill changed and the cash paid in lieu, already in the
+    equity and in what `held` holds from the instant each was applied, kept apart because a
+    reading of the run that replays its fills — the path `intraday_drawdown` reads — has to
+    replay them too. Empty for a run that held nothing through a split, and for a run
+    recorded before runs kept them.
+
+    `period_stops` is what the hypothesis's `period_target` did over the run, as the harness
+    that applied it recorded it (`PeriodStops`): every New York week it traded in, each week
+    it stopped — the hit, what the stopped week dropped unsent, the flatten's fills — and the
+    week open at its last point. A run handed no point after its warmup records an empty one,
+    unless a stage restart resumed a week in it: a window handed no point of its own while a
+    stage-mate's names printed records that week, open at its last point, with the stop it
+    resumed under. A stage window with nothing to replay records an empty one, a week its
+    restart would resume included, since it runs no harness. `None` for a hypothesis that
+    declares no target, for a run that crashed and for a card its sizing refused, whose
+    harness's record nothing read, and for a run recorded before runs kept it. It is a record
+    of the path and is in no return: the stops are already in the fills and the equity, and
+    nothing an objective or a gate reads changes with it.
     """
 
     window: tuple[date, date]
@@ -217,6 +289,8 @@ class CardRun:
     carry: tuple[float, ...] = ()
     worst_ratio: tuple[float | None, ...] = ()
     funding: tuple[FundingPayment, ...] = ()
+    period_stops: PeriodStops | None = None
+    adjustments: tuple[Adjustment, ...] = ()
 
     def __post_init__(self) -> None:
         start, end = self.window
@@ -225,6 +299,12 @@ class CardRun:
         parse_duration(self.period, "period")
         if self.capital <= 0:
             raise ValidationError(f"capital: {self.capital} is not above zero")
+        # The venue model is held as the codec stores it and reads it back, so a run carried
+        # in memory and the same run decoded from a measurement compare equal: the model
+        # dumps a dated spread table as a tuple of rows and JSON reads it back as a list, and
+        # a card compared with a best read from the store as a host or a benchmark paired
+        # with none (`records.Measurement.against`).
+        object.__setattr__(self, "venue_model", json.loads(json.dumps(dict(self.venue_model))))
         lengths = {len(self.period_ends_ns), len(self.returns), len(self.equity)}
         if len(lengths) != 1:
             raise ValidationError(
@@ -273,10 +353,15 @@ class CardRun:
     def between(self, opens: int, closes: int) -> CardRun:
         """This run restricted to the half-open instant span `[opens, closes)`.
 
-        Every series is filtered, `held` and `funding` included: `replace` would carry the
-        whole run's holdings into each fold, so a gate reading them fold-wise would judge
-        periods the fold does not contain. A funding payment belongs to the span holding its
-        settlement instant.
+        Every series is filtered, `held`, `funding` and `adjustments` included: `replace`
+        would carry the whole run's holdings into each fold, so a gate reading them fold-wise
+        would judge periods the fold does not contain. A funding payment belongs to the span
+        holding its settlement instant, and a split's adjustment to the span holding the
+        instant the venue applied it. A week of the period target belongs to the span holding its
+        opening, with its stop — a week that opened before the window, as one does where the
+        window opens inside it, to the span that opens with the window — and the week open at
+        the run's last point stays only in a span that runs to the window's end
+        (`PeriodStops.between`), so the folds of a run hold every week it traded in.
         """
         kept = [i for i, ts in enumerate(self.period_ends_ns) if opens <= ts < closes]
         return replace(
@@ -289,7 +374,13 @@ class CardRun:
             fills=tuple(f for f in self.fills if opens <= f.ts_ns < closes),
             held=tuple(h for h in self.held if opens <= h.ts_ns < closes),
             funding=tuple(p for p in self.funding if opens <= p.ts_ns < closes),
+            adjustments=tuple(a for a in self.adjustments if opens <= a.ts_ns < closes),
             cushion=tuple(self.cushion[i] for i in kept) if self.cushion else (),
             carry=tuple(self.carry[i] for i in kept) if self.carry else (),
             worst_ratio=tuple(self.worst_ratio[i] for i in kept) if self.worst_ratio else (),
+            period_stops=None
+            if self.period_stops is None
+            else self.period_stops.between(
+                opens, closes, starts=opens <= self.bounds[0], ends=closes >= self.bounds[1]
+            ),
         )

@@ -22,7 +22,9 @@ from kanso.criteria.integrity import (
     DENIED_MODULES,
     DENIED_NUMPY_FILE,
     DENIED_SCHEDULE,
+    DENIED_SPREAD,
     DENIED_STALE_BASIS,
+    DENIED_TARGET,
     DENIED_UNDER_DEPTH,
     RATE_MARKS,
     SEND_MARKS,
@@ -201,6 +203,61 @@ def test_everything_the_runner_hands_the_harness_for_a_book_policy_is_denied() -
     assert set(vars(sleeve)) <= DENIED_BOOK
 
 
+@pytest.mark.parametrize("name", sorted(DENIED_SPREAD))
+def test_the_dated_spread_table_and_what_reads_it_are_out_of_reach(name: str) -> None:
+    """Each row is a year's median, in force from its first day: a `strategy.py` that read
+    one would know a width the market had not shown yet, so it is discarded."""
+    (problem,) = scan(f"x = self.{name}")
+
+    assert f"attribute '.{name}' is denied" in problem
+    assert "reserve for the spread through `cost_rate`, which reads no date" in problem
+
+
+def test_everything_the_harness_keeps_of_a_dated_spread_is_denied() -> None:
+    """The table the runner hands, and everything the harness keeps or reads it through, is
+    out of reach the moment it is added."""
+    from types import SimpleNamespace
+
+    from kanso.nautilus.cross_section import dated
+    from tests.nautilus.strategy.test_sleeve import config
+
+    handed = SimpleNamespace()
+    dated(handed, (), object())
+    kept = {name for name in vars(KansoStrategy(config())) if name.startswith("_spread")}
+    reading = {name for name in dir(KansoStrategy) if name.startswith("_spread")}
+
+    assert set(vars(handed)) <= DENIED_SPREAD
+    assert kept | reading | {"_half_of", "_charge"} <= DENIED_SPREAD
+
+
+@pytest.mark.parametrize("name", sorted(DENIED_TARGET))
+def test_the_period_target_s_own_state_is_out_of_reach(name: str) -> None:
+    """The week's opening is a clock of where each week starts and the anchor a number the
+    strategy would otherwise strike itself; it reads whether it is stopped, and no more."""
+    (problem,) = scan(f"x = self.{name}")
+
+    assert f"attribute '.{name}' is denied" in problem
+    assert "read whether the week is stopped from `period_stopped`" in problem
+
+
+def test_everything_the_harness_keeps_of_a_period_target_is_denied() -> None:
+    """The rule the runner hands, and everything the harness keeps or reads it through, is
+    out of reach the moment it is added; what the strategy may read is `period_stopped`."""
+    from types import SimpleNamespace
+
+    from kanso.nautilus.cross_section import target
+    from tests.nautilus.strategy.test_sleeve import config
+
+    handed = SimpleNamespace()
+    target(handed, object())
+    kept = {name for name in vars(KansoStrategy(config())) if name.startswith("_target")}
+    reading = {name for name in dir(KansoStrategy) if name.startswith("_target")}
+
+    assert set(vars(handed)) <= DENIED_TARGET
+    assert kept | reading <= DENIED_TARGET
+    assert scan("x = self.period_stopped") == []
+
+
 @pytest.mark.parametrize("name", sorted(DENIED_DEPTH))
 def test_the_harness_s_own_book_under_depth_is_out_of_reach(name: str) -> None:
     """The harness keeps every change of a `depth` book; the author is handed the view."""
@@ -312,6 +369,22 @@ def test_a_depth_sleeve_is_refused_the_clock_and_a_book_of_its_own_asking(line: 
     assert scan(source)
 
 
+def test_a_class_pattern_reads_its_keywords_as_attributes_under_depth_too() -> None:
+    """`case object(subscribe_order_book_deltas=f)` reads the attribute as `.attr` would, so a
+    pattern is refused what the attribute is, on the line the pattern is on."""
+    source = (
+        "class Strategy:\n"
+        "    def on_start(self):\n"
+        "        match self:\n"
+        "            case object(subscribe_order_book_deltas=asked):\n"
+        "                asked()\n"
+    )
+
+    assert scan(source) == []
+    (problem,) = scan(source, depth=True)
+    assert problem.startswith("line 4: attribute '.subscribe_order_book_deltas' is denied under")
+
+
 def test_an_attached_construct_under_depth_may_not_subscribe_the_book() -> None:
     source = (
         "from nautilus_trader.model.identifiers import InstrumentId\n"
@@ -345,6 +418,8 @@ def test_an_attached_construct_under_depth_may_not_subscribe_the_book() -> None:
         'shown = "{0._depth_books[DEMO.XNAS][1].keys}".format(self)',
         'shown = "{0.price:{1.cache}}".format(tick, self)',
         'shown = "{0.__dict__}".format(self)',
+        "match self:\n    case object(__class__=found):\n        pass",
+        "match self:\n    case object(cache=found):\n        pass",
     ],
 )
 def test_a_denied_name_reached_by_another_spelling_is_refused(source: str) -> None:
@@ -730,6 +805,7 @@ def test_assigning_a_name_the_sleeve_base_owns_names_the_name_the_line_and_the_b
             None,
         ),
         ("    @property\n    def balance(self):\n        return 1.0\n", 4, "balance", None),
+        ("    def on_bar(self, bar):\n        self.session = bar\n", 4, "session", None),
     ],
 )
 def test_every_way_of_binding_a_sleeve_name_is_refused(
@@ -1236,19 +1312,19 @@ def test_every_route_past_the_strategy_s_own_methods_is_refused_sized_or_not(
     body: str, refused: str, sized: bool
 ) -> None:
     """Each sent an order, a modify or a fill to the venue in a book at no latency and at
-    20 ms, where the book did not refuse it, and alone (`docs/backlog.md` rows 209 and 210);
+    20 ms, where the book did not refuse it, and alone;
     the scan refuses each by the name it is spelt with, whatever the hypothesis declares."""
     for depth in (False, True):
         problems = scan(ROUTE_HEAD + body, sized=sized, depth=depth)
         assert any(refused in problem for problem in problems), problems
 
 
-ROW_211 = "docs/backlog.md row 211: a route the scan does not follow yet"
+UNFOLLOWED = "a spelling the scan does not follow, listed in kanso.criteria.integrity"
 """Why each case below is an expected failure: a route the scan does not see yet. Each is strict,
 so the day the scan refuses one it passes, the suite fails, and the marker comes off."""
 
 
-@pytest.mark.xfail(strict=True, reason=ROW_211)
+@pytest.mark.xfail(strict=True, reason=UNFOLLOWED)
 @pytest.mark.parametrize(
     "source",
     [
@@ -1287,12 +1363,11 @@ so the day the scan refuses one it passes, the suite fails, and the marker comes
 def test_what_an_allowed_import_hands_out_is_refused_when_it_is_out_of_reach(source: str) -> None:
     """The allow-list matches a path, and an allowed leaf can hold what is not allowed — a
     module, or a class or a function defined in one — while `import a.b` binds the package
-    `a`, whose other submodules are not allowed. Each of these passes the scan today
-    (`docs/backlog.md` row 211); resolving them without importing anything is a follow-up."""
+    `a`, whose other submodules are not allowed. Each of these passes the scan today."""
     assert scan(source) != []
 
 
-@pytest.mark.xfail(strict=True, reason=ROW_211)
+@pytest.mark.xfail(strict=True, reason=UNFOLLOWED)
 @pytest.mark.parametrize(
     "source",
     [
@@ -1304,7 +1379,7 @@ def test_what_an_allowed_import_hands_out_is_refused_when_it_is_out_of_reach(sou
 )
 def test_numpy_s_other_file_functions_are_refused(source: str) -> None:
     """numpy is allowed whole, and `DENIED_NUMPY_FILE` names only some of what in it reaches a
-    file; these pass the scan today (`docs/backlog.md` row 211)."""
+    file; these pass the scan today."""
     assert scan(source) != []
 
 
@@ -1336,8 +1411,8 @@ def test_numpy_s_other_file_functions_are_refused(source: str) -> None:
 def test_what_an_allowed_leaf_hands_out_of_its_own_package_passes(source: str) -> None:
     """The engine's and kanso's allowed leaves hand out what they define elsewhere in their
     own package by design — the engine's enums come from its Rust bindings, `Decision` from
-    kanso's hooks — and a name the file binds again is the file's own: whatever closes row
-    211 must still pass each of these."""
+    kanso's hooks — and a name the file binds again is the file's own: whatever resolves the
+    spellings the scan does not follow must still pass each of these."""
     assert scan(source) == []
 
 

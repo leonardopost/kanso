@@ -153,6 +153,18 @@ PLAN: dict[str, Any] = {
             "rationale": "required; the deployed code path must be the researched one",
         },
         {
+            "id": "walk_forward_consistency",
+            "stage": "cert",
+            "params": pairs({"min_positive_folds": 1}),
+            "rationale": "required; the edge recurs across the research folds",
+        },
+        {
+            "id": "research_plateau",
+            "stage": "cert",
+            "params": pairs({"perturb_pct": 10.0, "keep_fraction": 0.0}),
+            "rationale": "required; the research score survives a move of every parameter",
+        },
+        {
             "id": "book_correlation",
             "stage": "cert",
             "params": pairs({"max_corr": 0.8}),
@@ -169,6 +181,12 @@ PLAN: dict[str, Any] = {
             "stage": "paper",
             "params": pairs({"min_duration": "5d", "horizon_mult": 20.0}),
             "rationale": "a plan reaches the paper stage",
+        },
+        {
+            "id": "forward_holdout",
+            "stage": "paper",
+            "params": pairs({"resolve": 1.0, "min_fraction": 0.0}),
+            "rationale": "required; the forward window, once it resolves the certified value",
         },
         {
             "id": "live_drift",
@@ -246,11 +264,13 @@ def scripted(
     """Point the register at mock models and script the tiers the classes route to.
 
     `classify` and `certify_plan` share the frontier model, so they share one script and
-    are written together; each task class reads its own list from it.
+    are written together; each task class reads its own list from it. Every keep the driver
+    makes is judged as it is made, so the judge answers `ALIGNED` unless told otherwise;
+    `align_check=[]` scripts it with nothing, which the mock answers with an empty object.
     """
     write_register(root)
     write_script(root, "mid", {"propose": CYCLE if propose is None else propose})
-    write_script(root, "cheap", {} if align_check is None else {"align_check": align_check})
+    write_script(root, "cheap", {"align_check": [ALIGNED] if align_check is None else align_check})
     frontier: dict[str, list[Any]] = {
         "certify_plan": [PLAN] if certify_plan is None else certify_plan
     }

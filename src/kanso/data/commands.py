@@ -28,9 +28,9 @@ manifest, and its refusal names the day it stopped on and the backfill that resu
 
 A dataset a snapshot pins is refused an overlapping write, which the catalog enforces at the
 write, and only a load naming it in `supersedes` takes its place — under its own id over the
-same span, which the snapshots before it still cover (`docs/backlog.md` row 232). Backfill
-and sync never rewrite one: a backfilled chunk covers days no held dataset covers, and a
-sync writes a successor dataset recording `supersedes`.
+same span, which the snapshots before it still cover. Backfill and sync never rewrite one: a
+backfilled chunk covers days no held dataset covers, and a sync writes a successor dataset
+recording `supersedes`.
 
 Coverage is what was served, read on the days the instrument's market opened. Every span
 here is the span a loader's points actually covered, never the span that was asked for,
@@ -331,9 +331,9 @@ def load(
     overlapping write into unpinned data needs `replace`, and one into a dataset a
     snapshot pins is refused outright unless `supersedes` names that dataset: the new one
     then takes its place, recorded as its successor, and every snapshot naming the old one
-    stops supporting a certification, only when the successor's id differs
-    (`docs/backlog.md` row 232). A spec that discovers several datasets may supersede
-    only the one named; the rest are written as any load writes them.
+    stops supporting a certification, only when the successor's id differs. A spec that
+    discovers several datasets may supersede only the one named; the rest are written as any
+    load writes them.
 
     A loader declaring `chunk_days` has each discovered dataset written as one dataset per
     chunk of that many days, in order. `supersedes` then goes to one of them: the first
@@ -381,13 +381,12 @@ def load(
                     raise
                 last = max(ref.span[1] for ref in plan)
                 raise _stopped(exc, over, loader_id, spec, last, written) from exc
-    result = Load(loader=loader_id, spec=spec, written=tuple(written))
     store.event(
         LOADED,
         loader_id,
         {"spec": str(spec), "datasets": [item.manifest.dataset_id for item in written]},
     )
-    return result
+    return Load(loader=loader_id, spec=spec, written=tuple(written))
 
 
 def chunk_days(loader: Loader) -> int | None:
@@ -533,13 +532,10 @@ def bytes_per_row(ws: Workspace) -> float | None:
     return written / rows
 
 
-def _rows_per_day(datasets: Iterable[Manifest]) -> float | None:
+def _rows_per_day(datasets: Sequence[Manifest]) -> float | None:
     """The rate the held datasets of a series served at, or `None` when none are held."""
-    rows = 0
-    days = 0
-    for manifest in datasets:
-        rows += manifest.row_count
-        days += (manifest.end - manifest.start).days + 1
+    rows = sum(manifest.row_count for manifest in datasets)
+    days = sum((manifest.end - manifest.start).days + 1 for manifest in datasets)
     return rows / days if days else None
 
 

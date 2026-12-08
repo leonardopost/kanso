@@ -2,9 +2,9 @@
 
 A node knows an execution client by an id in `portfolio.yaml` and by nothing else. This
 module is the join between that id and a running client: the engine asks a factory for a
-client by name, and the factory resolves the workspace, the account's credentials, the
-host that account may address and the one shared rate-limited connection, and hands back
-a client already paired with the account it names.
+client by name, and the factory resolves the workspace, the account's credentials and the
+host that account may address, builds a rate-limited connection, and hands back a client
+already paired with the account it names.
 
 **The account is chosen by the id, not by a flag.** `alpaca_paper` and `alpaca` are two
 separate accounts with two separate pairs of credential variables and two separate hosts,
@@ -19,10 +19,12 @@ it is safe to print, to record and to commit, which matters because a node confi
 is written into a session. The workspace is re-opened from its path because an engine
 configuration must survive being serialised, and a `Workspace` is not.
 
-**One connection for the whole adapter.** The execution client, the live data client and
-the tradability overlay share the transport this broker builds for a workspace, because
-the published rate limit belongs to the account rather than to any one caller: three
-connections would be three times the limit.
+**One connection per client built.** The factory hands each execution client it builds a
+connection of its own (`AlpacaBroker.transport`, which builds a new one on every call), and
+the live data client and the tradability overlay each build one unless handed one. The
+published rate limit belongs to the account rather than to any one caller, so the three
+built in one process would be held to three times the limit; nothing in this version builds
+more than one of them in a process.
 
 NautilusTrader facts (`nautilus_trader 1.231.0`)
 ------------------------------------------------

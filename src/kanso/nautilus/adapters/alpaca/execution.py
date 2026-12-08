@@ -201,7 +201,8 @@ would be given a number in the wrong unit."""
 
 BODY: Final = "body"
 """The transport parameter an order needs. A submission is a request with a JSON body,
-and the shared transport is the only connection this adapter is allowed to open."""
+and the transport this client was built with is the only connection it sends through: it
+never opens one of its own."""
 
 ZERO: Final = Decimal(0)
 
@@ -263,7 +264,7 @@ tables, and are consulted after this one so that a refusal always names one fiel
 
 
 def sender(transport: Transport) -> Transport:
-    """The shared transport, checked once for the one thing this client needs of it.
+    """The client's transport, checked once for the one thing this client needs of it.
 
     Checked here, when the client is built, rather than discovered at the first order:
     a connection that cannot carry a body can read every report in this module and then
@@ -533,7 +534,8 @@ class AlpacaExecutionClient(LiveExecutionClient):
         self._publish(found)
 
     async def _disconnect(self) -> None:
-        """Nothing to close: the connection is the workspace's and is shared."""
+        """Nothing to close: the transport this client sends through is a call and nothing
+        more (`Transport`), with no close of its own."""
 
     async def _query_account(self, command: Any) -> None:
         """Re-read the account and republish it, which is what a query asks for."""
@@ -588,14 +590,10 @@ class AlpacaExecutionClient(LiveExecutionClient):
         """
         wanted = getattr(command, "venue_order_id", None)
         rows = await self._orders(command, open_only=False)
-        found: list[FillReport] = []
-        for row in rows:
-            if wanted is not None and str(row.get("id")) != wanted.value:
-                continue
-            report = self._fill(row)
-            if report is not None:
-                found.append(report)
-        return found
+        found = [
+            self._fill(row) for row in rows if wanted is None or str(row.get("id")) == wanted.value
+        ]
+        return [report for report in found if report is not None]
 
     async def generate_position_status_reports(self, command: Any) -> list[PositionStatusReport]:
         """Every position the broker holds, as position status reports.
@@ -986,12 +984,12 @@ class AlpacaExecutionClient(LiveExecutionClient):
         params: Mapping[str, str] | None = None,
         body: Mapping[str, Any] | None = None,
     ) -> Response:
-        """One request through the shared connection, off the event loop and one at a time.
+        """One request through this client's connection, off the event loop and one at a time.
 
-        Off the loop because the shared transport is synchronous and a live node's loop
-        must not block on a socket; one at a time because the quota lives in the one
-        connection every part of this adapter shares, and a burst of concurrent requests
-        would be a burst against a single account's published limit.
+        Off the loop because the transport is synchronous and a live node's loop must not
+        block on a socket; one at a time because the quota lives in that connection, and a
+        burst of concurrent requests would be a burst against a single account's published
+        limit.
         """
         payload = None if body is None else json.dumps(body, sort_keys=True).encode()
         async with self._gate:

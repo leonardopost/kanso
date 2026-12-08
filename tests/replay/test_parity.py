@@ -24,7 +24,7 @@ from kanso.replay.parity import (
     compare,
     of_sessions,
 )
-from kanso.schemas import Commands
+from kanso.schemas import Commands, PeriodStops
 from kanso.state import StateStore
 from kanso.workspace import Workspace
 from tests.replay.conftest import (
@@ -356,6 +356,111 @@ def test_the_busiest_minute_is_judged_at_no_tolerance_and_the_counts_at_any() ->
     assert counted(one, one).identical
 
 
+WEEK = {
+    "openings": [100, 200],
+    "stops": [
+        {
+            "opening_ns": 100,
+            "anchor": 100_000.0,
+            "threshold": 500.0,
+            "hit_ns": 150,
+            "segment": "rth",
+            "equity": 100_520.0,
+            "dropped": 1,
+            "fills": [
+                {
+                    "ts_ns": 160,
+                    "instrument_id": INSTRUMENT,
+                    "side": "SELL",
+                    "qty": 10.0,
+                    "price": 10.26,
+                    "price_ts_ns": 160,
+                    "segment": "rth",
+                    "volume": 2_000.0,
+                }
+            ],
+            "flat_equity": 100_510.0,
+        }
+    ],
+}
+"""Two weeks traded in, the first stopped at 150 and flattened at 160."""
+
+
+def stopped(node: PeriodStops | None, engine: PeriodStops | None, ts_ns: int = 0) -> Parity:
+    """The same single order on both paths, whose period targets did these."""
+    return replace(
+        fed((1, None), (1, None)), node_period_stops=node, engine_period_stops=engine
+    ).at(ts_ns)
+
+
+def test_two_paths_that_stopped_the_same_weeks_alike_agree_and_the_payload_counts_them() -> None:
+    """The stops are compared after the orders, whole, and two paths that recorded the same
+    agree; the payload carries how many weeks each path traded in and stopped."""
+    both = PeriodStops.model_validate(WEEK)
+
+    result = stopped(both, both)
+
+    assert result.identical
+    assert result.payload()["node_period_stops"] == {"periods": 2, "stopped": 1}
+    assert result.payload()["engine_period_stops"] == {"periods": 2, "stopped": 1}
+
+
+@pytest.mark.parametrize(
+    ("moved", "where", "node", "engine"),
+    [
+        ({"hit_ns": 151}, "period_stops.stops[0].hit_ns", 150, 151),
+        ({"dropped": 0}, "period_stops.stops[0].dropped", 1, 0),
+        ({"fills": [], "flat_equity": None}, "period_stops.stops[0].fills[0]", "fill", None),
+    ],
+)
+def test_a_stop_that_moved_diverges_at_its_element_whatever_the_tolerance(
+    moved: dict[str, Any], where: str, node: object, engine: object
+) -> None:
+    """A stop is the harness's decision at a point both paths are handed, so a stop that moved
+    — its instant, what it dropped, the flatten's fills — is a divergence at any tolerance,
+    named by its place in the record and reported with each path's value there."""
+    held = PeriodStops.model_validate(WEEK)
+    other = PeriodStops.model_validate({**WEEK, "stops": [{**WEEK["stops"][0], **moved}]})
+
+    for ts_ns in (0, 10**9):
+        result = stopped(held, other, ts_ns)
+        assert not result.identical
+        assert result.divergence is not None
+        assert (result.divergence.index, result.divergence.field) == (None, where)
+    shown = held.model_dump(mode="json")["stops"][0]["fills"][0] if node == "fill" else node
+    assert result.divergence.render() == (
+        f"{where}: {shown!r} on the node path and {engine!r} on the engine path"
+    )
+
+
+def test_a_week_one_path_alone_traded_in_diverges_on_the_weeks() -> None:
+    """A path that traded in a week the other did not diverges where its weeks part."""
+    held = PeriodStops.model_validate(WEEK)
+    longer = PeriodStops.model_validate({**WEEK, "openings": [100, 200, 300]})
+
+    result = stopped(held, longer)
+
+    assert result.divergence is not None
+    assert result.divergence.field == "period_stops.openings[2]"
+    assert (result.divergence.node, result.divergence.engine) == (None, 300)
+
+
+def test_stops_only_one_path_recorded_are_not_compared_and_the_payload_says_so() -> None:
+    """Where a session recorded no stops — a target with no period target, or a session an
+    earlier kanso wrote — nothing is compared; the payload carries the one path's counts
+    beside `null`, and neither field where neither path recorded any."""
+    held = PeriodStops.model_validate(WEEK)
+
+    one = stopped(held, None)
+    neither = stopped(None, None)
+
+    assert one.identical and neither.identical
+    assert one.payload()["engine_period_stops"] is None
+    assert one.payload()["node_period_stops"] == {"periods": 2, "stopped": 1}
+    assert "node_period_stops" not in neither.payload()
+    assert "engine_period_stops" not in neither.payload()
+
+
 def test_two_sessions_released_different_points_diverge_on_the_stream(ws: Workspace) -> None:
     """Read back from disk: the same orders over different data are not agreement."""
     from tests.replay.test_record import session
@@ -578,13 +683,16 @@ def test_parity_is_identical_on_points_published_after_a_later_one() -> None:
     assert node.run.fills
 
 
-# --- where the two paths part: `docs/backlog.md` row 154 ---------------------------
+# --- where the two paths part -----------------------------------------------------
 
-PARTING = """Pinned for `docs/backlog.md` row 154. A fix that has the two venues match alike
-once a command lands turns the fill assertions of every test below. The `compare` assertions
-hold parity's own comparison, of intents: a fix that has parity compare fills as well leaves
-them as they are — a session records no fills, so `replay.parity` has none to compare — and
-brings its own failing test through `replay.parity`."""
+PARTING = """Once a command lands, the research engine matches every resting order again
+against its book as it stands and the node's venue only at the instrument's next point, so
+under `touch` or `through` a quote or a print can fill an order on the research path alone,
+and parity, which compares intents, calls the two identical. A fix that has the two venues
+match alike once a command lands turns the fill assertions of every test below. The
+`compare` assertions hold parity's own comparison, of intents: a fix that has parity compare
+fills as well leaves them as they are — a session records no fills, so `replay.parity` has
+none to compare — and brings its own failing test through `replay.parity`."""
 
 
 def two_paths(
@@ -779,7 +887,7 @@ def test_the_venue_module_parts_the_paths_intents_where_a_sleeve_acts_on_its_fil
     )
 
     loaded = actions.parts
-    monkeypatch.setattr(actions, "parts", lambda venue: loaded(venue)[:1])
+    monkeypatch.setattr(actions, "parts", lambda venue, struck=None: loaded(venue, struck)[:1])
     node, engine = two_paths(AT_THE_QUOTE, points)
 
     assert fills_of(node) == fills_of(engine) == []
@@ -852,7 +960,7 @@ def test_parity_misses_the_paths_parting_on_a_stale_print_an_order_lands_on(
     maker, where the node waits for the next print. The venue used to skip that print,
     stamped before its last update, and the two paths then agreed; it now applies it, so the
     parting reaches it. Parity compares intents, which agree, so it calls the two identical
-    either way. Pinned for `docs/backlog.md` row 154 as `PARTING` says."""
+    either way. Pinned as `PARTING` says."""
 
     node, engine = posted(320, 9.9, STALE_PRINTS, latency_ms=20)
 
@@ -871,7 +979,7 @@ def test_parity_misses_the_paths_parting_on_a_stale_print_an_order_lands_on(
     assert compared(node, engine) == (None, 0)
 
     loaded = actions.parts
-    monkeypatch.setattr(actions, "parts", lambda venue: loaded(venue)[:1])
+    monkeypatch.setattr(actions, "parts", lambda venue, struck=None: loaded(venue, struck)[:1])
     node, engine = posted(320, 9.9, STALE_PRINTS, latency_ms=20)
 
     skipped = [(40, 100.0, 9.9, True), (50, 100.0, 9.9, True), (60, 100.0, 9.9, True)]

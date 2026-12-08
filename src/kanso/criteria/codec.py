@@ -13,21 +13,48 @@ A key added to the encoding is read with a default stating what a record written
 measured, so every record already in a store still decodes: a fill recorded before fills
 said whether they rested reads as a taker's, a run recorded before funding was booked as one
 that paid none.
+
+What a `period_target` did over the run (`period_stops`) is written only where the run has
+it, so every other run is stored as it was before runs kept it, and a stored measurement of
+the same run under the same pins is the same blob; a run stored without it decodes with none.
+The splits the venue applied to what the run held (`adjustments`) are written the same way,
+only where there are some: a run that held nothing through a split is stored as it was, and
+a run stored before runs kept them decodes with none, even one that held a position through
+a split, whose fill path cannot replay what was never kept
+(`kanso.criteria.quantities.fill_path_drawdown_pct` says what it reads instead); an
+adjustment writes where it fell among the fills of its instant (`fills_before`) only where
+some came before it, and one written without it reads as before them all. A holding
+says its mark was under zero (`Held.below_zero`) only where it was, so every other holding is
+stored as it was, and one stored before holdings said so reads as at or above zero, which
+the same fill path reads it as.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import asdict
 from datetime import date
 from typing import Any
 
-from kanso.criteria.run import CardRun, Fill, FundingPayment, Held, Trade
+from kanso.criteria.run import Adjustment, CardRun, Fill, FundingPayment, Held, Trade
+from kanso.schemas import PeriodStops
 
 __all__ = ["decode_run", "encode_run"]
 
 
 def encode_run(run: CardRun) -> dict[str, Any]:
-    """One measured window as JSON-shaped data, losing nothing a gate reads."""
+    """One measured window as JSON-shaped data, losing nothing a gate reads; what a period
+    target did over it, and the splits applied to what it held, only where it has those."""
+    stopped = (
+        {}
+        if run.period_stops is None
+        else {"period_stops": run.period_stops.model_dump(mode="json")}
+    )
+    adjusted = (
+        {"adjustments": [_encode_adjustment(item) for item in run.adjustments]}
+        if run.adjustments
+        else {}
+    )
     return {
         "window": [run.window[0].isoformat(), run.window[1].isoformat()],
         "period": run.period,
@@ -40,16 +67,21 @@ def encode_run(run: CardRun) -> dict[str, Any]:
         "cushion": list(run.cushion),
         "carry": list(run.carry),
         "worst_ratio": list(run.worst_ratio),
-        "funding": [_encode_funding(payment) for payment in run.funding],
+        "funding": [asdict(payment) for payment in run.funding],
         "capital": run.capital,
         "currency": run.currency,
         "venue_model": dict(run.venue_model),
+        **stopped,
+        **adjusted,
     }
 
 
 def decode_run(payload: Mapping[str, Any]) -> CardRun:
     """One measured window back from its stored form; one stored before funding was booked
-    reads as a run that paid none, which is what it measured."""
+    reads as a run that paid none, which is what it measured, one stored without what a
+    period target did as a run that had none, and one stored without the splits applied to
+    what it held as a run that carries none."""
+    stopped = payload.get("period_stops")
     opens, closes = payload["window"]
     return CardRun(
         window=(date.fromisoformat(opens), date.fromisoformat(closes)),
@@ -69,35 +101,53 @@ def decode_run(payload: Mapping[str, Any]) -> CardRun:
         capital=float(payload["capital"]),
         currency=str(payload["currency"]),
         venue_model=dict(payload["venue_model"]),
+        period_stops=None if stopped is None else PeriodStops.model_validate(stopped),
+        adjustments=tuple(_decode_adjustment(item) for item in payload.get("adjustments", ())),
+    )
+
+
+def _encode_adjustment(item: Adjustment) -> dict[str, Any]:
+    stored = asdict(item)
+    if not item.fills_before:
+        del stored["fills_before"]
+    return stored
+
+
+def _decode_adjustment(payload: Mapping[str, Any]) -> Adjustment:
+    return Adjustment(
+        ts_ns=int(payload["ts_ns"]),
+        instrument_id=str(payload["instrument_id"]),
+        qty=float(payload["qty"]),
+        paid=float(payload["paid"]),
+        ratio=None if payload.get("ratio") is None else float(payload["ratio"]),
+        fills_before=int(payload.get("fills_before", 0)),
     )
 
 
 def _encode_held(item: Held) -> dict[str, Any]:
-    return {
+    """A holding as stored; `below_zero` only where it is true, so every holding marked at or
+    above zero is stored as it was before the field was kept."""
+    stored: dict[str, Any] = {
         "ts_ns": item.ts_ns,
         "instrument_id": item.instrument_id,
         "qty": item.qty,
         "notional": item.notional,
     }
+    if item.below_zero:
+        stored["below_zero"] = True
+    return stored
 
 
 def _decode_held(payload: Mapping[str, Any]) -> Held:
+    """A recorded holding; one recorded before holdings said whether their mark was under
+    zero reads as at or above it."""
     return Held(
         ts_ns=int(payload["ts_ns"]),
         instrument_id=str(payload["instrument_id"]),
         qty=float(payload["qty"]),
         notional=float(payload["notional"]),
+        below_zero=bool(payload.get("below_zero", False)),
     )
-
-
-def _encode_funding(payment: FundingPayment) -> dict[str, Any]:
-    return {
-        "ts_ns": payment.ts_ns,
-        "instrument_id": payment.instrument_id,
-        "qty": payment.qty,
-        "rate": payment.rate,
-        "paid": payment.paid,
-    }
 
 
 def _decode_funding(payload: Mapping[str, Any]) -> FundingPayment:
@@ -111,7 +161,9 @@ def _decode_funding(payload: Mapping[str, Any]) -> FundingPayment:
 
 
 def _encode_fill(fill: Fill) -> dict[str, Any]:
-    return {
+    """A fill as stored; `price_ts_ns` only where a dated spread set it, so a fill no dated
+    spread charged is stored as it was before the field was kept."""
+    stored: dict[str, Any] = {
         "ts_ns": fill.ts_ns,
         "instrument_id": fill.instrument_id,
         "side": fill.side,
@@ -124,6 +176,9 @@ def _encode_fill(fill: Fill) -> dict[str, Any]:
         "limit": fill.limit,
         "touched": fill.touched,
     }
+    if fill.price_ts_ns is not None:
+        stored["price_ts_ns"] = fill.price_ts_ns
+    return stored
 
 
 def _decode_fill(payload: Mapping[str, Any]) -> Fill:
@@ -134,7 +189,9 @@ def _decode_fill(payload: Mapping[str, Any]) -> Fill:
     recorded before the increment and the limit were kept reads as an increment of zero and
     no limit, which no `slippage_ticks` charges. One recorded before fills said whether the
     venue struck them at the touch reads as not touched, which is how it was charged: a
-    model re-applied to it charges the half-spread it paid."""
+    model re-applied to it charges the half-spread it paid. One recorded without the instant
+    its price was struck at — every fill no dated spread charged — decodes with none, `None`,
+    never its own `ts_ns`, and is encoded again as it was stored."""
     return Fill(
         ts_ns=int(payload["ts_ns"]),
         instrument_id=str(payload["instrument_id"]),
@@ -147,6 +204,7 @@ def _decode_fill(payload: Mapping[str, Any]) -> Fill:
         tick=float(payload.get("tick", 0.0)),
         limit=None if payload.get("limit") is None else float(payload["limit"]),
         touched=bool(payload.get("touched", False)),
+        price_ts_ns=None if payload.get("price_ts_ns") is None else int(payload["price_ts_ns"]),
     )
 
 

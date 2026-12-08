@@ -254,11 +254,10 @@ def _first_key(client: MassiveClient, path: str, params: Mapping[str, str]) -> s
     call = client.call(path, dict(params))
     if call.signal is not Signal.ROWS:
         return None
-    for row in call.rows:
-        ticker = row.get("ticker")
-        if isinstance(ticker, str) and ticker:
-            return ticker
-    return None
+    return next(
+        (ticker for row in call.rows if isinstance(ticker := row.get("ticker"), str) and ticker),
+        None,
+    )
 
 
 def _reach(memo: Entitlements, target: Target, keys: Mapping[str, str]) -> Reach:

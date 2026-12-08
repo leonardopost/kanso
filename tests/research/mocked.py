@@ -150,16 +150,40 @@ PLAN: dict[str, Any] = {
             "rationale": "required; the deployed code path must be the researched one",
         },
         {
+            "id": "walk_forward_consistency",
+            "stage": "cert",
+            "params": pairs({"min_positive_folds": 1}),
+            "rationale": "required; the edge recurs across the research folds",
+        },
+        {
+            "id": "research_plateau",
+            "stage": "cert",
+            "params": pairs({"perturb_pct": 10.0, "keep_fraction": 0.0}),
+            "rationale": "required; the research score survives a move of every parameter",
+        },
+        {
             "id": "deflated_sharpe",
             "stage": "cert",
             "params": pairs({"min_dsr": 0.9}),
             "rationale": "required behind two trials: the search correction for a Sharpe",
         },
         {
+            "id": "entry_timing",
+            "stage": "cert",
+            "params": pairs({"max_p": 0.1}),
+            "rationale": "required for a Sharpe: timing told from what holding the series earns",
+        },
+        {
             "id": "paper_forward",
             "stage": "paper",
             "params": pairs({"min_duration": "5d", "horizon_mult": 20.0}),
             "rationale": "a plan reaches the paper stage",
+        },
+        {
+            "id": "forward_holdout",
+            "stage": "paper",
+            "params": pairs({"resolve": 1.0, "min_fraction": 0.0}),
+            "rationale": "required; the forward window, once it resolves the certified value",
         },
         {
             "id": "live_drift",
@@ -170,9 +194,10 @@ PLAN: dict[str, Any] = {
     ],
     "excluded": [{"id": "bootstrap", "reason": "the two required gates are proof enough here"}],
 }
-"""The smallest plan the validator accepts behind a search: the required gates and the
-correction for the demo's Sharpe. A run that stalls on a keep certifies it, so a driver test
-that stalls needs a planner answer as much as it needs a proposer."""
+"""The smallest plan the validator accepts behind a search: the required gates, the
+correction for the demo's Sharpe and the timing test every plan for a Sharpe carries. A run
+that stalls on a keep certifies it, so a driver test that stalls needs a planner answer as
+much as it needs a proposer."""
 
 
 def model(model_id: str, tier: str) -> dict[str, Any]:
@@ -214,10 +239,15 @@ def scripted(
     align_check: list[Any] | None = None,
     certify_plan: list[Any] | None = None,
 ) -> None:
-    """Point the register at mock models and script the tiers the task classes route to."""
+    """Point the register at mock models and script the tiers the task classes route to.
+
+    Every keep the driver makes is judged as it is made, so the judge answers `ALIGNED` unless
+    told otherwise; `align_check=[]` scripts it with nothing, which the mock answers with an
+    empty object that fails the ladder.
+    """
     write_register(ws)
     write_script(ws, "mid", {"propose": propose if propose is not None else CYCLE})
-    write_script(ws, "cheap", {"align_check": align_check} if align_check is not None else {})
+    write_script(ws, "cheap", {"align_check": [ALIGNED] if align_check is None else align_check})
     write_script(ws, "frontier", {"certify_plan": [PLAN] if certify_plan is None else certify_plan})
 
 

@@ -7,7 +7,7 @@ from math import floor, sqrt
 
 from hypothesis import strategies as st
 
-from kanso.criteria.run import CardRun, Fill, FundingPayment, Held, Trade
+from kanso.criteria.run import Adjustment, CardRun, Fill, FundingPayment, Held, Trade
 from kanso.replay.record import Session
 from kanso.research.records import Measurement
 from kanso.schemas import (
@@ -36,7 +36,9 @@ from kanso.schemas import (
     EvaluatedGate,
     ExcludedGate,
     Expectation,
+    FlattenFill,
     GateResult,
+    Holdout,
     Hypothesis,
     InstrumentEntry,
     InstrumentsFile,
@@ -47,12 +49,17 @@ from kanso.schemas import (
     ObjectiveParams,
     ObjectiveRef,
     ObjectiveResult,
+    OpenPeriod,
     Origins,
+    PeriodStop,
+    PeriodStops,
+    PeriodTarget,
     Pins,
     PlanInputs,
     PlannedGate,
     Portfolio,
     Power,
+    PriorTrials,
     Resolved,
     RiskLimits,
     Routing,
@@ -72,6 +79,7 @@ from kanso.schemas import (
     embargo_days,
     parse_duration,
 )
+from kanso.schemas.hypothesis import WEEKDAYS
 from kanso.schemas.screen import (
     CatchUp,
     CatchUpStats,
@@ -201,6 +209,31 @@ def books(draw: st.DrawFn, max_leverage: float) -> Book:
 
 
 @st.composite
+def prior_trials(draw: st.DrawFn) -> PriorTrials:
+    """An offline grid's count, with the evidence it is stated from: a relative path, as a
+    workspace names it, and the digest of its bytes."""
+    return PriorTrials(
+        count=draw(st.integers(1, 100_000)),
+        source=draw(st.from_regex(r"\Aevidence/[a-z0-9_./-]{1,40}\.md\Z")),
+        sha256=draw(SHAS),
+    )
+
+
+@st.composite
+def period_targets(draw: st.DrawFn, weekdays: tuple[str, ...] = WEEKDAYS) -> PeriodTarget:
+    """A period target opening at any minute of the weekdays given, New York's."""
+    day = draw(st.sampled_from(weekdays))
+    minute = draw(st.integers(0, 24 * 60 - 1))
+    return PeriodTarget(
+        period="week",
+        opens=f"{day} {minute // 60:02d}:{minute % 60:02d}",
+        tz="America/New_York",
+        target_bp=draw(POSITIVE),
+        of=draw(st.sampled_from(["capital", "period_open"])),
+    )
+
+
+@st.composite
 def hypotheses(draw: st.DrawFn, classified: bool | None = None) -> Hypothesis:
     resolution = draw(st.one_of(durations(), st.sampled_from(["tick", "quote", "trade"])))
     required = {
@@ -230,6 +263,13 @@ def hypotheses(draw: st.DrawFn, classified: bool | None = None) -> Hypothesis:
     if classified is None:
         classified = draw(st.booleans())
     max_leverage = draw(POSITIVE)
+    benchmark = draw(st.none() | st.just(Benchmark(hold="first_leg")))
+    book = draw(st.none() | books(max_leverage))
+    targetable = (
+        benchmark is None and (book is None or book.reset != "monthly") and "book" not in required
+    )
+    # a Sunday opening can fall in a change of clocks, which the windows would meet
+    period_target = draw(st.none() | period_targets(WEEKDAYS[:6])) if targetable else None
     return Hypothesis(
         id=draw(HYP_IDS),
         title=draw(SAFE_TEXT),
@@ -263,9 +303,11 @@ def hypotheses(draw: st.DrawFn, classified: bool | None = None) -> Hypothesis:
         ),
         windows=draw(windows(horizon)),
         warmup=draw(st.none() | st.builds(Warmup, sessions=st.integers(1, 250))),
-        benchmark=draw(st.none() | st.just(Benchmark(hold="first_leg"))),
-        book=draw(st.none() | books(max_leverage)),
+        benchmark=benchmark,
+        book=book,
+        period_target=period_target,
         depth=depth,
+        prior_trials=draw(st.none() | prior_trials()),
         construct=draw(construct_refs()) if classified else None,
         objective=ObjectiveRef(
             id=draw(CATALOGUE_IDS),
@@ -420,6 +462,68 @@ def cards(draw: st.DrawFn) -> Card:
 INSTANTS = st.integers(0, 2**62)
 """An instant in nanoseconds since the epoch, as a run stamps one."""
 
+WHOLE = st.integers(-(10**9), 10**9).map(float)
+"""A whole number of the account's currency: one a sum or a difference of two holds exactly,
+so a stop's equity less its anchor is at least its threshold as the harness read it."""
+
+SEGMENTS = st.sampled_from(["pre", "rth", "post", "overnight"])
+
+
+@st.composite
+def flatten_fills(draw: st.DrawFn, after: int) -> FlattenFill:
+    """A fill of an order sent in a stopped week, landing at or after the hit at `after`."""
+    return FlattenFill(
+        ts_ns=after + draw(st.integers(0, 10**15)),
+        instrument_id=draw(st.sampled_from(["DEMO.XNAS", "SOXL.ARCX"])),
+        side=draw(st.sampled_from(["BUY", "SELL"])),
+        qty=draw(POSITIVE),
+        price=draw(FINITE),
+        price_ts_ns=draw(INSTANTS),
+        segment=draw(SEGMENTS),
+        volume=draw(st.none() | NON_NEGATIVE),
+    )
+
+
+@st.composite
+def period_stops(draw: st.DrawFn) -> PeriodStops:
+    """What a period target did over a run: weeks in strictly increasing order, a stop on some
+    of them — each hit at or after its week's opening with its equity at least the threshold
+    above the anchor, its flatten fills in time order from the hit, the equity after them
+    exactly when there are any, carried only then — and, where the run traded in a week, the
+    last one open, stopped only where it holds a stop."""
+    openings = sorted(draw(st.sets(st.integers(0, 2**61), max_size=5)))
+    stops: list[PeriodStop] = []
+    for opening in openings:
+        if not draw(st.booleans()):
+            continue
+        hit = opening + draw(st.integers(0, 10**15))
+        anchor, threshold = draw(WHOLE), draw(WHOLE)
+        made = sorted(draw(st.lists(flatten_fills(hit), max_size=3)), key=lambda f: f.ts_ns)
+        stops.append(
+            PeriodStop(
+                opening_ns=opening,
+                anchor=anchor,
+                threshold=threshold,
+                hit_ns=hit,
+                segment=draw(SEGMENTS),
+                equity=anchor + threshold + draw(st.integers(0, 10**6)),
+                dropped=draw(st.integers(0, 10**4)),
+                fills=made,
+                flat_equity=draw(FINITE) if made else None,
+                carried=draw(st.booleans()) if made else False,
+            )
+        )
+    last = None
+    if openings and draw(st.booleans()):
+        last = OpenPeriod(
+            opening_ns=openings[-1],
+            anchor=draw(FINITE),
+            threshold=draw(FINITE),
+            pnl=draw(FINITE),
+            stopped=bool(stops) and stops[-1].opening_ns == openings[-1] and draw(st.booleans()),
+        )
+    return PeriodStops(openings=openings, stops=stops, last=last)
+
 
 @st.composite
 def fills(draw: st.DrawFn) -> Fill:
@@ -442,7 +546,8 @@ def fills(draw: st.DrawFn) -> Fill:
 def card_runs(draw: st.DrawFn) -> CardRun:
     """A measured run as a card or a stage keeps one: three parallel series over strictly
     increasing period ends, trades carrying the fills that made them, what was held, the
-    funding paid, and the book series present or absent together."""
+    funding paid, the splits applied to what was held, and the book series present or absent
+    together."""
     start = draw(st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1)))
     ends = tuple(sorted(draw(st.sets(INSTANTS, max_size=6))))
     series = st.lists(FINITE, min_size=len(ends), max_size=len(ends)).map(tuple)
@@ -481,6 +586,7 @@ def card_runs(draw: st.DrawFn) -> CardRun:
                         instrument_id=st.just("DEMO.XNAS"),
                         qty=FINITE,
                         notional=FINITE,
+                        below_zero=st.booleans(),
                     ),
                     max_size=3,
                 )
@@ -503,6 +609,23 @@ def card_runs(draw: st.DrawFn) -> CardRun:
                         qty=FINITE,
                         rate=FINITE,
                         paid=FINITE,
+                    ),
+                    max_size=3,
+                )
+            )
+        ),
+        period_stops=draw(st.none() | period_stops()),
+        adjustments=tuple(
+            draw(
+                st.lists(
+                    st.builds(
+                        Adjustment,
+                        ts_ns=INSTANTS,
+                        instrument_id=st.just("DEMO.XNAS"),
+                        qty=FINITE,
+                        paid=FINITE,
+                        ratio=st.none() | POSITIVE,
+                        fills_before=st.integers(min_value=0, max_value=3),
                     ),
                     max_size=3,
                 )
@@ -550,6 +673,11 @@ def plans(draw: st.DrawFn) -> CertificationPlan:
                 },
             ),
             n_trials=draw(st.integers(0, 5000)),
+            prior_trials=draw(st.integers(0, 500)),
+            looks=draw(st.integers(0, 50)),
+            forward_looks=draw(st.integers(0, 50)),
+            readings=draw(st.integers(0, 50)),
+            readings_bound=draw(st.floats(0.0, 1.0)),
         ),
         gates=[
             PlannedGate(id=gid, stage=stage, params=draw(PARAMS), rationale=draw(SAFE_TEXT))
@@ -602,6 +730,23 @@ def net_per_trades(draw: st.DrawFn) -> NetPerTrade:
 
 
 @st.composite
+def holdouts(draw: st.DrawFn, hyp_id: str | None = None) -> Holdout:
+    """A certificate's look at its window: the lineage names `hyp_id` first where one is
+    given, as a certificate's own lineage does."""
+    start = draw(st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1)))
+    others = draw(st.lists(HYP_IDS, max_size=4, unique=True))
+    lineage = (
+        others if hyp_id is None else [hyp_id, *(other for other in others if other != hyp_id)]
+    )
+    return Holdout(
+        window_start=start,
+        window_end=draw(st.dates(min_value=start, max_value=date(2030, 12, 31))),
+        look=draw(st.integers(1, 200)),
+        lineage=lineage or [draw(HYP_IDS)],
+    )
+
+
+@st.composite
 def certificates(draw: st.DrawFn) -> Certificate:
     ids = draw(st.lists(CATALOGUE_IDS, min_size=1, max_size=5, unique=True))
     gates = []
@@ -618,8 +763,9 @@ def certificates(draw: st.DrawFn) -> Certificate:
             )
         )
     evaluated = [g for g in gates if g.skipped is None]
+    hyp_id = draw(HYP_IDS)
     return Certificate(
-        hyp_id=draw(HYP_IDS),
+        hyp_id=hyp_id,
         strategy_sha=draw(SHAS),
         hypothesis_sha=draw(st.one_of(st.none(), SHAS)),
         nautilus_version=draw(VERSION_STRINGS),
@@ -637,6 +783,8 @@ def certificates(draw: st.DrawFn) -> Certificate:
         created_at=draw(TIMESTAMPS),
         power=draw(st.none() | powers()),
         net_per_trade=draw(st.none() | net_per_trades()),
+        period_stops=draw(st.none() | period_stops()),
+        holdout=draw(st.none() | holdouts(hyp_id)),
     )
 
 
@@ -888,11 +1036,14 @@ def criteria_items(draw: st.DrawFn) -> CriteriaItem:
             ranges[name] = (low, low + draw(NON_NEGATIVE))
     impl = draw(st.from_regex(r"\A[a-z_][a-z0-9_]{1,8}(\.[a-z_][a-z0-9_]{1,8}){1,3}\Z"))
     if kind == "gate":
+        stage = draw(st.sampled_from(["card", "cert", "paper", "live"]))
         return CriteriaItem(
             id=draw(CATALOGUE_IDS),
             kind="gate",
-            stage=draw(st.sampled_from(["card", "cert", "paper", "live"])),
+            stage=stage,
             required=draw(st.booleans()),
+            # Only a cert gate is judged before the certification window is read.
+            reads=draw(st.none() | st.just("research")) if stage == "cert" else None,
             meaningful_when=draw(SAFE_TEXT),
             params=params,
             ranges=ranges,
@@ -931,6 +1082,7 @@ def sessions(draw: st.DrawFn) -> Session:
         stream_sha256=draw(st.none() | SHAS),
         intents=draw(st.integers(0, 10**9)),
         commands=draw(st.none() | commands()),
+        period_stops=draw(st.none() | period_stops()),
         clock_ns=draw(st.none() | st.integers(0, 2**63 - 1)),
         started_at=draw(TIMESTAMPS),
         ended_at=draw(st.none() | TIMESTAMPS),

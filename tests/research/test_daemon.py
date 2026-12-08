@@ -37,7 +37,7 @@ from tests.certify.test_run import a_card, write_plan
 from tests.processes import CARDING, card_of, carding, children, ends, holding, running
 
 from .conftest import DOCUMENT, FLAT, PROGRAM, RESEARCH, REVERTING, classify, document
-from .mocked import ALIGNED, SEED, proposal, scripted, write_script
+from .mocked import ALIGNED, SEED, proposal, scripted, tuned, write_script
 from .test_scheduler import open_run
 
 
@@ -136,6 +136,21 @@ def test_a_lane_finishes_its_own_run_before_it_takes_anything_new(
     assert daemon.claim(ws, store, "l2") is None
 
 
+def test_a_lane_claims_a_stalled_row_before_a_parked_one_and_the_parked_one_when_alone(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A park reorders and ends nothing: the lane serves it once nothing ranks above it."""
+    workspace = tuned(ws, park_after_stalls=1)
+    parked = classify(workspace, store, DOCUMENT)
+    stalled = classify(workspace, store, document(id="demo_two"))
+    assert scheduler.on_stall(workspace, store, parked).priority == scheduler.PARK_PRIORITY
+    scheduler.requeue(store, stalled, scheduler.STALL_PRIORITY)
+
+    assert daemon.claim(workspace, store, "l1") == stalled
+    assert daemon.claim(workspace, store, "l2") == parked
+    assert daemon.claim(workspace, store, "l3") is None
+
+
 def test_the_interactive_lane_s_run_is_not_a_daemon_lane_s_work(
     ws: Workspace, store: StateStore
 ) -> None:
@@ -172,17 +187,23 @@ def test_a_worker_researches_what_it_claims_and_stops_when_asked(
 def test_a_turn_that_stalled_asks_whether_to_explore_after_the_driver_returned(
     ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Outside the driver, so the parent is requeued before any model writes anything."""
+    """Outside the driver, so the parent is requeued before any model writes anything; and
+    with the lane's own stop request, so a stop or a drain while its seed is measured is the
+    operator's word and spends no spell (`kanso.research.explore`)."""
     hyp_id = classify(ws, store, DOCUMENT)
     scheduler.enqueue(store, hyp_id)
     asked: list[tuple[str, str, bool]] = []
+    stops: list[object] = []
 
     def stalled(_ws: Workspace, opened: StateStore, subject: str, **_: Any) -> Any:
         scheduler.requeue(opened, subject, scheduler.STALL_PRIORITY)
         return SimpleNamespace(ended=True)
 
-    def after_stall(_ws: Workspace, opened: StateStore, subject: str, lane: str) -> None:
+    def after_stall(
+        _ws: Workspace, opened: StateStore, subject: str, lane: str, *, stop: object
+    ) -> None:
         asked.append((subject, lane, bool(scheduler.queued(opened))))
+        stops.append(stop)
         daemon.request_stop()
 
     monkeypatch.setattr(research_driver, "run", stalled)
@@ -190,6 +211,7 @@ def test_a_turn_that_stalled_asks_whether_to_explore_after_the_driver_returned(
 
     assert daemon.worker(ws, "l1", os.getppid()) == 0
     assert asked == [(hyp_id, "l1", True)]
+    assert stops == [daemon.stopping]
     assert daemon.LANE_FAILED not in [event.kind for event in store.events(subject=hyp_id)]
 
 
@@ -370,6 +392,52 @@ def test_a_run_ended_while_its_card_runs_frees_the_lane_and_records_no_card(
     assert records.cards_of(store, hyp_id) == baseline, "a card was recorded for the ended run"
     assert daemon.LANE_FAILED not in [event.kind for event in store.events(subject=hyp_id)]
     assert records.active(store, hyp_id) is None and not (ws.root / run.dir).exists()
+    assert scheduler.queued(store) == [] and scheduler.claimed(store, waiting)
+
+
+def test_a_run_ended_between_a_keep_and_its_check_frees_the_lane_and_records_no_failure(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`kanso research end` after the lane's card recorded a keep and before the keep's check.
+    The check would refuse a run with none active as a precondition, which the lane records as
+    its failure and puts the hypothesis back in the queue for — the opposite of what an end
+    promises. The lane asks whether the run is still open first, and lets it go."""
+    workspace = tuned(ws, align_every=1)
+    hyp_id = classify(workspace, store, DOCUMENT, SEED)
+    waiting = classify(workspace, store, document(id="demo_two"))
+    run = research_loop.begin(workspace, store, hyp_id, lane="l1")
+    scheduler.enqueue(store, waiting)
+    scripted(workspace, propose=[proposal("revert")], align_check=[ALIGNED])
+    card = research_loop.card
+
+    def ended_once_kept(*args: Any, **kwargs: Any) -> Any:
+        made = card(*args, **kwargs)
+        with StateStore(workspace.path("state.db")) as operator:
+            research_loop.end(workspace, operator, hyp_id)  # what `kanso research end` does
+        return made
+
+    drive = research_driver.run
+    driven: list[str] = []
+
+    def driving(opened_ws: Workspace, opened: StateStore, subject: str, **kwargs: Any) -> Any:
+        driven.append(subject)
+        if subject == waiting:
+            daemon.request_stop()
+            return SimpleNamespace(ended=False)
+        return drive(opened_ws, opened, subject, **kwargs)
+
+    waited: list[float] = []
+    monkeypatch.setattr(research_loop, "card", ended_once_kept)
+    monkeypatch.setattr(research_driver, "run", driving)
+    monkeypatch.setattr(daemon, "_wait", waited.append)
+
+    assert daemon.worker(workspace, "l1", os.getppid()) == 0
+
+    assert driven == [hyp_id, waiting]
+    assert waited == [], "an end is the operator's word, not a failure to back off from"
+    assert [card.status for card in records.cards_of(store, hyp_id)] == ["keep", "keep"]
+    assert daemon.LANE_FAILED not in [event.kind for event in store.events(subject=hyp_id)]
+    assert records.active(store, hyp_id) is None and not (workspace.root / run.dir).exists()
     assert scheduler.queued(store) == [] and scheduler.claimed(store, waiting)
 
 
@@ -1642,7 +1710,7 @@ def test_a_baseline_killed_for_its_clock_waits_in_the_queue_until_what_it_ran_on
     moved: str, ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Until this a lane put such a hypothesis back and began it again after `BACKOFF_S`, on
-    the same inputs, to be killed again a budget later (`docs/backlog.md` row 73)."""
+    the same inputs, to be killed again a budget later."""
     hyp_id = classify(ws, store, DOCUMENT)
     scheduler.enqueue(store, hyp_id)
     killed_for_its_clock(monkeypatch)
@@ -1667,7 +1735,7 @@ def test_a_baseline_killed_for_its_clock_waits_in_the_queue_until_what_it_ran_on
     assert begun == ["l1"], "after its backoff the lane passed it over rather than begin it again"
     assert waited == [daemon.BACKOFF_S, daemon.POLL_S]
     assert [item.hyp_id for item in scheduler.queued(store)] == [hyp_id]
-    assert daemon.parked(ws, store, hyp_id)
+    assert daemon.baseline_unmoved(ws, store, hyp_id)
 
     if moved == "strategy.py":
         ws.path("hypotheses", hyp_id, "strategy.py").write_bytes(FLAT + b"# lighter\n")
@@ -1676,11 +1744,11 @@ def test_a_baseline_killed_for_its_clock_waits_in_the_queue_until_what_it_ran_on
     else:
         ws.path("catalog", "snapshots", f"{'e' * 64}.yaml").write_text("{}\n", encoding="utf-8")
 
-    assert not daemon.parked(ws, store, hyp_id)
+    assert not daemon.baseline_unmoved(ws, store, hyp_id)
     assert daemon.claim(ws, store, "l2") == hyp_id
 
 
-def test_a_baseline_killed_for_its_clock_is_not_parked_once_a_run_has_begun_or_it_cannot_be_read(
+def test_a_baseline_killed_for_its_clock_is_not_passed_over_once_a_run_has_begun_or_unreadable(
     ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hyp_id = classify(ws, store, DOCUMENT)
@@ -1688,16 +1756,18 @@ def test_a_baseline_killed_for_its_clock_is_not_parked_once_a_run_has_begun_or_i
         killed_for_its_clock(patched)
         with pytest.raises(research_loop.OverBudgetError):
             research_loop.begin(ws, store, hyp_id)
-    assert daemon.parked(ws, store, hyp_id)
+    assert daemon.baseline_unmoved(ws, store, hyp_id)
     program = ws.path("hypotheses", hyp_id, "program.md")
     kept = program.read_bytes()
     program.unlink()
-    assert not daemon.parked(ws, store, hyp_id), "the begin is left to say what is missing"
+    assert not daemon.baseline_unmoved(ws, store, hyp_id), (
+        "the begin is left to say what is missing"
+    )
     program.write_bytes(kept)
 
     research_loop.begin(ws, store, hyp_id)
 
-    assert not daemon.parked(ws, store, hyp_id)
+    assert not daemon.baseline_unmoved(ws, store, hyp_id)
 
 
 def test_a_drain_of_a_supervisor_that_cannot_answer_one_is_refused_and_sends_it_nothing(

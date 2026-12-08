@@ -4,7 +4,7 @@ The file is the operator's statement of a falsifiable idea plus the classificati
 agent writes back into it. Status, pins and the hypothesis's best card live in the state
 store, never here, so the file's bytes are stable enough to be content-addressed.
 
-Four families of rule are enforced here, all of them local to the file:
+Five families of rule are enforced here, all of them local to the file:
 
 * the windows are ordered, do not overlap, and the certification window opens no earlier
   than the embargo after research closes — `max(5 x horizon, 1d)`, rounded up to whole
@@ -15,7 +15,9 @@ Four families of rule are enforced here, all of them local to the file:
   read at (`bar_resolution`), a quote-derived spread needs quotes, a fixed spread needs its
   width;
 * a classified hypothesis carries `strategy_integrity` among its constraints;
-* `depth` views a book the hypothesis holds, and nothing else feeds `on_quote_tick`.
+* `depth` views a book the hypothesis holds, and nothing else feeds `on_quote_tick`;
+* a `period_target` is read in New York, opens at a wall time that exists once on every
+  date of the windows, and stands beside no monthly reset, no benchmark and no book.
 
 Whether a universe id resolves to an instrument, whether a construct exists in the
 catalogue and whether an objective applies are checked where those catalogues live.
@@ -24,7 +26,9 @@ catalogue and whether an objective applies are checked where those catalogues li
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+import re
+from collections.abc import Sequence
+from datetime import date, datetime, time, timedelta
 from typing import Final, Literal
 
 from pydantic import Field, model_validator
@@ -36,10 +40,16 @@ from kanso.schemas.base import (
     NonEmpty,
     Params,
     RemedyError,
+    Sha256,
     Versioned,
 )
 from kanso.schemas.duration import Duration, Resolution, is_duration, parse_duration
-from kanso.schemas.venue import CostsOverride
+from kanso.schemas.venue import (
+    CostsOverride,
+    DatedSpread,
+    check_dated_paired,
+    first_new_york_day,
+)
 
 Mechanism = Literal[
     "mean_reversion",
@@ -56,6 +66,8 @@ MINIMUM_EMBARGO = timedelta(days=1)
 PERCENT = 100.0
 EMBARGO_HORIZONS = 5
 INTEGRITY_GATE = "strategy_integrity"
+MIN_MEMBERS: Final = 2
+"""The fewest sleeves a book holds: one would be the sleeve itself, measured again."""
 
 
 def embargo(horizon: str) -> timedelta:
@@ -128,10 +140,6 @@ class RiskLimits(KansoModel):
     max_leverage: float = Field(gt=0)
 
 
-FULL_BOOK: Final = "full_book"
-"""The one sizing rule: every entry is the whole budget in one instrument."""
-
-
 class Sizing(KansoModel):
     """How every order is sized when the hypothesis says so and the strategy may not.
 
@@ -139,9 +147,10 @@ class Sizing(KansoModel):
     the price, floored to whole lots, with the round-trip cost reserved inside it — at most
     one instrument held at a time, and every exit the whole position. The harness computes
     each quantity: `submit_entry` and `submit_exit` take no size, and an attached overlay
-    names a `Clip` and never a `Hedge`. Operator-owned like `required_constraints`, so
-    classification neither reads nor writes it; and scope, so a `best` earned under one
-    rule is not compared with a card run under another.
+    names a `Clip` and never a `Hedge`. Operator-owned like `required_constraints`: kanso
+    never writes it into the operator's file, and the classifying model reads it with the
+    rest of the file; and scope, so a `best` earned under one rule is not compared with a
+    card run under another.
     """
 
     mode: Literal["full_book"]
@@ -151,14 +160,20 @@ class Sizing(KansoModel):
 class Warmup(KansoModel):
     """The sessions a strategy is fed before its window, so it trades from the open.
 
-    A session is a calendar day on which any instrument of the universe printed at the
-    sleeve's grain — the host's, for an attached construct consulted on another one. The
-    runner resolves the last `sessions` of them before the window,
-    delivers them to the strategy exactly as the window's own points are delivered, and
-    drops every order until the first point of the window arrives: the indicators warm,
-    nothing fills, and the measured run begins at the open with no cold start. Every path —
-    a card, a certificate, a replay, a stage node — warms on the same rule. Scope, like
-    `sizing`: a run warmed on one prefix is not compared with a card run cold.
+    A session is a day of an instrument's market on which it printed at the sleeve's grain —
+    the host's, for an attached construct consulted on another one — while that market was
+    open by `kanso.data.closures`, the instruments of the universe taken together. Below a
+    bar of a day each point is dated on its market's own clock, so a US equity's evening
+    stamped past 00:00 UTC is its own day's and makes no weekend, holiday or next weekday a
+    session; a bar of a day or longer counts on the UTC day it is stamped, and a market with
+    no calendar on file on every UTC day it printed on
+    (`kanso.nautilus.backtest.warmup_prefix`). The runner resolves the last `sessions` of
+    them before the window, delivers them to the strategy exactly as the window's own points
+    are delivered, and drops every order until the first point of the window arrives: the
+    indicators warm, nothing fills, and the measured run begins at the open with no cold
+    start. Every path — a card, a certificate, a replay, a stage node — warms on the same
+    rule. Scope, like `sizing`: a run warmed on one prefix is not compared with a card run
+    cold.
     """
 
     sessions: int = Field(gt=0)
@@ -176,9 +191,10 @@ class Benchmark(KansoModel):
     beside unless it does better. The runner produces it — the same engine, costs, splits,
     sizing and warmup as the strategy it is measured against, from a sleeve kanso ships —
     and the objective is the strategy's fold-wise Sharpe minus the hold's, fold by fold.
-    Operator-owned like `sizing`, so classification neither reads nor writes it, and
-    scope: a best that beat nothing is not compared with a card that has to beat a hold,
-    and the leg held is part of it, so reordering the universe moves it too.
+    Operator-owned like `sizing`: kanso never writes it into the operator's file, and the
+    classifying model reads it with the rest of the file; and scope: a best that beat
+    nothing is not compared with a card that has to beat a hold, and the leg held is part of
+    it, so reordering the universe moves it too.
     """
 
     hold: Literal["first_leg"]
@@ -231,9 +247,10 @@ class Depth(KansoModel):
     ask with their sizes — on every instant the top moved, as a quote. That is what an
     account subscribed to an exchange's sampled depth channel and to its top-of-book channel
     sees, and no more. The grid is milliseconds because the duration grammar is whole
-    seconds, as `costs.latency_ms` is. Operator-owned like `book`, so classification neither
-    reads nor writes it; and scope, so a best that read every change is not compared with a
-    card that saw the book a tenth of a second at a time.
+    seconds, as `costs.latency_ms` is. Operator-owned like `book`: kanso never writes it into
+    the operator's file, and the classifying model reads it with the rest of the file; and
+    scope, so a best that read every change is not compared with a card that saw the book a
+    tenth of a second at a time.
     """
 
     every_ms: int = Field(gt=0)
@@ -243,6 +260,114 @@ class Depth(KansoModel):
     def every_ns(self) -> int:
         """The grid in nanoseconds, the unit every instant of a feed is stamped in."""
         return self.every_ms * NS_PER_MS
+
+
+NEW_YORK_ZONE: Final = "America/New_York"
+"""The one zone a period target is read in (`PeriodTarget`)."""
+
+WEEKDAYS: Final = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+"""The weekdays a period target's `opens` may name, Monday first, as `date.weekday` counts."""
+
+_OPENS: Final = re.compile(r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([01][0-9]|2[0-3]):([0-5][0-9])")
+"""An `opens` reading, matched whole (`re.fullmatch`): a `$` would also admit one with a
+newline after it, which would be read as the same opening and pin as another scope."""
+
+_FORWARD_CHECKED: Final = timedelta(days=371)
+"""How far into the open forward window an `opens` reading is held to existing once: a year
+and a week, so it meets every change of clocks the zone's rules make in a year."""
+
+
+class PeriodTarget(KansoModel):
+    """A return a sleeve stops for the rest of its week on reaching.
+
+    The week opens at the weekday and New York wall time `opens` names — `"Mon 04:00"` — and
+    runs to the same reading a week on, so daylight saving moves it with the market; the
+    weeks are absolute, never cut from a window's start. At every point the harness hands a
+    sleeve it reads the sleeve's `balance` against the equity the runner struck at the
+    previous week's last point; once the week has made `target_bp` of `capital`, or of that
+    opening equity under `of: period_open`, it cancels the sleeve's working orders, flattens
+    every name it holds at that name's next print or quote, and drops every entry until the
+    next week has opened and every name is flat or wholly on its way out at market
+    (`kanso.nautilus.strategy.KansoStrategy`). Every key is required and none has a default:
+    it is a rule the operator states, not a threshold kanso picks. Operator-owned like
+    `sizing`: kanso never writes it into the operator's file, and the classifying model reads
+    it with the rest of the file — though a candidate `kanso hyp explore` drafts is a file the
+    model writes whole, which can drop or change it; and scope, so a best that traded every
+    week is not compared with a card stopped in some.
+    """
+
+    period: Literal["week"]
+    opens: str
+    tz: str
+    target_bp: float
+    of: Literal["capital", "period_open"]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _stated(cls, data: object) -> object:
+        """Every key is the operator's to state, so a missing one is named with its remedy."""
+        if isinstance(data, dict):
+            missing = [name for name in cls.model_fields if name not in data]
+            if missing:
+                raise RemedyError(
+                    f"states no {', '.join(missing)}; every key of a period "
+                    "target is the operator's, and none has a default",
+                    remedy="state period: week, opens (a weekday and New York wall time, "
+                    '"Mon 04:00"), tz: America/New_York, target_bp, and of: capital or of: '
+                    "period_open",
+                )
+        return data
+
+    @model_validator(mode="after")
+    def _readable(self) -> PeriodTarget:
+        if self.tz != NEW_YORK_ZONE:
+            raise RemedyError(
+                f"tz: {self.tz!r} is not {NEW_YORK_ZONE}; a run's return periods "
+                "are cut from a UTC midnight, which meets a week's opening only where no point "
+                "falls between them, as on US equities fed from 04:00 to 20:00 New York, with "
+                "no overnight point, for a week opening on a Sunday, or on a Monday no later "
+                "than 04:00",
+                remedy=f"set period_target.tz to {NEW_YORK_ZONE}",
+            )
+        if _OPENS.fullmatch(self.opens) is None:
+            raise RemedyError(
+                f"opens: {self.opens!r} is not a weekday and a 24-hour wall time",
+                remedy='write it as the weekday\'s three letters and HH:MM, "Mon 04:00"',
+            )
+        if not (math.isfinite(self.target_bp) and self.target_bp > 0):
+            raise RemedyError(
+                f"target_bp: {self.target_bp:g} is not a return above zero",
+                remedy="state the week's return the sleeve stops at, in bp: 1000 is +10%",
+            )
+        return self
+
+    @property
+    def weekday(self) -> int:
+        """The weekday the week opens on, Monday 0, as `date.weekday` counts."""
+        return WEEKDAYS.index(self.opens[:3])
+
+    @property
+    def minute(self) -> int:
+        """The New York minute of the day the week opens at, as `minute_of` counts: 04:00 is 240."""
+        hours, minutes = self.opens[4:].split(":")
+        return int(hours) * 60 + int(minutes)
+
+    def moved_on(self, spans: Sequence[tuple[date, date]]) -> date | None:
+        """The first date of `spans` whose opening reading a change of clocks skips or
+        repeats, or `None`: one whose UTC offset depends on which side of the change it is
+        read on."""
+        from zoneinfo import ZoneInfo
+
+        zone = ZoneInfo(self.tz)
+        wall = time(self.minute // 60, self.minute % 60)
+        for first, last in spans:
+            day = first + timedelta(days=(self.weekday - first.weekday()) % 7)
+            while day <= last:
+                at = datetime.combine(day, wall, tzinfo=zone)
+                if at.utcoffset() != at.replace(fold=1).utcoffset():
+                    return day
+                day += timedelta(days=7)
+        return None
 
 
 class ConstructRef(KansoModel):
@@ -297,6 +422,42 @@ class SessionScope(KansoModel):
 
 MARKET_TYPES: Final = ("bar", "quote", "trade", "book")
 
+MAX_PRIOR_TRIALS: Final = 1_000_000_000
+"""The most settings a declared offline grid may state. The margin a search is priced by is
+the expected maximum of its draws, struck in floating point, which cannot be struck at all
+from about 6.6e15 draws on (`kanso.criteria.gates.search_margin`); a billion is past any grid
+run outside kanso and far short of that."""
+
+
+class PriorTrials(KansoModel):
+    """How many settings were tried outside kanso in the search that chose a hypothesis's
+    seed, and the workspace file that says so.
+
+    A seed chosen as the best of an offline grid is a selection the cards never saw: the grid's
+    settings are draws the maximum was taken over before the first card ran. `count` is that
+    many, the operator's statement and never kanso's inference, at most `MAX_PRIOR_TRIALS`,
+    and a whole number written as one: YAML's `true` or a quoted `"27"` is no count.
+    `source` names the evidence, a file inside the workspace named relative to its root, and
+    `sha256` the digest of its bytes, which `kanso hyp validate` and `kanso hyp add` check
+    where the hypothesis's pinned file does not already state the block; after that the pinned
+    file is read, never the evidence again. The count has no units, so it widens how many
+    draws a search is priced over and nothing a spread is read from
+    (`kanso.research.records.prior_trials`).
+    """
+
+    count: int = Field(ge=1, le=MAX_PRIOR_TRIALS, strict=True)
+    source: NonEmpty
+    sha256: Sha256
+
+    @property
+    def grid(self) -> str:
+        """What makes two blocks one grid: the digest of the evidence's bytes, and nothing of
+        the name `source` gives it. One file has names without end — `./`, a `..` the letters
+        read and one the filesystem reads after a symlinked directory, a symlink to it,
+        another case where the filesystem opens either — and one set of bytes, so one evidence
+        file, or a copy of it, is one grid however a block names it; give each grid its own."""
+        return self.sha256
+
 
 class Hypothesis(Versioned):
     """A falsifiable idea, its data requirements, its windows and its classification."""
@@ -325,6 +486,7 @@ class Hypothesis(Versioned):
     warmup: Warmup | None = None
     benchmark: Benchmark | None = None
     book: Book | None = None
+    period_target: PeriodTarget | None = None
     depth: Depth | None = None
     derived_from: list[HypId] = Field(default_factory=list)
     """The hypotheses whose research chose this one — the parent an `explore` draft was
@@ -333,8 +495,28 @@ class Hypothesis(Versioned):
     search a certificate prices, the trials `edge_per_trade` holds a card to and the
     `n_trials` a certificate is stamped with count every card of the hypothesis and of every
     hypothesis it derives from, transitively. A hypothesis that names none counts its own.
-    Operator-owned: classification neither reads nor writes it, and `kanso hyp validate`
-    refuses a name the workspace has not registered."""
+    Operator-owned: kanso never writes it into the operator's file, and the classifying model
+    reads it with the rest of the file; `kanso hyp validate` refuses a name the workspace has
+    not registered."""
+    prior_trials: PriorTrials | None = None
+    """The offline grid that chose this hypothesis's seed. Its settings join every count a
+    search is priced by — `edge_per_trade`'s margin, the deflation gates' draws, the rule from
+    which a plan carries its correction and certification's refusal of a search it cannot
+    price — summed over the family `derived_from` names, a block two members state counted
+    once; a card's and a certificate's `n_trials` stay kanso's own cards. Operator-owned and
+    not scope: kanso never writes it, a re-pin that adds it keeps `best`, which the next
+    baseline judges under the wider margin, and classification decides nothing from it,
+    though the classifying model is shown it with the rest of the file. `kanso hyp validate`
+    refuses evidence outside the workspace or whose bytes hash otherwise — read where the
+    hypothesis's pinned file does not already state the block, and never again once it does,
+    by a re-pin or by `kanso classify` — and a block an ancestor already states."""
+    members: list[HypId] | None = None
+    """The sleeves a `sleeve_book` holds: the registered hypotheses whose research bests it
+    combines at fixed weights and is carded and certified as (`docs/constructs.md`). Two or
+    more, each once, never the book itself; `kanso hyp validate` holds the rest — every member
+    a registered sleeve, one per lineage, and `derived_from` naming each member's lineage so
+    every count of trials holds its search. Scope, like the universe: changing it clears
+    `best`."""
     required_constraints: list[ConstraintRef] | None = None
     construct_: ConstructRef | None = Field(default=None, alias="construct")
     objective: ObjectiveRef | None = None
@@ -350,11 +532,12 @@ class Hypothesis(Versioned):
         """Every card-stage gate this hypothesis is judged by, the operator's first.
 
         `constraints` is the classifier's, rewritten on every classification.
-        `required_constraints` is the operator's, and classification does not read or
-        write it: `classify` owns three keys of the file and this is a fourth, so it
-        survives a re-classification byte for byte. Where both name a gate the operator's
-        entry stands and the classifier's is dropped, which is the whole of the rule —
-        a model may add to what an operator requires and may not remove or reprice it.
+        `required_constraints` is the operator's: kanso never writes it, and the classifying
+        model reads it with the rest of the file, a classification counting it toward the
+        gates its objective requires. `classify` owns three keys of the file and this is a
+        fourth, so it survives a re-classification byte for byte. Where both name a gate the
+        operator's entry stands and the classifier's is dropped, which is the whole of the
+        rule — a model may add to what an operator requires and may not remove or reprice it.
         """
         required = tuple(self.required_constraints or ())
         named = {ref.id for ref in required}
@@ -377,15 +560,82 @@ class Hypothesis(Versioned):
             raise ValueError("derived_from: repeats an id")
         if self.id in self.derived_from:
             raise ValueError(f"derived_from: {self.id!r} cannot derive from itself")
+        self._check_members()
         self.windows.check_embargo(self.horizon)
         self._check_resolution()
         self._check_by_instrument()
         self._check_scope()
         self._check_costs()
         self._check_book()
+        self._check_period_target()
         self._check_depth()
         self._check_constraints()
         return self
+
+    def _check_members(self) -> None:
+        """A book's members are two or more sleeves, each named once, never the book."""
+        members = self.members
+        if members is None:
+            return
+        if len(members) < MIN_MEMBERS:
+            raise ValueError(
+                f"members: a sleeve book holds {MIN_MEMBERS} or more sleeves, and names "
+                f"{len(members)}"
+            )
+        if len(set(members)) != len(members):
+            raise ValueError("members: repeats an id")
+        if self.id in members:
+            raise ValueError(f"members: {self.id!r} cannot hold itself")
+
+    def _check_period_target(self) -> None:
+        """A period target the rest of the file lets the harness apply as it is written.
+
+        A monthly reset moves cash at a return period's end, which can fall inside a target
+        week and move the balance the target reads with no P&L. The benchmark's hold buys once
+        and never again, so under the target it would be flattened at its first stopped week
+        and sit in cash for the rest of the window. A book's changes reach no point the
+        harness reads the target at. And the week's opening reading exists exactly once on
+        every date of the windows — the open forward window's first year standing for the
+        rest of it — or a change of clocks would move it.
+        """
+        target = self.period_target
+        if target is None:
+            return
+        if self.book is not None and self.book.reset == "monthly":
+            raise RemedyError(
+                "period_target: declared beside book.reset: monthly, whose transfer at a "
+                "return period's end can fall inside a target week and move the balance the "
+                "target reads with no P&L",
+                remedy="set book.reset to none, or drop period_target",
+            )
+        if self.benchmark is not None:
+            raise RemedyError(
+                "period_target: declared beside benchmark, whose hold buys once and never "
+                "again, so the target would flatten it at its first stopped week and leave it "
+                "in cash for the rest of the window",
+                remedy="drop benchmark, or drop period_target",
+            )
+        if "book" in self.data_requirements:
+            raise RemedyError(
+                "period_target: declared on a hypothesis that requires 'book', whose changes "
+                "reach no point the harness reads the target at",
+                remedy="drop book from data_requirements, or drop period_target",
+            )
+        forward = self.windows.forward.start
+        moved = target.moved_on(
+            (
+                (self.windows.research.start, self.windows.research.end),
+                (self.windows.certification.start, self.windows.certification.end),
+                (forward, forward + _FORWARD_CHECKED),
+            )
+        )
+        if moved is not None:
+            raise RemedyError(
+                f"period_target.opens: {target.opens} {target.tz} does not exist, or exists "
+                f"twice, on {moved}, when the clocks change",
+                remedy="open the week at a wall time no change of clocks skips or repeats: "
+                '"Mon 04:00" never is',
+            )
 
     def _check_scope(self) -> None:
         """A scope reads a series the hypothesis requires, and exempts names it holds."""
@@ -469,6 +719,16 @@ class Hypothesis(Versioned):
                 f"data_requirements: no instrument is asked for {', '.join(unused)} once "
                 "data_by_instrument is read; drop it, or ask an instrument for it"
             )
+
+    def unpriced(self, rows: Sequence[DatedSpread], day: date) -> list[str]:
+        """The names this hypothesis trades — every name asked for `bar`, `quote` or `trade` —
+        for which no row of a dated spread table is in force on `day`."""
+        return [
+            name
+            for name in self.universe
+            if {"bar", "quote", "trade"} & set(self.required_of(name))
+            and not any(row.instrument == name and row.from_ <= day for row in rows)
+        ]
 
     def required_of(self, instrument: str) -> tuple[str, ...]:
         """The types `instrument` must carry: its own list, else every required type."""
@@ -555,6 +815,64 @@ class Hypothesis(Versioned):
             )
         if self.costs.spread == "fixed_bps" and self.costs.fixed_bps is None:
             raise ValueError("costs.fixed_bps: required when spread is fixed_bps")
+        check_dated_paired(self.costs.spread, self.costs.dated)
+        if self.costs.dated is not None:
+            self._check_dated(self.costs.dated)
+
+    def _check_dated(self, rows: Sequence[DatedSpread]) -> None:
+        """A dated table names the universe's instruments, states no row in force from after
+        the research window's last day, and holds a row in force for each name the hypothesis
+        trades — every name asked for `bar`, `quote` or `trade` — from the first New York date
+        a run of it can read one on, or its fills there would be charged no spread.
+
+        A row from after research is refused because the reserve a sleeve sizes with reads
+        every row of every year (`kanso.nautilus.costs.dated_reserve_bps`), and no research
+        fill is charged one: a row in force from the embargo or the certification window on —
+        the certification year's own, a median of held-out sessions, in force from its first
+        day — would hand research a width measured on the held-out window and charge it
+        nothing. The last row on or before research's last day stays in force through
+        certification instead. What sessions a row was measured on the file does not say, so a
+        row in force within research that was measured past it is not refused here. The first
+        date read is the New York evening before
+        the first UTC day delivered (`first_new_york_day`), and with a warmup of N sessions
+        the first day delivered is at least N days before the window, the sessions being
+        counted on N distinct UTC days: that is as far as the file can say, and the
+        sessions the catalog resolves are held to the table where they are known — by
+        `hyp validate` when the catalog holds them, and where a run is built
+        (`kanso.nautilus.backtest.RunRequest`)."""
+        outside = sorted({row.instrument for row in rows} - set(self.universe))
+        if outside:
+            raise RemedyError(
+                f"costs.dated: names {', '.join(outside)}, which is not in the universe",
+                remedy="drop the rows of instruments the hypothesis does not trade, or add them "
+                "to the universe",
+            )
+        ends = self.windows.research.end
+        late = sorted({row.instrument for row in rows if row.from_ > ends})
+        if late:
+            raise RemedyError(
+                f"costs.dated: {', '.join(late)} has a row from after the research window, "
+                f"which ends {ends}; no research fill pays it, and the reserve a sleeve sizes "
+                "with reads every row, so research would read a width measured where it may "
+                "not look",
+                remedy=f"drop the rows from after {ends}: the last row on or before it stays "
+                "in force through certification",
+            )
+        start = self.windows.research.start
+        sessions = 0 if self.warmup is None else self.warmup.sessions
+        day = first_new_york_day(start - timedelta(days=sessions))
+        uncovered = self.unpriced(rows, day)
+        if uncovered:
+            reached = (
+                "the research window's first instant falls on"
+                if sessions == 0
+                else f"a warmup of {sessions} session(s) before {start} delivers on at the latest"
+            )
+            raise RemedyError(
+                f"costs.dated: {', '.join(uncovered)} has no row in force on {day}, the New "
+                f"York date {reached}, so its fills there would be charged no spread",
+                remedy=f"state a row from {day} or earlier for {', '.join(uncovered)}",
+            )
 
     def _check_constraints(self) -> None:
         if self.constraints is None:

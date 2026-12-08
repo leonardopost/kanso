@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,8 @@ import pytest
 import kanso
 from kanso.cli import doctor
 from kanso.criteria import SCOPED_FILES
+from kanso.criteria.gates import search_margin
+from kanso.criteria.integrity import clashes
 from kanso.criteria.objectives import wf_sharpe_net
 from kanso.data import instruments, snapshot
 from kanso.data.instruments import current_definitions, definition_checksum, read_cache
@@ -26,8 +29,9 @@ from kanso.errors import Exit, KansoError, PreconditionError, ValidationError
 from kanso.hyp import show
 from kanso.nautilus import backtest
 from kanso.research import lanes, loop, passages, records, scheduler
+from kanso.research.keep import UNMEASURED, UNPAIRED, UNREAD
 from kanso.research.results import results_file, results_tsv
-from kanso.schemas import Hypothesis, InstrumentsFile, Resolved, RunRecord, write_yaml
+from kanso.schemas import Card, Hypothesis, InstrumentsFile, Resolved, RunRecord, write_yaml
 from kanso.state import StateStore
 from kanso.workspace import Workspace, find
 
@@ -216,8 +220,9 @@ def test_a_turn_s_first_card_that_trades_in_slot_order_strikes_the_card_budget(
 def test_a_baseline_killed_for_its_clock_records_what_it_ran_on_and_one_that_raised_does_not(
     ws: Workspace, store: StateStore, registered: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """What a lane compares before it begins the run again (`daemon.parked`): the strategy, the
-    two files, the snapshots, the baseline budget and the kanso, as a begin now reads them."""
+    """What a lane compares before it begins the run again (`daemon.baseline_unmoved`): the
+    strategy, the two files, the snapshots, the baseline budget and the kanso, as a begin now
+    reads them."""
 
     def killed(request: backtest.RunRequest, *_: object, **__: object) -> backtest.RunResult:
         return backtest.RunResult(
@@ -287,6 +292,104 @@ def test_the_baseline_discards_when_a_card_gate_fails(ws: Workspace, store: Stat
     assert run.best_sha is None
 
 
+THREE_FOLDS = REVERTING.replace(
+    b"    def on_bar(self, bar) -> None:\n        self.closes.append",
+    b"    def on_bar(self, bar) -> None:\n"
+    b"        if bar.ts_event >= 1_705_968_000_000_000_000:  # 2024-01-23, UTC\n"
+    b"            if self.long:\n"
+    b"                self.submit_exit(bar.bar_type.instrument_id)\n"
+    b"                self.long = False\n"
+    b"            return\n"
+    b"        self.closes.append",
+)
+"""The reverter, flat from 2024-01-23 on: it earns in the first three of the research window's
+four folds and holds nothing through the last, which therefore scores zero."""
+
+
+@pytest.mark.parametrize(("required", "status"), [(4, "discard"), (3, "keep")])
+def test_a_card_whose_edge_does_not_recur_in_every_fold_it_is_held_to_is_a_discard(
+    ws: Workspace, store: StateStore, required: int, status: str
+) -> None:
+    """`positive_folds` at the workspace's four folds is every fold positive, stated as the
+    hypothesis's own value: a card positive in three of four is refused it and never kept,
+    and at three it keeps. No engine run is made for it beyond the card's own."""
+    assert ws.config.research.folds == 4
+    folds = {"id": "positive_folds", "params": {"min_positive_folds": required}}
+    hyp_id = classify(
+        ws,
+        store,
+        document(constraints=[{"id": "strategy_integrity"}], required_constraints=[folds]),
+        THREE_FOLDS,
+    )
+    run = loop.begin(ws, store, hyp_id)
+
+    (baseline,) = records.cards_of(store, hyp_id)
+    assert baseline.status == status
+    (gate,) = [found for found in baseline.gate_results if found.id == "positive_folds"]
+    assert gate.evidence["positive_folds"] == 3
+    assert gate.evidence["folds"][-1] == 0.0, "flat through the last fold"
+    assert gate.passed is (status == "keep")
+    assert (run.best_sha is None) is (status == "discard")
+
+
+def test_a_fold_count_the_folds_were_lowered_beneath_is_refused_where_a_run_is_set_up(
+    ws: Workspace, store: StateStore
+) -> None:
+    """`min_positive_folds` 4 was every fold positive when it was registered; under three folds
+    no card could meet it, and each would be a discard saying nothing of why. So neither a card
+    of an open run nor a run begun is set up under folds the card gates' ranges exclude, and
+    the refusal names both ways out."""
+    folds = {"id": "positive_folds", "params": {"min_positive_folds": 4}}
+    hyp_id = classify(
+        ws,
+        store,
+        document(constraints=[{"id": "strategy_integrity"}], required_constraints=[folds]),
+        REVERTING,
+    )
+    loop.begin(ws, store, hyp_id)
+    fewer = tuned(ws, folds=3)
+
+    with pytest.raises(ValidationError) as refused:
+        loop.card(fewer, store, hyp_id, "under three folds")
+
+    assert refused.value.code == Exit.VALIDATION
+    assert (
+        "positive_folds.min_positive_folds: 4 is outside the range [1, 3]" in refused.value.message
+    )
+    assert refused.value.remedy is not None
+    assert "`[research] folds`" in refused.value.remedy
+    assert f"`kanso hyp validate hypotheses/{hyp_id}/hypothesis.yaml`" in refused.value.remedy
+    assert len(records.cards_of(store, hyp_id)) == 1, "no card was made under three folds"
+    loop.end(fewer, store, hyp_id)
+    with pytest.raises(ValidationError, match="does not admit"):
+        loop.begin(fewer, store, hyp_id)
+    assert len(records.runs_of(store, hyp_id)) == 1, "and no run was begun under them"
+
+
+def test_only_a_range_the_folds_scale_holds_a_pinned_card_gate_where_a_run_is_set_up(
+    ws: Workspace,
+) -> None:
+    """`[research] folds` is the one thing a pin was validated against that the workspace can
+    move under it. A file pinned before `edge_per_trade` became `together`, naming `min_bps`
+    alone, is held to that rule where it is next registered, not refused here as if the folds
+    had moved; beside a `positive_folds` count the folds no longer reach, the refusal names
+    that count and nothing else."""
+    from tests.criteria.builders import make_hyp
+
+    half = {"id": "edge_per_trade", "params": {"min_bps": 1.0}}
+    loop._refuse_unadmitted(ws, make_hyp(required_constraints=[half]), 4)
+
+    counted = {"id": "positive_folds", "params": {"min_positive_folds": 6}}
+    with pytest.raises(ValidationError) as refused:
+        loop._refuse_unadmitted(ws, make_hyp(required_constraints=[half, counted]), 4)
+
+    assert refused.value.message.endswith(
+        "card gates `[research] folds` 4 does not admit: "
+        "positive_folds.min_positive_folds: 6 is outside the range [1, 4]"
+    )
+    assert "edge_per_trade" not in refused.value.message
+
+
 def test_begin_refuses_a_tick_hypothesis_whose_venue_now_states_no_latency(
     ws: Workspace, store: StateStore
 ) -> None:
@@ -337,6 +440,66 @@ def test_a_baseline_taken_from_the_best_that_fails_names_from_workspace(
     with pytest.raises(PreconditionError, match="baseline card of demo_mr did not run") as caught:
         loop.begin(ws, store, registered)
 
+    assert f"kanso research begin {registered} --from-workspace" in (caught.value.remedy or "")
+    assert records.active(store, registered) is None
+
+
+SETS_SESSION = FLAT.replace(
+    b"    def on_bar(self, bar) -> None:\n",
+    b"    def on_start(self) -> None:\n        self.session = None\n\n"
+    b"    def on_bar(self, bar) -> None:\n",
+)
+"""A best kept before `session` was the sleeve base's name, which assigns it."""
+
+
+def test_a_best_that_binds_session_is_refused_by_the_baseline_scan_before_it_runs(
+    ws: Workspace, store: StateStore, registered: str
+) -> None:
+    """A run does not meet the raise such a best's `self.session = …` would make: the baseline
+    it begins from is scanned and refused, naming the name. Beginning again from the workspace
+    file, as the remedy and `docs/concepts.md` say, begins the run and clears the hypothesis's
+    best."""
+    run = loop.begin(ws, store, registered)
+    loop.end(ws, store, registered)
+    assert SETS_SESSION != FLAT
+    records.set_best(store, run, store.put_blob(SETS_SESSION), 9.0)
+
+    with pytest.raises(PreconditionError, match="'session' belongs to KansoStrategy") as caught:
+        loop.begin(ws, store, registered)
+    assert "baseline card of demo_mr did not run" in str(caught.value)
+    assert "AttributeError" not in str(caught.value)
+    assert f"kanso research begin {registered} --from-workspace" in (caught.value.remedy or "")
+    assert records.active(store, registered) is None
+
+    restarted = loop.begin(ws, store, registered, from_workspace=True)
+    assert restarted.base_sha == sha256(FLAT).hexdigest()
+    assert "best_cleared" in [event.kind for event in store.events(subject=registered)]
+
+
+SETS_SESSION_ALIASED = FLAT.replace(
+    b"    def on_bar(self, bar) -> None:\n",
+    b"    def on_start(self) -> None:\n        me = self\n        me.session = None\n\n"
+    b"    def on_bar(self, bar) -> None:\n",
+)
+"""A best kept before `session` was the base's, which assigns it through another name."""
+
+
+def test_a_best_that_assigns_session_where_the_scan_does_not_read_raises_at_its_baseline(
+    ws: Workspace, store: StateStore, registered: str
+) -> None:
+    """The scan reads a store on a method's first parameter and a class body's names, so a
+    best that assigns `session` through another name for `self` passes it, and its baseline
+    runs and raises at the assignment. The run is refused all the same, naming the error, and
+    the remedy is the scan's: begin again from the workspace file."""
+    run = loop.begin(ws, store, registered)
+    loop.end(ws, store, registered)
+    assert clashes(SETS_SESSION_ALIASED.decode()) == []
+    records.set_best(store, run, store.put_blob(SETS_SESSION_ALIASED), 9.0)
+
+    with pytest.raises(PreconditionError, match="baseline card of demo_mr did not run") as caught:
+        loop.begin(ws, store, registered)
+    assert "AttributeError" in str(caught.value)
+    assert "session" in str(caught.value)
     assert f"kanso research begin {registered} --from-workspace" in (caught.value.remedy or "")
     assert records.active(store, registered) is None
 
@@ -533,8 +696,11 @@ def test_a_run_starts_from_a_strategy(ws: Workspace, store: StateStore, register
 
 
 def test_a_keep_beats_the_noise_floor_and_a_repeat_of_it_does_not(
-    ws: Workspace, store: StateStore, registered: str
+    ws: Workspace, store: StateStore, registered: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The repeat is replayed here, so what its replay gives is what is asserted; the same file
+    judged on the run its first card stored is `tests/research/test_same_program.py`'s."""
+    monkeypatch.setattr(loop.rerun, "fingerprint", lambda source: None)
     run = loop.begin(ws, store, registered)
     edit(ws, run, REVERTING)
     kept = loop.card(ws, store, registered, "buy the trough, sell the peak")
@@ -599,18 +765,16 @@ def compared(store: StateStore, hyp_id: str) -> list[dict[str, object]]:
     return [event.detail["keep"] for event in events if "keep" in event.detail]  # type: ignore[misc]
 
 
-def test_a_refinement_inside_the_card_s_own_error_is_not_kept_however_well_its_difference_is_known(
+def test_a_refinement_inside_the_card_s_own_error_is_kept_on_the_error_of_its_difference(
     ws: Workspace, store: StateStore
 ) -> None:
     """Two cards over the same sessions share their day-to-day noise, so the difference
-    between them is known far better than either, and the bar is still struck on the larger
-    of the two errors: the card's own.
+    between them is known far better than either, and the bar is struck on that.
 
     A tenth more on every trade earns about a tenth more each session the trough rule
     trades, so the gain is real and small against the card's own error, and the two cards'
     sessions move together, so the difference's own error is about a tenth of either card's.
-    A bar on that error alone would keep it; the rule does not, and it is then the same book
-    inside the same floor, a repeat."""
+    A bar floored by the card's own error refused it; the rule keeps it, and it is the best."""
     hyp_id = classify(ws, store, PAIRED)
     run = loop.begin(ws, store, hyp_id)
     edit(ws, run, REVERTING)
@@ -618,11 +782,9 @@ def test_a_refinement_inside_the_card_s_own_error_is_not_kept_however_well_its_d
     assert best.status == "keep" and compared(store, hyp_id) == [], "nothing to beat yet"
     edit(ws, run, LARGER)
 
-    with pytest.raises(loop.RedundantError):
-        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+    made = loop.card(ws, store, hyp_id, "a tenth more of the same trade")
 
-    made = records.cards_of(store, hyp_id)[-1]
-    assert made.status == "redundant"
+    assert made.status == "keep"
     gain = made.metric - best.metric
     assert 0.0 < gain < 0.5 * made.metric_se, "inside the card's own floor"
     (against,) = compared(store, hyp_id)
@@ -631,7 +793,7 @@ def test_a_refinement_inside_the_card_s_own_error_is_not_kept_however_well_its_d
     assert against["difference"] == pytest.approx(gain)
     assert 0.5 * float(against["se"]) < gain  # type: ignore[arg-type]
     assert float(against["se"]) < 0.2 * made.metric_se  # type: ignore[arg-type]
-    assert records.best_of(store, hyp_id) == (best.strategy_sha, best.metric)
+    assert records.best_of(store, hyp_id) == (made.strategy_sha, made.metric)
 
 
 def test_a_best_that_kept_no_measurement_is_compared_on_the_card_s_own_error_and_says_so(
@@ -660,9 +822,134 @@ def test_a_best_that_kept_no_measurement_is_compared_on_the_card_s_own_error_and
         "difference": made.metric - best.metric,
         "se": made.metric_se,
         "paired": False,
-        "unpaired": loop.UNMEASURED,
+        "unpaired": UNMEASURED,
     }
     assert records.best_of(store, hyp_id) == (best.strategy_sha, best.metric)
+
+
+def test_a_difference_whose_error_is_not_a_number_is_compared_on_the_card_s_own_error(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bar struck on an error that is not a number would be `min_delta` alone, under any
+    `k_se`, so the comparison reads the card's own error, the one error there is, and the
+    record says why."""
+    hyp_id = classify(ws, store, PAIRED)
+    run = loop.begin(ws, store, hyp_id)
+    edit(ws, run, REVERTING)
+    best = loop.card(ws, store, hyp_id, "the trough rule")
+    paired = records.Measurement.against
+
+    def unread(self: records.Measurement, other: records.Measurement) -> tuple[float, float] | None:
+        found = paired(self, other)
+        return None if found is None else (found[0], math.nan)
+
+    monkeypatch.setattr(records.Measurement, "against", unread)
+    edit(ws, run, LARGER)
+
+    with pytest.raises(loop.RedundantError):
+        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+
+    made = records.cards_of(store, hyp_id)[-1]
+    assert made.status == "redundant", "not kept on its own error, then a repeat"
+    (against,) = compared(store, hyp_id)
+    assert against == {
+        "best": best.sha7,
+        "difference": made.metric - best.metric,
+        "se": made.metric_se,
+        "paired": False,
+        "unpaired": UNREAD,
+    }
+
+
+def test_a_best_whose_measurement_does_not_pair_is_compared_on_the_card_s_own_error(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two measurements struck under readings that moved between them do not pair, so the
+    comparison reads the card's own error and says so."""
+    hyp_id = classify(ws, store, PAIRED)
+    run = loop.begin(ws, store, hyp_id)
+    edit(ws, run, REVERTING)
+    best = loop.card(ws, store, hyp_id, "the trough rule")
+    monkeypatch.setattr(records.Measurement, "pairs", lambda self, other: False)
+    edit(ws, run, LARGER)
+
+    with pytest.raises(loop.RedundantError):
+        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+
+    made = records.cards_of(store, hyp_id)[-1]
+    (against,) = compared(store, hyp_id)
+    assert against == {
+        "best": best.sha7,
+        "difference": made.metric - best.metric,
+        "se": made.metric_se,
+        "paired": False,
+        "unpaired": UNPAIRED,
+    }
+
+
+def test_a_hypothesis_pinned_before_the_paired_rule_keeps_the_rule_its_k_se_was_chosen_for(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A pin that records no keep rule was made when the bar was the larger of the card's own
+    error and the difference's, and its `k_se` was chosen for that: the refinement the paired
+    rule keeps is judged on the card's own error, not kept, and the record says which rule
+    judged it."""
+    hyp_id = classify(ws, store, PAIRED)
+    store.connection.execute(
+        "UPDATE hypotheses SET pins = json_remove(pins, '$.keep_rule') WHERE hyp_id = ?",
+        (hyp_id,),
+    )
+    run = loop.begin(ws, store, hyp_id)
+    edit(ws, run, REVERTING)
+    best = loop.card(ws, store, hyp_id, "the trough rule")
+    edit(ws, run, LARGER)
+
+    with pytest.raises(loop.RedundantError):
+        loop.card(ws, store, hyp_id, "a tenth more of the same trade")
+
+    made = records.cards_of(store, hyp_id)[-1]
+    assert made.status == "redundant", "not kept under the floored rule, then a repeat"
+    (against,) = compared(store, hyp_id)
+    assert against["paired"] is True and against["floored"] is True
+    assert against["se"] == made.metric_se
+    assert records.best_of(store, hyp_id) == (best.strategy_sha, best.metric)
+
+
+def edge_of(card: Card) -> dict[str, object]:
+    """The `edge_per_trade` evidence a card carries."""
+    (gate,) = [gate for gate in card.gate_results if gate.id == "edge_per_trade"]
+    return dict(gate.evidence)
+
+
+def test_a_declared_grid_is_part_of_the_search_every_card_s_margin_is_struck_for(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A card is one draw of the cards before it, itself and the settings its family declared
+    tried outside kanso; a turn's cards are each one draw of every proposal of the turn, and
+    the grid, beside the cards before it."""
+    grid = b"# pre-registered: 40 settings\n"
+    (ws.root / "evidence").mkdir()
+    (ws.root / "evidence" / "grid.md").write_bytes(grid)
+    declared = {"count": 40, "source": "evidence/grid.md", "sha256": sha256(grid).hexdigest()}
+    hyp_id = classify(ws, store, {**PAIRED, "prior_trials": declared})
+    run = loop.begin(ws, store, hyp_id)
+    edit(ws, run, REVERTING)
+    drawn = records.candidates(store, hyp_id)
+
+    one = edge_of(loop.card(ws, store, hyp_id, "the trough rule"))
+
+    assert (one["trials"], one["prior_trials"]) == (drawn + 1 + 40, 40)
+    assert one["expected_maximum"] == search_margin(drawn + 1 + 40)
+    drawn = records.candidates(store, hyp_id)
+    turn = loop.run_batch(
+        ws, store, hyp_id, [("weak", WEAK, ["refactor"]), ("larger", LARGER, ["refactor"])], slots=2
+    )
+    assert [(edge_of(card)["trials"], edge_of(card)["prior_trials"]) for card in turn] == [
+        (drawn + 2 + 40, 40)
+    ] * 2
+    assert all(card.n_trials <= records.n_trials(store, hyp_id) for card in turn), (
+        "a card's n_trials stays kanso's own cards"
+    )
 
 
 def test_a_hypothesis_held_under_a_day_signs_by_the_hour_and_the_same_bytes_still_repeat(
@@ -1418,6 +1705,9 @@ def test_a_batch_records_a_refusal_and_a_turn_with_nothing_to_run(
         ]
 
     monkeypatch.setattr(loop.backtest, "run_subprocesses", fake)
+    # `good` is the run's base, whose run the baseline stored; the refusal is the runner's, so
+    # the slot is made to reach it rather than be judged on that run (`loop._same_program`).
+    monkeypatch.setattr(loop.rerun, "fingerprint", lambda source: None)
     made = loop.run_batch(
         ws,
         store,
@@ -1492,15 +1782,18 @@ def test_a_turn_s_cards_each_run_on_the_card_budget_times_the_turn_s_width(
 
 
 def test_a_batched_card_carries_the_digest_one_card_of_the_same_bytes_carries(
-    ws: Workspace, store: StateStore, registered: str
+    ws: Workspace, store: StateStore, registered: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A card that ran carries what its trades did, however it was run. Measured before
     this, on 0.18.0 and 0.19.0: `run_batch` recorded every card with no digest, so a
     batched card's twelve digest cells in `results.tsv` were empty and the proposer was
-    shown none of its trades — on the path tick lanes were meant to search with."""
+    shown none of its trades — on the path tick lanes were meant to search with. The
+    batched replay is what is measured, so the same bytes are not judged on the run the
+    first card stored (`loop._same_program`)."""
     run = loop.begin(ws, store, registered)
     edit(ws, run, WEAK)
     alone = loop.card(ws, store, registered, "weak, one card")
+    monkeypatch.setattr(loop.rerun, "fingerprint", lambda source: None)
 
     together = loop.run_batch(
         ws,
@@ -1535,6 +1828,91 @@ def test_a_card_killed_for_its_memory_says_so_and_one_that_raised_does_not(
     assert verdict.evidence["killed"] == "memory"
     assert verdict.evidence["cap_gb"] == 0.0
     assert verdict.evidence["slots"] == 1
+
+
+RECORDED: Final = ("cards", "signatures", "blobs", "events", "runs")
+"""Every table a card writes to: the card, its book, its bytes and measurement, its event, and
+the run whose best and budget it may move."""
+
+
+def rows_of(store: StateStore) -> dict[str, list[tuple[object, ...]]]:
+    return {
+        table: [tuple(row) for row in store.connection.execute(f"SELECT * FROM {table}")]
+        for table in RECORDED
+    }
+
+
+def test_a_probe_measures_what_a_card_of_the_run_records_and_records_nothing(
+    ws: Workspace, store: StateStore, registered: str
+) -> None:
+    """A repeat check means something only if the probe's number and book are the ones a card
+    of the run would have recorded, and the probe leaves no trace a card would: otherwise it
+    is a card by another name."""
+    run = loop.begin(ws, store, registered)
+    room = lanes.prepare(ws.path("runs", "op", ".probe"))
+    setup = loop.setup_of(ws, store, run)
+    before = rows_of(store)
+
+    found = loop.probe(ws, store, run, setup, REVERTING, directory=room, cache={})
+    respelt = REVERTING + b"# spelt otherwise\n"
+    again = loop.probe(ws, store, run, setup, respelt, directory=room, cache={})
+
+    assert rows_of(store) == before
+    assert (found.books, found.like) == (1, None), "the flat baseline's book, and no match"
+    assert found.measured is not None and found.measured.compute() == (found.metric, found.se)
+    edit(ws, run, REVERTING)
+    carded = loop.card(ws, store, registered, "the trough rule")
+    assert carded.status == "keep"
+    assert (found.metric, found.se) == (carded.metric, carded.metric_se)
+    (stored,) = store.connection.execute(
+        "SELECT signature FROM signatures WHERE strategy_sha = ?", (carded.strategy_sha,)
+    ).fetchone()
+    assert records.signature(found.result.run, setup.hourly) == json.loads(stored)
+    # The respelling was matched before the card it repeats was stored, so it matched
+    # nothing; once that card's book is on record the probe's answer is the card's own.
+    assert again.like is None
+    edit(ws, run, respelt)
+    with pytest.raises(loop.RedundantError):
+        loop.card(ws, store, registered, "the trough rule, spelt otherwise")
+    (event,) = store.events(kind=loop.REDUNDANT, subject=registered)
+    setup = loop.setup_of(ws, store, run)
+    after = loop.probe(ws, store, run, setup, respelt, directory=room, cache={})
+    assert after.like is not None and after.like.agreed
+    assert after.like.like[:7] == event.detail["like"] == carded.strategy_sha[:7]
+    assert (after.like.matched, after.like.shared) == (
+        event.detail["matched"],
+        event.detail["sessions"],
+    )
+    assert (after.metric, after.floor, after.like.earned) == (
+        event.detail["metric"],
+        event.detail["floor"],
+        event.detail["like_metric"],
+    )
+    assert after.books == 3, "the baseline, the keep and the redundant card"
+
+
+def test_a_probe_s_kill_carries_the_resources_verdict_a_card_s_would(
+    ws: Workspace, store: StateStore, registered: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A probe killed for its memory measured nothing, and says what killed it in the
+    numbers a card's `resources` verdict carries, so its caller reads no private of the loop."""
+    monkeypatch.setattr("kanso.nautilus.backtest.MEMORY_POLL_S", 0.0)
+    run = loop.begin(ws, store, registered)
+    room = lanes.prepare(ws.path("runs", "op", ".probe"))
+    monkeypatch.setattr(loop, "mem_cap", lambda *args, **kwargs: 1e-6)
+    setup = loop.setup_of(ws, store, run)
+
+    found = loop.probe(ws, store, run, setup, REVERTING, directory=room, cache={})
+    edit(ws, run, REVERTING)
+    carded = loop.card(ws, store, registered, "outgrows its share")
+
+    assert found.result.crashed and found.measured is None
+    assert found.killed == tuple(loop._killed(found.result, found.request))
+    (verdict,) = found.killed
+    (card_s,) = [gate for gate in carded.gate_results if gate.id == loop.RESOURCES]
+    assert (verdict.id, verdict.passed) == (loop.RESOURCES, False)
+    shared = ("killed", "cap_gb", "slots")
+    assert [verdict.evidence[key] for key in shared] == [card_s.evidence[key] for key in shared]
 
 
 def test_one_card_is_costed_with_one_venue_model() -> None:
@@ -2128,3 +2506,51 @@ def test_a_removal_is_honoured_at_the_next_read_of_whatever_begin_is_reading(
     assert records.active(store, hyp_id) is None
     assert not lanes.lane_dir(ws, "l1", hyp_id).exists()
     assert loop.BASELINE_FAILED not in [event.kind for event in store.events(subject=hyp_id)]
+
+
+# --- a re-pin while the run is being begun ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("changes", "begins"),
+    [({}, True), ({"title": "A better title"}, False)],
+    ids=["same-bytes", "retitled"],
+)
+def test_a_re_pin_while_the_baseline_runs_refuses_the_run_only_when_it_moved_the_bytes(
+    ws: Workspace,
+    store: StateStore,
+    monkeypatch: pytest.MonkeyPatch,
+    changes: dict[str, object],
+    begins: bool,
+) -> None:
+    """A re-pin waits only on a recorded run, and the baseline runs before there is one, so the
+    registered sha is read again in the write that records the run. The same bytes registered
+    again move nothing, and the run begins pinned to them; any other bytes — a title, which
+    moves no scope, included — leave no run, no `run_begun`, no lane directory and no
+    `baseline_failed`, since the baseline ran. So a run is pinned to the bytes registered when
+    its `run_begun` was written."""
+    hyp_id = classify(ws, store, DOCUMENT)
+    real = backtest._payload
+    re_pins: list[str] = []
+
+    def re_pinning(*args: object, **kwargs: object) -> object:
+        if not re_pins:  # the operator, while the baseline card runs
+            re_pins.append(classify(ws, store, document(**changes)))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(backtest, "_payload", re_pinning)
+
+    if begins:
+        run = loop.begin(ws, store, hyp_id, lane="l1")
+        assert run.hypothesis_sha == show(ws, store, hyp_id).hypothesis_sha  # type: ignore[union-attr]
+        assert [e.detail["run_id"] for e in store.events(kind=passages.BEGUN)] == [run.run_id]
+    else:
+        with pytest.raises(PreconditionError, match="re-pinned while its baseline ran") as refused:
+            loop.begin(ws, store, hyp_id, lane="l1")
+        assert refused.value.code == Exit.PRECONDITION
+        assert f"kanso research begin {hyp_id}" in (refused.value.remedy or "")
+        assert records.runs_of(store, hyp_id) == []
+        kinds = [event.kind for event in store.events(subject=hyp_id)]
+        assert passages.BEGUN not in kinds and loop.BASELINE_FAILED not in kinds
+        assert not lanes.lane_dir(ws, "l1", hyp_id).exists()
+    assert re_pins == [hyp_id]

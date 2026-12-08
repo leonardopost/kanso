@@ -29,17 +29,39 @@ certificates an `n_trials` of 7 and 8 against roughly a thousand backtests run a
 selected over — a hundredfold in the count they deflate by. What a correlated trial is
 worth is not settled by counting it: the metric enters the spread as well as the count,
 and a set dominated by repeats of one book narrows the spread faster than the count
-widens the term beside it. `docs/backlog.md` row 59 holds the measurement of both
-directions and the reason nothing else changes here. `candidates` counts those cards under
+widens the term beside it. Measured against the gate's own arithmetic
+(`kanso.criteria.gates.expected_maximum`), repeats move the bar either way: twenty distinct
+cards set it at 0.836 and twenty repeats of the best beside them raise it to 0.963, while
+nine distinct cards set it at 0.519 and the 991 repeats one live hypothesis produced lower
+it to 0.181. The count and the spread enter the bar biased in opposite directions, so the
+sign of the net error is not known. Nothing else changes here, because an effective number
+of trials fitted to one search is a threshold chosen after seeing its result; where the
+store kept the trials' per-period series, the search correction resamples them together
+instead (`kanso.criteria.reality`), so how they move together is drawn rather than
+assumed, and the expected maximum judges only where they cannot be resampled.
+`candidates` counts those cards under
 every objective: a card gate that holds one card's edge to the width of the search behind it
 needs how many draws there were and no spread, so it has no units to keep apart.
+`prior_trials` is the draws no card made: the settings a hypothesis's family declares tried
+outside kanso in the grids that chose its seeds, added to the cards wherever a search is
+priced and to no spread and no filename. `trial_folds` reads the same cards block by block: of
+each strategy, the newest card whose stored measurement shares the grid of the card being
+certified — its window, its periods, its host and its benchmark (`Measurement.pairs` and the
+window) — and its reading, the capital, currency and venue model its run was struck under (a
+stored run holds neither its warmup nor a sizing budget, so neither is asked), scored at a
+block count its caller chooses by the installed objective's own fold arithmetic, one row per
+strategy, and the rest counted by why they made none. It is what a
+gate that ranks the search's selection out of sample reads, off the store and never off a run
+in hand, so the lane that stalled and the certification child read one matrix; it and
+`trial_metrics` read their cards through one query (`_trial_rows`), so the two sets cannot
+drift apart.
 
 A run's best and the hypothesis's best are two records with two rules. `set_best` always
 moves the run's, because a keep is a keep of its run; it moves the hypothesis's only when
 the keep beats it, or when the hypothesis's best is already this run's own — a run that
 owns it may rewind it, another run may only better it. So a run re-seeded from a lesser
 keep climbs its own ancestry, and a drift rewind in one run leaves what another run earned
-standing (`docs/backlog.md` row 61).
+standing.
 
 A **signature** is what a judged run held, day by day: for each UTC day the run measured
 a period end in, the sorted (instrument, sign, at-an-end) marks of that day. Both of the
@@ -67,7 +89,11 @@ stands still. So the number is stored with a digest of what it was measured unde
 nothing — and kept beside it rather than replaced by it, because a reading the selection
 cannot reach is still the only anchor a run under that reading has. Signatures are stored
 for every judged run, a redundant one included, so the third spelling of one idea is
-refused against the second as well as the first. The comparison is
+refused against the second as well as the first — and for nothing that is not a card: a
+probe (`loop.probe`) is matched against them and stores none. `books` counts the pool a
+match was chosen from, so a check against an empty one says so, and `stored_metric` reads
+one strategy's number under one reading, which is what a number struck under that reading
+is set beside. The comparison is
 by day rather than by instant because it is a fact about sessions, and a day is what two
 runs over the same window share. For a hypothesis held under a day, what a day held is read
 by the hour, because a lane that holds one name on one side every session gives every
@@ -100,26 +126,48 @@ loop never took. The runs are encoded by the one codec every stored run goes thr
 under the same pins and the same reading, by the same kanso, is stored once. Nothing deletes a
 measurement, and a card refused before or during its backtest, a crash and a card recorded
 before cards kept one name none.
+
+A card that was replayed also records **which runner built its run** (`record_runner`): one
+row a card, naming the program its `strategy.py` was (`kanso.rerun.fingerprint`), the digest
+of the code and the installation that ran it (`kanso.rerun.runner`), its pins, its reading and
+how many cards its turn ran at once. The measurement's criteria version cannot say which code
+built a run, since two development builds of one version share it. It is what `same_program`
+reads: the newest replayed card under a run's pins whose program and runner and reading are a
+candidate's, read from the row its own replay wrote, which is the run a replay of the
+candidate would build again.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import KW_ONLY, dataclass, replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Final
 
+import numpy as np
 import yaml
+from numpy.typing import NDArray
 
+from kanso.criteria import reality
 from kanso.criteria.codec import decode_run, encode_run
+from kanso.criteria.context import TrialFolds, TrialSeries
 from kanso.criteria.library import objectives
-from kanso.criteria.objectives import difference
+from kanso.criteria.objectives import ABSOLUTE, BENCHMARK, difference
 from kanso.criteria.run import NS_PER_DAY, CardRun, day_of
-from kanso.errors import PreconditionError
-from kanso.schemas import Card, CardDigest, GateResult, ObjectiveRef, RunRecord, VenueModel
+from kanso.errors import PreconditionError, ValidationError
+from kanso.schemas import (
+    Card,
+    CardDigest,
+    GateResult,
+    ObjectiveRef,
+    PriorTrials,
+    RunRecord,
+    VenueModel,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.state import StateStore
@@ -128,34 +176,46 @@ __all__ = [
     "Match",
     "Measurement",
     "Signature",
+    "Stored",
     "Superseded",
     "active",
     "best_measurement",
     "best_of",
+    "books",
     "candidates",
     "family",
     "cards_of",
     "close",
+    "declared_prior",
     "encode_measurement",
+    "inherited",
     "insert",
+    "lineage",
+    "links",
     "matched_book",
     "measurement_of",
     "n_trials",
     "next_tag",
     "now",
     "objective_of",
+    "prior_trials",
     "prune",
     "read_measurement",
     "record_card",
     "record_measurement",
+    "record_runner",
     "record_signature",
     "require_active",
     "runs_of",
+    "same_program",
     "set_best",
     "signature",
+    "stored_metric",
     "strike_budget",
     "superseded",
+    "trial_folds",
     "trial_metrics",
+    "trial_series",
     "unset_best",
 ]
 
@@ -172,6 +232,8 @@ signature exists to see through. What the size did to the number is not lost wit
 row carries the metric the book earned, and `matched_book` reads it."""
 
 NS_PER_HOUR: Final = NS_PER_DAY // 24
+
+_HEX: Final = frozenset("0123456789abcdef")
 
 _RUN_COLUMNS = (
     "run_id",
@@ -236,23 +298,7 @@ def now() -> datetime:
 def insert(store: StateStore, record: RunRecord) -> RunRecord:
     """Write a run record, refusing a second active run for the same hypothesis."""
     values = (
-        record.run_id,
-        record.hyp_id,
-        record.tag,
-        record.lane,
-        record.dir,
-        record.base_sha,
-        record.hypothesis_sha,
-        record.program_sha,
-        record.snapshot_id,
-        record.criteria_version,
-        record.host_version,
-        record.card_budget_s,
-        record.baseline_wall_s,
-        record.baseline_peak_mem_gb,
-        record.budget_sha,
-        record.best_sha,
-        record.best_metric,
+        *(getattr(record, name) for name in _RUN_COLUMNS[:-2]),
         record.started_at.isoformat(),
         None if record.ended_at is None else record.ended_at.isoformat(),
     )
@@ -376,6 +422,39 @@ def best_of(store: StateStore, hyp_id: str) -> tuple[str | None, float | None]:
     return sha, metric
 
 
+def card_sha(store: StateStore, hyp_id: str, sha: str) -> str:
+    """The one card sha of this hypothesis that `sha`, a hex prefix, names.
+
+    A prefix is resolved among this hypothesis's own cards, so a prefix that is unique here is
+    accepted however many other blobs the store holds, and one naming a card of another
+    hypothesis is refused.
+    """
+    prefix = sha.strip().lower()
+    if not prefix or not set(prefix) <= _HEX:
+        raise ValidationError(
+            f"sha: {sha!r} is not a strategy sha or a prefix of one",
+            remedy=f"pass the hex prefix of a card's sha, as `kanso research show {hyp_id}` "
+            "prints it",
+        )
+    rows = store.connection.execute(
+        "SELECT DISTINCT strategy_sha FROM cards WHERE hyp_id = ? AND strategy_sha >= ?"
+        " AND strategy_sha < ? ORDER BY strategy_sha LIMIT 2",
+        (hyp_id, prefix, prefix + "g"),
+    ).fetchall()
+    if not rows:
+        raise ValidationError(
+            f"sha: no card of {hyp_id} starts with {prefix!r}",
+            remedy=f"run `kanso research show {hyp_id}` to list its cards",
+        )
+    if len(rows) > 1:
+        raise ValidationError(
+            f"sha: {prefix!r} is ambiguous within {hyp_id}: "
+            f"{', '.join(str(row[0])[:12] for row in rows)}",
+            remedy="pass more characters of the sha",
+        )
+    return str(rows[0][0])
+
+
 def family(store: StateStore, hyp_id: str) -> tuple[str, ...]:
     """The hypothesis and every hypothesis it derives from, transitively, nearest first.
 
@@ -406,16 +485,147 @@ def family(store: StateStore, hyp_id: str) -> tuple[str, ...]:
     return tuple(found) or (hyp_id,)
 
 
+def lineage(
+    store: StateStore, hyp_id: str, linked: Mapping[str, Set[str]] | None = None
+) -> tuple[str, ...]:
+    """The hypothesis and every registered hypothesis joined to it by `derived_from`, either
+    way, transitively: the connected component of that graph among registered hypotheses —
+    its ancestors, its descendants and their other descendants — the hypothesis first, then
+    by how many links away, ties by id.
+
+    `family` is the ancestors alone, which is what a search is priced over: the cards that
+    chose a hypothesis are its own and its parents'. A lineage is what a hold-out is looked at
+    by (`kanso.certify.looks`): a sibling certified on the same window looked at the same
+    data, so a count over ancestors alone would restart at every new sibling. Walked over
+    `links`, read now or passed as `linked` by a caller asking for many lineages at once. A
+    hypothesis that is not registered is a lineage of one.
+    """
+    graph = links(store) if linked is None else linked
+    if hyp_id not in graph:
+        return (hyp_id,)
+    found = [hyp_id]
+    frontier = [hyp_id]
+    while frontier:
+        frontier = sorted({other for current in frontier for other in graph[current]} - set(found))
+        found.extend(frontier)
+    return tuple(found)
+
+
+NO_PROGRAM: Final = hashlib.sha256(b"").hexdigest()
+"""The program a sleeve book's run pins: none, the empty blob, since no lane researches one."""
+
+
+def links(store: StateStore) -> dict[str, set[str]]:
+    """Every registered hypothesis with the registered hypotheses one `derived_from` link
+    joins it to, either way: the graph `lineage` walks, read off each registered file's
+    `derived_from` under its newest registration, as `family` reads it, each file once. A
+    name no hypothesis is registered under links nothing, and a hypothesis that names itself
+    round through others is linked to each of them once.
+
+    A sleeve book is linked besides to every member it has held (`held_members`): a book
+    re-pinned onto other members has still carded, and perhaps certified, the ones it held
+    before, and a look it took over them is one of their lineage's."""
+    rows = store.connection.execute("SELECT hyp_id, hypothesis_sha FROM hypotheses").fetchall()
+    linked: dict[str, set[str]] = {str(row["hyp_id"]): set() for row in rows}
+    for row in rows:
+        child = str(row["hyp_id"])
+        newest = _document(store, row["hypothesis_sha"])
+        parents = newest.get("derived_from")
+        named = tuple(str(parent) for parent in parents) if isinstance(parents, list) else ()
+        for parent in (*named, *_held(store, child, newest)):
+            if parent in linked and parent != child:
+                linked[child].add(parent)
+                linked[parent].add(child)
+    return linked
+
+
+def held_members(store: StateStore, hyp_id: str) -> tuple[str, ...]:
+    """Every member a hypothesis has held as a sleeve book, first seen first: those its newest
+    registration's `members` names, and those named by every file a book run of it pinned — the
+    file each book card was struck under, whose members are its composition's — so a book
+    re-pinned onto other members still holds, here, the ones it carded before. A book's run pins
+    no program (`NO_PROGRAM`), which is how its runs are told from a lane's without reading every
+    file a lane pinned. Nothing for a hypothesis that never named members."""
+    row = store.connection.execute(
+        "SELECT hypothesis_sha FROM hypotheses WHERE hyp_id = ?", (hyp_id,)
+    ).fetchone()
+    return _held(store, hyp_id, {} if row is None else _document(store, row[0]))
+
+
+def _held(store: StateStore, hyp_id: str, newest: Mapping[str, Any]) -> tuple[str, ...]:
+    """`held_members`, the newest registration's file already read as `newest`."""
+    documents = [newest] + [
+        _document(store, row[0])
+        for row in store.connection.execute(
+            "SELECT DISTINCT hypothesis_sha FROM runs WHERE hyp_id = ? AND program_sha = ?",
+            (hyp_id, NO_PROGRAM),
+        ).fetchall()
+    ]
+    found: dict[str, None] = {}
+    for document in documents:
+        members = document.get("members")
+        if isinstance(members, list):
+            found.update(dict.fromkeys(str(member) for member in members))
+    return tuple(found)
+
+
 def _derived_from(store: StateStore, sha: object) -> tuple[str, ...]:
     """The `derived_from` a registered hypothesis file names, read as a plain mapping so a
     file pinned under an older schema is still read; nothing for a file that names none."""
-    if sha is None or not store.has_blob(str(sha)):
-        return ()
-    found = yaml.safe_load(store.get_blob(str(sha)).decode("utf-8"))
-    parents = found.get("derived_from") if isinstance(found, dict) else None
+    parents = _document(store, sha).get("derived_from")
     if not isinstance(parents, list):
         return ()
     return tuple(str(parent) for parent in parents)
+
+
+def _document(store: StateStore, sha: object) -> dict[str, Any]:
+    """A registered hypothesis file as a plain mapping; empty where the store holds none."""
+    if sha is None or not store.has_blob(str(sha)):
+        return {}
+    found = yaml.safe_load(store.get_blob(str(sha)).decode("utf-8"))
+    return found if isinstance(found, dict) else {}
+
+
+def declared_prior(store: StateStore, hyp_id: str) -> PriorTrials | None:
+    """The `prior_trials` block a hypothesis's newest registration states, or `None` for one
+    that states none or is not registered.
+
+    Read off the pinned file as a plain mapping, as `family` reads `derived_from`, so a file
+    pinned before the key existed states none; the block itself was checked when it was
+    pinned (`kanso.hyp.validate`)."""
+    row = store.connection.execute(
+        "SELECT hypothesis_sha FROM hypotheses WHERE hyp_id = ?", (hyp_id,)
+    ).fetchone()
+    block = None if row is None else _document(store, row["hypothesis_sha"]).get("prior_trials")
+    return PriorTrials.model_validate(block) if isinstance(block, dict) else None
+
+
+def prior_trials(store: StateStore, hyp_id: str) -> int:
+    """The settings the hypothesis's family declared tried outside kanso, in the grids that
+    chose their seeds: the sum of each member's `prior_trials.count` over `family`.
+
+    A grid is a search the cards never saw, and its settings are draws the maximum was taken
+    over as surely as a card is, so every count by which a search is priced — `edge_per_trade`'s
+    margin, the deflation gates' draws, the rule from which a plan carries its correction and
+    `kanso.certify.run.unpriced` — adds this to the cards it counts. It is a count of draws and
+    has no units, like `candidates`, so no spread is read from it. Two members' blocks from
+    one evidence file — the same `sha256`, whatever name `source` gives it: one grid
+    (`PriorTrials.grid`) — are counted once, at the larger count either states, and a member
+    the workspace has not registered states nothing, as it counts no card. A card's and a
+    certificate's `n_trials` stay kanso's own cards, so this is never part of a filename.
+    """
+    return _grids(store, family(store, hyp_id))
+
+
+def _grids(store: StateStore, members: Sequence[str]) -> int:
+    """The settings `members` declared tried outside kanso, each grid once at the larger count
+    any member states for it."""
+    grids: dict[str, int] = {}
+    for member in members:
+        block = declared_prior(store, member)
+        if block is not None:
+            grids[block.grid] = max(grids.get(block.grid, 0), block.count)
+    return sum(grids.values())
 
 
 def _placeholders(ids: Sequence[str]) -> str:
@@ -448,38 +658,55 @@ def trial_metrics(store: StateStore, hyp_id: str, objective_id: str) -> list[flo
     maximum from 0.055 to 1.82. Those cards still count toward how many draws the maximum is
     taken over (`candidates`), which is a count and carries no units, so the strategy carried
     across the re-pin is priced for the search that chose it; and a certification behind two
-    such cards with fewer than two of these is refused (`kanso.certify.run.unpriced`), since
-    its spread cannot be read. The objective is read from the hypothesis file each card's run
-    pinned, as a plain mapping, so a pin written under an older schema is still read. Nothing
-    else about the pins narrows the set: a re-pin under the same objective, a newer snapshot or
-    a kanso upgrade is the same search continuing, and a set that reset at each of them would
-    price a search by its latest stretch.
+    such cards, or a declared grid's settings beside them (`prior_trials`), with fewer than two
+    of these is refused (`kanso.certify.run.unpriced`), since its spread cannot be read. The
+    objective is read from the hypothesis file each card's run pinned, as a plain mapping, so a
+    pin written under an older schema is still read. Nothing else about the pins narrows the
+    set: a re-pin under the same objective, a newer snapshot or a kanso upgrade is the same
+    search continuing, and a set that reset at each of them would price a search by its latest
+    stretch.
 
     A redundant card is one of these. The keep rule is asked before the signature, so a
     candidate that beat the best would have been kept whatever it resembled: it is a
     candidate the selection could have chosen, and it is here because the deflation prices
     the candidates the search ran, not the ones a reader would call distinct. Whether
     trials that repeat each other should count for less than a whole one is the same
-    question the hill-climbing path raises and is open on the same terms
-    (`docs/backlog.md` row 59) -- an answer would be one stated rule with its own test,
-    never a set quietly narrowed until a bar is passed.
+    question the hill-climbing path raises and is open on the same terms -- an answer
+    would be one stated rule with its own test, never a set quietly narrowed until a bar
+    is passed.
     """
+    rows = _trial_rows(store, hyp_id)
+    scored = _objectives_of(store, rows)
+    return [
+        float(row["metric"]) for row in rows if scored[str(row["hypothesis_sha"])] == objective_id
+    ]
+
+
+def _trial_rows(store: StateStore, hyp_id: str) -> list[sqlite3.Row]:
+    """Every card of the hypothesis's family that ran to a result and traded, in the order
+    they were recorded: its `card_id`, `strategy_sha`, `measured_sha` and `metric`, and the
+    `hypothesis_sha` its run pinned. The one set `trial_metrics` and `trial_folds` read, so the
+    trials a deflation's spread is taken over and the trials a selection is ranked among are
+    the same cards."""
     ids = family(store, hyp_id)
-    rows = store.connection.execute(
-        "SELECT cards.metric, runs.hypothesis_sha FROM cards JOIN runs USING (run_id)"
+    return store.connection.execute(
+        "SELECT cards.card_id, cards.strategy_sha, cards.measured_sha, cards.metric,"
+        " runs.hypothesis_sha FROM cards JOIN runs USING (run_id)"
         f" WHERE cards.hyp_id IN ({_placeholders(ids)})"
         " AND cards.status != 'crash' AND cards.n_trades > 0"
         " ORDER BY cards.card_id",
         ids,
     ).fetchall()
+
+
+def _objectives_of(store: StateStore, rows: Sequence[sqlite3.Row]) -> dict[str, str | None]:
+    """The objective each pin those rows' runs pinned names, each pin read once."""
     scored: dict[str, str | None] = {}
     for row in rows:
         pin = str(row["hypothesis_sha"])
         if pin not in scored:
             scored[pin] = objective_of(store, pin)
-    return [
-        float(row["metric"]) for row in rows if scored[str(row["hypothesis_sha"])] == objective_id
-    ]
+    return scored
 
 
 def candidates(store: StateStore, hyp_id: str) -> int:
@@ -492,13 +719,35 @@ def candidates(store: StateStore, hyp_id: str) -> int:
     card to, and of the candidates a deflation's expected maximum is taken over. A re-pin to
     another objective continues the search, so the cards before it still count.
     """
-    ids = family(store, hyp_id)
+    return _traded(store, family(store, hyp_id))
+
+
+def _traded(store: StateStore, members: Sequence[str]) -> int:
+    """How many cards of `members` ran to a result and traded."""
     row = store.connection.execute(
-        f"SELECT COUNT(*) FROM cards WHERE hyp_id IN ({_placeholders(ids)})"
+        f"SELECT COUNT(*) FROM cards WHERE hyp_id IN ({_placeholders(members)})"
         " AND status != 'crash' AND n_trades > 0",
-        ids,
+        tuple(members),
     ).fetchone()
     return int(row[0])
+
+
+def inherited(store: StateStore, parents: Sequence[str]) -> int:
+    """The draws a hypothesis whose `derived_from` names `parents` is priced from before it has
+    a card of its own: `candidates` plus `prior_trials` over the families those parents head.
+
+    Every count by which a search is priced — `edge_per_trade`'s margin, the deflation gates'
+    draws, the rule from which a plan carries its correction — is `candidates` plus
+    `prior_trials` over the hypothesis's family, and that family is the hypothesis and the
+    families its parents head. One with no card and no grid of its own — an explored draft,
+    which may state no `prior_trials` — adds nothing to either, so this is the count it starts
+    from, and every card of its own that runs and trades adds one: a crash or a card that
+    placed no order is no draw, and a declared grid is, as each is for `candidates` and
+    `prior_trials`. A parent the workspace has not registered counts nothing, as in `family`,
+    and a grid two families state is counted once.
+    """
+    members = tuple(dict.fromkeys(member for name in parents for member in family(store, name)))
+    return _traded(store, members) + _grids(store, members)
 
 
 def objective_of(store: StateStore, pin: str) -> str | None:
@@ -508,8 +757,8 @@ def objective_of(store: StateStore, pin: str) -> str | None:
     return str(objective["id"]) if isinstance(objective, dict) and "id" in objective else None
 
 
-def record_card(store: StateStore, run: RunRecord, card: Card) -> Card:
-    """Append one card to a run, in the order the run produced them."""
+def record_card(store: StateStore, run: RunRecord, card: Card) -> int:
+    """Append one card to a run, in the order the run produced them, and return its id."""
     row = store.connection.execute(
         "SELECT COALESCE(MAX(seq), 0) FROM cards WHERE run_id = ?", (run.run_id,)
     ).fetchone()
@@ -538,8 +787,8 @@ def record_card(store: StateStore, run: RunRecord, card: Card) -> Card:
         else json.dumps(card.digest.model_dump(mode="json"), sort_keys=True),
         card.measured_sha,
     )
-    store.connection.execute(_INSERT_CARD, values)
-    return card
+    cursor = store.connection.execute(_INSERT_CARD, values)
+    return int(cursor.lastrowid or 0)
 
 
 @dataclass(frozen=True)
@@ -578,24 +827,44 @@ class Measurement:
         found = objectives()[self.objective.id]
         return found.compute(self.run, self.folds, self.host, self.benchmark)
 
+    def fold_values(self, folds: int) -> tuple[float, ...]:
+        """The installed objective's value on each of `folds` equal calendar spans of this
+        measurement's window, in window order — the arithmetic `compute` takes the mean of,
+        at a count of its caller's choosing."""
+        found = objectives()[self.objective.id]
+        return found.fold_values(self.run, folds, self.host, self.benchmark)
+
+    def pairs(self, other: Measurement) -> bool:
+        """Whether this and `other` were scored on one objective, struck their returns at the
+        same instants and were differenced against the same host and benchmark runs, as every
+        two cards of one run under one reading were: the condition under which two numbers of
+        theirs are read period for period. It does not ask the window, and fold for fold needs
+        that too, since each run is cut into folds over its own declared window
+        (`CardRun.folds`) — two windows that differ only by days holding no period keep every
+        period end and cut every fold over another span. Two cards of one run share their
+        run's window, which is what `against` relies on; `trial_folds` asks it beside this."""
+        return (
+            self.objective.id == other.objective.id
+            and self.run.period_ends_ns == other.run.period_ends_ns
+            and self.host == other.host
+            and self.benchmark == other.benchmark
+        )
+
     def against(self, best: Measurement) -> tuple[float, float] | None:
         """This metric less `best`'s, and the error of that difference read off the two runs
         period by period, at this measurement's folds; `None` when the two do not pair.
 
         They pair when they were scored on one objective, struck their returns at the same
-        instants and were differenced against the same host and benchmark runs, as every two
-        cards of one run under one reading are. The host's or the hold's part of each number
-        then cancels, and the difference is the installed objective's own arithmetic with the
-        best in the host's place (`objectives.difference`): a contribution's per-period
-        differences, two Sharpes by Memmel, two per-trade edges linearised and differenced
-        period by period, each widened for serial correlation as every metric's error is.
+        instants and were differenced against the same host and benchmark runs (`pairs`), as
+        every two cards of one run under one reading are; its one caller hands it the best of
+        this card's own run (`best_measurement`), whose window is this one's, so the folds of
+        the two are cut over one span. The host's or the hold's part of each number then
+        cancels, and the difference is the installed objective's own arithmetic with the best
+        in the host's place (`objectives.difference`): a contribution's per-period differences,
+        two Sharpes by Memmel, two per-trade edges linearised and differenced period by period,
+        each widened for serial correlation as every metric's error is.
         """
-        if (
-            self.objective.id != best.objective.id
-            or self.run.period_ends_ns != best.run.period_ends_ns
-            or self.host != best.host
-            or self.benchmark != best.benchmark
-        ):
+        if not self.pairs(best):
             return None
         return difference(objectives()[self.objective.id], self.run, best.run, self.folds)
 
@@ -679,6 +948,348 @@ def read_measurement(payload: Mapping[str, Any]) -> Measurement:
         benchmark=None if payload["benchmark"] is None else decode_run(payload["benchmark"]),
         criteria_version=str(payload["criteria_version"]),
     )
+
+
+def record_runner(
+    store: StateStore,
+    run: RunRecord,
+    card_id: int,
+    *,
+    program: str,
+    measured: str,
+    runner: str,
+    slots: int,
+) -> None:
+    """Record that the card `card_id`, whose `strategy.py` is the program `program`
+    (`kanso.rerun.fingerprint`), was replayed by `runner` under this run's pins, the reading
+    `measured` and a turn `slots` cards wide.
+
+    One row a card, written only for a card that ran its backtest to a result, so the card
+    `same_program` reads back is one whose wall, memory and digest are a backtest's and
+    whose run its own replay built."""
+    store.connection.execute(
+        "INSERT INTO measured_by (card_id, hyp_id, hypothesis_sha, snapshot_id, criteria_version,"
+        " measured_under, runner, program, slots, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (card_id, *_under(run, measured), runner, program, slots, now().isoformat()),
+    )
+
+
+@dataclass(frozen=True)
+class Stored:
+    """A replayed card whose run a card of the same program may be judged on
+    (`same_program`): the card, its strategy, the measurement it stored, its digest, the wall
+    and the memory its backtest took, and how many cards its turn ran at once."""
+
+    card_id: int
+    strategy_sha: str
+    measured_sha: str
+    digest: CardDigest | None
+    wall_s: float
+    peak_mem_gb: float
+    slots: int
+
+    @property
+    def sha7(self) -> str:
+        return self.strategy_sha[:7]
+
+    @property
+    def single_wall_s(self) -> float:
+        """The wall its backtest would have taken as a card alone: a turn's children share the
+        lane's cores, so a child of a turn `slots` wide runs about that many times longer."""
+        return self.wall_s / max(1, self.slots)
+
+    def measured(self, store: StateStore) -> Measurement:
+        """The measurement the card stored, with the run a card of its program is judged on."""
+        return _measurement(store, self.measured_sha)
+
+
+def same_program(
+    store: StateStore, run: RunRecord, program: str, measured: str, runner: str
+) -> Stored | None:
+    """The newest card replayed under this run's pins by `runner` under the reading
+    `measured` whose `strategy.py` was the program `program`, or `None`.
+
+    Read from the row its own replay wrote (`record_runner`), never from another card of the
+    same bytes or the same blob, so its wall, memory and digest are its backtest's. One
+    indexed query: no file is parsed to answer it."""
+    row = store.connection.execute(
+        "SELECT cards.card_id, cards.strategy_sha, cards.measured_sha, cards.digest,"
+        " cards.wall_s, cards.peak_mem_gb, measured_by.slots"
+        " FROM measured_by JOIN cards ON cards.card_id = measured_by.card_id"
+        " WHERE measured_by.hyp_id = ? AND measured_by.hypothesis_sha = ?"
+        " AND measured_by.snapshot_id = ? AND measured_by.criteria_version = ?"
+        " AND measured_by.measured_under = ? AND measured_by.runner = ?"
+        " AND measured_by.program = ? AND cards.measured_sha IS NOT NULL"
+        " ORDER BY measured_by.card_id DESC LIMIT 1",
+        (*_under(run, measured), runner, program),
+    ).fetchone()
+    if row is None:
+        return None
+    return Stored(
+        card_id=int(row["card_id"]),
+        strategy_sha=str(row["strategy_sha"]),
+        measured_sha=str(row["measured_sha"]),
+        digest=None
+        if row["digest"] is None
+        else CardDigest.model_validate(json.loads(str(row["digest"]))),
+        wall_s=float(row["wall_s"]),
+        peak_mem_gb=float(row["peak_mem_gb"] or 0.0),
+        slots=int(row["slots"]),
+    )
+
+
+UNMEASURED: Final = "unmeasured"
+OTHER_OBJECTIVE: Final = "other_objective"
+OFF_GRID: Final = "off_grid"
+OTHER_READING: Final = "other_reading"
+UNREADABLE: Final = "unreadable"
+EXCLUSIONS: Final = (UNMEASURED, OTHER_OBJECTIVE, OFF_GRID, OTHER_READING, UNREADABLE)
+"""Why a trial makes no row of `trial_folds`, in the order its `excluded` lists them."""
+
+
+def trial_folds(store: StateStore, hyp_id: str, subject_sha: str, blocks: int) -> TrialFolds | None:
+    """The search behind a card, read block by block on the card's own grid: every trial of
+    the hypothesis's family scored on `blocks` equal calendar spans of the grid's window, by
+    the installed objective's own fold arithmetic (`Measurement.fold_values`).
+
+    The grid is the measurement of the newest card of `subject_sha` among the hypothesis's own
+    cards — the card certification takes as its subject — and `None` comes back where that
+    card kept none, or kept one this build cannot read or score. Its row is the subject's.
+    Every other row is a strategy of the trials `trial_metrics` reads (`_trial_rows`): the
+    newest card of its bytes whose measurement pairs with the grid (`Measurement.pairs`) over
+    the grid's own window and under the grid's reading — its run's capital, account currency
+    and venue model, the cost model each fill was charged under — so two byte strings are two
+    rows however alike their results, and a strategy carded again under new pins is read where
+    it shares the grid and its reading. Rows are in the order those cards were recorded.
+
+    A strategy none of whose cards pairs makes no row, and is counted in `excluded` by why its
+    newest card did not: `unmeasured`, it kept no measurement; `other_objective`, its run pinned
+    a file naming another objective, a number in other units; `off_grid`, it struck its returns
+    at other instants, over another window or against another host or benchmark — a window a
+    re-pin moved, even only across days that held no period, a family member's own;
+    `other_reading`, it shares the grid but was struck at another capital, in another currency
+    or under another venue model — a card from before `[research] capital`, `[research] broker`
+    or `portfolio.yaml` was edited, or before a re-pin moved the costs; `unreadable`, its
+    measurement could not be decoded or scored. The settings a family declares tried outside
+    kanso were never measured here and are never rows.
+
+    The reading is asked because the rows are ranked against each other: one book struck at
+    another capital or charged under another cost model is another number
+    (`loop.Setup.measured_under`), and rows a shift of reading sets apart rank apart on both
+    halves of every split, so the pick holds its rank out of sample for the shift's sake and the
+    estimate falls toward a pass. What a stored run does not hold is not asked, and a card that
+    differs from the grid only there is read as one on it: the warmup sessions it was fed before
+    the window, and the budget a `sizing` rule sized it to — its pinned file's, or an attached
+    construct's host's — with the bar sizes an overlay loads beside its host's.
+
+    Each trial's measurement is decoded only once it is wanted and reduced to its block values
+    at once, so what is held at a time is the grid's measurement and one trial's, however many
+    cards the search has.
+    """
+    newest = _newest(store, hyp_id, subject_sha)
+    if newest is None or newest["measured_sha"] is None:
+        return None
+    try:
+        grid = _measurement(store, str(newest["measured_sha"]))
+        own = grid.fold_values(blocks)
+    except Exception:
+        return None
+    _, rows, excluded = _per_strategy(
+        store,
+        hyp_id,
+        (int(newest["card_id"]), subject_sha, own),
+        grid,
+        lambda sha: _on_grid(store, sha, grid, blocks),
+    )
+    return TrialFolds(
+        values=tuple(values for _, _, values in rows),
+        subject=[key for _, key, _ in rows].index(subject_sha),
+        excluded=excluded,
+        periods=len(grid.run.period_ends_ns),
+    )
+
+
+def _newest(store: StateStore, hyp_id: str, subject_sha: str) -> sqlite3.Row | None:
+    """The newest card of `subject_sha` among the hypothesis's own cards: its `card_id` and
+    `measured_sha`, the grid `trial_folds` and `trial_series` read the search on."""
+    found: sqlite3.Row | None = store.connection.execute(
+        "SELECT card_id, measured_sha FROM cards WHERE hyp_id = ? AND strategy_sha = ?"
+        " ORDER BY card_id DESC LIMIT 1",
+        (hyp_id, subject_sha),
+    ).fetchone()
+    return found
+
+
+def _per_strategy[V](
+    store: StateStore,
+    hyp_id: str,
+    own: tuple[int, str, V],
+    grid: Measurement,
+    value: Callable[[str], V | str],
+) -> tuple[list[sqlite3.Row], list[tuple[int, str, V]], dict[str, int]]:
+    """The trials `trial_folds` and `trial_series` read (`_trial_rows`), the subject's row
+    `own` with one row for each other strategy of them — its newest card whose stored
+    measurement `value` reads on the grid, as `(card_id, strategy_sha, value)` — in the order
+    those cards were recorded, and each strategy that made no row counted by why its newest
+    card did not. `value` is asked once for each stored measurement, and only of a card whose
+    run pinned the grid's objective."""
+    trials = _trial_rows(store, hyp_id)
+    scored = _objectives_of(store, trials)
+    read: dict[str, V | str] = {}
+
+    def reading(row: sqlite3.Row) -> V | str:
+        """The value of one card on the grid, or why it has none."""
+        if row["measured_sha"] is None:
+            return UNMEASURED
+        if scored[str(row["hypothesis_sha"])] != grid.objective.id:
+            return OTHER_OBJECTIVE
+        sha = str(row["measured_sha"])
+        if sha not in read:
+            read[sha] = value(sha)
+        return read[sha]
+
+    by_strategy: dict[str, list[sqlite3.Row]] = {}
+    for row in trials:
+        if row["strategy_sha"] != own[1]:
+            by_strategy.setdefault(str(row["strategy_sha"]), []).append(row)
+    rows = [own]
+    excluded = dict.fromkeys(EXCLUSIONS, 0)
+    for strategy, cards in by_strategy.items():
+        reasons: list[str] = []
+        for row in reversed(cards):
+            found = reading(row)
+            if isinstance(found, str):
+                reasons.append(found)
+                continue
+            rows.append((int(row["card_id"]), strategy, found))
+            break
+        else:
+            excluded[reasons[0]] += 1
+    rows.sort(key=lambda row: row[0])
+    return trials, rows, excluded
+
+
+def _on_grid(
+    store: StateStore, sha: str, grid: Measurement, blocks: int
+) -> tuple[float, ...] | str:
+    """A stored measurement's block values where it pairs with `grid` over the grid's own
+    window and under its reading, or why it has none (`_paired_on_grid`): decoded and scored
+    here, and nothing of it kept but the values."""
+    found = _paired_on_grid(store, sha, grid)
+    if isinstance(found, str):
+        return found
+    return found.fold_values(blocks)
+
+
+def _paired_on_grid(store: StateStore, sha: str, grid: Measurement) -> Measurement | str:
+    """A stored measurement where it pairs with `grid` over the grid's own window and under its
+    reading, or why it does not.
+
+    The window is asked beside `pairs` because the blocks and folds are cut from each run's own
+    window (`CardRun.folds`) while its period ends hold only the periods that held a point: a
+    window moved across days that held none — an end moved from a Friday to the Sunday after it,
+    a start on a holiday — keeps every period end and cuts every block over another span. The
+    reading is asked after both (`_reading`), because `pairs` asks only what makes two numbers
+    comparable period for period and not whether they are one number: a card struck at another
+    capital or charged under another venue model strikes its returns at the grid's instants all
+    the same.
+    """
+    try:
+        measured = _measurement(store, sha)
+        if measured.objective.id != grid.objective.id:
+            return OTHER_OBJECTIVE
+        if not measured.pairs(grid) or measured.run.window != grid.run.window:
+            return OFF_GRID
+        if _reading(measured.run) != _reading(grid.run):
+            return OTHER_READING
+        return measured
+    except Exception:
+        return UNREADABLE
+
+
+def trial_series(
+    store: StateStore, hyp_id: str, subject_sha: str, folds: int
+) -> TrialSeries | None:
+    """The search behind a card as per-period atoms on the card's own grid: every trial
+    `trial_folds` would make a row of, read period by period for the statistic the grid's
+    objective is the fold mean of (`kanso.criteria.reality.atoms`), beside the run they are all
+    differenced against.
+
+    The grid is the newest card of `subject_sha` among the hypothesis's own cards, as for
+    `trial_folds`, and its folds `folds` equal calendar spans of its window. `None` comes back
+    where a resample could not stand on that grid: the card kept no measurement, or one this
+    build cannot read; a relative or benchmark objective whose run against does not close its
+    periods at the grid's instants, since a resample draws the two period by period; a fold
+    holding no period, or a trade closing in none. A trial whose own measurement cannot be read
+    as atoms makes no row and counts as `unreadable`. Every other exclusion is `trial_folds`'
+    own, and every carded trial that made no row is still a draw of the search: the caller
+    prices it from `covered`, the family's candidate cards whose bytes a row holds, beside the
+    count it prices the search by.
+
+    Each trial's measurement is decoded only once it is wanted and reduced to its atoms at
+    once, so what is held at a time is the rows' atoms and one trial's measurement.
+    """
+    newest = _newest(store, hyp_id, subject_sha)
+    if newest is None or newest["measured_sha"] is None:
+        return None
+    try:
+        grid = _measurement(store, str(newest["measured_sha"]))
+        objective = objectives()[grid.objective.id]
+        against_run = (
+            None
+            if objective.mode == ABSOLUTE
+            else grid.benchmark
+            if objective.mode == BENCHMARK
+            else grid.host
+        )
+        shape = reality.layout(grid.run, folds)
+        if shape is None:
+            return None
+        if objective.mode != ABSOLUTE and (
+            against_run is None or against_run.period_ends_ns != grid.run.period_ends_ns
+        ):
+            return None
+        own = reality.atoms(objective.statistic, grid.run, shape)
+        against = (
+            None if against_run is None else reality.atoms(objective.statistic, against_run, shape)
+        )
+        if own is None or (against_run is not None and against is None):
+            return None
+    except Exception:
+        return None
+    statistic = objective.statistic
+
+    def atoms(sha: str) -> NDArray[np.float64] | str:
+        """The atoms of one stored measurement on the grid, or why it has none."""
+        found = _paired_on_grid(store, sha, grid)
+        if isinstance(found, str):
+            return found
+        values = reality.atoms(statistic, found.run, shape)
+        return UNREADABLE if values is None else values
+
+    trials, rows, excluded = _per_strategy(
+        store, hyp_id, (int(newest["card_id"]), subject_sha, own), grid, atoms
+    )
+    keys = tuple(key for _, key, _ in rows)
+    held = set(keys)
+    return TrialSeries(
+        statistic=statistic,
+        own=np.stack([values for _, _, values in rows]),
+        against=against,
+        layout=shape,
+        subject=keys.index(subject_sha),
+        keys=keys,
+        covered=sum(1 for row in trials if str(row["strategy_sha"]) in held),
+        excluded=excluded,
+    )
+
+
+def _reading(run: CardRun) -> tuple[float, str, Mapping[str, object]]:
+    """The reading a stored run states it was struck under and `Measurement.pairs` does not
+    ask: the capital it opened at, its account currency and the venue model each of its fills
+    was charged under."""
+    return (run.capital, run.currency, run.venue_model)
 
 
 def signature(run: CardRun, hourly: bool = False) -> Signature:
@@ -860,7 +1471,10 @@ def matched_book(
     (`2026-09-18T01:16:57Z`); a candidate that matched nothing because the table was empty
     measures the table and not the matcher.
     What a card pays here is the size of the pool and the shape a book is parsed into, and
-    neither is the ordering (`docs/backlog.md` row 89).
+    neither is the ordering. Every judged card stores its book (`record_signature`), so the
+    pool under one set of pins grows by a book for each strategy judged under them, and
+    nothing bounds it: a bound on what a card compares against changes which repeats are
+    refused, which makes it a decision about the rule and not an optimisation.
 
     Both clauses make the refusal, because the premise is both clauses. Two strategies
     that held the same book on nearly every shared day made the same bets, and the
@@ -906,16 +1520,9 @@ def matched_book(
     carries, which is the reading that column's migration states.
     """
     rows = store.connection.execute(
-        "SELECT strategy_sha, signature, metric FROM signatures WHERE hyp_id = ?"
-        " AND hypothesis_sha = ? AND snapshot_id = ? AND criteria_version = ?"
-        " AND measured_under = ? ORDER BY created_at, rowid",
-        (
-            run.hyp_id,
-            run.hypothesis_sha,
-            run.snapshot_id,
-            run.criteria_version,
-            measured,
-        ),
+        f"SELECT strategy_sha, signature, metric FROM signatures WHERE{_UNDER_PINS}"
+        " ORDER BY created_at, rowid",
+        _under(run, measured),
     ).fetchall()
     within: list[sqlite3.Row] = []
     beyond: list[sqlite3.Row] = []
@@ -925,6 +1532,47 @@ def matched_book(
         (within if abs(metric - float(row["metric"])) <= floor else beyond).append(row)
     agreeing = _closest(held, within, pct, agreed=True)
     return agreeing if agreeing is not None else _closest(held, beyond, pct, agreed=False)
+
+
+_UNDER_PINS: Final = (
+    " hyp_id = ? AND hypothesis_sha = ? AND snapshot_id = ? AND criteria_version = ?"
+    " AND measured_under = ?"
+)
+"""The selection `matched_book` reads its pool by: a run's four pins and one reading."""
+
+
+def _under(run: RunRecord, measured: str) -> tuple[str, ...]:
+    return (run.hyp_id, run.hypothesis_sha, run.snapshot_id, run.criteria_version, measured)
+
+
+def books(store: StateStore, run: RunRecord, measured: str) -> int:
+    """How many stored books under this run's pins and the reading `measured` carry a
+    number: the pool `matched_book` chooses an anchor from.
+
+    A repeat check made against an empty pool matched nothing because there was nothing to
+    match, and a caller reporting that check says so with this count rather than letting
+    "matched nothing" read as a pass.
+    """
+    row = store.connection.execute(
+        f"SELECT COUNT(*) FROM signatures WHERE{_UNDER_PINS} AND metric IS NOT NULL",
+        _under(run, measured),
+    ).fetchone()
+    return int(row[0])
+
+
+def stored_metric(store: StateStore, run: RunRecord, sha: str, measured: str) -> float | None:
+    """The number `sha`'s book was stored with under this run's pins and the reading
+    `measured`, or `None` when it was not judged under both.
+
+    What a number struck under that reading is set beside: the same strategy measured under
+    another reading — other folds, capital, cost model or host version — is another number
+    and is not this one.
+    """
+    row = store.connection.execute(
+        f"SELECT metric FROM signatures WHERE strategy_sha = ? AND{_UNDER_PINS}",
+        (sha, *_under(run, measured)),
+    ).fetchone()
+    return None if row is None or row["metric"] is None else float(row["metric"])
 
 
 def _closest(held: Signature, rows: list[sqlite3.Row], pct: int, *, agreed: bool) -> Match | None:

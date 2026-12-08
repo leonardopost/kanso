@@ -141,8 +141,27 @@ CERT_GATES: list[dict[str, Any]] = [
         "params": {"ts_ns": 0},
         "rationale": "required; the deployed code path must be the researched one",
     },
+    {
+        "id": "walk_forward_consistency",
+        "stage": "cert",
+        "params": {"min_positive_folds": 1},
+        "rationale": "required; the edge recurs across the research folds",
+    },
+    {
+        "id": "research_plateau",
+        "stage": "cert",
+        "params": {"perturb_pct": 10.0, "keep_fraction": 0.0},
+        "rationale": "required; the research score survives a move of every parameter",
+    },
+    {
+        "id": "entry_timing",
+        "stage": "cert",
+        "params": {"max_p": 0.1},
+        "rationale": "required for a Sharpe: timing told from what holding the series earns",
+    },
 ]
-"""The three cert gates every plan must carry, since all three are structural invariants."""
+"""The five cert gates every plan must carry, since all five are structural invariants, and
+the one every plan for the demo's Sharpe carries beside them."""
 
 BOOTSTRAP_GATE: dict[str, Any] = {
     "id": "bootstrap",
@@ -158,9 +177,16 @@ TAIL_GATES: list[dict[str, Any]] = [
         "params": {"min_duration": "30d", "horizon_mult": 10.0},
         "rationale": "forward evidence",
     },
+    {
+        "id": "forward_holdout",
+        "stage": "paper",
+        "params": {"resolve": 1.0, "min_fraction": 0.0},
+        "rationale": "the forward window, once it resolves the certified value",
+    },
     {"id": "live_drift", "stage": "live", "params": {}, "rationale": "the expectation holds"},
 ]
-"""A plan reaches every stage, so every plan here ends with these two."""
+"""A plan reaches every stage and carries the required paper gate, so every plan here ends
+with these three."""
 
 FILTER_CONSTRUCT: dict[str, Any] = {
     "id": "filter",

@@ -141,8 +141,7 @@ class DatasetRefLike(Protocol):
 
 def sanitise(text: str) -> str:
     """One id component: letters, digits, dots and underscores, never empty."""
-    cleaned = _UNSAFE.sub("_", text)
-    return cleaned or "_"
+    return _UNSAFE.sub("_", text) or "_"
 
 
 def dataset_id(
@@ -276,9 +275,8 @@ def merge(spans: list[tuple[date, date]], closed: Closed = never) -> list[tuple[
     been served on. A merged span still begins and ends on days that were served; the
     closed days it reaches across are inside it and never added at its ends.
     """
-    ordered = sorted(spans)
     merged: list[tuple[date, date]] = []
-    for span in ordered:
+    for span in sorted(spans):
         if merged and _shut(merged[-1][1].toordinal() + 1, span[0].toordinal(), closed):
             merged[-1] = (merged[-1][0], max(merged[-1][1], span[1]))
         else:
@@ -465,11 +463,8 @@ def manifests(ws: Workspace) -> dict[str, Manifest]:
     directory = manifests_path(ws)
     if not directory.is_dir():
         return {}
-    found: dict[str, Manifest] = {}
-    for path in sorted(directory.glob("*.yaml")):
-        manifest = load_yaml(Manifest, path)
-        found[manifest.dataset_id] = manifest
-    return found
+    loaded = (load_yaml(Manifest, path) for path in sorted(directory.glob("*.yaml")))
+    return {manifest.dataset_id: manifest for manifest in loaded}
 
 
 def series_manifests(

@@ -79,6 +79,7 @@ __all__ = [
     "coincident",
     "is_marker",
     "ordered",
+    "target",
     "warm",
     "without_markers",
     "with_cross_section",
@@ -194,6 +195,41 @@ def book(
     strategy._carried_from_ns = (  # type: ignore[attr-defined]
         anchor_ns if carried_from_ns is None else carried_from_ns
     )
+
+
+def target(
+    strategy: object, period_target: object, struck: object = None, seed: object = None
+) -> None:
+    """Have the harness hold the sleeve to its hypothesis's period target, and record each
+    fill of a stopped week at the instant the venue's record says its price was struck at
+    (`struck`, `kanso.nautilus.struck`); a sleeve handed none reads a fill at its own instant.
+    `seed` is the week a stage restart resumes trading in, as the strategy's newest window on
+    the stage that had a week open left it (`kanso.nautilus.backtest.RunRequest.resumed`),
+    which the harness opens when the run starts, and `None` everywhere else.
+
+    Set by the runner exactly as `book` is — private attributes the harness reads, denied to
+    a `strategy.py` by `strategy_integrity`, and never a configuration field an author could
+    read back or a manifest would record. The strategy reads only whether the week is
+    stopped (`KansoStrategy.period_stopped`).
+    """
+    strategy._period_target = period_target  # type: ignore[attr-defined]
+    strategy._target_struck = struck  # type: ignore[attr-defined]
+    strategy._target_seed = seed  # type: ignore[attr-defined]
+
+
+def dated(strategy: object, rows: Sequence[object], struck: object) -> None:
+    """Hand the harness the dated spread table its fills are charged from, and the venue's
+    record of the instant each fill's price was struck at (`kanso.nautilus.struck`), the one
+    the extraction reads the table at.
+
+    Set by the runner exactly as `book` is — private attributes the harness reads, denied to a
+    `strategy.py` by `strategy_integrity`, and never a configuration field: the configuration a
+    sleeve is built with carries the venue model without the table (`kanso.nautilus.costs.
+    undated`), because each row is a year's median, in force from that year's first day, and
+    a strategy that read it would know a width the market had not shown yet.
+    """
+    strategy._spread_rows = tuple(rows)  # type: ignore[attr-defined]
+    strategy._spread_struck = struck  # type: ignore[attr-defined]
 
 
 def deliver_from(strategy: object, from_ns: int) -> None:

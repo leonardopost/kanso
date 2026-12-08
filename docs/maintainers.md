@@ -101,10 +101,13 @@ Anything found in use without a checkout goes to the issue tracker with `kanso d
 ## 5. Documentation governance
 `docs/` and the tests are the reference; there is no separate specification and no build
 document. Changing behaviour = changing the relevant `docs/` page and the tests in the same
-PR; the PR body states why. No decision logs, deviation logs or design notes are kept in the
-repository. `docs/backlog.md` is the one place a known limitation is recorded, and an entry
-says what the build did about it and what closing it would take — never what someone
-intends to do.
+PR; the PR body states why. No decision logs, deviation logs, backlogs or design notes are
+kept in the repository. A known limitation is stated on the `docs/` page that documents the
+behaviour it limits, beside that behaviour. It says what this version does instead —
+refuses, approximates, skips or gets wrong — and gives the measurement, dated, where there is
+one; never what someone intends to do. A test pins it like any other statement on the page.
+Nothing points at a row, an issue or a list kept elsewhere for it. Closing one changes that
+page, its tests and the `CHANGELOG.md` line in the same PR.
 
 Every command a page shows must have been run, and the output pasted rather than composed.
 If a page and the code disagree, the code is what happened: fix the page, or fix the code
@@ -253,7 +256,11 @@ systemd: `kanso research stop` really stops the service, and a crash brings it b
   take their supervisor's pid on the command line, which a supervisor started under an
   earlier kanso does not give them. Either way each child it started again would exit `1`
   with a traceback and come back on a wait that doubles to five minutes, until the daemon
-  was restarted. Stop the service, or run `kanso research stop`; upgrade; run
+  was restarted. A certification or a demotion the daemon runs in a child process opens
+  `state.db` without the schema check, so one started by a daemon left running across an
+  upgrade, before `kanso migrate`, can fail reading a column the store does not have yet (an
+  `IndexError`, reported as the child's failure) where the CLI refuses with `kanso migrate`
+  as the remedy. Stop the service, or run `kanso research stop`; upgrade; run
   `kanso doctor`; then start it.
 - **One daemon per workspace, and the lock is what says so.** A hand-run `kanso research
   start` and a running unit cannot coexist: whichever is second refuses, the CLI with exit 2

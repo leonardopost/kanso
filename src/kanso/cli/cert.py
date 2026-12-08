@@ -21,6 +21,10 @@ window is a small fraction of that window asks for evidence too noisy to sit ins
 band. The plan is the planner's and the windows are the operator's; the command says what
 the pair costs and pins the plan either way.
 
+`run` and `show` say which look at its certification window a certificate was on a `hold-out`
+line — the count over the hypothesis's lineage, which judges nothing — and `plan` records the
+looks taken before it in its inputs (`kanso.certify.looks`).
+
 `plan`, `run` and `show` each state the certification's power on a `power` line: the edge
 the certification window resolves at eighty percent, and how likely `embargoed_window` is
 to pass if the truth is the research estimate and if it is zero, from the research window's
@@ -28,21 +32,30 @@ own dispersion (`kanso.certify.power`). `plan` states it for the best card as it
 from the error that card recorded, and says so when there is nothing to state it from; a
 certificate records the one its run measured, from the research window run again. The two
 agree for a card this kanso measured, and can differ for one an earlier kanso did.
+
+`plan` also states, on a `forward` line, how long the paper stage's forward window runs
+before `forward_holdout` first judges at the `resolve` the planner chose, and the forward
+error after a year, from the same best card (`kanso.certify.plan.forward_note`): no version
+is marked `promotable` before that gate judges, so this is the wait for live capital the plan
+implies for one not marked already — usually the shortest, being stated from research's
+selection-inflated value where the gate reads the certified one. Like the power, it is stated
+for the operator and never shown to the planner.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated, Any, cast
 
 import typer
 
 from kanso.certify.certificate import certificate_file, source_file
-from kanso.certify.plan import paper_window_note, plan_file, power_of
+from kanso.certify.plan import Forward, forward_note, paper_window_note, plan_file, power_of
 from kanso.certify.plan import plan as make_plan
 from kanso.certify.run import certify
 from kanso.certify.run import show as newest
-from kanso.cli.context import global_json, open_workspace, store
-from kanso.cli.render import Report, emit, field, indent, verdict
+from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
+from kanso.cli.render import Report, emit, field, indent, stopped, verdict
 from kanso.hyp import Registration
 from kanso.hyp import show as registration_of
 from kanso.research.lanes import DEFAULT_LANE
@@ -53,11 +66,10 @@ from kanso.workspace import Workspace
 
 app = typer.Typer(help="What would count as proof, and whether it holds.", no_args_is_help=True)
 
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
-
-MARK, GATE = 6, 22
-"""Widths of the stage-or-verdict column and the gate-id column of the gate lists."""
+MARK, GATE = 6, 26
+"""Widths of the stage-or-verdict column and the gate-id column of the gate lists: the longest
+gate id the toolbox ships, `walk_forward_consistency`, which every plan carries, and two
+spaces."""
 
 NO_BEST = (
     "nothing to state what the windows resolve from: no best card yet, or the best card's "
@@ -114,6 +126,7 @@ def _plan(ws: Workspace, hyp_id: str, replan: bool) -> Report:
         pinned = make_plan(ws, opened, hyp_id, replan=replan, lane=DEFAULT_LANE)
         note = paper_window_note(ws, opened, pinned)
         stated = power_of(opened, pinned)
+        forward = forward_note(ws, opened, pinned)
     warnings = [] if note is None else [note]
     path = plan_file(ws, hyp_id)
     data: dict[str, Any] = {
@@ -121,6 +134,7 @@ def _plan(ws: Workspace, hyp_id: str, replan: bool) -> Report:
         "path": str(path),
         "warnings": warnings,
         "power": None if stated is None else stated.model_dump(mode="json"),
+        "forward": None if forward is None else forward.payload(),
     }
     counts = " · ".join(f"{stage} {len(pinned.stage_gates(stage))}" for stage in PLAN_STAGES)
     lines = [
@@ -131,6 +145,7 @@ def _plan(ws: Workspace, hyp_id: str, replan: bool) -> Report:
     lines.append(field("excluded", str(len(pinned.excluded))))
     lines += [indent(f"{'':<{MARK}}{item.id:<{GATE}}{item.reason}") for item in pinned.excluded]
     lines.append(field("power", NO_BEST if stated is None else _power(stated)))
+    lines.append(field("forward", NO_BEST if forward is None else _forward(forward)))
     if note is not None:
         lines.append(field("warning", note))
     lines += [field("pinned", path), field("next", f"kanso cert run {hyp_id}")]
@@ -149,18 +164,12 @@ def _run(ws: Workspace, hyp_id: str, sha: str | None) -> Report:
         "source": str(source),
         "status": status,
     }
-    lines = [
-        field("verdict", f"{hyp_id} · {made.sha7} · {made.verdict}"),
-        *_gate_lines(made),
-        field("objective", _objective(made)),
-        *_power_line(made),
-        *_net_line(made),
-        field("pins", _pins(made)),
-        field("written", path),
+    lines = (
+        *_certificate_lines(hyp_id, made, path),
         field("source", source),
         field("next", NEXT.get(status, "kanso hyp show {id}").format(id=hyp_id)),
-    ]
-    return Report(data=data, lines=tuple(lines))
+    )
+    return Report(data=data, lines=lines)
 
 
 def _show(ws: Workspace, hyp_id: str) -> Report:
@@ -177,19 +186,26 @@ def _show(ws: Workspace, hyp_id: str) -> Report:
         )
     path = certificate_file(ws, found)
     data: dict[str, Any] = {**found.model_dump(mode="json", by_alias=True), "path": str(path)}
-    lines = (
-        field("verdict", f"{hyp_id} · {found.sha7} · {found.verdict}"),
-        *_gate_lines(found),
-        field("objective", _objective(found)),
-        *_power_line(found),
-        *_net_line(found),
-        field("pins", _pins(found)),
-        field("written", path),
-    )
-    return Report(data=data, lines=lines)
+    return Report(data=data, lines=_certificate_lines(hyp_id, found, path))
 
 
 # -- rendering --------------------------------------------------------------------
+
+
+def _certificate_lines(hyp_id: str, made: Certificate, path: Path) -> tuple[str, ...]:
+    """A certificate as `run` and `show` both print it: the verdict, the gates, what it
+    measured and under which pins, and where it was written."""
+    return (
+        field("verdict", f"{hyp_id} · {made.sha7} · {made.verdict}"),
+        *_gate_lines(made),
+        field("objective", _objective(made)),
+        *_power_line(made),
+        *_net_line(made),
+        *_stops_line(made),
+        *_holdout_line(made),
+        field("pins", _pins(made)),
+        field("written", path),
+    )
 
 
 def _planned(gate: PlannedGate) -> str:
@@ -243,6 +259,27 @@ def _net_line(made: Certificate) -> list[str]:
     ]
 
 
+def _stops_line(made: Certificate) -> list[str]:
+    """How many of its period target's weeks the certification run stopped, when the
+    certificate records them."""
+    return [] if made.period_stops is None else [field("stops", stopped(made.period_stops))]
+
+
+def _holdout_line(made: Certificate) -> list[str]:
+    """`look 2 of 2025-01-06..2025-05-30 by demo_mr, demo_child`: which look of its lineage at
+    its certification window the certificate was, when it records one."""
+    held = made.holdout
+    if held is None:
+        return []
+    return [
+        field(
+            "hold-out",
+            f"look {held.look} of {held.window_start}..{held.window_end} "
+            f"by {', '.join(held.lineage)}",
+        )
+    ]
+
+
 def _power(stated: Power) -> str:
     """What the certification window resolves, and the window gate's chances either side."""
     line = (
@@ -254,6 +291,22 @@ def _power(stated: Power) -> str:
     return (
         f"{line} · embargoed_window passes {stated.pass_at_research:.2f} at the research "
         f"estimate, {stated.pass_at_zero:.2f} at zero"
+    )
+
+
+def _forward(note: Forward) -> str:
+    """When the forward window first judges at the planned resolve, and its error after a year."""
+    error = f"se {note.se_after_one_year:.4g} after a year"
+    if note.days_to_judge is None or note.periods_to_judge is None:
+        return (
+            f"forward_holdout states no wait at resolve {note.resolve:g}: research's estimate is "
+            f"at or too near zero to state one from, and the gate judges the certified value · "
+            f"{error}"
+        )
+    return (
+        f"forward_holdout first judges after about {note.days_to_judge:,.0f} days "
+        f"({note.periods_to_judge:,} periods of {note.period}) at resolve {note.resolve:g}, "
+        f"from research's estimate · {error}"
     )
 
 

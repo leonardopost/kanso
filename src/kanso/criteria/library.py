@@ -13,7 +13,19 @@ nothing and a gate that judges nothing passes (`check_params`). A card gate whos
 `required_for` names an objective is carried by every hypothesis scored on it, with all
 its parameters set (`required_card_gates`): an objective struck on the book rewards
 trading less once every trade loses, and the gate that refuses that is part of what the
-objective means, not a choice about this hypothesis.
+objective means, not a choice about this hypothesis. A cert gate whose `required_for` names
+it is carried by every certification plan for such a hypothesis, in the same way
+(`required_cert_gates`): an absolute objective credits a drift held as if it were timed, and
+`entry_timing` is what tells the two apart.
+
+A cert gate whose file says `reads: research` claims that what it judges is the research
+window's runs, the card measurements the store keeps and the trial counts, never the
+certification window (`research_gates`): the three deflation gates, `walk_forward_consistency`,
+`overfit_probability` and `research_plateau`. Certification judges those first, on research
+data, and a stall whose best one of them refuses reads no certification window
+(`kanso.certify.run`). The claim is the file's, and `tests/criteria/test_library.py` holds
+every such gate to it by judging each on a context whose certification slots hold an unrelated
+run.
 
 A range bound may be written against the run's own scale rather than in absolute units —
 `1 * folds`, `100 * horizon` — so an item is written once and sized to each hypothesis.
@@ -23,8 +35,11 @@ between one and the fold count this workspace actually uses, whatever that is.
 Plan validation enforces the structural invariants and nothing else. Every gate exists,
 runs at the stage the toolbox says it runs at, and carries values inside its ranges; every
 gate the toolbox marks required is present and none of them is excluded; the plan reaches
-all three stages; and once the hypothesis's `n_trials` — every card it has, the count a
-certificate is stamped with — reaches `SEARCH_TRIALS`, the plan includes the gate that
+all three stages; every cert gate `required_for` the hypothesis's objective is present, with
+every parameter it declares set, and not excluded; and once the hypothesis's `n_trials` —
+every card it has, the count a certificate is stamped with — and the `prior_trials` its
+family declares tried outside kanso together reach `SEARCH_TRIALS`, the plan includes the
+gate that
 `deflates` its objective, with its threshold set — a result selected from a search is
 priced for the search, and that is a structural fact about selection, not a judgement
 about this hypothesis. Which of the remaining gates to include, and with which values —
@@ -38,6 +53,7 @@ from collections.abc import Mapping, Sequence
 from functools import cache
 from hashlib import sha256
 from importlib import import_module
+from math import isfinite
 from pathlib import Path
 from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -64,13 +80,16 @@ from kanso.schemas.screen import hours_minutes
 NO_IMPLEMENTATION: Final = "this version of kanso has no implementation for it"
 """Why a declared-but-unbuilt gate is refused, in the words the planner is retried with."""
 
+COST_SCENARIO: Final = "cost_scenario"
+"""The gate that re-prices a run's recorded fills under a schedule its parameters state."""
+
 LIBRARY: Final = Path(__file__).resolve().parent / "library"
 """One YAML file per toolbox item, named by its id."""
 
 SEARCH_TRIALS: Final = 2
-"""From how many cards — `n_trials` — a plan must correct for the search: two cards are
-already a choice of one over another, and the maximum of two draws is above the mean of
-either."""
+"""From how many draws a plan must correct for the search — `n_trials`, the cards, and the
+`prior_trials` the family declares tried outside kanso, which every caller adds: two draws are
+already a choice of one over another, and the maximum of two is above the mean of either."""
 
 KIND_WORDS: Final = {
     "hours": "span of clock times on one day, HH:MM-HH:MM",
@@ -151,6 +170,25 @@ def plannable() -> dict[str, CriteriaItem]:
     }
 
 
+def plannable_for(hyp: Hypothesis) -> dict[str, CriteriaItem]:
+    """`plannable`, narrowed for a sleeve book to the card and cert gates whose library file
+    declares that they judge one (`books`), beside every paper and live gate: a stage runs
+    those, and no stage runs a book in this version, so they are planned and pinned as for any
+    hypothesis. Every gate `plannable` offers, for any other hypothesis."""
+    offered = plannable()
+    if hyp.members is None:
+        return offered
+    return {
+        gate_id: item
+        for gate_id, item in offered.items()
+        if item.stage in ("paper", "live") or bool(item.books)
+    }
+
+
+NOT_A_BOOK: Final = "its library file does not declare that it judges a sleeve book"
+"""Why a gate a book's plan names is refused, in the words the planner is retried with."""
+
+
 def pending_required() -> frozenset[str]:
     """Required gates this version cannot run, which a plan is therefore not held to.
 
@@ -182,19 +220,41 @@ def deflation_gate(objective_id: str) -> str | None:
     )
 
 
+def research_gates() -> frozenset[str]:
+    """The cert gates judged on research data before the certification window is read, as the
+    toolbox declares them with `reads: research`; no id is listed here."""
+    return frozenset(
+        item.id for item in _catalogue().values() if item.kind == "gate" and item.reads
+    )
+
+
 def required_card_gates(objective_id: str) -> tuple[str, ...]:
     """The card gates every hypothesis scored on this objective carries, with every parameter
-    set, as the toolbox declares them in their `required_for` lists; in id order."""
+    set, as the toolbox declares them in their `required_for` lists; in id order. A cert gate
+    that guards the objective is a plan's to carry and never one of these."""
+    return _guarding(objective_id, "card")
+
+
+def required_cert_gates(objective_id: str) -> tuple[str, ...]:
+    """The cert gates every certification plan for a hypothesis scored on this objective
+    carries, with every parameter set, as the toolbox declares them in their `required_for`
+    lists; in id order."""
+    return _guarding(objective_id, "cert")
+
+
+def _guarding(objective_id: str, stage: str) -> tuple[str, ...]:
+    """The gates of one stage whose `required_for` names this objective, in id order."""
     return tuple(
         item.id
         for item in _catalogue().values()
-        if item.kind == "gate" and objective_id in (item.required_for or ())
+        if item.kind == "gate" and item.stage == stage and objective_id in (item.required_for or ())
     )
 
 
 def required_deflation(hyp: Hypothesis, n_trials: int) -> str | None:
     """The deflation gate a plan for this hypothesis must include, or `None` when it need
-    include none: before its second card, or with no objective to deflate."""
+    include none: before the search's second draw — `n_trials` is the cards and the declared
+    `prior_trials` together, as the caller counts them — or with no objective to deflate."""
     if hyp.objective is None or n_trials < SEARCH_TRIALS:
         return None
     return deflation_gate(hyp.objective.id)
@@ -232,6 +292,27 @@ def resolve_bound(bound: RangeBound, hyp: Hypothesis, folds: int) -> float:
             return coefficient * history_days(hyp)
         case _:
             return coefficient * folds
+
+
+def resolved_ranges(
+    item: CriteriaItem, hyp: Hypothesis, folds: int
+) -> dict[str, dict[str, float | None]]:
+    """Each range `item` declares as two numbers on this hypothesis's own scale.
+
+    An unbounded end arrives as `None`, because a prompt is JSON and JSON has no infinity:
+    emitting one would make the whole call unparseable rather than generous.
+    """
+    return {
+        name: {
+            "min": _finite(resolve_bound(low, hyp, folds)),
+            "max": _finite(resolve_bound(high, hyp, folds)),
+        }
+        for name, (low, high) in item.ranges.items()
+    }
+
+
+def _finite(value: float) -> float | None:
+    return value if isfinite(value) else None
 
 
 def _typed(kind: str, value: ParamValue) -> bool:
@@ -279,6 +360,19 @@ def _measured(kind: str, value: ParamValue) -> float:
     return float(value)
 
 
+_YOURS: Final = "; the values are yours, inside their ranges"
+"""Said by `check_params` beside a parameter a `together` item lacks, to whoever chose the
+values — the planner, the classifier, the operator's own `required_constraints` — and left
+off what is said of a plan already pinned (`as_pinned`)."""
+
+
+def as_pinned(problem: str) -> str:
+    """A `check_params` complaint as said of a plan already pinned, without telling its reader
+    the values are theirs: they are the planner's, and the way out is a replan. What the
+    monitor's outcome and `cert plan`'s and `cert run`'s refusal of a pinned plan say."""
+    return problem.removesuffix(_YOURS)
+
+
 def check_params(
     item: CriteriaItem, params: Mapping[str, ParamValue], hyp: Hypothesis, folds: int
 ) -> list[str]:
@@ -297,7 +391,7 @@ def check_params(
     if item.together:
         problems.extend(
             f"{name}: is not set, and {item.id} judges nothing without every one of "
-            f"{', '.join(item.params)}; the values are yours, inside their ranges"
+            f"{', '.join(item.params)}{_YOURS}"
             for name in item.params
             if name not in params
         )
@@ -315,11 +409,58 @@ def check_params(
         bounds = item.ranges.get(name)
         if bounds is None:
             continue
-        low, high = (resolve_bound(b, hyp, folds) for b in bounds)
-        measured = _measured(kind, value)
-        if not low <= measured <= high:
-            problems.append(f"{name}: {value!r} is outside the range [{low:g}, {high:g}]")
+        outside = _outside(name, kind, value, bounds, hyp, folds)
+        if outside is not None:
+            problems.append(outside)
     return problems
+
+
+def check_folds(
+    item: CriteriaItem, params: Mapping[str, ParamValue], hyp: Hypothesis, folds: int
+) -> list[str]:
+    """What `check_params` refuses of these values under `folds` through a range one of whose
+    bounds scales with `folds`, and nothing else it would.
+
+    Of everything a file was validated against, `[research] folds` is the one the workspace
+    can move under a pin it has made: the values, their types, the universe and every other
+    bound are the file's, and a toolbox rule added since — `together`, say — is held to the
+    file where it is registered, not where it was pinned before the rule. So this is what a
+    pinned file is held to under the folds it is run at.
+    """
+    problems: list[str] = []
+    for name, value in params.items():
+        kind = item.params.get(name)
+        bounds = item.ranges.get(name)
+        if kind is None or bounds is None or not _typed(kind, value):
+            continue
+        if all(parse_bound(bound)[1] != "folds" for bound in bounds):
+            continue
+        outside = _outside(name, kind, value, bounds, hyp, folds)
+        if outside is not None:
+            problems.append(outside)
+    return problems
+
+
+def _outside(
+    name: str,
+    kind: str,
+    value: ParamValue,
+    bounds: tuple[RangeBound, RangeBound],
+    hyp: Hypothesis,
+    folds: int,
+) -> str | None:
+    """Why a typed value lies outside its declared range on this hypothesis's scale, or
+    `None` where it lies inside."""
+    low, high = (resolve_bound(b, hyp, folds) for b in bounds)
+    measured = _measured(kind, value)
+    if low <= measured <= high:
+        return None
+    return f"{name}: {value!r} is outside the range [{low:g}, {high:g}]"
+
+
+def _positive(value: object) -> bool:
+    """Whether a parameter is a number above zero."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and value > 0
 
 
 def plan_complaints(
@@ -334,17 +475,28 @@ def plan_complaints(
     All of them at once, because the planner is allowed one retry: a plan corrected one
     complaint at a time would cost a call per mistake.
 
-    `n_trials` is the hypothesis's count of cards, every one of every run, the count a
-    certificate is stamped with. From `SEARCH_TRIALS` on, the gate that `deflates` the
+    `n_trials` is the hypothesis's count of cards, every one of every run — the count a
+    certificate is stamped with — and the `prior_trials` its family declares tried outside
+    kanso, added by the caller. From `SEARCH_TRIALS` on, the gate that `deflates` the
     hypothesis's objective is held to more than a required gate is — present, not excluded,
     and with every parameter it declares set — because the result a certificate judges is
     then the best of a search, nothing else in a plan prices one, and a deflation gate with
     no threshold skips, which passes. The threshold's value stays the planner's. The gate
-    itself takes its expected maximum over every card that ran and traded and its spread
-    from the narrower set of `trial_metrics`; certification refuses a subject behind two
-    such cards with fewer than two of these (`kanso.certify.run.unpriced`), since that
-    spread cannot be read, and the gate skips only where fewer than two cards ran and
-    traded at all: then nothing was chosen over anything.
+    itself takes its expected maximum over every card that ran and traded and every setting
+    the family declares, and its spread from the narrower set of `trial_metrics`;
+    certification refuses a subject behind two such draws — one card behind a declared grid
+    among them — with fewer than two of these (`kanso.certify.run.unpriced`), since that
+    spread cannot be read, and the gate skips only where the search has fewer than two draws
+    at all: then nothing was chosen over anything.
+
+    A cert gate the toolbox declares `required_for` the hypothesis's objective is held as the
+    search correction is, from the first plan on: present, not excluded, and with every
+    parameter it declares set, since it is part of what that objective means.
+
+    A `cost_scenario` on a hypothesis charged a dated spread states a `fixed_bps` above zero. A
+    scenario's parameters are numbers and cannot carry a table, and one that leaves the width
+    out, or states it at zero, charges no spread, so it would re-price every fill of a run that
+    paid its table's at none.
 
     A gate this version has no implementation for is not part of the toolbox a plan may
     draw on. It is neither offered to the planner, nor accepted from one, nor required of
@@ -353,7 +505,8 @@ def plan_complaints(
     one would let a certificate claim a test that never executed.
     """
     items = _catalogue()
-    offered = plannable()
+    offered = plannable_for(hyp)
+    runnable = plannable()
     complaints: list[str] = []
     named: list[str] = []
     for gate in included:
@@ -362,7 +515,8 @@ def plan_complaints(
             complaints.append(f"gates.{gate.id}: is not a gate in the toolbox")
             continue
         if gate.id not in offered:
-            complaints.append(f"gates.{gate.id}: {NO_IMPLEMENTATION}, so a plan cannot name it")
+            why = NOT_A_BOOK if gate.id in runnable else NO_IMPLEMENTATION
+            complaints.append(f"gates.{gate.id}: {why}, so a plan cannot name it")
             continue
         if item.stage != gate.stage:
             complaints.append(f"gates.{gate.id}: runs at the {item.stage} stage, not {gate.stage}")
@@ -388,7 +542,8 @@ def plan_complaints(
     correction = required_deflation(hyp, n_trials)
     searched = (
         f"is the search correction for {hyp.objective.id}, and a plan includes it once "
-        f"n_trials, every card of the hypothesis, reaches {SEARCH_TRIALS} (it is {n_trials})"
+        "n_trials, every card of the hypothesis, and the prior_trials its family declares "
+        f"reach {SEARCH_TRIALS} together (they are {n_trials})"
         if correction is not None and hyp.objective is not None
         else ""
     )
@@ -402,21 +557,68 @@ def plan_complaints(
             for name in offered[correction].params
             if name not in chosen
         )
+    # A guarding gate declares `together`, so `check_params` has already held one that is
+    # named to every parameter it declares; what is left is that it is named at all.
+    guarded = () if hyp.objective is None else required_cert_gates(hyp.objective.id)
+    guards = "" if hyp.objective is None else f"is required for {hyp.objective.id}, its objective"
+    complaints.extend(
+        f"gates: {gate_id} {guards}, and every plan for it includes the gate with every "
+        "parameter set; the values are yours, inside their ranges"
+        for gate_id in guarded
+        if gate_id in offered and gate_id not in named
+    )
     for left in excluded:
         item = items.get(left.id)
         if item is None or item.kind != "gate":
             complaints.append(f"excluded.{left.id}: is not a gate in the toolbox")
         elif left.id not in offered:
-            complaints.append(
-                f"excluded.{left.id}: {NO_IMPLEMENTATION}, so it was never yours to exclude"
-            )
+            why = NOT_A_BOOK if left.id in runnable else NO_IMPLEMENTATION
+            complaints.append(f"excluded.{left.id}: {why}, so it was never yours to exclude")
         elif item.required:
             complaints.append(f"excluded.{left.id}: is required and cannot be left out")
         elif left.id == correction:
             complaints.append(f"excluded.{left.id}: {searched}, so it cannot be left out")
+        elif left.id in guarded:
+            complaints.append(f"excluded.{left.id}: {guards}, so it cannot be left out")
         elif left.id in named:
             complaints.append(f"excluded.{left.id}: is both included and excluded")
+    if hyp.costs is not None and hyp.costs.spread == "dated":
+        complaints.extend(
+            f"gates.{gate.id}.fixed_bps: is {gate.params.get('fixed_bps', 'not set')}, and "
+            f"{hyp.id} is charged a dated spread, which a scenario cannot state: one without a "
+            "fixed_bps above zero re-prices every fill at no spread at all; the width is yours, "
+            "above zero and inside its range"
+            for gate in included
+            if gate.id == COST_SCENARIO and not _positive(gate.params.get("fixed_bps"))
+        )
     return complaints
+
+
+def stage_shortfall(stage: str, included: Sequence[Any], hyp: Hypothesis, folds: int) -> list[str]:
+    """How a plan's gates fall short of the ones the toolbox requires at one stage: each such
+    gate it lacks, and each it names without every parameter it declares or outside a range.
+
+    The part of `plan_complaints` a stage holds a pinned plan to. The monitor reads a plan
+    nothing has checked against this toolbox since it was pinned, and judges a deployed
+    version by its own stage's gates alone, so a complaint about another stage — a search
+    correction the lineage has since outgrown — is not one that should stop it. What it says
+    is read by whoever reads the monitor's outcome, so it leaves out what `check_params` tells
+    the planner about whose values they are.
+    """
+    named = {gate.id: gate for gate in included if gate.stage == stage}
+    shortfall: list[str] = []
+    for item in plannable().values():
+        if item.stage != stage or not item.required:
+            continue
+        gate = named.get(item.id)
+        if gate is None:
+            shortfall.append(f"lacks {item.id}")
+            continue
+        shortfall.extend(
+            f"names {item.id}, but {as_pinned(problem)}"
+            for problem in check_params(item, gate.params, hyp, folds)
+        )
+    return shortfall
 
 
 def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, folds: int) -> None:
@@ -424,9 +626,10 @@ def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, 
 
     The raising form of `plan_complaints`, which is the one rule set: two validators that
     had to agree would eventually not. The search it is checked against is the one the plan
-    records it was made behind, `inputs.n_trials`.
+    records it was made behind, `inputs.n_trials` and `inputs.prior_trials` together.
     """
     model = plan if isinstance(plan, CertificationPlan) else CertificationPlan.model_validate(plan)
-    problems = plan_complaints(model.gates, model.excluded, hyp, folds, model.inputs.n_trials)
+    searched = model.inputs.n_trials + model.inputs.prior_trials
+    problems = plan_complaints(model.gates, model.excluded, hyp, folds, searched)
     if problems:
         raise ValidationError("; ".join(problems))

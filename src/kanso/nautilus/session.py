@@ -80,6 +80,7 @@ from kanso.nautilus import backtest, sandbox
 from kanso.nautilus.backtest import SUBMIT_RATE, RunRequest, RunResult
 from kanso.nautilus.cross_section import coincident, is_marker, ordered, warm, without_markers
 from kanso.nautilus.replay_client import SETTLE_TURNS, ReplayDataClient
+from kanso.nautilus.struck import Struck
 from kanso.nautilus.venue import venue_configs
 from kanso.schemas import VenueModel
 
@@ -208,7 +209,7 @@ def run_node_chunked(
     feed order and markers included, once the chunk has run: what a replay records.
     """
     model = VenueModel.model_validate(dict(request.venue_model))
-    marks = backtest.Marks(request, model)
+    marks = backtest.Marks(request, model, instruments)
     stream = backtest.checked_chunks(request, instruments, chunks, marks)
     first = next(stream, ())
     opens, _ = request.bounds
@@ -217,44 +218,26 @@ def run_node_chunked(
     started = time.perf_counter()
     loop = asyncio.new_event_loop()
     with signals_kept():
-        node = TradingNode(config=_config(), loop=loop)
+        node = TradingNode(config=_config(TraderId(TRADER_ID)), loop=loop)
     try:
-        node.build()
-        kernel = node.kernel
-        halt = Halt()
-        kernel.msgbus.subscribe(topic=SHUTDOWN_TOPIC, handler=halt.record)
-        for instrument in instruments:
-            kernel.cache.add_instrument(instrument)
-        client = ReplayDataClient(
-            loop,
-            kernel.msgbus,
-            kernel.cache,
-            kernel.clock,
-            points=first,
-            speed=speed,
-            settle_turns=settle_turns,
-            sleep=sleep,
-            alive=halt.running,
+        halt, client = _wired(
+            node, loop, instruments, first, speed=speed, settle_turns=settle_turns, sleep=sleep
         )
-        kernel.data_engine.register_client(client)
-        kernel.data_engine.register_default_client(client)
-        client.attach(kernel.data_engine, kernel.risk_engine, kernel.exec_engine)
-        venues = _venues(request, kernel, first)
+        kernel = node.kernel
+        venues = _venues(request, kernel, first, marks.record)
         strategy = _strategy(request, node)
         strategy._hold_until_cross_section = marked or any(is_marker(p) for p in first)
         if request.prefix is not None:
             warm(strategy, opens)
-        backtest.booked(strategy, request)
+        backtest.booked(strategy, request, marks.pricing)
+        backtest.targeted(strategy, request, marks.record)
         feed = _Feed(kernel, client, strategy, venues, marks, opens, sink)
         chunked = feed.chunks(first, stream, marked=marked)
         del first
         loop.run_until_complete(_drive(node, client, strategy, halt, chunked))
         feed.close()
-        card = backtest._extract(request, kernel, marks)
-        intents = tuple(
-            (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
-            for i in strategy.intents
-        )
+        card = backtest._extract(request, kernel, marks, strategy._target_record())
+        intents = backtest._intents(strategy)
         commands = strategy._command_tally.summary()
         stopped = halt.reason
         released = feed.released
@@ -392,17 +375,19 @@ def measured(points: Sequence[Any], opens_ns: int) -> tuple[Any, ...]:
     )
 
 
-def _config() -> TradingNodeConfig:
-    """The node a replay runs in: sandboxed, silent, and with no background reconciliation."""
+def _config(trader: TraderId, **risk: Any) -> TradingNodeConfig:
+    """The node a replay runs in, and a stage node with its cap per order (`risk`): sandboxed,
+    silent, and with no background reconciliation."""
     return TradingNodeConfig(
         environment=Environment.SANDBOX,
-        trader_id=TraderId(TRADER_ID),
+        trader_id=trader,
         logging=LoggingConfig(bypass_logging=True),
         data_engine=LiveDataEngineConfig(graceful_shutdown_on_exception=True),
         risk_engine=LiveRiskEngineConfig(
             graceful_shutdown_on_exception=True,
             max_order_submit_rate=SUBMIT_RATE,
             max_order_modify_rate=SUBMIT_RATE,
+            **risk,
         ),
         exec_engine=LiveExecEngineConfig(
             graceful_shutdown_on_exception=True,
@@ -417,15 +402,56 @@ def _config() -> TradingNodeConfig:
     )
 
 
-def _venues(request: RunRequest, kernel: Any, points: Sequence[Any]) -> tuple[Any, ...]:
-    """One simulated venue per venue the universe trades, wired to this session's bars.
+def _wired(
+    node: TradingNode,
+    loop: asyncio.AbstractEventLoop,
+    instruments: Iterable[Any],
+    points: Sequence[Any],
+    *,
+    speed: float,
+    settle_turns: int,
+    sleep: Callable[[float], Awaitable[None]],
+) -> tuple[Halt, ReplayDataClient]:
+    """Build the node and hand it `instruments` and a replay feed of `points`, with a `Halt`
+    hearing its shutdown: what a replay session and a stage node both do before they attach
+    their venues."""
+    node.build()
+    kernel = node.kernel
+    halt = Halt()
+    kernel.msgbus.subscribe(topic=SHUTDOWN_TOPIC, handler=halt.record)
+    for instrument in instruments:
+        kernel.cache.add_instrument(instrument)
+    client = ReplayDataClient(
+        loop,
+        kernel.msgbus,
+        kernel.cache,
+        kernel.clock,
+        points=points,
+        speed=speed,
+        settle_turns=settle_turns,
+        sleep=sleep,
+        alive=halt.running,
+    )
+    kernel.data_engine.register_client(client)
+    kernel.data_engine.register_default_client(client)
+    client.attach(kernel.data_engine, kernel.risk_engine, kernel.exec_engine)
+    return halt, client
+
+
+def _venues(
+    request: RunRequest, kernel: Any, points: Sequence[Any], struck: Struck | None = None
+) -> tuple[Any, ...]:
+    """One simulated venue per venue the universe trades, wired to this session's bars, and
+    under a dated spread, a period target or a split keeping `struck`, the record of where
+    each split fell among the fills and, under either of the others, of the instant each
+    fill's price was struck at.
 
     The same call a stage node makes, so the exchange a replay is compared against and the
     exchange a deployed stage executes against are one piece of code rather than two that
     have to be kept in step.
     """
     return sandbox.attach(
-        kernel, venue_configs(request.hyp, request.venue_model, request.capital), points
+        kernel, venue_configs(request.hyp, request.venue_model, request.capital), points, struck
     )
 
 

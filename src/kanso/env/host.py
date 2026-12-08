@@ -43,12 +43,7 @@ PROBE_TIMEOUT_S = 5.0
 
 # Machine names that mean the same architecture. A name outside the table is reported
 # verbatim, so an unfamiliar host is described rather than mislabelled.
-_ARCHES = {
-    "arm64": "arm64",
-    "aarch64": "arm64",
-    "x86_64": "x86_64",
-    "amd64": "x86_64",
-}
+_ARCHES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64", "amd64": "x86_64"}
 
 # /proc/cpuinfo keys that name the chip, best first. `model` alone is a numeric family
 # id on x86 and must never win over `model name`.
@@ -74,11 +69,7 @@ def run(argv: Sequence[str]) -> str | None:
     """Stdout of a probe command, or `None` if it is absent, slow or unsuccessful."""
     try:
         proc = subprocess.run(
-            list(argv),
-            capture_output=True,
-            text=True,
-            timeout=PROBE_TIMEOUT_S,
-            check=False,
+            list(argv), capture_output=True, text=True, timeout=PROBE_TIMEOUT_S, check=False
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -249,8 +240,7 @@ def power_supplies(root: str | Path = "/sys/class/power_supply") -> bool | None:
         entries = sorted(Path(root).iterdir())
     except OSError:
         return None
-    mains = False
-    battery = False
+    mains = battery = False
     for entry in entries:
         kind = (read_file(entry / "type") or "").strip().lower()
         if kind == "mains":
@@ -264,7 +254,6 @@ def power_supplies(root: str | Path = "/sys/class/power_supply") -> bool | None:
 
 def glibc_version() -> tuple[int, int] | None:
     """The host's glibc version, or `None` on a host that does not use glibc."""
-    raw: str | None = None
     try:
         raw = os.confstr("CS_GNU_LIBC_VERSION")
     except (AttributeError, OSError, ValueError):

@@ -18,11 +18,22 @@ the simulated venue.
 
 A gate whose test is more than arithmetic on the run in hand lives in a module of its own
 beside this one, because it needs machinery the rest do not: `param_plateau` re-runs the
-subject once per perturbation and so reads the re-run the certification runner hands it,
-`parity_replay` compares two code paths' order intents, which is a replay's record rather
-than a run's, and the four paper and live gates — `paper_forward`, `live_drift`,
-`daily_loss_kill` and `fill_quality_drift` — read the stage record the monitor assembles,
-because a run says nothing about the deployment that produced it.
+subject once per perturbation and so reads the re-run the certification runner hands it — and
+`research_plateau`, the same test on the research window, reads the research runs instead —
+`entry_timing` prices the run's trades at other sessions and so reads the window's prices the
+runner hands it, `parity_replay` compares two code paths' order intents, which is a replay's
+record rather than a run's, and the five paper and live gates — `paper_forward`,
+`forward_holdout`, `live_drift`, `daily_loss_kill` and `fill_quality_drift` — read the stage
+record the monitor assembles, because a run says nothing about the deployment that produced it.
+
+The gates whose library file says `reads: research` — the three deflation gates,
+`walk_forward_consistency`, `overfit_probability` and `research_plateau` — read only the
+research slots of their context, the trials and the card measurements, so certification judges
+them before it reads the certification window and a stall whose best one of them refuses is
+spared (`kanso.certify.run`). `overfit_probability` lives in a module of its own: it reads the
+trials' stored measurements block by block through the reader the runner hands it.
+`positive_folds` is `walk_forward_consistency`'s count on the card's own run: a card gate that
+costs no engine run.
 
 Nothing is declared here and left unimplemented: every gate in the library resolves.
 """
@@ -34,7 +45,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from hashlib import sha256
-from math import e, fsum, inf, sqrt
+from math import e, expm1, fsum, inf, log, sqrt
 from statistics import NormalDist, median
 from typing import ClassVar, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -44,6 +55,7 @@ import numpy as np
 from kanso.criteria.context import (
     Gate,
     GateContext,
+    Reading,
     count,
     number,
     skipped,
@@ -65,15 +77,23 @@ from kanso.criteria.quantities import (
     variance,
     years,
 )
-from kanso.criteria.run import BPS, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
-from kanso.errors import PreconditionError, ValidationError
+from kanso.criteria.reality import (
+    EFFECTIVE,
+    RESAMPLES,
+    TAIL,
+    UNSTORED_ROWS,
+    Checked,
+    block_length,
+    reality_check,
+    seed_of,
+)
+from kanso.criteria.run import BPS, NS_PER_DAY, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
+from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.schemas import GateResult, parse_duration
 from kanso.schemas.screen import hours_minutes
 
 PERCENT: Final = 100.0
 """A share of capital is reported the way a risk limit states one."""
-
-NS_PER_DAY: Final = 86_400 * NS_PER_SECOND
 
 MINUTES_PER_DAY: Final = 1440
 
@@ -148,9 +168,12 @@ class _MaxHold:
     A thesis that says "switches are less than a month apart" is a sentence a model reads;
     this is the same sentence as a refusal, in whichever unit the operator states it:
     `days` counts calendar days, `trading_days` counts the sessions a position is held
-    across — the run's period ends it spans, which at a daily return period are one per
-    day that traded, so a weekend or a holiday inside a hold adds nothing. Either limit or
-    both may be set, and a position over either is refused.
+    across — the run's period ends it spans, which at a daily return period are one per UTC
+    day that holds a point, so a weekend or a holiday inside a hold adds nothing where
+    nothing is stamped on it. No calendar is read, so below a bar of a day a US equity's
+    Friday post-market, stamped past 00:00 UTC, makes Saturday one, and the evening before a
+    weekday holiday the holiday. Either limit or both may be
+    set, and a position over either is refused.
 
     A closed position is timed from its entry fill to its exit fill — exact instants, so a
     clock change counts for what it is and a reversal in one instrument is two positions,
@@ -445,8 +468,8 @@ class _LegEdge:
     instant the fold edge falls on, never the fold's day-rounded `bounds` — an edge inside
     a day would otherwise put that day's spells in two folds. A spell open across a fold
     edge is counted by the fold that closed it, and one still open when the window closes
-    is counted by no fold, because a run carries no mark for a single leg
-    (`docs/backlog.md`). The Sharpe is annualised by the spells the fold actually held per
+    is counted by no fold, because a run carries no mark for a single leg. The Sharpe is
+    annualised by the spells the fold actually held per
     year, as `bootstrap` annualises the trades it resamples; a fold whose spells cannot
     vary — one spell, spells that all returned the same, or spells that returned the same
     but for the last bits of the arithmetic (`SPELL_SPREAD_FLOOR`) — scores zero, as every
@@ -612,9 +635,12 @@ class _IntradayDrawdown:
     ends, so a position opened and closed inside one period is never seen falling: a book
     that trades many times a day and is flat at the close reads as flat at every sample, and
     a card that fell six percent at noon and recovered by the close passes a five percent
-    limit. This gate reads the same limit on the path through every fill — cash after each
-    fill, plus every open position at the price it last traded at, re-anchored at each
-    period end to the equity the runner struck there (`fill_path_drawdown_pct`) — so the fall
+    limit. This gate reads the same limit on the path through every fill
+    (`fill_path_drawdown_pct`): cash after each fill, plus every open position at the price
+    it last traded at, or at the runner's mark at the last period end when it has not traded
+    since, with each split the venue applied replayed where the runner booked it, re-anchored
+    at each period end to the equity the runner struck there and set there to what the
+    runner held, so a move to an end's mark is not counted again at the next fill. The fall
     it reports is never shallower than `max_drawdown`'s, and is the one a book that is flat
     at its period ends actually took. Carries no parameter: the limit is the hypothesis's, as
     it is for `max_drawdown`, and which of the two a lane is held to is the classifier's or
@@ -716,6 +742,38 @@ class _EmbargoedWindow:
         )
 
 
+def _positive_folds(
+    gate: str,
+    ctx: GateContext,
+    run: CardRun | None,
+    host: CardRun | None,
+    benchmark: CardRun | None,
+) -> GateResult:
+    """In how many of `run`'s folds the objective was positive, held to `min_positive_folds`:
+    the one count `walk_forward_consistency` takes of the research slots at certification and
+    `positive_folds` of the card's own run, with the same evidence."""
+    required = count(ctx, "min_positive_folds")
+    if required is None:
+        return skipped(gate, "no fold count was chosen, so no consistency was required")
+    objective = _objective(ctx)
+    if objective is None:
+        return skipped(gate, NO_OBJECTIVE)
+    if run is None:
+        return skipped(gate, NO_RESEARCH_RUN)
+    folds = objective.fold_values(run, ctx.research_folds, host, benchmark)
+    positive = sum(1 for value in folds if value > 0)
+    return verdict(
+        gate,
+        positive >= required,
+        {
+            "objective": objective.id,
+            "folds": list(folds),
+            "positive_folds": positive,
+            "min_positive_folds": required,
+        },
+    )
+
+
 class _WalkForwardConsistency:
     """Most research folds positive: an edge that recurs rather than arriving once.
 
@@ -733,51 +791,52 @@ class _WalkForwardConsistency:
     planner offered it could only choose to add those refusals. Whether the certification
     window holds the edge is `embargoed_window`'s question, asked against the research
     estimate rather than its worst fold. What is left reads the research window alone: how
-    many of its folds the objective was positive in.
+    many of its folds the objective was positive in. It is required of every plan, with its
+    count set, and judged at a stall before the certification window is read; the count is
+    the planner's.
     """
 
     id: ClassVar[str] = "walk_forward_consistency"
 
     def evaluate(self, ctx: GateContext) -> GateResult:
-        required = count(ctx, "min_positive_folds")
-        if required is None:
-            return skipped(self.id, "no fold count was chosen, so no consistency was required")
-        objective = _objective(ctx)
-        if objective is None:
-            return skipped(self.id, NO_OBJECTIVE)
-        if ctx.research_run is None:
-            return skipped(self.id, NO_RESEARCH_RUN)
-        folds = objective.fold_values(
-            ctx.research_run,
-            ctx.research_folds,
-            ctx.host_research_run,
-            ctx.benchmark_research_run,
+        return _positive_folds(
+            self.id, ctx, ctx.research_run, ctx.host_research_run, ctx.benchmark_research_run
         )
-        positive = sum(1 for value in folds if value > 0)
-        return verdict(
-            self.id,
-            positive >= required,
-            {
-                "objective": objective.id,
-                "folds": list(folds),
-                "positive_folds": positive,
-                "min_positive_folds": required,
-            },
-        )
+
+
+class _PositiveFolds:
+    """The card's own folds positive in at least `min_positive_folds`: the arithmetic of
+    `walk_forward_consistency` on the run a card is judged on — the research window, with the
+    host's and the benchmark's run beside it — so a card whose edge one fold earned and the
+    others did not fails a card gate, is a discard, and is never kept. It costs no engine run.
+    Whether a hypothesis carries it, and at how many folds, is the classifier's choice among
+    its constraints or the operator's in `required_constraints`: every fold positive is a count
+    of `[research] folds`, stated as a value, never a default.
+    """
+
+    id: ClassVar[str] = "positive_folds"
+
+    def evaluate(self, ctx: GateContext) -> GateResult:
+        return _positive_folds(self.id, ctx, ctx.run, ctx.host_run, ctx.benchmark_run)
 
 
 class _DeflatedSharpe:
     """The research Sharpe, deflated by how many trials went into selecting it.
 
     The estimate deflated is the one selection acted on — the research-window metric the
-    keep rule compared. The expected maximum it is measured against is the maximum of as many
-    draws as the selection was taken over, from the distribution of the trials' own metrics.
+    keep rule compared. Where the store kept the trials' series on its grid, its t is held to
+    the reality check of `_resampled` (`kanso.criteria.reality`): the maximum t the trials
+    reach, resampled jointly with no edge in any of them, every draw no series stands for
+    priced as one more. Where it kept none, the expected maximum it is measured against is the
+    maximum of as many draws as the selection was taken over, from the distribution of the
+    trials' own metrics.
     The spread is read off `trial_metrics`, which excludes a crash, a card that placed no
     order and a card scored under another objective — the first two are edits that failed
     rather than candidates the selection could have chosen, the third a number in other
     units — and includes one refused as redundant, which is a candidate the selection ranked
     and declined. The count is the larger of that set's and `trials`, every card that ran
-    and traded under any objective (`_searched`). The
+    and traded under any objective and every setting the family declares tried outside
+    kanso (`_searched`). The
     estimate's own error is the objective's, the one its card carried: Mertens' variance of a
     Sharpe for skewed and fat-tailed returns, fold by fold, widened for serial correlation,
     and Memmel's paired one for a Sharpe differenced against a host or a hold. The estimate,
@@ -791,6 +850,8 @@ class _DeflatedSharpe:
         floor = number(ctx, "min_dsr")
         if floor is None:
             return skipped(self.id, "no minimum was chosen, so no deflation was required")
+        if ctx.selection is not None:
+            return _deflated_book(self.id, ctx, SHARPE_FAMILY, "a Sharpe", "min_dsr", floor)
         found = _deflatable(self.id, ctx, SHARPE_FAMILY, "a Sharpe")
         if isinstance(found, GateResult):
             return found
@@ -802,17 +863,40 @@ class _DeflatedSharpe:
         expected = expected_maximum(variance(metrics) / periods_per_year(research), searched)
         if error <= 0:
             return skipped(self.id, "the research return series does not vary")
+        read = priced(searched, ctx.readings, floor)
+        resampled = _resampled(ctx, metrics, estimate / error, read.level)
+        if not isinstance(resampled, str):
+            checked, evidence = resampled
+            return verdict(
+                self.id,
+                checked.probability >= read.level,
+                {
+                    "method": REALITY_CHECK,
+                    "dsr": checked.probability,
+                    "min_dsr": floor,
+                    **_reading(read),
+                    "sharpe": estimate / scale,
+                    "standard_error": error / scale,
+                    "t": estimate / error,
+                    "bar": checked.bar * error / scale,
+                    **evidence,
+                },
+            )
         dsr = NormalDist().cdf((estimate / scale - expected) / (error / scale))
         return verdict(
             self.id,
-            dsr >= floor,
+            dsr >= read.level,
             {
+                "method": EXPECTED_MAXIMUM,
+                "resampled": resampled,
                 "dsr": dsr,
                 "min_dsr": floor,
+                **_reading(read),
                 "sharpe": estimate / scale,
                 "standard_error": error / scale,
                 "expected_maximum": expected,
                 "trials": searched,
+                "prior_trials": ctx.prior_trials,
                 "scored_trials": len(metrics),
             },
         )
@@ -859,10 +943,183 @@ def _searched(ctx: GateContext, metrics: Sequence[float]) -> int:
     from a per-trade edge to a contribution after three hundred cards: its first certificate
     was deflated by one trial and so skipped, and two cards later by the expected maximum of
     two draws rather than of three hundred, seven to thirteen basis points a day of selection
-    left unpriced (`docs/backlog.md` row 173). `trials` is what certification counts, and 1
+    left unpriced. `trials` is what certification counts — those
+    cards and the settings the family declares tried outside kanso, `prior_trials` — and 1
     where nothing did, so the set's own count is the floor.
     """
     return max(ctx.trials, len(metrics))
+
+
+REALITY_CHECK: Final = "reality_check"
+EXPECTED_MAXIMUM: Final = "expected_maximum"
+"""How a deflation judged: by the reality check over the trials' stored series, or — where no
+grid of them could be resampled — by the expected maximum of the search over its spread."""
+
+NO_READER: Final = "no reader of the trials' stored series was supplied"
+NO_SERIES: Final = (
+    "the subject's newest card kept no measurement a resample could stand on, so the search's "
+    "trials could not be resampled"
+)
+
+
+def _reading(read: Priced) -> dict[str, object]:
+    """What a correction records of how its reading was priced: how many readings of the search
+    there have been, this one among them, their share sum `S`, the level this one was struck
+    at, and the chance a search with no edge passed at least one of them (`priced`)."""
+    return {
+        "readings": read.readings,
+        "reading_share": read.share,
+        "level": read.level,
+        "family_wise": read.family_wise,
+    }
+
+
+def _resampled(
+    ctx: GateContext, metrics: Sequence[float], observed: float, level: float
+) -> tuple[Checked, dict[str, object]] | str:
+    """The reality check of a subject whose t is `observed` over the trials' stored series
+    (`kanso.criteria.reality`), with the evidence it records beside the probability, or why it
+    could not be drawn: no reader, no grid the subject's card kept, or too few rows to price the
+    draws they do not hold.
+
+    Every draw of the search the rows do not stand for is priced as one more draw of their
+    null: the count a deflation prices the search by (`_searched`) less the family's cards whose
+    bytes a row holds (`TrialSeries.covered`) — a card of another objective, another grid or
+    reading, one that kept no measurement, a declared grid's settings. Each is held to the
+    rows' pooled resampled t at the bar, so enough unselected rows must stand behind it and the
+    pooled t must reach past it: where fewer than `UNSTORED_ROWS` rows are stored — on a short
+    skewed window, the subject selected into a handful of rows thins their pooled right tail
+    (one row of five passed noise 0.084 over 44 periods of skew −1 at 0.95, five of twenty-five
+    0.075) — or fewer than `TAIL` pooled t lie at or beyond the bar, where the bar sits in the
+    normal's tail, which a t of a short skewed window outruns (one stored row among 200 trials
+    passed noise 0.22, five 0.096), the expected maximum, which prices every draw from the
+    trials' spread alone, judges instead.
+    """
+    if ctx.trial_series is None:
+        return NO_READER
+    series = ctx.trial_series(ctx.research_folds)
+    if series is None:
+        return NO_SERIES
+    searched = _searched(ctx, metrics)
+    unstored = max(searched - series.covered, 0)
+    periods = series.own.shape[-1]
+    if periods < EFFECTIVE:
+        return (
+            f"the research window holds {periods} periods, fewer than {EFFECTIVE:.0f}, too few "
+            "to resample"
+        )
+    if unstored and len(series.keys) < UNSTORED_ROWS:
+        return (
+            f"the {len(series.keys)} stored rows, fewer than {UNSTORED_ROWS}, are too few to "
+            f"price {unstored} unstored draws"
+        )
+    block = block_length(periods)
+    seed = seed_of(series.keys, series.statistic, RESAMPLES, block)
+    checked = reality_check(
+        series.statistic,
+        series.own,
+        series.against,
+        series.layout,
+        observed,
+        unstored,
+        level,
+        seed,
+    )
+    if checked.effective < EFFECTIVE:
+        return (
+            f"the trials' returns persist: their windows hold {checked.effective:.1f} "
+            f"independent periods, fewer than {EFFECTIVE:.0f}, too few for a resample of blocks "
+            f"of {checked.block} periods to carry"
+        )
+    if unstored and checked.tail < TAIL:
+        return (
+            f"the {len(series.keys)} stored rows' {checked.resamples} resamples hold "
+            f"{checked.tail} t at or beyond the bar {unstored} unstored draws are priced at, "
+            f"fewer than {TAIL}, so the rows cannot price them"
+        )
+    return checked, {
+        "rows": len(series.keys),
+        "subject_row": series.subject,
+        "unstored": unstored,
+        "stored_probability": checked.stored,
+        "unstored_probability": checked.unstored,
+        "trials": searched,
+        "prior_trials": ctx.prior_trials,
+        "scored_trials": len(metrics),
+        "resamples": checked.resamples,
+        "block": checked.block,
+        "seed": f"{checked.seed:016x}",
+        "tail": checked.tail,
+        "effective_periods": checked.effective,
+        "widest": checked.widest,
+        "excluded": dict(series.excluded),
+    }
+
+
+@dataclass(frozen=True)
+class Priced:
+    """How a reading of a search is priced against the readings before it (`priced`)."""
+
+    readings: int
+    share: float
+    level: float
+    family_wise: float
+
+
+def priced(trials: int, readings: Sequence[Reading], threshold: float) -> Priced:
+    """The level a correction strikes this reading of a search at, given the readings of it
+    before: `threshold ** (1 / S)`, `S` the sum over every reading so far, this one among them,
+    of the share of the draws it was the first to read, `(nⱼ − nⱼ₋₁) / nⱼ`.
+
+    A search is read again at every stall and every certificate, each time on more draws, and
+    a correction at one level re-read that way passes a search with no edge more than once:
+    under independent draws, readings at `n₁ < n₂ < … < n_k` each struck at the level `λ`
+    pass none with probability `λ ** S` — a draw is held, at the first reading to read it, to
+    that reading's bar, and every later bar is higher. So `threshold ** (1 / S)` is the level
+    at which every reading so far, struck there as if this one were the last, would pass a
+    search with no edge with the threshold's complement together; where the draws move
+    together the chance is less. Struck as each was, at its own level `λⱼ`, they pass it with
+    `1 − Π λⱼ ** aⱼ` (`family_wise`, `realised`), which over readings struck at
+    `threshold ** (1 / Sⱼ)` is `1 − threshold ** Σ (aⱼ / Sⱼ)`, under
+    `1 − threshold ** (1 + ln S)`: about 0.10 at 0.95 over ten readings evenly spaced. A
+    reading struck before readings were priced was held to the threshold itself and adds its
+    whole share: over readings whose first `S₀` of share were struck so, the chance stays under
+    `1 − threshold ** (S₀ + ln (S / S₀))`, and `family_wise`, from the levels recorded, is the
+    chance itself.
+
+    The readings are taken to be reads of one growing sequence of draws, each count's among
+    the next's; that holds for a hypothesis's own readings, and an ancestor that keeps
+    searching after a descendant was drafted from it reads draws the descendant's earlier
+    readings did not. A reading at this count or above read no
+    draw this one does not, so it adds nothing: a certificate is the same reading as its
+    precheck, and with none before, the level is the threshold.
+    """
+    earlier = [read for read in readings if 0 < read.trials < trials]
+    share = fsum(a for a, _ in _shares([*earlier, Reading(trials, threshold)]))
+    level = threshold ** (1 / share)
+    return Priced(
+        readings=len(earlier) + 1,
+        share=share,
+        level=level,
+        family_wise=realised([*earlier, Reading(trials, level)]),
+    )
+
+
+def realised(readings: Sequence[Reading]) -> float:
+    """The chance a search with no edge passed at least one of `readings`, each struck at its
+    own level, under independent draws: `1 − Π λⱼ ** aⱼ` (`priced`)."""
+    return -expm1(fsum(a * log(level) for a, level in _shares(readings)))
+
+
+def _shares(readings: Sequence[Reading]) -> list[tuple[float, float]]:
+    """Each reading's share of the draws it was the first to read, beside its level, in the
+    order of their counts."""
+    shares, before = [], 0
+    for read in sorted(readings):
+        if read.trials > before:
+            shares.append(((read.trials - before) / read.trials, read.level))
+            before = read.trials
+    return shares
 
 
 def expected_maximum(trial_variance: float, n_trials: int) -> float:
@@ -916,7 +1173,9 @@ def _deflated_mean(
     units: tuple[str, str],
 ) -> GateResult:
     """A mean objective's research estimate, deflated by how many trials went into selecting
-    it: the probability it exceeds the expected maximum of the search by its own error.
+    it: the probability its t exceeds the maximum the search's trials reach with no edge —
+    resampled from their stored series (`_resampled`), or, where none was kept, the probability
+    it exceeds the expected maximum of the search by its own error.
 
     `units` names the estimate's evidence key and what its error was read off — periods or
     trades — which is all that differs between a contribution and a per-trade edge.
@@ -924,6 +1183,8 @@ def _deflated_mean(
     floor = number(ctx, "min_probability")
     if floor is None:
         return skipped(gate, "no minimum was chosen, so no deflation was required")
+    if ctx.selection is not None:
+        return _deflated_book(gate, ctx, family, kind, "min_probability", floor)
     found = _deflatable(gate, ctx, family, kind)
     if isinstance(found, GateResult):
         return found
@@ -934,23 +1195,94 @@ def _deflated_mean(
         return skipped(gate, f"the research window holds too few {counted} to give an error")
     if error <= 0:
         return skipped(gate, "the research estimate's error is zero, so nothing deflates it")
-    spread = robust_variance(metrics)
     searched = _searched(ctx, metrics)
+    read = priced(searched, ctx.readings, floor)
+    resampled = _resampled(ctx, metrics, estimate / error, read.level)
+    if not isinstance(resampled, str):
+        checked, evidence = resampled
+        return verdict(
+            gate,
+            checked.probability >= read.level,
+            {
+                "method": REALITY_CHECK,
+                "probability": checked.probability,
+                "min_probability": floor,
+                **_reading(read),
+                name: estimate,
+                "standard_error_bps": error,
+                "t": estimate / error,
+                "bar_bps": checked.bar * error,
+                **evidence,
+                counted: count_of,
+            },
+        )
+    spread = robust_variance(metrics)
     expected = expected_maximum(spread, searched)
     probability = NormalDist().cdf((estimate - expected) / error)
     return verdict(
         gate,
-        probability >= floor,
+        probability >= read.level,
         {
+            "method": EXPECTED_MAXIMUM,
+            "resampled": resampled,
             "probability": probability,
             "min_probability": floor,
+            **_reading(read),
             name: estimate,
             "standard_error_bps": error,
             "expected_maximum_bps": expected,
             "trial_spread_bps": sqrt(spread),
             "trials": searched,
+            "prior_trials": ctx.prior_trials,
             "scored_trials": len(metrics),
             counted: count_of,
+        },
+    )
+
+
+def _deflated_book(
+    gate: str,
+    ctx: GateContext,
+    family: frozenset[str],
+    kind: str,
+    name: str,
+    floor: float,
+) -> GateResult:
+    """A sleeve book's research mean return per period against the same book built under no
+    edge from every member's search, each search's selection kept
+    (`kanso.criteria.book.selection_null`).
+
+    The book is no draw of its members' trials — a sum of selected maxima, at a weight each — so
+    its number is not set against their expected maximum, which a book at full capital would
+    clear and the same book split would not. The null resamples every trial of every member's
+    lineage together, picks each search's largest t in each resample, and builds the book the
+    picks make under its own rule; `p` is the share of those books whose mean reaches the
+    observed one, over the book's own draws, and the gate passes when `1 − p` reaches `floor`,
+    which is the plan's threshold under the name this gate already gives it.
+    """
+    objective = _objective(ctx)
+    if objective is None:
+        return skipped(gate, NO_OBJECTIVE)
+    if objective.id not in family:
+        return skipped(
+            gate, f"the objective {objective.id} is not {kind}, so no card computed one to deflate"
+        )
+    assert ctx.selection is not None  # noqa: S101 - the caller asked only where it is set
+    try:
+        null = ctx.selection()
+    except KansoError as missing:
+        # A correction that cannot be struck fails: one that skipped would pass, and a book
+        # with a search the store cannot read has a search nothing priced.
+        return verdict(gate, False, {"reason": missing.message[:200], name: floor})
+    return verdict(
+        gate,
+        null.probability >= floor,
+        {
+            "probability": null.probability,
+            name: floor,
+            **null.evidence(),
+            "trials": ctx.trials,
+            "prior_trials": ctx.prior_trials,
         },
     )
 
@@ -961,16 +1293,17 @@ class _DeflatedContribution:
     The contribution's sampling error is the objective's own — the error of a mean of the
     per-period net returns in basis points of the capital over the research window, of the
     paired per-period differences against the host's for the marginal form, widened for
-    serial correlation — and the expected maximum it is measured against is that of as many
-    draws as the selection took the maximum over (`_searched`, every card that ran and traded
-    under any objective), from the distribution of the trials' own metrics in the same units
+    serial correlation — and its t is held to the search's null maximum over as many draws as
+    the selection took the maximum over (`_searched`, every card that ran and traded under
+    any objective and every setting a declared grid adds): the reality check of the trials'
+    stored series where they can price the search (`_resampled`), and otherwise the expected
+    maximum from the distribution of the trials' own metrics in the same units
     (`trial_metrics`, the same set `deflated_sharpe` reads), read robustly as 1.4826 times
     their median absolute deviation (`robust_variance`), so a few trials that blew up do not
     widen the search past any candidate the selection weighed. The probability reported is
-    that of the estimate exceeding that maximum by its own error, and the gate passes when it
-    clears the floor chosen for it. A t-statistic on the contribution deflated for the
-    search, in short — the multiple-testing control a per-period objective has where a
-    Sharpe has its deflated ratio.
+    held to the level its readings raise the plan's threshold to (`priced`). A t-statistic on
+    the contribution deflated for the search, in short — the multiple-testing control a
+    per-period objective has where a Sharpe has its deflated ratio.
     """
 
     id: ClassVar[str] = "deflated_contribution"
@@ -988,10 +1321,12 @@ class _DeflatedEdge:
     research edge in basis points per trade, its error the objective's own — the edge
     linearised period by period, so trades of one session that move together count as one
     session's worth, widened for serial correlation across periods, and for the marginal form
-    the two runs' linearisations differenced period by period — and the bar the expected
-    maximum of the search, from the count of its candidates and the robust spread of its
-    trials scored under the same objective. Until it existed a run scored on a per-trade edge
-    reached a certificate with nothing pricing the search behind it: both other deflations
+    the two runs' linearisations differenced period by period — and the bar the search's null
+    maximum over the count of its candidates — the cards and the settings a declared grid adds
+    — resampled from the trials' stored series, or the expected maximum from the robust spread
+    of its trials scored under the same objective where those cannot price it. Until it existed
+    a run scored on a per-trade edge reached a certificate with nothing pricing the search
+    behind it: both other deflations
     skip it, and the embargo's fraction of a selected maximum is only an implicit, partial
     correction, gone altogether when the research number is at or below zero.
     """
@@ -1062,8 +1397,9 @@ class _EdgePerTrade:
     `net − margin × se > min_bps`, strictly, over trades that closed in at least two of the
     window's periods, where `margin` is `periods_margin` of the larger of `k_se` and
     `search_margin(trials)` — the evidence's `normal_margin` — over the periods that closed
-    a trade: on a hypothesis's first card, at `min_bps` zero and `k_se` zero, a card whose
-    trades closed in two periods or more passes exactly when its mean trade made money.
+    a trade: on a hypothesis's first card with no grid declared, at `min_bps` zero and `k_se`
+    zero, a card whose trades closed in two periods or more passes exactly when its mean trade
+    made money.
 
     The margin is a chance, and the periods set its width. An error read period by period
     has the degrees of freedom of the periods that closed a trade, and on few of them it
@@ -1082,9 +1418,11 @@ class _EdgePerTrade:
     earn nothing still clears `k_se` errors' chance with probability `1 − Φ(k_se)` — at
     `k_se` 1, one card in six — so a fixed margin lets zero-edge cards through in proportion
     to the search's length. So `normal_margin` is never below the expected maximum of `trials`
-    standard normals: 0 errors on one card, 0.52 at 2 trials, 2.28 at 50 and 3.05 at 500.
+    standard normals: 0 errors at 1 trial, 0.52 at 2, 2.28 at 50 and 3.05 at 500.
     `trials` is this card and every card of the hypothesis before it that ran to a result and
-    traded, under any objective (`GateContext.trials`). Each card is held to the search as it
+    traded, under any objective, and the settings its family declares tried outside kanso in
+    the grids that chose its seeds (`GateContext.trials`, the evidence's `prior_trials` saying
+    how many of them were declared). Each card is held to the search as it
     stood when it ran, so the expected count of zero-edge cards that pass grows with the
     logarithm of the search rather than with its length: over 500 cards, about 3.3 at `k_se`
     1 rather than 79, 2.3 at `k_se` 2 rather than 11, and 0.67 at `k_se` 3 either way. That
@@ -1147,6 +1485,7 @@ class _EdgePerTrade:
                 "se": se,
                 "k_se": k_se,
                 "trials": ctx.trials,
+                "prior_trials": ctx.prior_trials,
                 "expected_maximum": searched,
                 "normal_margin": normal,
                 "margin": margin,
@@ -1390,7 +1729,8 @@ def repriced(run: CardRun, scenario: Mapping[str, float | None]) -> CardRun:
     cost on any instrument. The difference between what a
     fill now costs and what it cost is charged to the return period it falls in, exactly as
     a cost multiple is; the carry, the transfers and the cushion stand as recorded, for the
-    reasons `stressed` gives. A key the scenario leaves out is zero, and a scenario that
+    reasons `stressed` gives, and so do the weeks a `period_target` stopped, which `stressed`
+    says too. A key the scenario leaves out is zero, and a scenario that
     states neither `maker_bps` nor `maker_per_share` charges a maker's fill what any fill pays.
     `slippage_ticks` is charged on each fill's recorded increment and capped by its recorded
     limit, as the runner charged it; a fill recorded before either was kept pays none of it.
@@ -1503,13 +1843,18 @@ def stressed(run: CardRun, multiplier: float) -> CardRun:
     recorded no half-spread and no `slippage_bps`, since its price carries the spread, so only
     what it did pay — commission, a sale's fees, a taker's `slippage_ticks` — is multiplied:
     the spread in a price is no recorded cost, and on a quoted lane whose model states none of
-    those a touched fill records nothing and no multiple moves it (`docs/backlog.md` row 224).
+    those a touched fill records nothing and no multiple moves it.
     A fill is charged to the return period it falls in; a fill after the last period end
     changed no return and so changes none here. A book policy's `carry` is a rate on borrowed
     notional and not a fill cost, so it is left as recorded. Under a monthly reset the
     transfers stand as struck and the cushion as recorded, so the extra cost stays in the book
     across months where a real reset would have absorbed it at the next turn: a stressed run's
-    returns are exact, and its equity and drawdown are the more conservative for it.
+    returns are exact, and its equity and drawdown are the more conservative for it. The path is
+    kept, so the weeks a `period_target` stopped stand as recorded too, and so does the run's
+    record of them (`period_stops`), though a cheaper model would have stopped more of them and
+    a dearer one fewer. That record keeps each stop and its equity at the hit, so a stop's
+    margin there can be read, but no week's peak P&L, and this gate counts neither the stops a
+    dearer model would have undone nor the weeks a cheaper one would have stopped.
     """
     ends = run.period_ends_ns
     added = [0.0] * len(ends)
@@ -1932,6 +2277,7 @@ intraday_drawdown: Final[Gate] = _IntradayDrawdown()
 maintenance_margin: Final[Gate] = _MaintenanceMargin()
 embargoed_window: Final[Gate] = _EmbargoedWindow()
 walk_forward_consistency: Final[Gate] = _WalkForwardConsistency()
+positive_folds: Final[Gate] = _PositiveFolds()
 deflated_sharpe: Final[Gate] = _DeflatedSharpe()
 deflated_contribution: Final[Gate] = _DeflatedContribution()
 deflated_edge: Final[Gate] = _DeflatedEdge()

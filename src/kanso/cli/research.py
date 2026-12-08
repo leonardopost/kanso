@@ -18,8 +18,12 @@ active runs and their lane directories stay exactly where they are, and the next
 picks them up before it takes anything new — so stopping is a cheap act rather than a
 decision.
 
-A run that stalls with a keep nothing has certified certifies it before it returns, so
-`run` reports the certificate that stall produced and points at it.
+A run that stalls with a keep nothing has certified certifies it before it returns, unless
+a research gate — its search correction, `walk_forward_consistency`, `overfit_probability`
+where the plan carries it, or `research_plateau` — refuses it on research data, so `run`
+reports what that stall decided: the certificate the best stands under, pointing at it, or
+the research gate that spared it — and whether it parked the hypothesis, after
+`[research] park_after_stalls` stalls on that best.
 
 `show` prints what is in state: a card's stored `strategy.py`, the unified diff between
 two of them, or — under `--measured` — what the newest card of those bytes that kept a
@@ -41,23 +45,23 @@ import typer
 
 from kanso import research
 from kanso.certify import certificate
-from kanso.cli.context import global_json, open_workspace, store
-from kanso.cli.render import Report, emit, field, indent
+from kanso.certify.plan import read_plan
+from kanso.certify.run import pinned_sha
+from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
+from kanso.cli.render import Report, emit, field, indent, stopped
 from kanso.criteria import criteria_version
+from kanso.env.envelope import engine_version
 from kanso.errors import PreconditionError, ValidationError
 from kanso.research import daemon, records
 from kanso.research.lanes import DEFAULT_LANE
 from kanso.research.passages import BEGUN, WITHOUT_TERMS
-from kanso.schemas import Card, CardDigest, GateResult
+from kanso.schemas import Card, CardDigest, Certificate, GateResult
 from kanso.state import StateStore
 from kanso.workspace import Workspace
 
 app = typer.Typer(help="Runs, cards and what a card left in state.", no_args_is_help=True)
 queue_app = typer.Typer(help="What waits for a free lane.", no_args_is_help=True)
 app.add_typer(queue_app, name="queue")
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
 
 
 @app.command("begin")
@@ -358,18 +362,29 @@ def _run(ws: Workspace, hyp_id: str, cards: int | None) -> Report:
     with store(ws) as opened:
         outcome = research.drive(ws, opened, hyp_id, cards=cards, lane=DEFAULT_LANE)
         trials = records.n_trials(opened, hyp_id)
-        # A run that stalls on a keep nothing has certified certifies it before it
-        # returns, so the certificate of the best is part of what this invocation did.
-        # One of another subject is not: a rewound `best` leaves an older certificate
-        # newest, and reporting that as this run's outcome would be a lie.
-        newest = certificate.latest(opened, hyp_id) if outcome.ended else None
-    certified = newest if newest is not None and newest.strategy_sha == outcome.best_sha else None
+        # What the stall this invocation ended on decided is what `on_stall` returned, never
+        # the store's newest `stalled` event, which is another stall's when this one wrote
+        # none (a retire that landed before it).
+        stall = outcome.stall
+        certified = (
+            None
+            if stall is None or stall.best_sha is None
+            else _standing(ws, opened, hyp_id, stall.best_sha)
+        )
     data: dict[str, Any] = {
         **outcome.payload(),
         "n_trials": trials,
         "certificate": None
         if certified is None
         else {"sha7": certified.sha7, "verdict": certified.verdict},
+        "stall": None
+        if stall is None
+        else {
+            "certifiable": stall.certifiable,
+            "precheck": stall.precheck,
+            "parked": stall.parked,
+            "stalls_on_best": stall.stalls_on_best,
+        },
     }
     best = (
         "none yet"
@@ -390,6 +405,25 @@ def _run(ws: Workspace, hyp_id: str, cards: int | None) -> Report:
     ]
     if certified is not None:
         lines.append(field("certified", f"{certified.sha7} · {certified.verdict}"))
+    spared = None if stall is None else spared_by(stall.precheck)
+    if spared is not None:
+        lines.append(
+            field(
+                "certification", f"spared · {spared} on research data, so the window was not read"
+            )
+        )
+    if stall is not None and stall.parked:
+        on = "no best" if stall.best_sha is None else stall.best_sha[:7]
+        stalls = "stall" if stall.stalls_on_best == 1 else "stalls"
+        spell = f"after {stall.stalls_on_best} {stalls} on {on}"
+        lines.append(
+            field(
+                "parked",
+                f"{spell} · returned nowhere, retired or out of the queue"
+                if stall.priority is None
+                else f"at {stall.priority} {spell}",
+            )
+        )
     lines.append(
         field(
             "next",
@@ -401,6 +435,28 @@ def _run(ws: Workspace, hyp_id: str, cards: int | None) -> Report:
         )
     )
     return Report(data=data, lines=tuple(lines))
+
+
+def _standing(ws: Workspace, opened: StateStore, hyp_id: str, sha: str) -> Certificate | None:
+    """The certificate a stall's best stands under once the stall is decided: the hypothesis's
+    newest, when it is of those bytes under the pin the stall judged them by, the pinned plan
+    and the installed engine — the one the stall made, or the one it found and so did not
+    make again, by the predicate it found it with (`kanso.certify.certificate.judged`).
+
+    Any other is not this run's outcome. A rewound `best` leaves another subject's
+    certificate newest, and a stall a research gate spared leaves one under a
+    `hypothesis.yaml`, a plan or an engine since replaced, which certified the bytes under a
+    question or a bar the stall no longer judges by; reporting either as what this run came
+    to would be a lie."""
+    newest = certificate.latest(opened, hyp_id)
+    pinned = read_plan(ws, hyp_id)
+    if newest is None or pinned is None:
+        return None
+    pin = pinned_sha(opened, hyp_id, sha)
+    # A certificate recorded before certificates carried their pin matches any, as `judged`.
+    under = newest.hypothesis_sha or pin
+    standing = (newest.strategy_sha, under, newest.plan_version, newest.nautilus_version)
+    return newest if standing == (sha, pin, pinned.plan_version, engine_version()) else None
 
 
 def _start(ws: Workspace) -> Report:
@@ -442,6 +498,54 @@ def _stop(ws: Workspace, drain: bool = False) -> Report:
     # No run is ended and nothing is removed, so the next `start` resumes.
     lines.append(field("runs", "left open, with their lane directories"))
     return Report(data=data, lines=tuple(lines))
+
+
+def spared_by(precheck: object) -> str | None:
+    """The research gate that spared a stall, in the terms of its own evidence, or `None` when
+    the precheck spared nothing — it passed, it judged nothing, or the stall recorded none.
+
+    A search correction gives its probability and the level it was held to — the planner's
+    threshold (`deflated_contribution 0.792 < 0.950`), or that threshold raised for the
+    correction's earlier readings of the search, which it names
+    (`deflated_contribution 0.975 < 0.982, 0.950 raised for 10 readings`);
+    `walk_forward_consistency` its count of positive folds and the planner's
+    (`walk_forward_consistency 2 < 4 positive folds`);
+    `overfit_probability` its probability of backtest overfitting above the planner's ceiling
+    (`overfit_probability 0.667 > 0.250`); `research_plateau`
+    how many of its moves fell under the floor (`research_plateau 3 of 8 moves under 1.234`),
+    and how many raised where any did (`research_plateau 0 of 8 moves under 1.234, 2 raised`),
+    or that its unperturbed score was a loss (`research_plateau unperturbed -0.412 not
+    positive`); any other gate that it refused. A stall recorded before stalls judged more than
+    the correction reads as it always did.
+    """
+    if not isinstance(precheck, dict) or not precheck.get("judged") or precheck.get("pass"):
+        return None
+    gate, evidence = precheck["gate"], precheck["evidence"]
+    if "probability" in evidence or "dsr" in evidence:
+        value = evidence.get("probability", evidence.get("dsr"))
+        floor = evidence.get("min_probability", evidence.get("min_dsr"))
+        level = evidence.get("level", floor)
+        places = 3 if f"{value:.3f}" != f"{level:.3f}" else 4
+        line = f"{gate} {value:.{places}f} < {level:.{places}f}"
+        if level > floor:
+            line += f", {floor:.3f} raised for {evidence.get('readings')} readings"
+        return line
+    if "positive_folds" in evidence:
+        return (
+            f"{gate} {evidence['positive_folds']} < {evidence['min_positive_folds']} positive folds"
+        )
+    if "pbo" in evidence:
+        return f"{gate} {evidence['pbo']:.3f} > {evidence['max_pbo']:.3f}"
+    if "perturbations" in evidence:
+        if "floor" not in evidence:
+            return f"{gate} unperturbed {evidence['unperturbed']:.3f} not positive"
+        floor = evidence["floor"]
+        metrics = [move["metric"] for move in evidence["perturbations"]]
+        under = sum(1 for metric in metrics if metric is not None and metric < floor)
+        raised = metrics.count(None)
+        also = f", {raised} raised" if raised else ""
+        return f"{gate} {under} of {evidence['n_backtests']} moves under {floor:.3f}{also}"
+    return f"{gate} refused"
 
 
 def stopped_line(children: Sequence[daemon.ChildPid], ending: Sequence[daemon.ChildPid]) -> str:
@@ -567,7 +671,7 @@ def _show(
             remedy=f"kanso research show {hyp_id} --sha S --measured",
         )
     with store(ws) as opened:
-        known = _shas(opened, hyp_id)
+        known = list(dict.fromkeys(card.strategy_sha for card in records.cards_of(opened, hyp_id)))
         subject = _resolve(opened, hyp_id, sha, known)
         if diff is None:
             # Every card that evaluated these bytes, newest last. The source is shown with the
@@ -604,9 +708,10 @@ def _measurement(
     opened: StateStore, hyp_id: str, subject: str, evaluated: Sequence[Card]
 ) -> Report:
     """What the newest card of these bytes that kept a measurement was scored from: the
-    objective, its folds and the criteria version that scored it, the trades, and the run's
-    return and equity at each period end — a UTC date, and the time beside it where two ends
-    share one.
+    objective, its folds and the criteria version that scored it, the trades, the run's
+    return periods, how many of its period target's weeks it stopped where the hypothesis
+    declares one, and the run's return and equity at each period end — a UTC date, and the
+    time beside it where two ends share one.
 
     `evaluated` is every card of the bytes, newest last. A newer card that kept none — a
     crash, a card refused before or during its backtest, one recorded by a kanso that kept
@@ -664,6 +769,7 @@ def _measurement(
             "periods",
             f"{len(instants)} of {run.period} · capital {run.capital:.2f} {run.currency} · UTC",
         ),
+        *(() if run.period_stops is None else (field("stops", stopped(run.period_stops)),)),
         *(
             indent(f"{instant.strftime(stamp)}  {change:>+12.2f}  {equity:>14.2f}")
             for instant, change, equity in zip(instants, run.returns, run.equity, strict=True)
@@ -680,11 +786,6 @@ def _evidence(result: GateResult) -> str:
         ", ".join(f"{key}={value}" for key, value in sorted(result.evidence.items()))
         or "no evidence"
     )
-
-
-def _shas(opened: StateStore, hyp_id: str) -> list[str]:
-    """Every strategy sha this hypothesis's cards recorded, newest last."""
-    return list(dict.fromkeys(card.strategy_sha for card in records.cards_of(opened, hyp_id)))
 
 
 def _resolve(opened: StateStore, hyp_id: str, prefix: str | None, known: list[str]) -> str:

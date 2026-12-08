@@ -96,7 +96,10 @@ the market only touched fills here exactly when it fills in a card — every tim
 `limit_fill: touch`, never under `through`, and under `print_through` only from a lit print at
 it past the size ahead of it or through it (`kanso.nautilus.venue`, `kanso.nautilus.tape`). The
 data can still differ: a broker's live feed hands every print on as a plain one, which the venue
-reads as lit, where a card reads the terms its snapshot pins (`docs/backlog.md` row 255).
+reads as lit, and a replay of the catalog reads terms only where the version's snapshot pins
+them over the stage's days, which a snapshot taken before those days were loaded never does,
+where a card reads the terms its snapshot pins; so a version certified on a tape with terms
+fills more often here than in its certificate.
 
 Engine facts this module relies on (nautilus_trader 1.231.0):
 
@@ -193,6 +196,7 @@ from nautilus_trader.model.instruments import Instrument
 from kanso.errors import ValidationError
 from kanso.nautilus import actions
 from kanso.nautilus.cross_section import MARKER_TYPE, is_marker
+from kanso.nautilus.struck import Struck
 
 __all__ = [
     "ACCOUNT_SUFFIX",
@@ -293,88 +297,45 @@ def relay(kernel: Any) -> MessageBus:
     return bus
 
 
+_RESTAMPED: Final[tuple[tuple[Any, tuple[str, ...]], ...]] = (
+    (SubmitOrder, ("order", "position_id")),
+    (SubmitOrderList, ("order_list", "position_id")),
+    (
+        ModifyOrder,
+        (
+            "instrument_id",
+            "client_order_id",
+            "venue_order_id",
+            "quantity",
+            "price",
+            "trigger_price",
+        ),
+    ),
+    (CancelOrder, ("instrument_id", "client_order_id", "venue_order_id")),
+    (CancelAllOrders, ("instrument_id", "order_side")),
+    (BatchCancelOrders, ("instrument_id", "cancels")),
+)
+"""Each command a sleeve sends, and the fields of its own it is built with beside the ones
+every command takes."""
+
+
 def _restamped(command: Any, ts_init: int) -> Any:
     """The same command stamped `ts_init`, every other field copied: the order objects, every
     id — the correlation id included — and the params are the original's, so the events the
     exchange generates land on the orders the node's cache holds. NautilusTrader 1.231: each
     of these six classes takes `params` and `correlation_id` beside its own fields."""
-    if isinstance(command, SubmitOrder):
-        return SubmitOrder(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            order=command.order,
-            command_id=command.id,
-            ts_init=ts_init,
-            position_id=command.position_id,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, SubmitOrderList):
-        return SubmitOrderList(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            order_list=command.order_list,
-            command_id=command.id,
-            ts_init=ts_init,
-            position_id=command.position_id,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, ModifyOrder):
-        return ModifyOrder(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            instrument_id=command.instrument_id,
-            client_order_id=command.client_order_id,
-            venue_order_id=command.venue_order_id,
-            quantity=command.quantity,
-            price=command.price,
-            trigger_price=command.trigger_price,
-            command_id=command.id,
-            ts_init=ts_init,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, CancelOrder):
-        return CancelOrder(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            instrument_id=command.instrument_id,
-            client_order_id=command.client_order_id,
-            venue_order_id=command.venue_order_id,
-            command_id=command.id,
-            ts_init=ts_init,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, CancelAllOrders):
-        return CancelAllOrders(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            instrument_id=command.instrument_id,
-            order_side=command.order_side,
-            command_id=command.id,
-            ts_init=ts_init,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
-    if isinstance(command, BatchCancelOrders):
-        return BatchCancelOrders(
-            trader_id=command.trader_id,
-            strategy_id=command.strategy_id,
-            instrument_id=command.instrument_id,
-            cancels=command.cancels,
-            command_id=command.id,
-            ts_init=ts_init,
-            client_id=command.client_id,
-            params=command.params,
-            correlation_id=command.correlation_id,
-        )
+    for kind, fields in _RESTAMPED:
+        if isinstance(command, kind):
+            return kind(
+                trader_id=command.trader_id,
+                strategy_id=command.strategy_id,
+                command_id=command.id,
+                ts_init=ts_init,
+                client_id=command.client_id,
+                params=command.params,
+                correlation_id=command.correlation_id,
+                **{name: getattr(command, name) for name in fields},
+            )
     raise ValidationError(
         f"{type(command).__name__}: not a command a sleeve sends, so its flight cannot be timed"
     )
@@ -392,7 +353,9 @@ class SimulatedVenue(LiveExecutionClient):
     float nearest it.
     """
 
-    def __init__(self, kernel: Any, venue: BacktestVenueConfig) -> None:
+    def __init__(
+        self, kernel: Any, venue: BacktestVenueConfig, struck: Struck | None = None
+    ) -> None:
         identifier = Venue(venue.name)
         account_type = get_account_type(venue)
         base_currency = get_base_currency(venue)
@@ -428,7 +391,10 @@ class SimulatedVenue(LiveExecutionClient):
             # instant on both code paths, the venue applies every quote and print the sleeve
             # is handed, and under `print_through` what is due by a print lands before it; see
             # `kanso.nautilus.actions`, `kanso.nautilus.availability` and `kanso.nautilus.tape`.
-            modules=actions.modules(venue.name),
+            # Under a dated spread or a period target it keeps each name's last point, for the
+            # fills priced at it and the stopped week's fills read at it; a record kept for a
+            # split alone keeps none (`kanso.nautilus.struck`).
+            modules=actions.modules(venue.name, struck),
             portfolio=kernel.portfolio,
             msgbus=self.relay,
             cache=kernel.cache,
@@ -608,18 +574,26 @@ def attach(
     kernel: Any,
     venues: Sequence[BacktestVenueConfig],
     points: Sequence[Any],
+    struck: Struck | None = None,
 ) -> tuple[SimulatedVenue, ...]:
     """One simulated venue per configured venue, registered and bound to this window's bars
-    and, when the window is marked, to its flush markers.
+    and, when the window is marked, to its flush markers — and, given `struck`, hearing every
+    fill the node's execution engine applies and every split its venues announce, the order the
+    extraction places a split among the fills of its instant by, and, where the record keeps
+    points (`Struck.points`: under a dated spread or a period target), keeping each name's last
+    point in it, the instant a dated spread is read at and a period target records a stopped
+    week's fills at (`kanso.nautilus.struck`). A record kept for a split alone keeps no point.
 
     Returns the clients in the order the venues were given, so a caller can reach an
     exchange afterwards — to read the book a position was marked at, or to check that a
     flattening order was matched. A caller handing the window over a chunk at a time binds
     each later chunk with `wire` before releasing it.
     """
+    if struck is not None:
+        struck.listen(kernel.msgbus)
     made: list[SimulatedVenue] = []
     for venue in venues:
-        client = SimulatedVenue(kernel, venue)
+        client = SimulatedVenue(kernel, venue, struck)
         kernel.exec_engine.register_client(client)
         kernel.exec_engine.register_venue_routing(client, Venue(venue.name))
         made.append(client)

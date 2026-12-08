@@ -15,6 +15,7 @@ import yaml
 
 from kanso import hyp
 from kanso.errors import Exit, KansoError
+from kanso.hyp.registry import KEEP_RULE, OWN_FLOOR, PAIRED, RESCOPED, keep_rule
 from kanso.schemas import Hypothesis, parse_yaml
 from kanso.state import StateStore
 from kanso.workspace import Workspace
@@ -107,6 +108,7 @@ def test_registering_pins_the_scope_a_best_is_comparable_under(
 
     assert record(ws, store).pins == {
         "hypothesis_sha": record(ws, store).hypothesis_sha,
+        "keep_rule": "paired",
         "universe": ["DEMO"],
         "resolution": "1m",
         "bar_resolution": None,
@@ -126,6 +128,8 @@ def test_registering_pins_the_scope_a_best_is_comparable_under(
             "fixed_bps": 2.0,
         },
         "depth": None,
+        "period_target": None,
+        "members": None,
     }
 
 
@@ -163,6 +167,32 @@ def test_re_registering_appends_a_repin_event(ws: Workspace, store: StateStore) 
     register(ws, store, document(title="A better title"))
 
     assert [event.kind for event in store.events(subject=HYP_ID)] == ["registered", "repinned"]
+
+
+def test_a_pin_records_the_keep_rule_and_a_re_pin_moves_an_older_one_saying_so(
+    ws: Workspace, store: StateStore
+) -> None:
+    """Every pin is judged under the paired keep rule; a row pinned before pins recorded one
+    reads the floored rule its `k_se` was chosen for, until a re-pin moves it and the
+    `repinned` event says from what."""
+    register(ws, store)
+    assert keep_rule(store, HYP_ID) == PAIRED == record(ws, store).keep_rule
+    assert keep_rule(store, "never_registered") == PAIRED
+    store.connection.execute(
+        "UPDATE hypotheses SET pins = json_remove(pins, '$.keep_rule') WHERE hyp_id = ?",
+        (HYP_ID,),
+    )
+    assert keep_rule(store, HYP_ID) == OWN_FLOOR == record(ws, store).keep_rule
+    assert record(ws, store).payload()["keep_rule"] == OWN_FLOOR
+
+    register(ws, store)
+
+    assert keep_rule(store, HYP_ID) == PAIRED
+    moved = store.events(subject=HYP_ID)[1:]
+    assert moved[-1].detail[KEEP_RULE] == {"from": OWN_FLOOR, "to": PAIRED}
+    register(ws, store, document(title="A better title"))
+    again = store.events(subject=HYP_ID)[-1]
+    assert KEEP_RULE not in again.detail, "a pin already paired moves nothing"
 
 
 def test_a_re_registration_keeps_the_status_of_a_still_classified_hypothesis(
@@ -214,6 +244,81 @@ def test_a_re_registration_within_the_same_scope_keeps_the_best(
     found = record(ws, store)
     assert found.best_sha == "c" * 64
     assert found.best_metric == 1.5
+
+
+def test_a_re_pin_that_only_declares_a_grid_keeps_the_best(
+    ws: Workspace, store: StateStore
+) -> None:
+    """`prior_trials` is not scope: the best's metric means what it meant, and the next
+    baseline judges it under the margin the grid widens."""
+    register(ws, store)
+    set_best(store)
+    grid = b"# 27 pre-registered settings\n"
+    (ws.root / "evidence").mkdir()
+    (ws.root / "evidence" / "grid.md").write_bytes(grid)
+    block = {"count": 27, "source": "evidence/grid.md", "sha256": sha256(grid).hexdigest()}
+
+    register(ws, store, document(prior_trials=block))
+
+    found = record(ws, store)
+    assert found.best_sha == "c" * 64
+    assert found.best_metric == 1.5
+    assert "prior_trials" not in found.pins
+    assert "best_cleared" not in [event.kind for event in store.events(subject=HYP_ID)]
+
+
+DATED_ROW: dict[str, Any] = {
+    "pre": 872.9,
+    "open": 37.2,
+    "rth": 9.0,
+    "post": 90.0,
+    "n_sessions": 5,
+    "n_open": 25,
+}
+"""A year's widths, as a dated spread states them."""
+
+DATED_COSTS: dict[str, Any] = {
+    "commission_bps": 0.5,
+    "slippage_bps": 1.0,
+    "spread": "dated",
+    "dated": [
+        {"instrument": "DEMO", "from": "2023-01-01", **DATED_ROW},
+        {"instrument": "DEMO", "from": "2024-01-01", **DATED_ROW},
+    ],
+}
+
+
+def test_a_re_pin_under_the_same_dated_spread_keeps_the_best(
+    ws: Workspace, store: StateStore
+) -> None:
+    """The pin holds the table as JSON reads it back and the file states it as rows the
+    model holds; they are one table, so a re-pin that moves nothing else keeps the best.
+    Measured clearing seven bests with "costs changed" from a table to the same table, on a
+    re-pin that only declared each hypothesis's grid."""
+    register(ws, store, document(costs=DATED_COSTS))
+    set_best(store)
+
+    register(ws, store, document(costs=DATED_COSTS, title="A better title"))
+
+    found = record(ws, store)
+    assert found.best_sha == "c" * 64
+    assert found.best_metric == 1.5
+    assert "best_cleared" not in [event.kind for event in store.events(subject=HYP_ID)]
+
+
+def test_a_re_pin_that_moves_a_row_of_a_dated_spread_clears_the_best(
+    ws: Workspace, store: StateStore
+) -> None:
+    register(ws, store, document(costs=DATED_COSTS))
+    set_best(store)
+    wider = {**DATED_COSTS["dated"][1], "rth": 12.0}
+
+    register(ws, store, document(costs={**DATED_COSTS, "dated": [DATED_COSTS["dated"][0], wider]}))
+
+    found = record(ws, store)
+    assert found.best_sha is None
+    cleared = [event for event in store.events(subject=HYP_ID) if event.kind == "best_cleared"]
+    assert "costs changed" in str(cleared[-1].detail["reason"])
 
 
 def test_reordering_the_universe_is_not_a_change_of_scope(ws: Workspace, store: StateStore) -> None:
@@ -523,6 +628,53 @@ def test_a_change_of_depth_clears_the_best(ws: Workspace, store: StateStore) -> 
     assert [event.detail["reason"] for event in cleared] == [
         "depth changed from {'every_ms': 100, 'levels': 3} to {'every_ms': 1000, 'levels': 3}"
     ]
+
+
+WEEKLY: dict[str, Any] = {
+    "period": "week",
+    "opens": "Mon 04:00",
+    "tz": "America/New_York",
+    "target_bp": 1000,
+    "of": "capital",
+}
+
+
+def test_adding_a_period_target_clears_the_best(ws: Workspace, store: StateStore) -> None:
+    """A card stopped for the rest of each week it reached its target and one that traded
+    through every week are different books over the same days."""
+    register(ws, store)
+    set_best(store)
+
+    register(ws, store, document(period_target=WEEKLY))
+
+    assert record(ws, store).best_sha is None
+    assert [reason.split(" changed")[0] for reason in cleared_reasons(store)] == ["period_target"]
+
+
+def test_a_change_of_period_target_clears_the_best(ws: Workspace, store: StateStore) -> None:
+    register(ws, store, document(period_target=WEEKLY))
+    set_best(store)
+
+    register(ws, store, document(period_target={**WEEKLY, "of": "period_open"}))
+
+    assert record(ws, store).best_sha is None
+    (reason,) = cleared_reasons(store)
+    assert reason.startswith("period_target changed from ")
+    assert "'of': 'capital'" in reason and "'of': 'period_open'" in reason
+
+
+def test_a_row_pinned_before_period_target_joined_the_scope_keeps_the_best(
+    ws: Workspace, store: StateStore
+) -> None:
+    """No file could state the key before it existed, so a pin without it reads as none."""
+    register(ws, store)
+    set_best(store)
+    pin_before(store, "period_target")
+
+    register(ws, store, document(title="A better title"))
+
+    assert record(ws, store).best_sha == "c" * 64
+    assert cleared_reasons(store) == []
 
 
 TICK_BARS: dict[str, Any] = {
@@ -860,7 +1012,7 @@ def test_a_row_pinned_before_the_objective_joined_the_scope_answers_from_its_col
 
 
 def test_a_card_gate_added_clears_the_best_and_names_it(ws: Workspace, store: StateStore) -> None:
-    """Row 187: a best kept without a gate was never judged by it. Kept across the re-pin
+    """A best kept without a gate was never judged by it. Kept across the re-pin
     that added `edge_per_trade`, it was what the next run started from and what `research
     show` printed, a strategy whose trades lose on average included."""
     register(ws, store, document(**SLEEVE_CLASSIFICATION))
@@ -882,6 +1034,23 @@ def test_a_card_gate_added_clears_the_best_and_names_it(ws: Workspace, store: St
             "without them"
         )
     )
+
+
+def test_a_card_gate_spelled_again_at_the_same_values_keeps_the_best(
+    ws: Workspace, store: StateStore
+) -> None:
+    """`2` and `2.0` are one threshold to the gate, so a re-pin that only re-spells them has
+    added nothing; keyed by their JSON spelling they read as a gate added and cleared the
+    best."""
+    guard = {"id": "edge_per_trade", "params": {"min_bps": 2, "k_se": 1}}
+    register(ws, store, document(**SLEEVE_CLASSIFICATION, required_constraints=[guard]))
+    set_best(store)
+    respelled = {"id": "edge_per_trade", "params": {"min_bps": 2.0, "k_se": 1.0}}
+
+    register(ws, store, document(**SLEEVE_CLASSIFICATION, required_constraints=[respelled]))
+
+    assert record(ws, store).best_sha == "c" * 64
+    assert "best_cleared" not in [event.kind for event in store.events(subject=HYP_ID)]
 
 
 def test_a_card_gate_moved_to_other_parameters_clears_the_best(
@@ -969,6 +1138,29 @@ def test_clearing_the_best_says_so_in_the_event_log(ws: Workspace, store: StateS
     events = store.events(subject=HYP_ID)
     assert [event.kind for event in events] == ["registered", "best_cleared", "repinned"]
     assert events[1].detail["reason"] == "resolution changed from '1m' to '5m'"
+
+
+@pytest.mark.parametrize("best", [True, False])
+def test_a_re_pin_records_on_its_own_event_whether_it_moved_the_scope_or_added_a_gate(
+    ws: Workspace, store: StateStore, best: bool
+) -> None:
+    """With a best to clear or none: a stall measured before either move was measured under
+    what it replaced, and with no best there is no `best_cleared` to say so."""
+    register(ws, store, document(**SLEEVE_CLASSIFICATION))
+    if best:
+        set_best(store)
+    guard = {"id": "edge_per_trade", "params": {"min_bps": 0.0, "k_se": 1.0}}
+    retitled = {**SLEEVE_CLASSIFICATION, "title": "A better title"}
+
+    register(ws, store, document(**retitled))
+    register(ws, store, document(**retitled, resolution="5m"))
+    register(ws, store, document(**retitled, resolution="5m", required_constraints=[guard]))
+
+    events = store.events(subject=HYP_ID)
+    assert RESCOPED not in events[0].detail, "a first registration replaces nothing"
+    assert [e.detail[RESCOPED] for e in events if e.kind == "repinned"] == [False, True, True]
+    cleared = [event for event in events if event.kind == "best_cleared"]
+    assert len(cleared) == (1 if best else 0), "the second move had no best left to clear"
 
 
 def test_a_registration_whose_pins_record_no_scope_clears_the_best(

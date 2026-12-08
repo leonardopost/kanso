@@ -1,6 +1,7 @@
 id: strategy_integrity
 kind: gate
 stage: card
+books: true
 required: true
 meaningful_when: "Always. Read before the backtest, so code that reaches the catalog, the filesystem or a wall clock never runs; a failure discards the card with no engine run."
 params: {}

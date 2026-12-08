@@ -24,7 +24,7 @@ from kanso.nautilus.strategy import (
     KansoStrategy,
 )
 
-from .conftest import DEMO, HEDGE, flat
+from .conftest import DEMO, HEDGE, flat, intents
 from .test_sleeve import config
 
 BUDGET = 30_000.0
@@ -65,10 +65,6 @@ class Enters(KansoStrategy):
 
     def after(self, bars: int) -> None:
         return
-
-
-def intents(run) -> list[tuple[str, str, float]]:
-    return [(i.instrument_id, i.side, i.qty) for i in run.strategy.intents]
 
 
 def test_the_arithmetic_reserves_the_round_trip_and_one_increment() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pytest
@@ -9,11 +10,12 @@ import pytest
 from kanso import criteria
 from kanso.criteria import catalogue, check_params, criteria_version, gates, validate_plan
 from kanso.criteria import library as lib
+from kanso.criteria.context import TrialFolds
 from kanso.criteria.gates import PENDING
 from kanso.criteria.library import resolve_bound
 from kanso.errors import ValidationError
 from kanso.schemas import CertificationPlan, CriteriaItem
-from tests.criteria.builders import make_hyp
+from tests.criteria.builders import build_run, context, make_hyp, trade
 
 CACHED = (lib._catalogue, lib.criteria_version, lib._objectives, lib._gates)
 
@@ -35,13 +37,26 @@ def write_item(directory: Any, name: str, body: str) -> None:
 
 FOLDS = 4
 
-REQUIRED_CERT_GATES = ("embargoed_window", "parity_replay", "publication_lag")
-"""The cert gates every plan is held to, all of which this version can run.
+REQUIRED_CERT_GATES = (
+    "embargoed_window",
+    "parity_replay",
+    "publication_lag",
+    "research_plateau",
+    "walk_forward_consistency",
+)
+"""The cert gates every plan is held to, all of which this version can run: among them the two
+research gates beside the search correction, judged at a stall before the certification window
+is read.
 
 A gate the toolbox declares but this version cannot run is exempt from that, and is
 neither offered to a planner nor required of a plan. No required gate is in that state
 any more; `tests/criteria/test_pending_required.py` is what keeps it that way.
 """
+
+REQUIRED_PAPER_GATES = ("forward_holdout", "paper_forward")
+"""The paper gates every plan is held to: no version is marked `promotable` before the forward
+window has judged it, and the forward check stands beside `paper_forward`'s band, duration and
+risk limits rather than in their place."""
 
 PLAN: dict[str, Any] = {
     "schema": 1,
@@ -74,6 +89,12 @@ PLAN: dict[str, Any] = {
             "params": {"ts_ns": 0},
             "rationale": "the deployed path is the researched one",
         },
+        {
+            "id": "research_plateau",
+            "stage": "cert",
+            "params": {"perturb_pct": 10.0, "keep_fraction": 0.0},
+            "rationale": "required; the research score survives a move of every parameter",
+        },
         {"id": "bootstrap", "stage": "cert", "params": {"n": 1000}, "rationale": "path risk"},
         {
             "id": "deflated_edge",
@@ -92,6 +113,12 @@ PLAN: dict[str, Any] = {
             "stage": "paper",
             "params": {"min_duration": "30d", "horizon_mult": 10.0},
             "rationale": "forward evidence",
+        },
+        {
+            "id": "forward_holdout",
+            "stage": "paper",
+            "params": {"resolve": 1.0, "min_fraction": 0.0},
+            "rationale": "the forward window, once it resolves the certified value",
         },
         {"id": "live_drift", "stage": "live", "params": {}, "rationale": "expectation holds"},
     ],
@@ -119,7 +146,7 @@ def replacing(gate_id: str, **fields: Any) -> dict[str, Any]:
 
 def test_the_catalogue_is_the_shipped_yaml() -> None:
     items = catalogue()
-    assert len(items) == 36
+    assert len(items) == 41
     assert all(isinstance(item, CriteriaItem) for item in items.values())
     assert sum(1 for item in items.values() if item.kind == "objective") == 7
 
@@ -144,7 +171,188 @@ def test_the_structural_invariants_are_the_only_required_gates() -> None:
     """Including the ones this version cannot yet run — the catalogue is the declaration,
     and what a plan is held to is a separate question `plannable` answers."""
     required = {item.id for item in catalogue().values() if item.required}
-    assert required == {"strategy_integrity", *REQUIRED_CERT_GATES, *criteria.pending_required()}
+    assert required == {
+        "strategy_integrity",
+        *REQUIRED_CERT_GATES,
+        *REQUIRED_PAPER_GATES,
+        *criteria.pending_required(),
+    }
+
+
+@pytest.mark.parametrize(
+    ("gate_id", "params"),
+    [
+        ("walk_forward_consistency", {}),
+        ("research_plateau", {"perturb_pct": 10.0}),
+        ("research_plateau", {"keep_fraction": 0.5}),
+        ("research_plateau", {}),
+    ],
+)
+def test_a_research_gate_every_plan_carries_is_carried_with_every_parameter_set(
+    gate_id: str, params: dict[str, float]
+) -> None:
+    """Required and `together`: named bare or with half its rule it would skip, and a skip
+    passes. How high its bar sits is still the planner's."""
+    item = catalogue()[gate_id]
+
+    assert (item.stage, item.required, item.together, item.reads) == (
+        "cert",
+        True,
+        True,
+        "research",
+    )
+    with pytest.raises(ValidationError, match=rf"gates\.{gate_id}\.\w+: is not set"):
+        validate_plan(replacing(gate_id, params=params), make_hyp(), FOLDS)
+
+
+def test_every_fold_positive_on_a_card_is_a_value_and_never_a_default() -> None:
+    """`positive_folds` is the classifier's to name among the constraints, or the operator's in
+    `required_constraints`, with its count set; no hypothesis carries it unasked."""
+    item = catalogue()["positive_folds"]
+
+    assert (item.stage, item.required, item.together, item.reads) == ("card", False, True, None)
+    assert item.required_for is None
+    assert lib.check_params(item, {"min_positive_folds": FOLDS}, make_hyp(), FOLDS) == []
+    (wide,) = lib.check_params(item, {"min_positive_folds": FOLDS + 1}, make_hyp(), FOLDS)
+    assert wide == f"min_positive_folds: {FOLDS + 1} is outside the range [1, {FOLDS}]"
+    (bare,) = lib.check_params(item, {}, make_hyp(), FOLDS)
+    assert bare.startswith("min_positive_folds: is not set, and positive_folds judges nothing")
+
+
+def test_a_pinned_card_gate_is_held_to_the_ranges_the_folds_scale_and_nothing_else() -> None:
+    """`check_folds` is `check_params` narrowed to what `[research] folds` moves: a value outside
+    a range one of whose bounds scales with the folds, and never a type, an undeclared name, a
+    range that does not scale or a `together` set left half-stated."""
+    counted = catalogue()["positive_folds"]
+    edge = catalogue()["edge_per_trade"]
+    hyp = make_hyp()
+
+    assert lib.check_folds(counted, {"min_positive_folds": FOLDS}, hyp, FOLDS) == []
+    assert lib.check_folds(counted, {"min_positive_folds": FOLDS + 1}, hyp, FOLDS) == [
+        f"min_positive_folds: {FOLDS + 1} is outside the range [1, {FOLDS}]"
+    ]
+    assert lib.check_folds(counted, {"min_positive_folds": "all"}, hyp, FOLDS) == []
+    assert lib.check_folds(counted, {"nonesuch": 1}, hyp, FOLDS) == []
+    assert lib.check_folds(edge, {"min_bps": 99.0}, hyp, FOLDS) == []
+    assert lib.check_params(edge, {"min_bps": 99.0}, hyp, FOLDS)
+
+
+def test_the_research_gates_are_the_ones_whose_files_say_they_read_research() -> None:
+    """Read from the YAML, so no gate id is listed in code: a gate added with `reads: research`
+    is judged before the certification window without anyone remembering to add it."""
+    declared = {
+        path.stem
+        for path in lib.LIBRARY.glob("*.yaml")
+        if "\nreads: research\n" in path.read_text(encoding="utf-8")
+    }
+
+    assert lib.research_gates() == declared
+    assert declared == {
+        "deflated_contribution",
+        "deflated_edge",
+        "deflated_sharpe",
+        "overfit_probability",
+        "research_plateau",
+        "walk_forward_consistency",
+    }
+
+
+def test_every_search_correction_is_judged_on_research_data() -> None:
+    """A deflation reads the research window and the trials alone, which is what lets a stall
+    spare a best it refuses without reading the certification window."""
+    corrections = [item for item in catalogue().values() if item.deflates]
+
+    assert corrections
+    assert all(item.reads == "research" for item in corrections)
+
+
+RESEARCHED = build_run(
+    (3.0, -1.0, 4.0, 1.0, 5.0, -2.0, 6.0, 2.0),
+    trades=tuple(trade(date(2024, 1, 1 + day), pnl=pnl) for day, pnl in enumerate((9, -2, 7, 4))),
+)
+"""A research run that earned, by period and by trade."""
+
+ELSEWHERE = build_run(
+    (-7.0, 2.0, -9.0, -1.0, -3.0),
+    start=date(2025, 1, 6),
+    trades=(trade(date(2025, 1, 6), pnl=-30.0), trade(date(2025, 1, 7), pnl=11.0)),
+)
+"""An unrelated run on another window: what a certification run would be, if one leaked in."""
+
+RESEARCH_PARAMS: dict[str, dict[str, Any]] = {
+    "deflated_sharpe": {"min_dsr": 0.95},
+    "deflated_contribution": {"min_probability": 0.95},
+    "deflated_edge": {"min_probability": 0.95},
+    "walk_forward_consistency": {"min_positive_folds": 3},
+    "overfit_probability": {"half_blocks": 2, "max_pbo": 0.25},
+    "research_plateau": {"perturb_pct": 10.0, "keep_fraction": 0.5},
+}
+
+
+def trial_folds(blocks: int) -> TrialFolds:
+    """The trials' stored measurements on the subject's grid, as the runner's reader returns
+    them: whatever a gate is handed, these are the same rows."""
+    return TrialFolds(
+        values=((3.0, -1.0, 4.0, 1.0), (1.0, 2.0, 0.0, 1.0), (-2.0, 0.0, 1.0, 0.5)),
+        subject=0,
+        excluded={"unmeasured": 1},
+        periods=8,
+    )
+
+
+@pytest.mark.parametrize(
+    "objective",
+    [
+        {"id": "wf_sharpe_net", "params": {"min_delta": 0.0, "k_se": 0.5}},
+        {"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 1.0}},
+        {"id": "net_edge_bps", "params": {"min_delta": 0.0, "k_se": 1.0}},
+    ],
+)
+def test_a_research_gate_reads_nothing_of_the_certification_window(
+    objective: dict[str, Any],
+) -> None:
+    """The YAML's claim, as a test: every gate that says `reads: research` gives the same
+    verdict on the same evidence whatever the window, the run, the host and the benchmark it
+    is handed are, since what it judges is the research slots and the trials alone."""
+    from kanso.criteria import CardRun
+
+    hyp = make_hyp(objective=objective)
+    reran: list[dict[str, float]] = []
+
+    def rerun(overrides: dict[str, float]) -> CardRun:
+        reran.append(dict(overrides))
+        return RESEARCHED
+
+    research = {
+        "hyp": hyp,
+        "stage": "cert",
+        "research_run": RESEARCHED,
+        "trial_metrics": (1.0, 2.0, 0.5, 1.5),
+        "trials": 4,
+        "trial_folds": trial_folds,
+        "tunable": {"fast": 10.0},
+        "rerun": rerun,
+    }
+    judged = []
+    for gate_id in sorted(lib.research_gates()):
+        params = RESEARCH_PARAMS[gate_id]
+        own = gates()[gate_id].evaluate(context(RESEARCHED, params=params, **research))
+        leaked = gates()[gate_id].evaluate(
+            context(
+                ELSEWHERE,
+                params=params,
+                host_run=ELSEWHERE,
+                benchmark_run=ELSEWHERE,
+                window=ELSEWHERE.window,
+                **research,
+            )
+        )
+        assert own == leaked, gate_id
+        if own.skipped is None:
+            judged.append(gate_id)
+    assert {"walk_forward_consistency", "overfit_probability", "research_plateau"} <= set(judged)
+    assert len(judged) == 4, "the objective's own correction judged too, and no other"
+    assert reran, "the plateau moved the subject"
 
 
 def test_the_toolbox_reaches_every_stage() -> None:
@@ -192,8 +400,8 @@ def test_a_fold_bound_follows_the_workspace_fold_count() -> None:
 
 def test_a_duration_parameter_is_measured_in_seconds() -> None:
     item = catalogue()["paper_forward"]
-    assert check_params(item, {"min_duration": "30d"}, make_hyp(), FOLDS) == []
-    (problem,) = check_params(item, {"min_duration": "400d"}, make_hyp(), FOLDS)
+    assert check_params(item, {"min_duration": "30d", "horizon_mult": 1}, make_hyp(), FOLDS) == []
+    (problem,) = check_params(item, {"min_duration": "400d", "horizon_mult": 1}, make_hyp(), FOLDS)
     assert "outside the range" in problem
 
 
@@ -288,10 +496,108 @@ def test_a_valid_plan_is_accepted() -> None:
     validate_plan(CertificationPlan.model_validate(PLAN), make_hyp(), FOLDS)
 
 
-@pytest.mark.parametrize("gate_id", REQUIRED_CERT_GATES)
+@pytest.mark.parametrize("gate_id", [*REQUIRED_CERT_GATES, *REQUIRED_PAPER_GATES])
 def test_a_plan_missing_a_required_gate_is_refused(gate_id: str) -> None:
     with pytest.raises(ValidationError, match=f"{gate_id} is a structural invariant"):
         validate_plan(without(gate_id), make_hyp(), FOLDS)
+
+
+@pytest.mark.parametrize("missing", ["resolve", "min_fraction"])
+def test_the_forward_check_is_planned_with_both_its_parameters(missing: str) -> None:
+    """Judged-once and the bar mean nothing apart, and a gate given half its rule skips."""
+    item = catalogue()["forward_holdout"]
+    half = {name: 1.0 for name in ("resolve", "min_fraction") if name != missing}
+
+    assert (item.stage, item.required, item.together) == ("paper", True, True)
+    with pytest.raises(ValidationError, match=rf"gates.forward_holdout.{missing}: is not set"):
+        validate_plan(replacing("forward_holdout", params=half), make_hyp(), FOLDS)
+
+
+@pytest.mark.parametrize(
+    ("params", "missing"),
+    [
+        ({}, ["horizon_mult", "min_duration"]),
+        ({"min_duration": "30d"}, ["horizon_mult"]),
+        ({"horizon_mult": 10.0}, ["min_duration"]),
+    ],
+)
+def test_paper_forward_is_planned_with_both_its_parameters(
+    params: dict[str, Any], missing: list[str]
+) -> None:
+    """`paper_forward` skips unless both are set, and a skip passes: named without them, it
+    would leave the forward check the only paper gate that judges, and a version would be
+    `promotable` on the forward window alone — no band, no duration, no drawdown read."""
+    item = catalogue()["paper_forward"]
+    bare = replacing("paper_forward", params=params)
+
+    assert (item.stage, item.required, item.together) == ("paper", True, True)
+    for name in missing:
+        with pytest.raises(ValidationError, match=rf"gates.paper_forward.{name}: is not set"):
+            validate_plan(bare, make_hyp(), FOLDS)
+    shortfall = lib.stage_shortfall(
+        "paper", CertificationPlan.model_validate(bare).gates, make_hyp(), FOLDS
+    )
+    assert sorted(problem.split(":")[0] for problem in shortfall) == [
+        f"names paper_forward, but {name}" for name in missing
+    ]
+    assert all("yours" not in problem for problem in shortfall), "the monitor's, not the planner's"
+
+
+def test_a_stage_s_shortfall_is_its_required_gates_alone() -> None:
+    """What the monitor holds a pinned plan to: the paper stage's required gates, with every
+    parameter inside its range — and not another stage's, however short of it the plan is."""
+    hyp = make_hyp()
+    gates = PLAN["gates"]
+    absent = [gate for gate in gates if gate["id"] not in ("forward_holdout", "publication_lag")]
+    loose = [
+        {**gate, "params": {"resolve": 9.0}} if gate["id"] == "forward_holdout" else gate
+        for gate in gates
+    ]
+
+    def short(listed: list[dict[str, Any]], stage: str = "paper") -> list[str]:
+        return lib.stage_shortfall(
+            stage, CertificationPlan.model_validate(plan(gates=listed)).gates, hyp, FOLDS
+        )
+
+    assert short(gates) == [] and short(gates, "live") == []
+    assert short(absent) == ["lacks forward_holdout"]
+    assert short(absent, "cert") == ["lacks publication_lag"]
+    problems = short(loose)
+    assert [problem.split(":")[0] for problem in problems] == [
+        "names forward_holdout, but min_fraction",
+        "names forward_holdout, but resolve",
+    ]
+    assert "outside the range [1, 3]" in problems[1]
+
+
+def test_a_cost_scenario_on_a_dated_hypothesis_states_its_width() -> None:
+    """A scenario's parameters are numbers and carry no table; one that leaves `fixed_bps`
+    out, or states it at zero, re-prices every fill at no spread, so on a hypothesis charged a
+    dated spread it is refused, by `cert plan` and `cert run` alike, and one that states a
+    width above zero is admitted."""
+    row = {"pre": 9.0, "open": 4.0, "rth": 1.0, "post": 9.0, "n_sessions": 5, "n_open": 25}
+    hyp = make_hyp(
+        costs={
+            "spread": "dated",
+            "dated": [{"instrument": "DEMO", "from": "2023-01-01", **row}],
+        }
+    )
+    scenario = {
+        "id": "cost_scenario",
+        "stage": "cert",
+        "params": {"commission_bps": 2.0},
+        "rationale": "another account",
+    }
+    unpriced = plan(gates=[*PLAN["gates"], scenario])
+    free = plan(gates=[*PLAN["gates"], {**scenario, "params": {"fixed_bps": 0.0}}])
+    priced = plan(gates=[*PLAN["gates"], {**scenario, "params": {"fixed_bps": 10.0}}])
+
+    with pytest.raises(ValidationError, match=r"gates.cost_scenario.fixed_bps: is not set"):
+        validate_plan(unpriced, hyp, FOLDS)
+    with pytest.raises(ValidationError, match=r"gates.cost_scenario.fixed_bps: is 0.0"):
+        validate_plan(free, hyp, FOLDS)
+    validate_plan(priced, hyp, FOLDS)
+    validate_plan(unpriced, make_hyp(), FOLDS)
 
 
 def test_a_card_stage_gate_is_not_required_of_a_plan() -> None:
@@ -365,6 +671,21 @@ def test_excluding_a_required_gate_is_refused() -> None:
             make_hyp(),
             FOLDS,
         )
+
+
+def test_the_forward_check_never_stands_in_for_paper_forward() -> None:
+    """Until `forward_holdout`, `paper_forward` was the toolbox's only paper gate, so a plan
+    reaching the paper stage carried it. A plan whose only paper gate is the forward check —
+    `paper_forward` left out, or excluded by name — would judge a paper version on the
+    forward window alone, with no band, no duration and no drawdown limit."""
+    alone = [g for g in PLAN["gates"] if g["id"] != "paper_forward"]
+    excluded = [*PLAN["excluded"], {"id": "paper_forward", "reason": "the forward check reads it"}]
+
+    for shape in (plan(gates=alone), plan(gates=alone, excluded=excluded)):
+        with pytest.raises(ValidationError, match="paper_forward is a structural invariant"):
+            validate_plan(shape, make_hyp(), FOLDS)
+    with pytest.raises(ValidationError, match="excluded.paper_forward: is required"):
+        validate_plan(plan(gates=alone, excluded=excluded), make_hyp(), FOLDS)
 
 
 def test_excluding_something_that_is_not_a_gate_is_refused() -> None:
@@ -454,7 +775,10 @@ def test_a_contribution_is_guarded_against_trading_less() -> None:
 
     items = catalogue()
     guarded = {
-        objective for item in items.values() if item.required_for for objective in item.required_for
+        objective
+        for item in items.values()
+        if item.required_for and item.stage == "card"
+        for objective in item.required_for
     }
     assert guarded == CONTRIBUTION_FAMILY
     assert all(items[objective].kind == "objective" for objective in guarded)
@@ -465,6 +789,161 @@ def test_a_contribution_is_guarded_against_trading_less() -> None:
     assert items["edge_per_trade"].together
 
 
+ABSOLUTE = frozenset({"wf_contribution_bps", "wf_sharpe_net"})
+"""The objectives that credit a drift held as if it were timed, which `entry_timing` guards."""
+
+
+def test_an_absolute_objective_s_timing_is_told_from_its_exposure() -> None:
+    """A contribution or a Sharpe of a book long a rising index some of the time is above zero
+    without any timing, so every plan for a hypothesis scored on one carries the gate that puts
+    its trades beside the same trades shifted in time; a sub-daily per-trade edge and a Sharpe
+    already measured against a hold are the planner's to choose it for."""
+    items = catalogue()
+    guarded = {
+        objective
+        for item in items.values()
+        if item.required_for and item.stage == "cert"
+        for objective in item.required_for
+    }
+    assert guarded == ABSOLUTE
+    for objective in ABSOLUTE:
+        assert lib.required_cert_gates(objective) == ("entry_timing",)
+        assert "entry_timing" not in lib.required_card_gates(objective), (
+            "a cert gate is a plan's to carry, never a card gate a hypothesis is classified with"
+        )
+    for objective in ("net_edge_bps", "wf_sharpe_vs_hold", "marginal_wf_contribution_bps"):
+        assert lib.required_cert_gates(objective) == ()
+    assert items["entry_timing"].together
+    assert items["entry_timing"].ranges["max_p"] == (0.01, 0.25)
+
+
+def timed(**params: Any) -> dict[str, Any]:
+    """The demo plan with `entry_timing` included at these parameters."""
+    gate = {"id": "entry_timing", "stage": "cert", "params": params, "rationale": "timing"}
+    return plan(gates=[*PLAN["gates"], gate])
+
+
+SHARPE = {"id": "wf_sharpe_net", "params": {"min_delta": 0.0, "k_se": 1.0}}
+
+
+def sharpe_hyp() -> Any:
+    """The demo hypothesis scored on a Sharpe, a day at a time, which `entry_timing` guards."""
+    return make_hyp(horizon="1d", objective=SHARPE)
+
+
+def corrected(gates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A plan's gates with its per-trade correction swapped for the Sharpe's."""
+    return [
+        {**g, "id": "deflated_sharpe", "params": {"min_dsr": 0.95}}
+        if g["id"] == "deflated_edge"
+        else g
+        for g in gates
+    ]
+
+
+def test_a_plan_for_an_absolute_objective_without_entry_timing_is_refused() -> None:
+    hyp = sharpe_hyp()
+    bare = plan(gates=corrected(PLAN["gates"]))
+    with pytest.raises(
+        ValidationError,
+        match="gates: entry_timing is required for wf_sharpe_net, its objective, and every plan "
+        "for it includes the gate with every parameter set",
+    ):
+        validate_plan(bare, hyp, FOLDS)
+    first = {**bare, "inputs": {**PLAN["inputs"], "n_trials": 1}}
+    with pytest.raises(ValidationError, match="entry_timing is required for wf_sharpe_net"):
+        validate_plan(first, hyp, FOLDS)
+    timed_plan = timed(max_p=0.1)
+    validate_plan({**timed_plan, "gates": corrected(timed_plan["gates"])}, hyp, FOLDS)
+    contribution = make_hyp(
+        objective={"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 1.0}}
+    )
+    problems = lib.plan_complaints(
+        CertificationPlan.model_validate(first).gates, [], contribution, FOLDS, 1
+    )
+    assert problems == [
+        "gates: entry_timing is required for wf_contribution_bps, its objective, and every plan "
+        "for it includes the gate with every parameter set; the values are yours, inside their "
+        "ranges"
+    ]
+
+
+def test_entry_timing_is_carried_with_its_threshold_and_never_excluded() -> None:
+    hyp = sharpe_hyp()
+    bare = timed()
+    with pytest.raises(
+        ValidationError, match="gates.entry_timing.max_p: is not set, and entry_timing judges"
+    ):
+        validate_plan({**bare, "gates": corrected(bare["gates"])}, hyp, FOLDS)
+    left = plan(
+        gates=corrected(PLAN["gates"]),
+        excluded=[{"id": "entry_timing", "reason": "too few trades"}],
+    )
+    with pytest.raises(
+        ValidationError,
+        match="excluded.entry_timing: is required for wf_sharpe_net, its objective, so it "
+        "cannot be left out",
+    ):
+        validate_plan(left, hyp, FOLDS)
+    outside = timed(max_p=0.5)
+    with pytest.raises(ValidationError, match=r"max_p: 0.5 is outside the range \[0.01, 0.25\]"):
+        validate_plan({**outside, "gates": corrected(outside["gates"])}, hyp, FOLDS)
+
+
+WEEKLY: dict[str, Any] = {
+    "period": "week",
+    "opens": "Mon 04:00",
+    "tz": "America/New_York",
+    "target_bp": 1000,
+    "of": "capital",
+}
+DATED: dict[str, Any] = {
+    "spread": "dated",
+    "dated": [
+        {
+            "instrument": "DEMO",
+            "from": "2023-01-01",
+            **{"pre": 9.0, "open": 4.0, "rth": 1.0, "post": 9.0, "n_sessions": 5, "n_open": 25},
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "more", [{"period_target": WEEKLY}, {"costs": DATED}, {"period_target": WEEKLY, "costs": DATED}]
+)
+def test_entry_timing_is_refused_nowhere_a_contribution_is_scored(more: dict[str, Any]) -> None:
+    """The gate is required of a contribution, so a plan carrying it is admitted beside a weekly
+    target, whose cuts its null keeps, and under a dated spread, which it reads at each moved
+    instant: one refused where it is required would leave the hypothesis unplannable."""
+    hyp = make_hyp(
+        horizon="1d",
+        objective={"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 1.0}},
+        **more,
+    )
+    carried = timed(max_p=0.1)
+    gates = [
+        {**g, "id": "deflated_contribution", "params": {"min_probability": 0.95}}
+        if g["id"] == "deflated_edge"
+        else g
+        for g in carried["gates"]
+    ]
+
+    validate_plan({**carried, "gates": gates}, hyp, FOLDS)
+
+
+def test_a_per_trade_edge_may_leave_entry_timing_out_or_carry_it() -> None:
+    """A sub-daily certification window is often tens of sessions, whose few whole-session
+    shifts cannot resolve a small p: whether to carry it there is the planner's."""
+    validate_plan(PLAN, make_hyp(), FOLDS)
+    validate_plan(timed(max_p=0.25), make_hyp(), FOLDS)
+    validate_plan(
+        plan(excluded=[{"id": "entry_timing", "reason": "a few sessions resolve nothing"}]),
+        make_hyp(),
+        FOLDS,
+    )
+
+
 @pytest.mark.parametrize(
     ("params", "missing"),
     [({}, ["min_bps", "k_se"]), ({"min_bps": 0.0}, ["k_se"]), ({"k_se": 1.0}, ["min_bps"])],
@@ -472,7 +951,7 @@ def test_a_contribution_is_guarded_against_trading_less() -> None:
 def test_a_gate_whose_parameters_mean_nothing_apart_is_given_all_of_them(
     params: dict[str, float], missing: list[str]
 ) -> None:
-    """Row 189: `edge_per_trade` given one threshold skipped every card it judged."""
+    """`edge_per_trade` given one threshold skipped every card it judged."""
     problems = lib.check_params(catalogue()["edge_per_trade"], params, make_hyp(), 4)
 
     assert [problem.split(":")[0] for problem in problems] == missing
@@ -508,9 +987,22 @@ def test_a_plan_behind_two_cards_without_its_search_correction_is_refused() -> N
     with pytest.raises(
         ValidationError,
         match=r"deflated_edge is the search correction for net_edge_bps, and a plan includes "
-        r"it once n_trials, every card of the hypothesis, reaches 2 \(it is 40\)",
+        r"it once n_trials, every card of the hypothesis, and the prior_trials its family "
+        r"declares reach 2 together \(they are 40\)",
     ):
         validate_plan(without("deflated_edge"), make_hyp(), FOLDS)
+
+
+def test_a_plan_behind_one_card_and_a_declared_grid_without_its_correction_is_refused() -> None:
+    """A grid tried outside kanso is part of the search, so one card behind it is already a
+    choice of one over another: the plan's own record of both counts is what it is checked
+    against."""
+    bare = without("deflated_edge")
+    alone = {**bare, "inputs": {**PLAN["inputs"], "n_trials": 1}}
+    validate_plan(alone, make_hyp(), FOLDS)
+    gridded = {**bare, "inputs": {**PLAN["inputs"], "n_trials": 1, "prior_trials": 1}}
+    with pytest.raises(ValidationError, match=r"reach 2 together \(they are 2\)"):
+        validate_plan(gridded, make_hyp(), FOLDS)
 
 
 def test_a_search_correction_without_its_threshold_is_refused() -> None:
@@ -550,3 +1042,38 @@ def test_the_correction_required_is_the_one_for_the_hypothesis_s_objective() -> 
     assert lib.required_deflation(make_hyp(objective=None, constraints=None), 40) is None
     assert lib.required_deflation(contribution, 1) is None
     assert lib.required_deflation(contribution, 2) == "deflated_contribution"
+
+
+def test_a_sleeve_book_is_offered_and_held_to_the_gates_that_judge_one() -> None:
+    """A book's plan names a card or cert gate only where its library file says it judges a
+    book; every paper and live gate is offered as for any hypothesis, since stages run them."""
+    book = make_hyp(
+        members=["demo_one", "demo_two"],
+        objective={"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 1.0}},
+    )
+    offered = lib.plannable_for(book)
+    assert "overfit_probability" in lib.plannable() and "overfit_probability" not in offered
+    assert "book_correlation" not in offered
+    assert all(item.books or item.stage in ("paper", "live") for item in offered.values())
+    assert {item.id for item in lib.plannable().values() if item.stage in ("paper", "live")} <= set(
+        offered
+    )
+    assert lib.plannable_for(make_hyp()) == lib.plannable()
+    named = CertificationPlan.model_validate(
+        plan(
+            gates=[
+                *PLAN["gates"],
+                {"id": "overfit_probability", "stage": "cert", "params": {}, "rationale": "x"},
+            ],
+            excluded=[{"id": "book_correlation", "reason": "nothing deployed"}],
+        )
+    )
+    problems = lib.plan_complaints(named.gates, named.excluded, book, FOLDS, 40)
+    assert (
+        "gates.overfit_probability: its library file does not declare that it judges a sleeve "
+        "book, so a plan cannot name it"
+    ) in problems
+    assert (
+        "excluded.book_correlation: its library file does not declare that it judges a sleeve "
+        "book, so it was never yours to exclude"
+    ) in problems

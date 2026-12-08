@@ -17,7 +17,7 @@ engine's region `us` is the one that maps to `us.okx.com`, so an Australian acco
 for that account is a refusal that reads like a revoked key — so kanso gives the region no
 default, and a client (a later change) refuses to open until the table states one. No
 engine region maps to `app.okx.com` or `my.okx.com`; an account served only there has no
-region to state, and `docs/backlog.md` records it.
+region to state.
 
 **The quota is kanso's own requests', not the engine's clients'.** `rate_per_second` is the
 single flat rate kanso's own public requests to the API share — the reference provider's and

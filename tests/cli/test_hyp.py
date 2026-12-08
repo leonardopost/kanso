@@ -174,6 +174,25 @@ def test_validate_refuses_a_rate_below_what_a_cancel_spends(
     )
 
 
+def test_validate_refuses_a_period_target_with_no_base_and_admits_one_that_states_it(
+    runner: CliRunner, loaded: Path
+) -> None:
+    """What the "+10%" of a weekly target is a percent of is the operator's to state: a target
+    without `of` is refused naming the key, and the same file stating it validates."""
+    target = {"period": "week", "opens": "Mon 04:00", "tz": "America/New_York", "target_bp": 1000}
+
+    refused = at(
+        runner, loaded, "hyp", "validate", write_hypothesis(loaded, period_target=target), "--json"
+    )
+    stated = write_hypothesis(loaded, period_target={**target, "of": "capital"})
+    admitted = at(runner, loaded, "hyp", "validate", stated, "--json")
+
+    assert refused.exit_code == Exit.VALIDATION
+    assert "hypothesis.yaml: period_target: states no of; every key" in payload(refused)["error"]
+    assert "of: capital or of: period_open" in payload(refused)["remedy"]
+    assert admitted.exit_code == Exit.OK, admitted.stdout
+
+
 def test_a_data_type_a_vendor_adapter_registers_is_admissible(
     runner: CliRunner, loaded: Path
 ) -> None:
@@ -278,6 +297,36 @@ def test_add_is_refused_while_a_run_is_active(runner: CliRunner, registered: Pat
     assert "active run" in payload(result)["error"]
 
 
+def test_show_and_add_say_which_keep_rule_judges_the_cards(
+    runner: CliRunner, registered: Path
+) -> None:
+    """A hypothesis pinned before pins recorded a keep rule is judged under the floored rule
+    its `k_se` was chosen for, and `hyp show` says so; `hyp add` moves it to the paired rule
+    and prints how often that `k_se` keeps a change worth nothing."""
+    import sqlite3
+
+    with sqlite3.connect(registered / "state.db") as connection:
+        connection.execute("UPDATE hypotheses SET pins = json_remove(pins, '$.keep_rule')")
+    shown = at(runner, registered, "hyp", "show", HYP_ID)
+    assert "own_floor · pinned before the bar was struck on the error of the difference" in (
+        shown.stdout
+    )
+    assert payload(at(runner, registered, "hyp", "show", HYP_ID, "--json"))["keep_rule"] == (
+        "own_floor"
+    )
+
+    added = at(
+        runner, registered, "hyp", "add", registered / "hypotheses" / HYP_ID / "hypothesis.yaml"
+    )
+
+    assert added.exit_code == Exit.OK
+    assert "paired · k_se 0.5 errors of the difference from the best" in added.stdout
+    assert "kept about 0.31 of the time" in added.stdout
+    assert payload(at(runner, registered, "hyp", "show", HYP_ID, "--json"))["keep_rule"] == (
+        "paired"
+    )
+
+
 def test_show_lists_every_registration(runner: CliRunner, registered: Path) -> None:
     result = at(runner, registered, "hyp", "show", "--json")
 
@@ -294,6 +343,61 @@ def test_show_of_one_reports_its_pins_and_its_best(runner: CliRunner, registered
     assert "classified" in result.stdout
     assert "no keep yet" in result.stdout
     assert "none active" in result.stdout
+    assert "prior_trials" not in result.stdout, "a file that states no grid prints no line"
+
+
+def test_validate_add_and_show_carry_the_grid_a_file_declares(
+    runner: CliRunner, loaded: Path
+) -> None:
+    """The count, the evidence and its digest, in the JSON and on one line; a file stating
+    none carries `null` and no line."""
+    from hashlib import sha256
+
+    grid = b"# pre-registered: 27 settings\n"
+    (loaded / "evidence").mkdir()
+    (loaded / "evidence" / "grid.md").write_bytes(grid)
+    digest = sha256(grid).hexdigest()
+    block = {"count": 27, "source": "evidence/grid.md", "sha256": digest}
+    line = f"27 · evidence/grid.md · {digest[:7]}"
+    plain = write_hypothesis(loaded, id="demo_plain")
+    path = write_hypothesis(loaded, prior_trials=block)
+
+    checked = at(runner, loaded, "hyp", "validate", path, "--json")
+    said = at(runner, loaded, "hyp", "validate", path)
+    added = at(runner, loaded, "hyp", "add", path, "--json")
+    repinned = at(runner, loaded, "hyp", "add", path)
+    assert at(runner, loaded, "hyp", "add", plain).exit_code == Exit.OK
+    one = at(runner, loaded, "hyp", "show", HYP_ID, "--json")
+    shown = at(runner, loaded, "hyp", "show", HYP_ID)
+    listed = at(runner, loaded, "hyp", "show", "--json")
+
+    assert (checked.exit_code, said.exit_code, added.exit_code) == (Exit.OK,) * 3
+    assert payload(checked)["prior_trials"] == payload(added)["prior_trials"] == block
+    assert "prior_trials" in said.stdout and line in said.stdout
+    assert repinned.exit_code == Exit.OK
+    assert "prior_trials" in repinned.stdout and line in repinned.stdout
+    assert payload(one)["prior_trials"] == block
+    assert "prior_trials" in shown.stdout and line in shown.stdout
+    assert {entry["id"]: entry["prior_trials"] for entry in payload(listed)["hypotheses"]} == {
+        HYP_ID: block,
+        "demo_plain": None,
+    }
+
+
+def test_validate_refuses_a_grid_whose_evidence_hashes_otherwise(
+    runner: CliRunner, loaded: Path
+) -> None:
+    (loaded / "evidence").mkdir()
+    (loaded / "evidence" / "grid.md").write_bytes(b"# edited after the count was stated\n")
+    path = write_hypothesis(
+        loaded, prior_trials={"count": 27, "source": "evidence/grid.md", "sha256": "3f" * 32}
+    )
+
+    result = at(runner, loaded, "hyp", "validate", path, "--json")
+
+    assert result.exit_code == Exit.VALIDATION
+    assert payload(result)["error"].startswith("prior_trials.sha256: the bytes of evidence/grid.md")
+    assert "shasum -a 256" in payload(result)["remedy"]
 
 
 def test_show_of_an_unregistered_id_is_a_precondition_failure(

@@ -267,9 +267,7 @@ def max_baseline_peak_mem_gb(db: Path | None) -> float | None:
     return peak if peak is not None and peak > 0 else None
 
 
-def overrides(
-    ws: Workspace | None,
-) -> tuple[int | None, float | None, int | None, float | None]:
+def overrides(ws: Workspace | None) -> tuple[int | None, float | None, int | None, float | None]:
     """The `[env]` overrides, if the workspace configuration carries any.
 
     Read by name rather than by field access, so a configuration without an `[env]`

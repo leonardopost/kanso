@@ -64,7 +64,7 @@ from kanso.errors import Exit, ValidationError
 from kanso.schemas import InstrumentEntry
 from kanso.workspace import Workspace, init
 
-from . import Replay, bar, nothing, refused, rejected, served, window_of
+from . import FUTURES, Replay, bar, futures_answer, nothing, refused, rejected, served, window_of
 
 API = "https://api.massive.com"
 
@@ -134,17 +134,6 @@ def option(
     if size is not None:
         row["shares_per_contract"] = size
     return row
-
-
-FUTURES = Path(__file__).parent / "fixtures" / "futures"
-"""Futures listings and aggregates recorded from the live source on 2026-10-29; each file's
-request and instant are in `provenance.json` there."""
-
-
-def recorded(name: str) -> Response:
-    """One recorded futures answer, its body as served and its status as recorded."""
-    files = json.loads((FUTURES / "provenance.json").read_text("utf-8"))["files"]
-    return Response(status=int(files[name]["status"]), body=(FUTURES / name).read_bytes())
 
 
 def future(
@@ -242,7 +231,7 @@ class Directory:
         if ticker.startswith("O:"):
             return rejected()
         if ticker in self.futures:
-            return recorded("reference_tickers_ESZ5.json")
+            return futures_answer("reference_tickers_ESZ5.json")
         return self._detail(ticker)
 
     def _detail(self, ticker: str) -> Response:
@@ -810,12 +799,12 @@ def as_recorded(url: str, params: Mapping[str, str]) -> Response:
     path = url.split("?", 1)[0].removeprefix(API)
     asked = dict(params)
     if path.startswith(f"{LISTING}/"):
-        return recorded("reference_tickers_ESZ5.json")  # a futures key there: the 404
+        return futures_answer("reference_tickers_ESZ5.json")  # a futures key there: the 404
     key = tuple(sorted((name, value) for name, value in asked.items() if name != "limit"))
     name = RECORDED.get((path, key))
     if name is None:
         pytest.fail(f"no recorded answer for {path} {asked}")
-    return recorded(name)
+    return futures_answer(name)
 
 
 def recorded_reader() -> tuple[MassiveReference, Replay]:
@@ -1065,7 +1054,7 @@ def test_a_futures_listing_that_refuses_or_rejects_stops_the_call(
     wrong. Neither is reported as a key the vendor does not carry."""
 
     def vendor(url: str, params: Mapping[str, str]) -> Response:
-        return recorded("reference_tickers_ESZ5.json") if LISTING in url else answer
+        return futures_answer("reference_tickers_ESZ5.json") if LISTING in url else answer
 
     reader = MassiveReference(MassiveClient("test-key-not-a-secret", transport=Replay(vendor)))
 
@@ -1081,7 +1070,7 @@ def test_the_front_month_is_the_soonest_single_still_trading() -> None:
 
     def vendor(url: str, params: Mapping[str, str]) -> Response:
         asked.append(dict(params))
-        return recorded("contracts_ES_2026-10-28.json")
+        return futures_answer("contracts_ES_2026-10-28.json")
 
     client = MassiveClient("test-key-not-a-secret", transport=Replay(vendor))
 
@@ -1089,7 +1078,10 @@ def test_the_front_month_is_the_soonest_single_still_trading() -> None:
     assert front_month(client, "ES", date(2028, 1, 3)) == "ESH0", "the same rows, a later day"
     assert front_month(client, "ES", date(2031, 1, 2)) is None, "ESH2 is listed, not trading"
     assert "sort" not in asked[0] and asked[0]["type"] == "single"
-    assert json.loads(recorded("contracts_sort_by_last_trade_date.json").body)["status"] == "ERROR"
+    assert (
+        json.loads(futures_answer("contracts_sort_by_last_trade_date.json").body)["status"]
+        == "ERROR"
+    )
 
 
 def test_a_front_month_listing_that_answers_nothing_names_no_key() -> None:

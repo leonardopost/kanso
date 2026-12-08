@@ -25,12 +25,15 @@ from typing import Annotated, Any, cast
 import typer
 
 from kanso import hyp
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.hyp import Registration
+from kanso.hyp.registry import PAIRED
+from kanso.research import records
 from kanso.research.explore import explore
+from kanso.research.keep import false_keep
 from kanso.research.lanes import DEFAULT_LANE
-from kanso.schemas import Hypothesis
+from kanso.schemas import Hypothesis, PriorTrials
 from kanso.state import StateStore
 from kanso.workspace import Workspace
 
@@ -39,8 +42,6 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
 PathArgument = Annotated[Path, typer.Argument(metavar="PATH", help="A `hypothesis.yaml`.")]
 
 
@@ -130,10 +131,29 @@ def _add(ws: Workspace, path: Path) -> Report:
         + (
             field("status", registration.status),
             field("sha", registration.hypothesis_sha),
+            field("keep", _keep(registration, admitted.hyp)),
         )
         + _warnings(admitted.warnings)
     )
     return Report(data=data, lines=lines)
+
+
+def _keep(registration: Registration, pinned: Hypothesis | None = None) -> str:
+    """The keep rule a registration's cards are judged under, and, given the file it pinned,
+    how often its `k_se` keeps a change worth nothing under that rule."""
+    if registration.keep_rule != PAIRED:
+        return (
+            f"{registration.keep_rule} · pinned before the bar was struck on the error of the "
+            "difference, so cards are judged on the larger of it and their own error, the rule "
+            "k_se was chosen for; `kanso hyp add` moves it to paired"
+        )
+    if pinned is None or pinned.objective is None:
+        return PAIRED
+    k_se = pinned.objective.params.k_se
+    return (
+        f"{PAIRED} · k_se {k_se:g} errors of the difference from the best: a change worth "
+        f"nothing is kept about {false_keep(k_se):.2g} of the time"
+    )
 
 
 def _warnings(warnings: tuple[str, ...]) -> tuple[str, ...]:
@@ -144,7 +164,10 @@ def _warnings(warnings: tuple[str, ...]) -> tuple[str, ...]:
 def _show(ws: Workspace, hyp_id: str | None) -> Report:
     with store(ws) as opened:
         found = hyp.show(ws, opened, hyp_id)
+        listed = [found] if isinstance(found, Registration) else found
+        declared = {item.hyp_id: records.declared_prior(opened, item.hyp_id) for item in listed}
     if isinstance(found, Registration):
+        prior = declared[found.hyp_id]
         lines = [
             field("hypothesis", found.hyp_id),
             field("status", found.status),
@@ -152,11 +175,15 @@ def _show(ws: Workspace, hyp_id: str | None) -> Report:
             field("pinned", "yes" if found.pinned else "no (the workspace file has moved)"),
             field("construct", found.construct or "unclassified"),
             field("objective", found.objective or "unclassified"),
+            field("keep", _keep(found)),
+            *_prior_lines(prior),
             field("best", _best(found)),
             field("run", found.active_run or "none active"),
         ]
-        return Report(data=found.payload(), lines=tuple(lines))
-    data: dict[str, Any] = {"hypotheses": [item.payload() for item in found]}
+        return Report(data={**found.payload(), **_prior(prior)}, lines=tuple(lines))
+    data: dict[str, Any] = {
+        "hypotheses": [{**item.payload(), **_prior(declared[item.hyp_id])} for item in found]
+    }
     rows = [
         field(item.hyp_id, f"{item.status} · {item.construct or 'unclassified'} · {_best(item)}")
         for item in found
@@ -198,10 +225,17 @@ def _explore(ws: Workspace, hyp_id: str) -> Report:
         # Exploring by hand is the operator's own act, so its spend is the interactive lane's.
         written = explore(ws, opened, hyp_id, lane=DEFAULT_LANE)
     path = written.directory / hyp.HYPOTHESIS_FILE
+    seed = written.seed
+    start, end = seed.window
+    measured = (
+        f"{seed.metric:.6g} ± {seed.se:.3g} · {seed.trades} trades · {seed.objective} as a card "
+        f"of {written.parent} over {start}..{end} · {seed.books} book(s) compared"
+    )
     lines = (
         field("explored", f"{written.hyp_id} · from {written.parent}"),
         field("dir", written.directory),
         field("tags", ", ".join(written.tags)),
+        field("seed", measured),
         indent(written.rationale),
         field("inbox", written.escalation_id),
         field("next", f"kanso hyp validate {path}"),
@@ -233,7 +267,21 @@ def _summary(hypothesis: Hypothesis, path: Path) -> dict[str, Any]:
         "construct": None if hypothesis.construct is None else hypothesis.construct.id,
         "objective": None if hypothesis.objective is None else hypothesis.objective.id,
         "constraints": [item.id for item in hypothesis.constraints or []],
+        **_prior(hypothesis.prior_trials),
     }
+
+
+def _prior(declared: PriorTrials | None) -> dict[str, Any]:
+    """The `prior_trials` a file states, as its JSON carries it: the block, or `null`."""
+    return {"prior_trials": None if declared is None else declared.model_dump(mode="json")}
+
+
+def _prior_lines(declared: PriorTrials | None) -> tuple[str, ...]:
+    """One `prior_trials` line where a file states the grid that chose its seed."""
+    if declared is None:
+        return ()
+    stated = f"{declared.count} · {declared.source} · {declared.sha256[:7]}"
+    return (field("prior_trials", stated),)
 
 
 def _summary_lines(hypothesis: Hypothesis, path: Path, verdict: str) -> tuple[str, ...]:
@@ -245,4 +293,5 @@ def _summary_lines(hypothesis: Hypothesis, path: Path, verdict: str) -> tuple[st
         indent(f"research      {windows.research.start}..{windows.research.end}"),
         indent(f"certification {windows.certification.start}..{windows.certification.end}"),
         indent(f"forward       {windows.forward.start}.."),
+        *_prior_lines(hypothesis.prior_trials),
     )

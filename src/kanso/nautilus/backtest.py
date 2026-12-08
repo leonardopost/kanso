@@ -131,7 +131,7 @@ from array import array
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from functools import cache
 from itertools import accumulate, chain
@@ -140,17 +140,30 @@ from operator import attrgetter
 from pathlib import Path
 from types import ModuleType
 from typing import IO, Any, Final
+from zoneinfo import ZoneInfo
 
 import numpy as np
-from nautilus_trader.model.data import Bar, CustomData, QuoteTick, TradeTick
+from nautilus_trader.model.data import (
+    Bar,
+    CustomData,
+    InstrumentClose,
+    InstrumentStatus,
+    OrderBookDelta,
+    OrderBookDeltas,
+    OrderBookDepth10,
+    QuoteTick,
+    TradeTick,
+)
 
-from kanso.criteria import CardRun, Fill, FundingPayment, Trade
+from kanso.criteria import Adjustment, CardRun, Fill, FundingPayment, Trade
 from kanso.criteria.run import NS_PER_DAY, NS_PER_SECOND, Held, day_of, midnight_ns
 from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.nautilus import splits
 from kanso.nautilus.costs import (
     at_touch,
     carry,
+    dated_half_spread,
+    dated_rows,
     fill_cost,
     fixed_half_spread,
     funding_payment,
@@ -161,24 +174,37 @@ from kanso.nautilus.costs import (
     quote_half_spread,
     reset,
     tick_slip,
+    undated,
 )
 from kanso.nautilus.cross_section import BOOK, KansoCrossSection, is_marker
 from kanso.nautilus.sizing import Refusal, SizingError
+from kanso.nautilus.struck import Struck
 from kanso.nautilus.tape import Unlit
 from kanso.nautilus.venue import venue_configs
-from kanso.schemas import Commands, Hypothesis, VenueModel, is_duration, parse_duration
+from kanso.schemas import (
+    Commands,
+    Hypothesis,
+    PeriodStops,
+    VenueModel,
+    is_duration,
+    parse_duration,
+)
+from kanso.schemas.venue import first_new_york_day
 
 __all__ = [
     "ALLOWED_ENV",
+    "AUTHOR_FILES",
     "BUDGET",
     "DEFAULT_PERIOD",
     "DIED",
+    "ConfigError",
     "DrainedError",
     "EXCEPTION",
     "INTERRUPTED",
     "MEMORY",
     "RunRequest",
     "RunResult",
+    "authored",
     "booked",
     "checked",
     "checked_chunks",
@@ -453,7 +479,7 @@ class RunRequest:
     computes. `bounds` stays the measured window; `delivered` is what the engine is fed.
     The upper bound is the same in both. A prefix ends before the window opens, or on the
     day it opens: a stage restart's window opens on the day its clock stands in, and the
-    sessions at or before the clock end on that day.
+    sessions at or before the clock end on that day once it is one (`warmup_prefix`).
 
     `cushion` and `settled_ns` are where a book policy stood before this window opened:
     what a monthly reset had moved out of the book, and the last period end it settled.
@@ -466,6 +492,15 @@ class RunRequest:
     gap between them: every stage window ends flat, so nothing was held while the version
     was not running, however long ago it last settled. The book itself opens at `capital`
     either way.
+
+    `target_seed` is where a `period_target` stood when the newest window of the same strategy
+    on the same stage that had a week open closed, whichever of its versions ran it: that
+    window's record narrowed to the week open at its last point and the week's stop when it had
+    one, stated at this window's capital (`kanso.portfolio.records.target_seed`). A newer window
+    that had no week open — an idle stage's, or a version's with no target — is passed over, so
+    the seed is the week that window left. `None` for a card, a certificate, a replay and a
+    strategy with no window on the stage that had a week open. The harness resumes it only
+    when this window resumes trading inside that week (`resumed`).
 
     `version_source` is the file a composed version's implementation holds the sleeve's bytes
     in (`kanso.strategy.impl`), set by a replay of a version and by the measurement of a
@@ -495,23 +530,72 @@ class RunRequest:
     cushion: float = 0.0
     settled_ns: int | None = None
     resumes_ns: int | None = None
+    target_seed: PeriodStops | None = None
     version_source: str | None = None
     version_hyp: str | None = None
 
     def __post_init__(self) -> None:
-        if self.prefix is None:
+        if self.prefix is not None:
+            first, last = self.prefix
+            if first > last or last > self.window[0]:
+                raise ValidationError(
+                    f"prefix: {first}..{last} is not a span of sessions before the window "
+                    f"opening {self.window[0]}"
+                )
+        self._check_dated()
+
+    def _check_dated(self) -> None:
+        """Under a dated spread, a row in force for every name the hypothesis trades — every
+        name asked for `bar`, `quote` or `trade` — on the New York date of the first instant
+        delivered, warmup sessions included: the evening before the first UTC day delivered
+        (`kanso.schemas.venue.first_new_york_day`). An order is dropped in the warmup, but under
+        a latency a name that has not printed in the window yet fills at its last price in it.
+        The file holds its rows as far as it can say without the catalog
+        (`kanso.schemas.Hypothesis`); this holds them to the sessions the catalog resolved."""
+        rows = dated_rows(self.venue_model)
+        if not rows:
             return
-        first, last = self.prefix
-        if first > last or last > self.window[0]:
+        day = first_new_york_day(self.span[0])
+        uncovered = self.hyp.unpriced(rows, day)
+        if uncovered:
             raise ValidationError(
-                f"prefix: {first}..{last} is not a span of sessions before the window "
-                f"opening {self.window[0]}"
+                f"costs.dated: {', '.join(uncovered)} has no row in force on {day}, the New "
+                f"York date of the first instant {self.hyp.id}'s run delivers, warmup included, "
+                "so a fill priced there would be charged no spread",
+                remedy=f"state a row from {day} or earlier for {', '.join(uncovered)} in "
+                f"hypotheses/{self.hyp.id}/hypothesis.yaml",
             )
 
     @property
     def bounds(self) -> tuple[int, int]:
         """The window as a half-open instant span `[opens, closes)` in nanoseconds."""
         return midnight_ns(self.window[0]), midnight_ns(self.window[1]) + NS_PER_DAY
+
+    @property
+    def resumed(self) -> PeriodStops | None:
+        """The week of `target_seed` this window resumes trading in: the seed when the instant a
+        stage restart trades from (`resumes_ns`, the one after the stage's clock) falls in the
+        week it leaves open, and `None` when the restart is past that week or there is no seed.
+
+        The week is the one the seed's window struck, from its own opening to its own close
+        (`kanso.nautilus.clock.week_closing`), and never re-read from the rule as it stands: a
+        re-pin of the hypothesis between windows that moves `period_target.opens` leaves a week
+        struck under the old reading to close where that reading closes it, as one that moves
+        `target_bp` or `of` leaves it its threshold, so a stopped week stays stopped until it
+        closes whatever the rule now names a week. The harness opens that week before the
+        author's `on_start` (`kanso.nautilus.strategy.KansoStrategy._target_resume`), so the
+        week is in force from the run's first instant and not from its first point: an order the
+        sleeve sends before that point is held to it, and a stopped week stays stopped until the
+        next opens, though the window's first point falls after the week has closed. One that
+        had made part of its target is held to what is left of it.
+        """
+        seed, target = self.target_seed, self.hyp.period_target
+        if seed is None or seed.last is None or target is None or self.resumes_ns is None:
+            return None
+        from kanso.nautilus.clock import week_closing
+
+        opens = seed.last.opening_ns
+        return seed if opens <= self.resumes_ns < week_closing(opens) else None
 
     @property
     def carried_from_ns(self) -> int:
@@ -616,11 +700,9 @@ def _seed(snapshot_id: str) -> int:
 
 def _seed_globals(snapshot_id: str) -> None:
     """Seed every global random source a strategy could reach, from the snapshot id."""
-    import numpy
-
     value = _seed(snapshot_id)
     random.seed(value)
-    numpy.random.seed(value)
+    np.random.seed(value)
 
 
 # --- loading the window ------------------------------------------------------
@@ -709,19 +791,32 @@ def warmup_prefix(
 ) -> tuple[date, date] | None:
     """The sessions this hypothesis warms on before `window`, resolved from the catalog.
 
-    `None` when the hypothesis declares no warmup. A session is a calendar day on which any
-    name of the universe printed at the sleeve's own grain — the union, which is how the
-    venue sees the market. The catalog is read over a bounded lookback before the window,
-    doubling from twice the sessions asked for in calendar days, and the last N distinct
-    days found are the prefix; fewer than N inside the bound is a refusal naming what was
-    found. Resolved in the parent by every builder and put on the request explicitly: a
-    card child has no catalog, and re-checks the span it was handed rather than one it
-    computes. The window's own bounds are not touched.
+    `None` when the hypothesis declares no warmup. A session is a day of a name's market on
+    which it printed at the sleeve's own grain, the names taken together, which is how the
+    venue sees the market (`_primary_days`): below a bar of a day a point is dated by the
+    market's own clock — New York's for a US equity, UTC's for a market with no calendar on
+    file — at the instant before its stamp, so the evening's end of a trading day, stamped
+    past 00:00 UTC, is that day's, and a day the market's calendar marks closed is none; a
+    bar of a day or longer counts on the UTC day it is stamped. Below a bar of a day, each
+    session is counted on the UTC day its market's day opens on, its own date in New York and
+    in UTC. The catalog
+    is read over a bounded lookback before the window, doubling from twice the sessions
+    asked for in calendar days, and the last N distinct sessions found are the prefix, a
+    pair of UTC days; fewer than N inside the bound is a refusal naming what was found.
+    Resolved in the parent by every builder and put on the request explicitly: a card child
+    has no catalog, and re-checks the span it was handed — that every point it is fed lies
+    from the prefix's first midnight to the window's close — rather than one it computes, so
+    nothing it checks counts a session. The window's own bounds are not touched.
 
     `until_ns` is a stage restart's clock: the sessions are then the last N at or before
     that instant rather than before the window's open, because a restarted node resumes
     at the instant after its clock, inside a window that opens on the clock's day, and
-    what it warms on is what it replayed before.
+    what it warms on is what it replayed before. They are counted the same way, so the
+    clock's own session is one of them once a point of it is at or before the clock: a
+    clock on the bar a US equity's evening ends on, stamped past 00:00 UTC on the next
+    date, ends the prefix on that evening's day on every night of the week — the next date's
+    own session has not begun — and one on a Friday's daily bar, stamped on Saturday, ends
+    it on that Saturday.
     """
     if hyp.warmup is None:
         return None
@@ -867,46 +962,120 @@ def _held(catalog: Any, hyp: Hypothesis) -> dict[str, Any]:
 def _primary_days(
     catalog: Any, hyp: Hypothesis, held: Mapping[str, Any], grain: str, start: int, end: int
 ) -> set[date]:
-    """The UTC days the series a session is counted on holds a point in, `start <= ts_init
-    <= end`: the sleeve's own grain of its first market type.
+    """The sessions over `start <= ts_init <= end`, each as the UTC day it opens on: the days
+    of each name's market that the series a session is counted on holds a point of in. The
+    series is the sleeve's own grain of its first market type.
 
     Bars at the sleeve's grain when it is a bar size and the hypothesis requires bars, else
     its quotes, else its trades — one of the three is always required, because a resolution
     is a bar size or one of the unaggregated grains and the schema requires the type it
     names; a sleeve clocked on quotes or prints counts its sessions on them, whatever bars
     its signals carry beside them, and reads bars, at its `bar_resolution`, only where it
-    holds neither. The names are taken together, so a day any of them printed is a session.
+    holds neither. The names are taken together, so a day any of them is counted on is a
+    session: a coin's weekend counts in a universe that holds an equity beside it.
+
+    Below a day — quotes, prints and bars shorter than one — a point is the market's day's
+    that the instant a nanosecond before its stamp falls in, the last instant its bar
+    covers, as `kanso.nautilus.clock.session_of` reads it, on the clock of the zone the
+    calendar `kanso.data.closures` holds for the name's definition is kept in; a day that
+    calendar marks closed holds no session, whatever is dated to it (`_sessions_of`). A US
+    equity's session runs 04:00 to 20:00 New York, inside its own UTC date but for that end,
+    and a bar is stamped at its close, so the bar of 20:00 EDT and the bars of 19:00 to
+    20:00 EST are stamped on the next UTC date. They are their own evening's, and add no
+    session to the date they are stamped in: not to a Saturday or a holiday, and not to a
+    weekday whose own session holds nothing at or before `end`, as when a stage restart's
+    clock stands on such a bar. A market with no calendar on file is dated on the UTC clock
+    the same way, so every UTC day it printed on is a session, weekends included, and a bar
+    stamped at 00:00 UTC is the day's before. Outside the span a calendar is on file for (US
+    equities: 2003-09-10 to 2027-09-06) its closures answer open, as they do for coverage,
+    and its zone still dates every point.
+
+    A bar of a day or longer is the only point of what it covers and is stamped at its
+    window's close — a US equity's daily bar at the next New York midnight, 04:00 or 05:00
+    UTC — so a Friday's daily bar lands on Saturday and the day before a weekday holiday's on
+    the holiday. Every UTC day that holds one is a session, each bar on a date of its own,
+    and neither zone nor calendar is read: the UTC day it is stamped on is the one the
+    prefix opens on to deliver that bar and not the one before it.
 
     Bars are read as the window reads them (`market_points`), a bar an instant. Quotes and
-    prints are not: only their days are wanted, and a name's quotes over twice the sessions
-    asked for are tens of millions of objects — measured on 2026-10-22, the 20 names of a
-    tick hypothesis held 67.8 million quotes over ten days before the window, 736 bytes
-    each once read, and a parent asking five sessions of them passed 9 GB in 103 s. Their
-    days are read off the `ts_init` column of the very files `_in_file_order` would hand the
-    query (`_days_filed`), which the query filters on `ts_init`, inclusively at both ends,
-    and turns into one point a row, so the days are the days of the points it would return.
+    prints are not: only their sessions are wanted, and a name's quotes over twice the
+    sessions asked for are tens of millions of objects — measured on 2026-10-22, the 20
+    names of a tick hypothesis held 67.8 million quotes over ten days before the window,
+    736 bytes each once read, and a parent asking five sessions of them passed 9 GB in
+    103 s. Their sessions are read off the `ts_init` column of the very files
+    `_in_file_order` would hand the query (`_days_filed`), which the query filters on
+    `ts_init`, inclusively at both ends, and turns into one point a row, so they are the
+    sessions of the points it would return, dated and taken out alike.
     """
+    from kanso.data.closures import calendar_of, never
     from kanso.nautilus.strategy import BAR, QUOTE, TRADE
 
     order = (BAR, QUOTE, TRADE) if is_duration(grain) else (QUOTE, TRADE, BAR)
     requirement = next(kind for kind in order if kind in hyp.data_requirements)
     size = grain if is_duration(grain) else hyp.bar_size
+    whole = requirement == BAR and parse_duration(size, "resolution") >= timedelta(days=1)
     days: set[date] = set()
     for name in sorted(hyp.universe):
-        if requirement == BAR:
-            points = market_points(catalog, requirement, held[name], size, start, end)
-            days.update(day_of(int(point.ts_init)) for point in points)  # type: ignore[attr-defined]
+        found = calendar_of(held[name])
+        clock = ("UTC", never) if found is None else (found.zone, found.closed)
+        if requirement != BAR:
+            days |= _days_filed(catalog, requirement, held[name], hyp.resolution, start, end, clock)
+            continue
+        points = market_points(catalog, requirement, held[name], size, start, end)
+        stamps = np.fromiter(
+            (point.ts_init for point in points),  # type: ignore[attr-defined]
+            dtype=np.int64,
+            count=len(points),
+        )
+        del points
+        if whole:
+            days.update(day_of(int(day) * NS_PER_DAY) for day in np.unique(stamps // NS_PER_DAY))
         else:
-            days.update(_days_filed(catalog, requirement, held[name], hyp.resolution, start, end))
+            days |= _sessions_of(stamps, *clock)
     return days
 
 
+def _sessions_of(stamps: Any, zone: str, shut: Callable[[date], bool]) -> set[date]:
+    """The sessions the points stamped at `stamps`, an array of `int64`, lie in, each as the
+    UTC day it opens on.
+
+    A point lies in the day of `zone` that the instant a nanosecond before its stamp falls
+    in, and a day `shut` answers true for holds no session. A day runs from its midnight
+    to the next, each found by `kanso.criteria.gates.first_reading`, which places a midnight
+    a change of clocks skips at the change, so every point is placed by its instant
+    whatever the zone's offset is that day; and a session opens on the UTC day its midnight
+    falls on, which is its own date in New York and in UTC, and whose 00:00 UTC comes before
+    every point the session holds, whatever the zone. A point's day in any zone is within a
+    day of the UTC date of the instant before its stamp, which is at most a day before its
+    own, so the midnights read run from two days before the first stamp's UTC date to the
+    day after the last's.
+    """
+    from kanso.criteria.gates import first_reading
+
+    if not len(stamps):
+        return set()
+    first = day_of(int(stamps.min())) - timedelta(days=2)
+    local = [first + timedelta(days=n) for n in range((day_of(int(stamps.max())) - first).days + 2)]
+    clock = ZoneInfo(zone)
+    opens = np.array([first_reading(day, 0, clock) for day in local], dtype=np.int64)
+    found = np.unique(np.searchsorted(opens + 1, stamps, side="right") - 1)
+    return {day_of(int(opens[at])) for at in found.tolist() if not shut(local[at])}
+
+
 def _days_filed(
-    catalog: Any, requirement: str, instrument: Any, resolution: str, start: int, end: int
-) -> tuple[date, ...]:
-    """The UTC days of one instrument's quotes or prints with `start <= ts_init <= end`, read
-    off the `ts_init` column of the files `_in_file_order` reads, one file at a time, through
-    the same `wanted` check and the same miss handling (`_read_listed`) as `market_points`.
+    catalog: Any,
+    requirement: str,
+    instrument: Any,
+    resolution: str,
+    start: int,
+    end: int,
+    clock: tuple[str, Callable[[date], bool]],
+) -> set[date]:
+    """The sessions of one instrument's quotes or prints with `start <= ts_init <= end`, each
+    as the UTC day it opens on on `clock`, the zone its days are kept in and the days it is
+    closed on (`_sessions_of`), read off the `ts_init` column of the files `_in_file_order`
+    reads, one file at a time, through the same `wanted` check and the same miss handling
+    (`_read_listed`) as `market_points`.
 
     The engine names no reader of one column, so this reads the files with `pyarrow`, as
     `_row_groups` does. On nautilus_trader 1.231.0 a query handed files reads them as one
@@ -915,7 +1084,6 @@ def _days_filed(
     (`ParquetDataCatalog._query_pyarrow` and `_handle_table_nautilus`); a file that is gone
     raises `FileNotFoundError` naming it, from `pyarrow` as from the query.
     """
-    import numpy
     import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
     _refuse_if_unwanted()
@@ -925,16 +1093,15 @@ def _days_filed(
         files = catalog.filter_files(
             data_cls, catalog.get_file_list_from_data_cls(data_cls), [identifier], start, end
         )
-        held: set[int] = set()
+        held: set[date] = set()
         for path in sorted(files):
             with pq.ParquetFile(path) as handle:
                 column = handle.read(columns=["ts_init"], use_threads=False).column(0)
-            instants = column.to_numpy().astype(numpy.int64)
-            inside = instants[(instants >= start) & (instants <= end)]
-            held.update(numpy.unique(inside // NS_PER_DAY).tolist())
-        return tuple(day_of(number * NS_PER_DAY) for number in sorted(held))
+            instants = column.to_numpy().astype(np.int64)
+            held |= _sessions_of(instants[(instants >= start) & (instants <= end)], *clock)
+        return tuple(held)
 
-    return _read_listed(catalog, data_cls, [identifier], (start, end), read)  # type: ignore[return-value]
+    return set(_read_listed(catalog, data_cls, [identifier], (start, end), read))  # type: ignore[arg-type]
 
 
 def window_data(
@@ -1323,8 +1490,45 @@ def _instrument_of(point: object) -> str | None:
 # --- loading the code --------------------------------------------------------
 
 
+AUTHOR_FILES: Final = frozenset({"<sleeve>", "<modifier>"})
+"""The file names `_module` compiles what an author wrote under — a sleeve, an attached
+construct — and so the `co_filename` of every frame of that code a traceback holds."""
+
+
+class ConfigError(ValidationError):
+    """A sleeve's or an attached construct's configuration class refused the values it was
+    built with: its own check of a field, or a parameter it does not take."""
+
+
+def authored(fault: BaseException) -> bool:
+    """Whether `fault` is the author's code refusing the setting it was run at, rather than a
+    fault of the process it ran in.
+
+    It is when the configuration class refused its values (`ConfigError`), when the harness
+    refused an order the strategy placed (`SizingError`, raised inside the handler that placed
+    it), or when an exception kanso did not raise unwound through a frame of the author's own
+    file (`AUTHOR_FILES`) — the engine's frames between that and the run are of no account.
+    Any other refusal kanso raised is not, and neither is an `OSError` or a `MemoryError`
+    wherever it surfaced: reading the catalog and holding the run are the process's.
+
+    Engine fact (nautilus_trader 1.231.0): a handler's exception is logged and re-raised as it
+    was raised, so its traceback still holds the frame of the handler that raised it.
+    """
+    if isinstance(fault, ConfigError | SizingError):
+        return True
+    if isinstance(fault, KansoError | OSError | MemoryError):
+        return False
+    frame = fault.__traceback__
+    while frame is not None:
+        if frame.tb_frame.f_code.co_filename in AUTHOR_FILES:
+            return True
+        frame = frame.tb_next
+    return False
+
+
 def _module(source: bytes, kind: str) -> ModuleType:
-    """The bytes of a strategy file as a module, named after the digest of those bytes.
+    """The bytes of a strategy file as a module, named after the digest of those bytes, and
+    compiled under `<kind>` (`AUTHOR_FILES`).
 
     Naming by digest means the same file loaded twice is one entry rather than one per
     run, and two different files never collide however they are spelled.
@@ -1396,7 +1600,7 @@ def _sleeve(request: RunRequest) -> tuple[Any, Any]:
             max_position_pct=hyp.risk_limits.max_position_pct,
             max_drawdown_pct=hyp.risk_limits.max_drawdown_pct,
             max_leverage=hyp.risk_limits.max_leverage,
-            venue_model=dict(request.venue_model),
+            venue_model=undated(request.venue_model),
             # The venue a run fills against is simulated and settles no funding, so the
             # sleeve's balance books it as this extraction does.
             books_funding=True,
@@ -1404,7 +1608,7 @@ def _sleeve(request: RunRequest) -> tuple[Any, Any]:
             **dict(request.overrides),
         )
     except ValueError as exc:
-        raise ValidationError(f"strategy.py: {cls.config_cls.__name__}: {exc}") from None
+        raise ConfigError(f"strategy.py: {cls.config_cls.__name__}: {exc}") from None
     return cls, config
 
 
@@ -1446,7 +1650,7 @@ def _modifier(
     try:
         config = cls.config_cls(host_strategy_id=host, hyp_id=hyp.id, **dict(params))
     except TypeError as exc:
-        raise ValidationError(
+        raise ConfigError(
             f"construct.params: {cls.config_cls.__name__} does not take these parameters: {exc}"
         ) from None
     modifier = cls(config=config)
@@ -1492,9 +1696,11 @@ def _unrecorded(*_: object, **__: object) -> None:
     nothing."""
 
 
-def add_venue(engine: Any, venue: Any) -> None:
+def add_venue(engine: Any, venue: Any, struck: Struck | None = None) -> None:
     """Add one venue configuration (`kanso.nautilus.venue.venue_config`) to a backtest engine,
-    with the simulation modules every kanso venue loads."""
+    with the simulation modules every kanso venue loads — and, given a record that keeps
+    points, under a dated spread or a period target, the venue half of `struck`
+    (`kanso.nautilus.struck`)."""
     from nautilus_trader.backtest.node import (
         get_account_type,
         get_base_currency,
@@ -1533,8 +1739,10 @@ def add_venue(engine: Any, venue: Any) -> None:
         # The venue applies a corporate action one call before it matches the point that
         # carried the market past it, applies every quote and print the sleeve is handed, and,
         # under `print_through`, lands what is due by a print before it; see
-        # `kanso.nautilus.actions`, `availability` and `tape`.
-        modules=modules(venue.name),
+        # `kanso.nautilus.actions`, `availability` and `tape`. Under a dated spread or a period
+        # target it also keeps each name's last point, for the fills priced at it and the
+        # stopped week's fills read at it (`kanso.nautilus.struck`).
+        modules=modules(venue.name, struck),
     )
 
 
@@ -1591,13 +1799,15 @@ def execute_chunked(
     from kanso.nautilus.cross_section import coincident, warm
 
     model = VenueModel.model_validate(dict(request.venue_model))
-    marks = Marks(request, model)
+    marks = Marks(request, model, instruments)
     _seed_globals(request.snapshot_id)
     started = time.perf_counter()
     engine = engine_for()
     try:
         for venue in venue_configs(request.hyp, request.venue_model, request.capital):
-            add_venue(engine, venue)
+            add_venue(engine, venue, marks.record)
+        if marks.record is not None:
+            marks.record.listen(engine.kernel.msgbus)
         for instrument in instruments:
             engine.add_instrument(instrument)
         cls, config = _sleeve(request)
@@ -1608,7 +1818,8 @@ def execute_chunked(
             )
         if request.prefix is not None:
             warm(strategy, request.bounds[0])
-        booked(strategy, request)
+        booked(strategy, request, marks.pricing)
+        targeted(strategy, request, marks.record)
         engine.add_strategy(strategy)
         opens, closes = request.delivered
         marked = coincident(request.hyp)
@@ -1630,11 +1841,8 @@ def execute_chunked(
             engine.clear_data()
         if ran:
             engine.end()
-        card = _extract(request, engine, marks)
-        intents = tuple(
-            (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
-            for i in strategy.intents
-        )
+        card = _extract(request, engine, marks, strategy._target_record())
+        intents = _intents(strategy)
         commands = strategy._command_tally.summary()
     finally:
         engine.dispose()
@@ -1644,6 +1852,14 @@ def execute_chunked(
         peak_mem_gb=_own_peak_gb(),
         intents=intents,
         commands=commands,
+    )
+
+
+def _intents(strategy: Any) -> tuple[tuple[int, str, str, float, str, float | None], ...]:
+    """The order intents a sleeve recorded, as a run carries them."""
+    return tuple(
+        (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
+        for i in strategy.intents
     )
 
 
@@ -1696,14 +1912,6 @@ def _book_days(
     """Add to `fed` the instruments each UTC day of this stream holds market data for — bars,
     quotes, prints or book changes — and to `changed` those whose book it changed that day;
     both keyed by the day's number since the epoch."""
-    from nautilus_trader.model.data import (
-        Bar,
-        OrderBookDelta,
-        OrderBookDeltas,
-        QuoteTick,
-        TradeTick,
-    )
-
     for point in points:
         kind = type(point)
         if kind is OrderBookDeltas or kind is OrderBookDelta:
@@ -1758,15 +1966,46 @@ def _refuse_unbooked(
         )
 
 
-def booked(strategy: object, request: RunRequest) -> None:
-    """Hand a sleeve the book policy its request runs under, when the hypothesis has one.
+def targeted(strategy: object, request: RunRequest, struck: Struck | None = None) -> None:
+    """Hand a sleeve the period target its hypothesis declares, when it declares one, with the
+    venue's record of the instant each fill's price was struck at (`struck`,
+    `kanso.nautilus.struck`), which the run's venue keeps wherever a target is declared, and
+    the week a stage restart resumes in (`RunRequest.resumed`), where it resumes in one.
+
+    Every path that runs a sleeve calls this beside `booked`, with the request its run is
+    extracted from, so a card, a certificate, a replay and a stage hold one sleeve to one
+    rule, applied by the harness (`kanso.nautilus.strategy.KansoStrategy.period_stopped`), and
+    record each fill of a stopped week at the instant the venue struck its price at, which no
+    stream a sleeve is handed can say: in nautilus_trader 1.231.0 the venue fills a resting
+    order while it applies a point, before the strategy is handed that point.
+    """
+    from kanso.nautilus.cross_section import target
+
+    if request.hyp.period_target is not None:
+        target(strategy, request.hyp.period_target, struck, request.resumed)
+
+
+def booked(strategy: object, request: RunRequest, struck: Struck | None = None) -> None:
+    """Hand a sleeve the book policy its request runs under, when the hypothesis has one, and
+    the dated spread table its venue model states, when it states one, with the venue's record
+    of the instant each fill was priced at (`struck`, `kanso.nautilus.struck`).
 
     Every path that runs a sleeve calls this beside `arm` and `warm`, with the request its
     run is extracted from, so the harness cuts the periods the extraction cuts and settles
-    them with the same policy from the same place.
+    them with the same policy from the same place, and charges each fill the row the
+    extraction charges it, read off the same record.
     """
-    from kanso.nautilus.cross_section import book
+    from kanso.nautilus.cross_section import book, dated
 
+    rows = dated_rows(request.venue_model)
+    if rows:
+        if struck is None:
+            raise PreconditionError(
+                f"costs.spread: dated and {request.hyp.id}'s run keeps no record of the "
+                "instant its venue priced each fill at, which the table is read at",
+                remedy="run the hypothesis through a kanso runner, which keeps one",
+            )
+        dated(strategy, rows, struck)
     policy = policy_of(request.hyp.book)
     if policy is None:
         return
@@ -1789,6 +2028,20 @@ def _own_peak_gb() -> float:
 _MARKET: Final = (QuoteTick, TradeTick, Unlit, Bar)
 """The market types a funding settlement never is, so `Marks.take` asks them nothing."""
 
+_APPLIED: Final = (
+    OrderBookDelta,
+    OrderBookDeltas,
+    OrderBookDepth10,
+    InstrumentStatus,
+    InstrumentClose,
+)
+"""The points beside a quote, a print and a bar that the engine hands a venue to apply, and
+so that move its clock for a split (`Marks.feed`): in nautilus_trader 1.231.0
+`BacktestEngine._run` hands each of these to its venue's `SimulatedExchange`, which hands it
+to every loaded module's `pre_process` before applying it; an `Instrument` to the exchange's
+`update_instrument`, which hands it to no module, so it applies no split, and which kanso
+never streams; and every other point to the data engine alone."""
+
 Point = tuple[int, str, float | None, float | None, float | None]
 """One stream point: `(ts_init, instrument, price, low, high)`. The price is the mark, and
 the last two are the adverse range the point spans — a bar's low and high, a quote's bid and
@@ -1796,15 +2049,25 @@ ask, a trade's own price twice — or nothing, for a point that prices nothing."
 
 
 class _Fold:
-    """What one return period folds the points inside it into."""
+    """What one return period folds the points inside it into.
 
-    __slots__ = ("end", "highs", "lows", "marks")
+    A name whose instrument declares a split is folded by era as well — how many of its
+    splits had taken effect when a point was printed — into `marked`, `era_lows` and
+    `era_highs`, rather than into `lows` and `highs`, because its prices are published in the
+    shares of their own era (`Marks.periods` restates them). The venue's clock for a split is
+    the run's, not a period's, and is kept on `Marks` (`Marks.applied`).
+    """
+
+    __slots__ = ("end", "era_highs", "era_lows", "highs", "lows", "marked", "marks")
 
     def __init__(self) -> None:
         self.end = 0
         self.marks: dict[str, tuple[int, float]] = {}
         self.lows: dict[str, float] = {}
         self.highs: dict[str, float] = {}
+        self.marked: dict[str, tuple[int, float, int]] = {}
+        self.era_lows: dict[tuple[str, int], float] = {}
+        self.era_highs: dict[tuple[str, int], float] = {}
 
     def mark(self, key: str, ts: int, price: float) -> None:
         """The last price printed for a name; at one instant, the greatest — which is what
@@ -1853,9 +2116,46 @@ class Marks:
     time-sorted series, and chunks are cut in time. A settlement of a name that has not
     printed by then is marked at nothing, and nothing can be held at it, since a fill
     needs a price.
+
+    Under a dated spread a fill pays the row in force at the instant its price was struck at,
+    which is the venue's to say and is read off it (`pricing`, `kanso.nautilus.struck`): the
+    venue keeps each name's last point as it applies it and each fill's when it is made, and
+    `priced` reads that, so nothing here depends on the order a chunk's points or its groups
+    arrive in. A run that builds its marks after its venue has run — a stage's, from each
+    version's own view — hands them the record its venue kept.
+
+    **A period is read in the shares held at its end.** The catalog's prices are as they were
+    published, each in the share count of the instant it was printed at, and a split the
+    venue applies changes the count a position holds (`kanso.nautilus.actions`), so a period
+    holding a name's split holds prices in two counts. The instruments the run is handed name
+    each split (`splits.schedule_of`), and a name that declares one is folded by era — how
+    many of its splits had taken effect by the instant each point was printed at, its
+    `ts_event` — and `periods` hands each period back with every price of such a name divided
+    into the era in force at its end (`_restated`): its adverse range, and its mark, carried
+    forward from an earlier period when it has not printed since. The era in force is the
+    venue's: the venue applies a split when a point of its own venue printed at or after the
+    split's instant reaches it, whichever name printed it, at that point's `ts_init`, and the
+    runner books the split's adjustment at that same instant (`_adjusted`). So the venue's
+    clock (`applied`) is, for each split, the earliest `ts_init` of a point of the name's
+    venue printed at or after its instant, and a split is in force at an end when that is at
+    or before the end — the instant the runner booked the count it holds there, which is the
+    same instant by construction. The clock is the feed's, not a view's: a card and a replay
+    fold the whole feed their venue was handed, and a stage version and a book member, whose
+    marks fold their own points only, are handed the feed the shared venue was handed
+    (`clocked`), where a stage-mate's print may be the one that applied the split, and which
+    replaces whatever the view's own points read — a halted stage's view holds points the
+    venue was never handed. A
+    one-for-five held through its ex-date, with its week's low printed the day before at
+    10.19 and the shares held at the week's end bought at 53.51, was valued at 10.19 a share;
+    read in the new shares the low is 50.95. Without a split, nothing is restated and a
+    period is what it folded. Engine facts this relies on (nautilus_trader 1.231.0): the
+    backtest engine hands each bar, quote, print, book change, instrument status and
+    instrument close to the exchange of its own instrument's venue in `ts_init` order, and
+    the exchange hands it to each loaded module's `pre_process`, the point itself with the
+    `ts_event` and `ts_init` its loader wrote, before matching it.
     """
 
-    def __init__(self, request: RunRequest, model: VenueModel) -> None:
+    def __init__(self, request: RunRequest, model: VenueModel, instruments: Iterable[Any]) -> None:
         self.opens, self.closes = request.delivered
         self.measured, _ = request.bounds
         self.period_ns = request.period_ns
@@ -1875,6 +2175,47 @@ class Marks:
         self._settled: list[tuple[int, str, float]] = []
         self._instants: dict[str, list[int]] = {}
         self._credited: dict[tuple[str, int | None], tuple[int, float]] = {}
+        self.dated = model.costs.dated or ()
+        self._effective: dict[str, list[int]] = {}
+        """Each name that declares a split: the instant each of its splits takes effect, in
+        order, which a point's era is counted against."""
+        self._ratios: dict[str, tuple[float, ...]] = {}
+        """Each such name's split ratios, in the same order."""
+        instants: dict[str, set[int]] = {}
+        for instrument in instruments:
+            schedule = splits.schedule_of(instrument)
+            if schedule:
+                key = str(instrument.id)
+                self._effective[key] = [split.effective_ns for split in schedule]
+                self._ratios[key] = tuple(split.ratio for split in schedule)
+                instants.setdefault(_venue_of(key), set()).update(self._effective[key])
+        self.applied: dict[str, tuple[list[int], list[int]]] = {
+            venue: (sorted(held), [_NEVER] * len(held)) for venue, held in instants.items()
+        }
+        """The venue's clock for a split: each venue whose names declare one, with every
+        instant one of them takes effect, in order, and beside each the earliest `ts_init` of
+        a point of the venue printed at or after it — the instant the venue applied the
+        splits that take effect then — or `_NEVER` while no such point has reached it. That
+        never falls as the instants rise, since a point printed past a later instant is
+        printed past every earlier one, so the instants applied by an end are a prefix."""
+        self._clock_of: dict[str, tuple[list[int], list[int]] | None] = {}
+        """Each name `reach` has been handed, with its venue's clock, or `None` for a name of
+        a venue none of whose names declares a split: looked up once a name. The clock's
+        lists are only ever written in place, so what is held here is the clock."""
+        struck_at = bool(self.dated) or request.hyp.period_target is not None
+        self.record: Struck | None = (
+            Struck(points=struck_at) if struck_at or self._effective else None
+        )
+        """The venue's record of the instant each fill's price was struck at and of the order
+        it made its fills and applied its splits in, which the run keeps wherever a dated
+        spread is charged, a period target declared or a split declared: the harness reads a
+        stopped week's fills off it (`targeted`), and the extraction orders a split among the
+        fills of its instant by it (`_adjusted`). Where a split alone is declared it is heard
+        on the bus and its venue keeps no point (`Struck.points`), since the order is all such
+        a run reads of it."""
+        self.pricing: Struck | None = self.record if self.dated else None
+        """The same record under a dated spread, which the table is read at: the run's own,
+        or one a stage hands over."""
 
     def take(self, points: Iterable[object]) -> None:
         """Fold a chunk of points, its funding settlements first (see the class).
@@ -1904,9 +2245,12 @@ class Marks:
 
         A quote, a print and a bar are folded from the prices they carry, read once each,
         and anything else as `_price_of`, `_range_of` and `_instrument_of` read it: the same
-        values either way, since those read a quote, a print and a bar exactly so.
+        values either way, since those read a quote, a print and a bar exactly so. Where a
+        name declares a split, each point the venue applies is folded with the instant it was
+        printed at, its `ts_event` (`fold`), and any other with none.
         """
         kind = type(point)
+        split = bool(self.applied)
         if kind is QuoteTick:
             ts = int(point.ts_init)  # type: ignore[attr-defined]
             if not self.opens <= ts < self.closes:
@@ -1914,7 +2258,8 @@ class Marks:
             bid = float(point.bid_price)  # type: ignore[attr-defined]
             ask = float(point.ask_price)  # type: ignore[attr-defined]
             key = point.instrument_id.value  # type: ignore[attr-defined]
-            self.fold(ts, key, (bid + ask) / 2.0, bid, ask)
+            printed = int(point.ts_event) if split else None  # type: ignore[attr-defined]
+            self.fold(ts, key, (bid + ask) / 2.0, bid, ask, printed)
             held = self._series.get(key)
             if held is None:
                 held = self._series[key] = (array("q"), array("d"), array("d"))
@@ -1927,7 +2272,8 @@ class Marks:
             if not self.opens <= ts < self.closes:
                 self._admitted(point)  # the refusal
             price = float(point.price)  # type: ignore[attr-defined]
-            self.fold(ts, point.instrument_id.value, price, price, price)  # type: ignore[attr-defined]
+            printed = int(point.ts_event) if split else None  # type: ignore[attr-defined]
+            self.fold(ts, point.instrument_id.value, price, price, price, printed)  # type: ignore[attr-defined]
             return
         if kind is Bar:
             ts = self._admitted(point)
@@ -1937,12 +2283,14 @@ class Marks:
                 float(point.close),  # type: ignore[attr-defined]
                 float(point.low),  # type: ignore[attr-defined]
                 float(point.high),  # type: ignore[attr-defined]
+                int(point.ts_event) if split else None,  # type: ignore[attr-defined]
             )
             return
         ts = self._admitted(point)
         low, high = _range_of(point)
         key = _instrument_of(point) or ""
-        self.fold(ts, key, _price_of(point), low, high)
+        applied = split and isinstance(point, _APPLIED)
+        self.fold(ts, key, _price_of(point), low, high, int(point.ts_event) if applied else None)  # type: ignore[attr-defined]
         funding = _funding_of(point)
         if funding is not None:
             self.settle(ts, key, float(funding.rate))
@@ -1959,14 +2307,33 @@ class Marks:
         return ts
 
     def fold(
-        self, ts: int, key: str, price: float | None, low: float | None, high: float | None
+        self,
+        ts: int,
+        key: str,
+        price: float | None,
+        low: float | None,
+        high: float | None,
+        printed: int | None = None,
     ) -> None:
-        """Fold one mark, as `(ts_init, instrument, price, low, high)`.
+        """Fold one mark, as `(ts_init, instrument, price, low, high)`, and the instant it was
+        printed at, `printed`, for a point the venue applies — `None` for one it does not; a
+        caller may pass `None` wherever no name declares a split, since a point of a venue
+        none of whose names declares one moves no clock.
 
         The period of the last point is kept, since a stream's points run through one period
         after another; and `min(held, low)` is `low` exactly when `low < held`, `max` the same
         way round, so a range moves only then, as it is written here — a period's last instant
-        likewise, and the mark as `_Fold.mark` moves it."""
+        likewise, and the mark as `_Fold.mark` moves it. A name that declares a split is folded
+        the same way within each of its eras — the splits effective by `printed`, or by `ts`
+        for a point printed at no other instant — and of two marks at one instant and one
+        price the later era's is kept, so that too is the same in any order. A point the venue
+        applies moves its clock (`reach`), which takes the earliest instant and so is the same
+        in any order too."""
+        era: int | None = None
+        if self._effective:
+            effective = self._effective.get(key)
+            if effective is not None:
+                era = bisect.bisect_right(effective, ts if printed is None else printed)
         if ts < self.measured:
             target = self.prefix
         else:
@@ -1982,23 +2349,41 @@ class Marks:
             if ts > target.end:
                 target.end = ts
             if low is not None and high is not None:
-                lows = target.lows
-                held = lows.get(key)
-                if held is None or low < held:
-                    lows[key] = low
-                highs = target.highs
-                held = highs.get(key)
-                if held is None or high > held:
-                    highs[key] = high
+                if era is None:
+                    lows = target.lows
+                    held = lows.get(key)
+                    if held is None or low < held:
+                        lows[key] = low
+                    highs = target.highs
+                    held = highs.get(key)
+                    if held is None or high > held:
+                        highs[key] = high
+                else:
+                    in_era = (key, era)
+                    held = target.era_lows.get(in_era)
+                    if held is None or low < held:
+                        target.era_lows[in_era] = low
+                    held = target.era_highs.get(in_era)
+                    if held is None or high > held:
+                        target.era_highs[in_era] = high
+        if printed is not None:
+            self.reach(key, ts, printed)
         if price is not None:
-            marks = target.marks
-            held_mark = marks.get(key)
-            if (
-                held_mark is None
-                or ts > held_mark[0]
-                or (ts == held_mark[0] and price > held_mark[1])
-            ):
-                marks[key] = (ts, price)
+            if era is None:
+                marks = target.marks
+                held_mark = marks.get(key)
+                if (
+                    held_mark is None
+                    or ts > held_mark[0]
+                    or (ts == held_mark[0] and price > held_mark[1])
+                ):
+                    marks[key] = (ts, price)
+            else:
+                candidate = (ts, price, era)
+                held_era = target.marked.get(key)
+                if held_era is None or candidate > held_era:
+                    target.marked[key] = candidate
+                    target.marks[key] = (ts, price)
             if key in self._instants:
                 self._credit(key, ts, price)
             else:  # no settlement of the name yet: the print is carried, as `_credit` carries it
@@ -2010,6 +2395,72 @@ class Marks:
                     or (ts == held_credit[0] and price > held_credit[1])
                 ):
                     self._credited[slot] = (ts, price)
+
+    def reach(self, key: str, ts: int, printed: int) -> None:
+        """Move the venue's clock (`applied`) for a point of `key` its venue was handed at
+        `ts`, printed at `printed`: every split of the venue's names effective at or before
+        `printed` was applied by `ts` at the latest. The clock never falls as the instants
+        rise, so the instants this point moves are the ones before the first already applied
+        by `ts`, read down from the last it reaches — and a point that moves none returns at
+        once: one printed before the venue's first instant, or published no earlier than the
+        instant its last was applied at, which no earlier one is applied after.
+
+        This is asked of every point of a run that declares a split, so a name's venue is
+        looked up once (`_clock_of`). Measured on 2026-11-16 over 400,000 prints, the best of
+        seven: with the clock looked up and searched at every point, a declared split cost
+        `take` 0.39 µs a point of the split name and 0.19 µs a point of another name of its
+        venue, and `clocked` took 0.48 µs a point; with these returns, 0.19, 0.06 and 0.34."""
+        try:
+            held = self._clock_of[key]
+        except KeyError:
+            held = self._clock_of[key] = self.applied.get(_venue_of(key))
+        if held is None:
+            return
+        effective, applied = held
+        if printed < effective[0] or applied[-1] <= ts:
+            return
+        index = bisect.bisect_right(effective, printed)
+        while index and applied[index - 1] > ts:
+            index -= 1
+            applied[index] = ts
+
+    def clocked(self, points: Iterable[object]) -> None:
+        """Read the venue's clock off `points`, the feed the venue was handed, where these
+        marks fold one view of it — a stage version's own points, or a book member's — and
+        once that view is folded.
+
+        The shared venue applies a split at whichever point of its own venue first carries
+        the market past it, a stage-mate's or another member's among them, and books it into
+        the position the view holds; a view's own points need not hold that point, and read
+        alone they left the view's prices in the old count beside the new count it held —
+        measured on a book, a member holding 100 restated shares at the pre-split 10 struck
+        90,994.98 where the book and the member run alone struck 99,994.98. Each point the
+        venue applies moves the clock as `fold` moves it, and nothing else is folded: the
+        view's own periods, marks and ranges are its own.
+
+        The clock is the feed's alone: what folding the view moved it to is set aside first.
+        A view can hold points the venue was never handed — a stage version is marked over
+        its whole view after a halt, and the node releases nothing past it — and such a point
+        applied nothing; kept, a stage-mate's bar past a split, unreleased, put the split in
+        force at every later end while the venue held the old count, and the old shares were
+        marked at the restated price. A book's feed holds every member's points, so there the
+        clock is the one the view and the feed read together. It is set aside in place, so the
+        clock `reach` holds for each name is still the one read."""
+        if not self.applied:
+            return
+        for _, applied in self.applied.values():
+            applied[:] = [_NEVER] * len(applied)
+        for point in points:
+            kind = type(point)
+            if kind is QuoteTick or kind is TradeTick or kind is Unlit:
+                key = point.instrument_id.value  # type: ignore[attr-defined]
+            elif kind is Bar:
+                key = point.bar_type.instrument_id.value  # type: ignore[attr-defined]
+            elif isinstance(point, _APPLIED):
+                key = _instrument_of(point) or ""
+            else:
+                continue
+            self.reach(key, int(point.ts_init), int(point.ts_event))  # type: ignore[attr-defined]
 
     def settle(self, ts: int, key: str, rate: float) -> None:
         """Record one funding settlement: `rate` on what `key` holds at `ts`."""
@@ -2051,8 +2502,58 @@ class Marks:
             )
 
     def periods(self) -> tuple[_Fold, ...]:
-        """Every return period that held a point, in order."""
-        return tuple(self._folds[index] for index in sorted(self._folds))
+        """Every return period that held a point, in order, read in the shares held at its end
+        (`_restated`) where a name declares a split, and as folded where none does."""
+        folded = tuple(self._folds[index] for index in sorted(self._folds))
+        return self._restated(folded) if self._effective else folded
+
+    def _restated(self, folds: tuple[_Fold, ...]) -> tuple[_Fold, ...]:
+        """Each period with every price of a name that declares a split put on the basis in
+        force at its end (`era`), the one function every price of such a name is read
+        through before anything values a position at it.
+
+        A range printed in another era is divided by the ratios of the splits between, as
+        `splits.restating` multiplies them (`_basis`), and the lowest of the restated lows is
+        the low — of two equal, the earlier era's, so the result does not depend on the order
+        the eras were folded in. So is the name's mark, from the period it was last printed
+        in, which is carried into a period the name did not print in once the era in force
+        moves past the one it was printed in. Every other name, and a price already in the
+        era in force, is read as folded. The folds themselves keep what was printed; a new
+        fold is handed back for each period, so this can be read again and reads the same."""
+        carried: dict[str, tuple[int, float, int]] = dict(self.prefix.marked)
+        made: list[_Fold] = []
+        for fold in folds:
+            carried.update(fold.marked)
+            read = _Fold()
+            read.end = fold.end
+            read.marks = dict(fold.marks)
+            read.lows = dict(fold.lows)
+            read.highs = dict(fold.highs)
+            ending = {key: self.era(key, fold.end) for key in self._effective}
+            for key, era in ending.items():
+                mark = carried.get(key)
+                if mark is not None and mark[2] != era:
+                    read.marks[key] = (mark[0], mark[1] / _basis(self._ratios[key], mark[2], era))
+            for (key, era), low in sorted(fold.era_lows.items()):
+                value = low / _basis(self._ratios[key], era, ending[key])
+                held = read.lows.get(key)
+                if held is None or value < held:
+                    read.lows[key] = value
+            for (key, era), high in sorted(fold.era_highs.items()):
+                value = high / _basis(self._ratios[key], era, ending[key])
+                held = read.highs.get(key)
+                if held is None or value > held:
+                    read.highs[key] = value
+            made.append(read)
+        return tuple(made)
+
+    def era(self, key: str, end: int) -> int:
+        """How many of a split name's splits are in force at `end`: those whose instant the
+        venue's clock (`applied`) applied at or before it — the instants applied by an end
+        are a prefix of the venue's, and the name's are counted up to the last of them."""
+        effective, applied = self.applied[_venue_of(key)]
+        reached = bisect.bisect_right(applied, end)
+        return bisect.bisect_right(self._effective[key], effective[reached - 1]) if reached else 0
 
     def price(self, events: Sequence[Any]) -> None:
         """Read every fill not yet priced against the last quote of its name at or before it,
@@ -2078,6 +2579,16 @@ class Marks:
                     (carried[1], carried[2]) if carried is not None and carried[0] <= ts else None
                 )
 
+    def priced(self, event: Any) -> int | None:
+        """The instant a fill's dated width is read at, as its record keeps it: the instant
+        the venue struck its price at (`pricing`), or the fill's own where the venue had applied
+        nothing of its name. `None` when no dated spread is charged, which the record leaves
+        unwritten."""
+        if self.pricing is None:
+            return None
+        at = self.pricing.at(event)
+        return int(event.ts_event) if at is None else at
+
     def _ordered(self, name: str) -> tuple[Any, Any, Any]:
         """This chunk's quotes of `name` in time order, an instant's in the order folded: the
         arrays as they are when they were folded in order, which every chunk is."""
@@ -2095,9 +2606,13 @@ class Marks:
 
     def half(self, event: Any) -> float:
         """The fraction of notional one side of the spread costs this fill: the stated
-        width's half, or under `spread: quotes` the half of the quote `price` read it against
+        width's half, under `spread: quotes` the half of the quote `price` read it against
         — the stated width's half, when the model states one, for a fill with no quote before
-        it, and nothing when it states none."""
+        it, and nothing when it states none — and under `spread: dated` the half of its row's
+        width at the instant its price was struck at (`priced`)."""
+        at = self.priced(event)
+        if at is not None:
+            return dated_half_spread(self.dated, str(event.instrument_id), at)
         if not self.quotes:
             return self.fixed_half
         quote = self._quote_of.get(str(event.id))
@@ -2127,6 +2642,28 @@ class Marks:
         self._series.clear()
 
 
+_NEVER: Final = (1 << 63) - 1
+"""An instant after any a point is published at: when the venue applies a split no point
+has carried its market past."""
+
+
+def _venue_of(key: str) -> str:
+    """The venue an instrument id names, after its last dot."""
+    return key.rpartition(".")[2]
+
+
+def _basis(ratios: Sequence[float], since: int, until: int) -> float:
+    """What a price printed in a name's era `since` is divided by to be quoted in the shares
+    of era `until`: the product of the ratios of the splits between, multiplied in order from
+    one, as `splits.restating` multiplies them — one when nothing is between, and its
+    reciprocal for an era already past `until`, a price printed in shares the venue has not
+    yet split into."""
+    factor = 1.0
+    for ratio in ratios[min(since, until) : max(since, until)]:
+        factor *= ratio
+    return factor if since <= until else 1.0 / factor
+
+
 def _sold(event: Any) -> bool:
     """Whether a fill event is a sale."""
     from nautilus_trader.model.enums import OrderSide
@@ -2134,11 +2671,12 @@ def _sold(event: Any) -> bool:
     return bool(event.order_side == OrderSide.SELL)
 
 
-def folded(request: RunRequest, stream: Sequence[Point]) -> Marks:
-    """The marks a plain stream of `(ts_init, instrument, price, low, high)` folds to."""
-    marks = Marks(request, VenueModel.model_validate(dict(request.venue_model)))
+def folded(request: RunRequest, stream: Sequence[Point], instruments: Iterable[Any] = ()) -> Marks:
+    """The marks a plain stream of `(ts_init, instrument, price, low, high)` folds to, each a
+    point the venue applies, printed at the instant it was published at, of `instruments`."""
+    marks = Marks(request, VenueModel.model_validate(dict(request.venue_model)), instruments)
     for ts, key, price, low, high in stream:
-        marks.fold(ts, key, price, low, high)
+        marks.fold(ts, key, price, low, high, ts)
     return marks
 
 
@@ -2167,7 +2705,7 @@ def checked(
     one would leave the harness's prices wrong without a refusal.
     """
     splits.unscheduled(instruments, chain.from_iterable(groups), request.span)
-    marks = Marks(request, VenueModel.model_validate(dict(request.venue_model)))
+    marks = Marks(request, VenueModel.model_validate(dict(request.venue_model)), instruments)
     marks.take(chain.from_iterable(groups))
     marks.check()
     return marks
@@ -2175,8 +2713,6 @@ def checked(
 
 def _price_of(point: object) -> float | None:
     """The price a point marks its instrument at: a bar close, a quote mid, a trade."""
-    from nautilus_trader.model.data import Bar, QuoteTick, TradeTick
-
     if isinstance(point, Bar):
         return float(point.close)
     if isinstance(point, QuoteTick):
@@ -2203,8 +2739,6 @@ def _funding_type() -> type:
 def _range_of(point: object) -> tuple[float | None, float | None]:
     """The adverse range a point spans: a bar's low and high, a quote's bid and ask, a
     trade's own price on both sides, and nothing for a point that prices nothing."""
-    from nautilus_trader.model.data import Bar, QuoteTick, TradeTick
-
     if isinstance(point, Bar):
         return float(point.low), float(point.high)
     if isinstance(point, QuoteTick):
@@ -2260,7 +2794,6 @@ def _load_stream(engine: Any, points: Sequence[object], *, book: bool = False) -
     client was registered when the venue was added, and every instrument was added before
     any point.
     """
-    from nautilus_trader.model.data import OrderBookDelta, OrderBookDeltas
     from nautilus_trader.model.identifiers import ClientId
 
     plain = (Bar, QuoteTick, TradeTick, Unlit, OrderBookDelta, OrderBookDeltas)
@@ -2317,21 +2850,30 @@ def multipliers_of(instruments: Iterable[Any]) -> dict[str, float]:
     return {str(instrument.id): float(instrument.multiplier) for instrument in instruments}
 
 
+def schedules_of(instruments: Iterable[Any]) -> dict[str, tuple[splits.Split, ...]]:
+    """Each resolved definition's split schedule, by instrument id: what a trade's ledger and a
+    split's adjustment are matched against (`_trades`, `_adjusted`)."""
+    return {str(instrument.id): splits.schedule_of(instrument) for instrument in instruments}
+
+
 def increments_of(instruments: Iterable[Any]) -> dict[str, float]:
     """Each resolved definition's price increment, by instrument id: the tick a venue model's
     `slippage_ticks` is counted in."""
     return {str(instrument.id): float(instrument.price_increment) for instrument in instruments}
 
 
-def _extract(request: RunRequest, engine: Any, marks: Marks) -> CardRun:
+def _extract(
+    request: RunRequest, engine: Any, marks: Marks, period_stops: PeriodStops | None = None
+) -> CardRun:
     """The one measured object: returns, equity, trades and fills with costs applied, and
-    the book policy applied once at each period end."""
+    the book policy applied once at each period end; with what the sleeve's period target did
+    over the run, as its harness recorded it (`period_stops`), carried as it was handed."""
     model = VenueModel.model_validate(dict(request.venue_model))
     cache = engine.cache
     multipliers = multipliers_of(cache.instruments())
     increments = increments_of(cache.instruments())
     positions = _positions(cache)
-    events, owners = _fill_events(positions)
+    events, owners = _fill_events(positions, marks.record)
     marks.price(events)
     fills = tuple(
         _fill(
@@ -2342,16 +2884,16 @@ def _extract(request: RunRequest, engine: Any, marks: Marks) -> CardRun:
             increments.get(str(event.instrument_id), 0.0),
             limit_at(cache.order(event.client_order_id), event.trade_id),
             touched=marks.struck(event),
+            priced_ns=marks.priced(event),
         )
         for event in events
     )
     by_position: dict[int, list[Fill]] = {}
     for owner, made in zip(owners, fills, strict=True):
         by_position.setdefault(owner, []).append(made)
-    schedules = {
-        str(instrument.id): splits.schedule_of(instrument) for instrument in cache.instruments()
-    }
-    curve = _equity(request, marks, fills, multipliers, _adjusted(positions))
+    schedules = schedules_of(cache.instruments())
+    adjustments = _adjusted(positions, schedules, marks.record, events)
+    curve = _equity(request, marks, fills, multipliers, adjustments)
     trades = _trades(positions, by_position, multipliers, schedules, curve.funding)
     return CardRun(
         window=request.window,
@@ -2369,6 +2911,8 @@ def _extract(request: RunRequest, engine: Any, marks: Marks) -> CardRun:
         carry=curve.carry,
         worst_ratio=curve.worst_ratio,
         funding=curve.funding,
+        period_stops=period_stops,
+        adjustments=adjustments,
     )
 
 
@@ -2404,13 +2948,23 @@ def _positions(cache: Any) -> tuple[Any, ...]:
     return tuple(found)
 
 
-def _fill_events(positions: Sequence[Any]) -> tuple[tuple[Any, ...], tuple[int, ...]]:
+def _fill_events(
+    positions: Sequence[Any], heard: Struck | None = None
+) -> tuple[tuple[Any, ...], tuple[int, ...]]:
     """Every fill the run produced, once each, and which position each one belongs to.
 
     Fills are read off the positions they made rather than off the order book, because a
     position is what a trade is; a fill that flipped a net position is split by the engine
     into two events on two positions, so identity is checked rather than assumed.
+
+    They are ordered by instant and name, and then by order and trade id — except that at an
+    instant the venue applied a split of the name at, the fills it matched before the split
+    come before those it matched after, as the venue's record (`heard`) orders them, which is
+    where `Adjustment.fills_before` counts them from (`_adjusted`). A run with no record, or
+    no split at a fill's instant, is ordered as it always was.
     """
+    record = Struck() if heard is None else heard
+    applied = {} if heard is None else _applied_at(positions, heard)
     seen: set[str] = set()
     owned: list[tuple[Any, int]] = []
     for index, position in enumerate(positions):
@@ -2420,15 +2974,49 @@ def _fill_events(positions: Sequence[Any]) -> tuple[tuple[Any, ...], tuple[int, 
                 continue
             seen.add(key)
             owned.append((event, index))
-    owned.sort(
-        key=lambda pair: (
-            pair[0].ts_event,
-            str(pair[0].instrument_id),
-            str(pair[0].client_order_id),
-            str(pair[0].trade_id),
+
+    def ordered(pair: tuple[Any, int]) -> tuple[int, str, int, str, str]:
+        event = pair[0]
+        name = str(event.instrument_id)
+        held = applied.get((name, int(event.ts_event)))
+        return (
+            int(event.ts_event),
+            name,
+            0 if held is None else bisect.bisect_left(held, record.heard(event)),
+            str(event.client_order_id),
+            str(event.trade_id),
         )
-    )
+
+    owned.sort(key=ordered)
     return tuple(event for event, _ in owned), tuple(index for _, index in owned)
+
+
+def _split_events(positions: Sequence[Any]) -> list[Any]:
+    """Every split adjustment of these positions, once each: a netting position that closed
+    and reopened lives in the cache twice, and an event with no quantity change is none."""
+    seen: set[str] = set()
+    found: list[Any] = []
+    for position in positions:
+        for event in position.adjustments:
+            key = str(event.id)
+            if key in seen or event.quantity_change is None:
+                continue
+            seen.add(key)
+            found.append(event)
+    return found
+
+
+def _applied_at(positions: Sequence[Any], record: Struck) -> dict[tuple[str, int], list[int]]:
+    """Each name and instant the venue applied a split of these positions at, with how many
+    fills had been heard when it applied each, in order (`Struck.split`)."""
+    found: dict[tuple[str, int], list[int]] = {}
+    for event in _split_events(positions):
+        found.setdefault((str(event.instrument_id), int(event.ts_init)), []).append(
+            record.split(event)
+        )
+    for held in found.values():
+        held.sort()
+    return found
 
 
 def _fills_since(cache: Any, read: dict[object, tuple[list[bytes], int]]) -> list[Any]:
@@ -2473,6 +3061,7 @@ def _fill(
     limit: float | None = None,
     *,
     touched: bool = False,
+    priced_ns: int | None = None,
 ) -> Fill:
     """One execution, with the cost this venue model charges it, applied once.
 
@@ -2483,8 +3072,10 @@ def _fill(
     increment `tick` on each share, no further than the order's `limit`; a sale pays the
     sell-side fees the model states on top, maker or taker (`costs.fill_cost`). A fill
     struck at the touch (`touched`, `Marks.struck`) pays neither the half-spread nor
-    `slippage_bps`, since its price carries the spread. The increment, the limit and whether it
-    was touched are recorded on the fill, so a model re-applied to it charges the same.
+    `slippage_bps`, since its price carries the spread. Under a dated spread `half` is its
+    row's at the instant its price was struck at, `priced_ns` (`Marks.priced`). The increment,
+    the limit, whether it was touched and that instant are recorded on the fill, so a model
+    re-applied to it charges the same.
     """
     from nautilus_trader.model.enums import LiquiditySide, order_side_to_str
 
@@ -2525,6 +3116,7 @@ def _fill(
         tick=tick,
         limit=limit,
         touched=touched,
+        price_ts_ns=priced_ns,
     )
 
 
@@ -2552,7 +3144,9 @@ def _trades(
 
     What a split paid out in lieu is in the profit, realised at the split. A position the
     payout left flat closed there, and the engine dated no close, so it is dated by the
-    adjustment that closed it.
+    adjustment that closed it, at the instant the venue applied it (`_adjusted`), which is
+    where the runner booked the payout: dated by the print of the point that applied it, a
+    trade closed before a period end that still held it.
 
     The trade carries the instrument's multiplier, as its fills do, so its opening value is
     in the currency its profit is.
@@ -2581,7 +3175,7 @@ def _trades(
         book = splits.ledger(splits.moves_of(position, schedule), multiplier)
         opened = min(fills, key=lambda fill: fill.ts_ns) if fills else None
         closed = int(position.ts_closed) or max(
-            (int(event.ts_event) for event in position.adjustments), default=0
+            (int(event.ts_init) for event in position.adjustments), default=0
         )
         times, amounts = paid_at.get(name, ([], []))
         opened_ns = int(position.ts_opened)
@@ -2606,32 +3200,75 @@ def _trades(
     return tuple(trades)
 
 
-def _adjusted(positions: Sequence[Any]) -> tuple[tuple[int, str, float, float], ...]:
-    """Every split adjustment the run applied, once each, as `(ts, instrument, change,
-    paid)`: the quantity change and the cash the split paid in lieu of the fraction it left.
+def _adjusted(
+    positions: Sequence[Any],
+    schedules: Mapping[str, Sequence[splits.Split]],
+    heard: Struck | None = None,
+    events: Sequence[Any] = (),
+) -> tuple[Adjustment, ...]:
+    """Every split adjustment the run applied, once each, in time order (`Adjustment`): the
+    instant the venue applied it, the quantity change, the cash the split paid in lieu of the
+    fraction it left, the ratio of the split the event names (`splits.applied_by`), and how
+    many of the run's fills of its name at that instant (`events`) the venue had matched
+    before it, read off the venue's record (`heard`, `Struck.split`) — none without one.
+
+    The instant is the event's `ts_init`, the `ts_init` of the point that applied the split,
+    and not its `ts_event`, that point's print instant: a fill is stamped when the venue
+    matched it and the venue clock is the one the marks read a split's era off
+    (`Marks.applied`), so a split booked at its print instant would precede fills the venue
+    matched before it and a period end the venue reached before it. The ratio is the one the
+    event names, never the latest split in force at its instant: two splits of one name the
+    venue applies at one point carry one instant, and matched by it each read the later
+    one's ratio — measured, a one-for-ten then a two-for-one restated a price of 10 to 2.5
+    where the book held it at 50, and the fill path read a 9.51% fall the book never took.
+
+    The fills are counted because the instant cannot order them: the venue matches an order
+    in flight behind an instant's first point, another venue's, and a point published at the
+    instant can come before the one that applies the split, printed before it, so a fill at
+    the split's instant can be struck in the old shares — measured, an add-on of 100 DEMO
+    landing behind another venue's bar was matched at the eve's 10, and replayed after the
+    split the fill path marked the 110 new shares at 10, a 9.91% fall on a book that fell by
+    its costs.
 
     Read off the positions the same way the fills are, and deduplicated by event id for
     the same reason: a netting position that closed and reopened lives in the cache twice,
     once as the snapshot taken before the reset and once as the live object.
     """
-    seen: set[str] = set()
-    found: list[tuple[int, str, float, float]] = []
-    for position in positions:
-        for event in position.adjustments:
-            key = str(event.id)
-            if key in seen or event.quantity_change is None:
-                continue
-            seen.add(key)
-            paid = 0.0 if event.pnl_change is None else event.pnl_change.as_double()
-            found.append(
-                (
-                    int(event.ts_event),
-                    str(event.instrument_id),
-                    float(event.quantity_change),
-                    paid,
-                )
+    record = Struck() if heard is None else heard
+    fills_at: dict[tuple[str, int], list[int]] = {}
+    for fill in events if heard is not None else ():
+        fills_at.setdefault((str(fill.instrument_id), int(fill.ts_event)), []).append(
+            record.heard(fill)
+        )
+    for held in fills_at.values():
+        held.sort()
+    found: list[Adjustment] = []
+    for event in _split_events(positions):
+        name = str(event.instrument_id)
+        split = splits.applied_by(event, schedules.get(name, ()))
+        ts = int(event.ts_init)
+        found.append(
+            Adjustment(
+                ts_ns=ts,
+                instrument_id=name,
+                qty=float(event.quantity_change),
+                paid=0.0 if event.pnl_change is None else event.pnl_change.as_double(),
+                ratio=None if split is None else split.ratio,
+                fills_before=bisect.bisect_right(fills_at.get((name, ts), ()), record.split(event)),
             )
-    return tuple(sorted(found))
+        )
+    return tuple(
+        sorted(
+            found,
+            key=lambda made: (
+                made.ts_ns,
+                made.instrument_id,
+                made.fills_before,
+                made.qty,
+                made.paid,
+            ),
+        )
+    )
 
 
 def _equity(
@@ -2639,7 +3276,7 @@ def _equity(
     marks: Marks,
     fills: Sequence[Fill],
     multipliers: Mapping[str, float],
-    adjustments: Sequence[tuple[int, str, float, float]] = (),
+    adjustments: Sequence[Adjustment] = (),
 ) -> _Curve:
     """The period ends and the equity struck at each, from cash and marked positions.
 
@@ -2656,7 +3293,11 @@ def _equity(
     marked against the pre-split count and the curve reports the whole action as return —
     measured on a one-for-ten reverse split, 190,450 against a true 99,950. What the split
     paid in lieu of the fraction it left goes into cash at the same instant, so across a
-    split the curve moves only with the price.
+    split the curve moves only with the price. The prices are read in the same shares: every
+    period comes back from `Marks.periods` with a split name's mark and adverse range divided
+    into the era in force at its end, so a held name that has not printed since its split
+    is marked at its last price restated, as the harness's `balance` marks it, and not at
+    the price of shares it no longer holds.
 
     **A perpetual's funding is booked here, once, at its settlement instant**
     (`kanso.nautilus.costs.funding_payment`): the realised rate on the signed quantity held
@@ -2692,8 +3333,9 @@ def _equity(
     ratio, on the cash the carry left and the end's holdings valued at the period's
     adverse extreme — a long at the lowest low, a short at the highest high, printed at or
     after the open since the previous end, whether or not the position was held at that
-    instant, so it is a floor like `max_hold`'s; a name that did not print is valued at
-    its mark. Then the reset, at the first end of a new calendar month: the return is
+    instant, so it is a floor like `max_hold`'s, and read in the shares held at the end
+    whatever split fell inside the period; a name that did not print is valued at its mark.
+    Then the reset, at the first end of a new calendar month: the return is
     struck on the equity before the transfer, the transfer moves cash between the book
     and the cushion, and the equity recorded is the book after it. The harness settles
     the same period from the same functions when the first point of the next period is
@@ -2751,7 +3393,15 @@ def _equity(
             worth = qty * mark * multiplier
             marked.append(worth)
             if qty:
-                open_at.append(Held(ts_ns=end, instrument_id=key, qty=qty, notional=abs(worth)))
+                open_at.append(
+                    Held(
+                        ts_ns=end,
+                        instrument_id=key,
+                        qty=qty,
+                        notional=abs(worth),
+                        below_zero=mark < 0.0,
+                    )
+                )
                 floor = lows.get(key, mark) if qty > 0 else highs.get(key, mark)
                 adverse.append(qty * floor * multiplier)
         value = cash + fsum(marked)
@@ -2794,7 +3444,7 @@ def _equity(
 def _booked_to(
     until: int,
     fills: Sequence[Fill],
-    adjustments: Sequence[tuple[int, str, float, float]],
+    adjustments: Sequence[Adjustment],
     held: dict[str, float],
     cash: float,
     fill: int,
@@ -2808,10 +3458,10 @@ def _booked_to(
         cash -= signed * made.px * made.multiplier + made.cost
         held[made.instrument_id] = held.get(made.instrument_id, 0.0) + signed
         fill += 1
-    while split < len(adjustments) and adjustments[split][0] <= until:
-        _ts, key, change, paid = adjustments[split]
-        held[key] = held.get(key, 0.0) + change
-        cash += paid
+    while split < len(adjustments) and adjustments[split].ts_ns <= until:
+        adjusted = adjustments[split]
+        held[adjusted.instrument_id] = held.get(adjusted.instrument_id, 0.0) + adjusted.qty
+        cash += adjusted.paid
         split += 1
     return cash, fill, split
 
@@ -2871,15 +3521,7 @@ def run_subprocess(
     The result carries each return period's first instant as the window passed
     (`RunResult.firsts_ns`).
     """
-    stage = stage_of(request.hyp, request.window)
-    if stage != RESEARCH:
-        raise PreconditionError(
-            f"window: {request.window[0]}..{request.window[1]} is the {stage} window of "
-            f"{request.hyp.id}; a card runs on research data only, because the embargo keeps "
-            "the window that judges a strategy out of the loop that writes it",
-            remedy=f"run the research window {request.hyp.windows.research.start}.."
-            f"{request.hyp.windows.research.end}",
-        )
+    _research_only(request)
     _refuse_if_interrupted()
     room = _card_room(workdir)
     firsts: dict[int, int] = {}
@@ -2911,15 +3553,7 @@ def run_subprocesses(
     """
     if not requests:
         return []
-    stage = stage_of(requests[0].hyp, requests[0].window)
-    if stage != RESEARCH:
-        raise PreconditionError(
-            f"window: {requests[0].window[0]}..{requests[0].window[1]} is the {stage} window of "
-            f"{requests[0].hyp.id}; a card runs on research data only, because the embargo keeps "
-            "the window that judges a strategy out of the loop that writes it",
-            remedy=f"run the research window {requests[0].hyp.windows.research.start}.."
-            f"{requests[0].hyp.windows.research.end}",
-        )
+    _research_only(requests[0])
     _refuse_if_interrupted()
     root = workdir / CARD_ROOM
     shutil.rmtree(root, ignore_errors=True)
@@ -2938,6 +3572,19 @@ def run_subprocesses(
         shutil.rmtree(root, ignore_errors=True)
     noted = _in_order(firsts)
     return [replace(result, firsts_ns=noted) for result in results]
+
+
+def _research_only(request: RunRequest) -> None:
+    """Refuse a card over any window but the research window: the embargo."""
+    stage = stage_of(request.hyp, request.window)
+    if stage != RESEARCH:
+        raise PreconditionError(
+            f"window: {request.window[0]}..{request.window[1]} is the {stage} window of "
+            f"{request.hyp.id}; a card runs on research data only, because the embargo keeps "
+            "the window that judges a strategy out of the loop that writes it",
+            remedy=f"run the research window {request.hyp.windows.research.start}.."
+            f"{request.hyp.windows.research.end}",
+        )
 
 
 def _marked_chunks(
@@ -3022,6 +3669,13 @@ class _Slot:
     def close(self) -> None:
         with contextlib.suppress(OSError):
             self.pipe.close()
+
+    def end(self, peak: float) -> None:
+        """Hold the peak the child reached and its wall time, once it has been reaped."""
+        self.peak = peak
+        self.wall = time.monotonic() - self.started
+        self.alive = False
+        self.close()
 
 
 def _fan(
@@ -3121,10 +3775,7 @@ def _poll_slot(slot: _Slot, request: RunRequest) -> None:
     pid, status, usage = os.wait4(slot.child.pid, os.WNOHANG)
     if pid != 0:
         slot.child.returncode = os.waitstatus_to_exitcode(status)
-        slot.peak = usage.ru_maxrss * _MAXRSS_BYTES / GIB
-        slot.wall = time.monotonic() - slot.started
-        slot.alive = False
-        slot.close()
+        slot.end(usage.ru_maxrss * _MAXRSS_BYTES / GIB)
         return
     now = time.monotonic()
     breach: str | None = None
@@ -3136,10 +3787,7 @@ def _poll_slot(slot: _Slot, request: RunRequest) -> None:
             breach = MEMORY
     if breach is not None:
         slot.breach = breach
-        slot.peak = _killed(slot.child)
-        slot.wall = time.monotonic() - slot.started
-        slot.alive = False
-        slot.close()
+        slot.end(_killed(slot.child))
         return
     if now - slot.asked >= WANTED_POLL_S:
         slot.asked = now
@@ -3172,10 +3820,7 @@ def _stop_slots(slots: Sequence[_Slot], breach: str | None) -> None:
             continue
         if breach is not None:
             slot.breach = breach
-        slot.peak = _killed(slot.child)
-        slot.wall = time.monotonic() - slot.started
-        slot.alive = False
-        slot.close()
+        slot.end(_killed(slot.child))
 
 
 def _slot_result(slot: _Slot, request: RunRequest) -> RunResult:
@@ -3359,7 +4004,6 @@ def _row_groups(files: Iterable[str], edge: int, step: int) -> list[tuple[int, i
     step in 0.2-0.4 s, and one of three funds' five-second bars over a year, 5.1 million
     rows, in 0.3 s, where the footers alone took 0.01 s; neither held 5 MB more.
     """
-    import numpy
     import pyarrow.parquet as pq  # type: ignore[import-untyped,unused-ignore]
 
     counted: list[tuple[int, int, int]] = []
@@ -3380,8 +4024,8 @@ def _row_groups(files: Iterable[str], edge: int, step: int) -> list[tuple[int, i
                     counted.append((first, last, group.num_rows))
                     continue
                 read = handle.read_row_group(index, columns=["ts_init"], use_threads=False)
-                instants = read.column(0).to_numpy().astype(numpy.int64)
-                held, rows = numpy.unique((instants - edge) // step, return_counts=True)
+                instants = read.column(0).to_numpy().astype(np.int64)
+                held, rows = np.unique((instants - edge) // step, return_counts=True)
                 for number, count in zip(held.tolist(), rows.tolist(), strict=True):
                     stepped[number] = stepped.get(number, 0) + count
     counted.extend(

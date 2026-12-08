@@ -14,6 +14,15 @@ has to be woken up to apply is not a rule:
   rather than moving one version off it, and demoting a version into a halted stage would
   change nothing about the money while making the two mechanisms race each other.
 
+**A paper version is judged only under a plan that carries every required paper gate.**
+The pinned plan is read as it was written, and nothing re-checks it against the toolbox
+between a `cert run` and a pass, so a plan pinned before a required paper gate existed —
+`forward_holdout` — would otherwise make a version `promotable` without it. Such a plan, or
+one naming that gate without every parameter, judges nothing and marks nothing; its outcome
+says what it lacks and names the replan (`kanso.criteria.library.stage_shortfall`). Only the
+paper stage's part of the plan is held to: a deployed version is no business of a cert-stage
+complaint, such as a search correction its lineage has outgrown since it was certified.
+
 A version is promoted only when at least one paper gate actually judged. A gate that could not
 reach its context passes and says so, which is right for a certificate — the verdict is the
 conjunction of the tests that ran — but a version whose every gate skipped has been tested by
@@ -31,6 +40,14 @@ percentage.
 re-escalated and a stage already halted is not halted again: the pass runs every few minutes,
 and an escalation repeated every few minutes is an inbox nobody reads.
 
+**`forward_holdout` is told which forward look the version is.** Each version a stage runs over
+its sleeve's forward window is one look of the sleeve's lineage there, and each replay that
+reads it another (`kanso.certify.looks`); the pass reads the lineage graph once, counts the
+looks at the forward start of the sleeve's registered pin — the window the gate reads — and
+hands every gate the version's place among them (`GateContext.looks`). The count judges
+nothing: the gate copies it into its evidence and judges by the plan's own parameters at any
+look, and the pass acts on verdicts alone.
+
 Demotion is the portfolio's act, not this module's, because it moves a version *and* redeploys
 the stages whose switch is off — so it is called through, and a caller that wants to observe a
 pass without one hands in its own. A pass makes it in a child (`kanso.portfolio.child`): each
@@ -40,24 +57,29 @@ monitor that runs all day never gives back what a node allocated in its own proc
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
 
+from kanso.certify.looks import forward_looks
 from kanso.certify.plan import read_plan
 from kanso.criteria import GateContext, gates
+from kanso.criteria.context import LookCount
+from kanso.criteria.library import stage_shortfall
 from kanso.criteria.run import day_of
 from kanso.errors import KansoError
 from kanso.inbox import escalate
 from kanso.monitor.realised import Tenure, tenure
 from kanso.monitor.stage import UNKNOWN, StageRecord
-from kanso.portfolio import clients, files, records
+from kanso.portfolio import clients, files, records, set_state
 from kanso.portfolio.child import demote_in_child
-from kanso.portfolio.deploy import clock_of, restated
+from kanso.portfolio.deploy import clock_of
+from kanso.research import records as research_records
 from kanso.schemas import (
     CertificationPlan,
     GateResult,
     Hypothesis,
+    PeriodStops,
     Portfolio,
     StrategyFile,
     StrategyVersion,
@@ -149,6 +171,10 @@ class Outcome:
     actions: tuple[str, ...] = ()
     escalations: tuple[str, ...] = ()
     skipped: str | None = None
+    period_stops: PeriodStops | None = None
+    """What the version's `period_target` did over its whole life on the stage, every window
+    it closed there joined (`kanso.monitor.realised.joined`); `None` without a target, and for
+    a version whose every window was recorded before runs kept one."""
 
     @property
     def subject(self) -> str:
@@ -168,7 +194,13 @@ class Outcome:
         return all(result.passed for result in self.gates)
 
     def payload(self) -> dict[str, object]:
-        """The judgement as one JSON object."""
+        """The judgement as one JSON object; `period_stops` only for a version that has them,
+        so every other judgement is the object it was before kanso kept them."""
+        stopped = (
+            {}
+            if self.period_stops is None
+            else {"period_stops": self.period_stops.model_dump(mode="json")}
+        )
         return {
             "stage": self.stage,
             "strategy": self.strategy,
@@ -178,6 +210,7 @@ class Outcome:
             "actions": list(self.actions),
             "escalations": list(self.escalations),
             "skipped": self.skipped,
+            **stopped,
         }
 
 
@@ -196,8 +229,9 @@ def run_once(ws: Workspace, store: StateStore, *, demote: Demote | None = None) 
     work = [
         (stage, held) for stage in STAGES for held in files.stage_of(portfolio, stage).strategies
     ]
+    linked = research_records.links(store)
     for stage, deployment in work:
-        outcomes.append(_version_pass(ws, store, stage, deployment, move))
+        outcomes.append(_version_pass(ws, store, stage, deployment, move, linked))
     return outcomes
 
 
@@ -215,12 +249,7 @@ def mark(ws: Workspace, store: StateStore, strategy_id: str, version: int, state
     The stage is untouched: a version becoming `promotable` is still the version on paper,
     and only a promotion moves it anywhere.
     """
-    held = strategy_files.require(ws, strategy_id)
-    strategy_files.write(ws, restated(held, {version: state}))
-    store.connection.execute(
-        "UPDATE strategy_versions SET state = ? WHERE strategy_id = ? AND version = ?",
-        (state, strategy_id, version),
-    )
+    set_state(ws, store, strategy_id, version, state)
     store.event(
         state,
         records.subject_of(strategy_id, version),
@@ -300,11 +329,16 @@ def _tenure(
 
 
 def _version_pass(
-    ws: Workspace, store: StateStore, stage: str, deployment: Deployment, move: Demote
+    ws: Workspace,
+    store: StateStore,
+    stage: str,
+    deployment: Deployment,
+    move: Demote,
+    linked: Mapping[str, Set[str]],
 ) -> Outcome:
     """Judge one deployed version, never letting one bad version end the pass."""
     try:
-        return _judge(ws, store, stage, deployment, move)
+        return _judge(ws, store, stage, deployment, move, linked)
     except KansoError as error:
         return Outcome(
             stage=stage,
@@ -315,9 +349,18 @@ def _version_pass(
 
 
 def _judge(
-    ws: Workspace, store: StateStore, stage: str, deployment: Deployment, move: Demote
+    ws: Workspace,
+    store: StateStore,
+    stage: str,
+    deployment: Deployment,
+    move: Demote,
+    linked: Mapping[str, Set[str]],
 ) -> Outcome:
-    """Evaluate this version's stage gates and take whatever the verdicts require."""
+    """Evaluate this version's stage gates and take whatever the verdicts require.
+
+    Every gate is told which look at the sleeve's forward window this version is, counted at
+    the forward start of the sleeve's registered pin — the one `forward_holdout` reads — over
+    the lineage graph the pass read once (`linked`)."""
     strategy = strategy_files.read(ws, deployment.id)
     version = None if strategy is None else _version_of(strategy, deployment.version)
     if version is None:
@@ -332,8 +375,23 @@ def _judge(
     planned = [] if plan is None else [gate for gate in plan.gates if gate.stage == stage]
     if plan is None or not planned:
         return _nothing(stage, deployment, f"{hyp.id} has no plan naming a {stage} gate")
+    short = (
+        [] if stage != PAPER else stage_shortfall(stage, plan.gates, hyp, ws.config.research.folds)
+    )
+    if short:
+        return _nothing(
+            stage,
+            deployment,
+            f"its plan {'; '.join(short)}; run `kanso cert plan {hyp.id} --replan`",
+        )
     portfolio = files.read(ws)
     record = _record(ws, store, portfolio, stage, held, plan, hyp)
+    forward = forward_looks(store, hyp.id, hyp.windows.forward.start, linked=linked)
+    counted = LookCount(
+        look=forward.place(records.subject_of(deployment.id, deployment.version)),
+        looks=len(forward.taken),
+        lineage=forward.lineage,
+    )
     registry = gates()
     results: list[GateResult] = []
     for gate in planned:
@@ -358,6 +416,7 @@ def _judge(
                     expectation=version.expectation.model_dump(mode="json"),
                     session=record,
                     benchmark_run=held.benchmark,
+                    looks=counted,
                 )
             )
         )
@@ -366,6 +425,7 @@ def _judge(
         strategy=deployment.id,
         version=deployment.version,
         gates=tuple(results),
+        period_stops=held.run.period_stops,
     )
     if stage == PAPER:
         return _paper(ws, store, outcome, version)

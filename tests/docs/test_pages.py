@@ -8,12 +8,15 @@ page that drifts is a defect and this is where it fails.
 
 from __future__ import annotations
 
+import ast
 import importlib
 import inspect
 import pkgutil
 import re
 import sys
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from typing import Final
 
 import pytest
 import yaml
@@ -24,9 +27,12 @@ from kanso.env.envelope import MIN_DECLARED_MEM_PER_LANE_GB
 from kanso.errors import ValidationError
 from kanso.hyp.registry import SCOPE
 from kanso.models.wire import REQUEST_TIMEOUT_S
+from kanso.nautilus import clock
 from kanso.nautilus.adapters.okx.reference import PAUSE_S, RETRIES
+from kanso.nautilus.clock import NEW_YORK, segment_of, session_of
 from kanso.nautilus.strategy import KansoConfig, refuse_own_bar_resolution
 from kanso.research import driver
+from kanso.research.explore import Seed
 from kanso.schemas import CostsOverride
 from tests.cli.test_doctor import CHECKS
 
@@ -85,6 +91,131 @@ def test_the_pages_state_how_often_a_lane_explores_as_the_template_ships_it() ->
     stated = f"({ResearchConfig().explore_after_stalls} in the template; 0 is never)"
     assert stated in prose(page("cli.md"))
     assert stated in prose(page("concepts.md"))
+
+
+def test_the_pages_state_that_a_hypothesis_parks_only_once_the_operator_says_how_often() -> None:
+    """A park reorders the queue a lane serves, so an operator reads here that nothing parks
+    until `kanso.toml` says how often, and that a park never ends a hypothesis."""
+    default = ResearchConfig().park_after_stalls
+    assert f"\npark_after_stalls = {default} " in render_config("0.1.0"), "the template's value"
+    stated = f"({default} in the template; 0 is never)"
+    for name in ("cli.md", "concepts.md"):
+        text = prose(page(name))
+        assert f"park_after_stalls` {stated}" in text, name
+        assert "at −3" in text, name
+    assert "it never ends, retires or removes anything" in prose(page("cli.md"))
+    assert "A park ends nothing" in prose(page("concepts.md"))
+
+
+def test_the_pages_state_when_a_park_holds_as_the_queue_reads_it() -> None:
+    """A return goes to −3 while the park holds (`scheduler.parked`): its newest stall since the
+    best was last cleared, or a re-pin last moved the scope or added a card gate, parked it on the
+    best it still holds — not while it merely holds the best it parked on, which a best cleared
+    and kept again on the same bytes does, and a park on no best a re-pin lifted does too."""
+    since = "since its best was last cleared, or a re-pin last moved its scope or added a card gate"
+    queue_add = next(
+        line
+        for line in page("cli.md").splitlines()
+        if line.startswith("| `kanso research queue add")
+    )
+    assert f"while the park holds — while its newest stall {since}" in queue_add
+    assert "`hypotheses[].parked`" in queue_add
+    cli = prose(page("cli.md"))
+    assert f"at −3 while its newest stall {since}, parked it on the best it still holds" in cli
+    assert "while it still holds the best it parked on" not in cli
+    assert "records itself and returns the hypothesis to the queue in one write transaction" in cli
+
+
+def explore_row() -> str:
+    return next(
+        line for line in page("cli.md").splitlines() if line.startswith("| `kanso hyp explore")
+    )
+
+
+def test_the_pages_say_a_draft_states_its_parent_s_mechanism() -> None:
+    """Three drafts declared momentum under mean-reversion parents, as the instruction then
+    invited. The pages say a draft states its parent's mechanism or one the workspace lists,
+    that the key widens and never narrows, and that the rule reads the field, not the code."""
+    assert ResearchConfig().explore_mechanisms == []
+    concepts = prose(page("concepts.md"))
+    assert "A candidate also *states* its parent's `mechanism`" in concepts
+    assert "never removes the parent's" in concepts
+    assert "nothing reads its code for a mechanism" in concepts
+    assert (
+        "states the parent's `mechanism` or one `[research] explore_mechanisms` lists"
+        in explore_row()
+    )
+    toml = prose(section(page("workspace.md"), "`kanso.toml`"))
+    assert "`[research] explore_mechanisms` lists the mechanisms" in toml
+    assert "The template writes `[]`, and a file without the key reads the same" in toml
+    assert "naming `research.explore_mechanisms` (exit 3" in toml
+
+
+SUMMARY: Final = "as its card the seed scored M ± SE on N trades (best B), T trials inherited"
+"""The head of an `explored` entry's summary as the pages spell it, its numbers named."""
+
+
+def test_the_pages_say_a_draft_is_measured_once_as_its_parent_s_card() -> None:
+    """Sixteen drafts reached the operator with no number, and the pages promised none; the
+    pages now say a seed is run once as the parent's card before the draft is written, what
+    refuses it, and that the inbox entry leads with its score, spelt as the code spells it."""
+    seed = Seed(
+        metric=1.5,
+        se=0.25,
+        trades=7,
+        objective="wf_sharpe_net",
+        window=(date(2024, 1, 1), date(2024, 1, 31)),
+        snapshot="s",
+        run_tag="t",
+        measured_sha="m",
+        books=3,
+        same_book=None,
+        parent_best=2.5,
+        inherited_trials=9,
+    )
+    spelt = {"M": "1.5", "SE": "0.25", "N": "7", "B": "2.5", "T": "9"}
+    assert re.sub(r"\b(M|SE|N|B|T)\b", lambda m: spelt[m.group(1)], SUMMARY) == seed.said()
+    concepts = prose(page("concepts.md"))
+    assert "is **measured once, as its parent's card**, before anything is written" in concepts
+    assert "The probe is not a card: it writes no card, no signature and no trial" in concepts
+    assert "Its summary leads with what the draft's seed scored" in concepts
+    row = explore_row()
+    assert "**measured once as one more card of `ID`** before anything is written" in row
+    assert f"`{SUMMARY}`" in row
+    assert "keeps or narrows the parent's `universe` and `data_requirements`" in row
+    assert "leaves no event and asks the model nothing more" in row
+    inbox = next(
+        line for line in page("cli.md").splitlines() if line.startswith("| `kanso inbox` |")
+    )
+    assert "an `explored` entry's summary leads with what the draft's seed scored" in inbox
+
+
+def test_the_pages_say_what_a_draft_s_trials_and_rationale_are() -> None:
+    """`T` was every card of the parent's family, crashes and flat cards in, and no grid, while
+    the draft is priced on the traded cards and the grids, so the pages named a count off by a
+    grid; and the summary's cap cut a rationale after the score, which no command then showed."""
+    row = explore_row()
+    assert (
+        "the cards of the families its `derived_from` names that ran and traded, plus the "
+        "settings their `prior_trials` grids declared"
+    ) in row
+    assert "with the whole rationale, which `kanso inbox` shows" in row
+    inbox = next(
+        line for line in page("cli.md").splitlines() if line.startswith("| `kanso inbox` |")
+    )
+    assert "carries the draft's whole rationale beneath it (`rationale` under `--json`" in inbox
+    concepts = prose(page("concepts.md"))
+    assert "`kanso inbox` prints the whole rationale beneath the entry" in concepts
+    assert "not `n_trials`, which counts crashes and cards that placed no order" in concepts
+
+
+def test_the_cli_page_says_explore_mechanisms_is_no_search_rule() -> None:
+    """The paragraph naming the `[research]` keys said all of them were search rules; the
+    mechanisms a draft may move to are the operator's scope, which no agent sets."""
+    rules = prose(page("cli.md")).split("## The daemon and the queue")[0]
+    assert "and all are framework search rules" not in rules
+    assert "all but `explore_mechanisms` are framework search rules" in rules
+    assert "which no agent sets" in rules
 
 
 def test_the_cli_page_says_research_begin_needs_no_register() -> None:
@@ -165,7 +296,8 @@ def test_the_pages_name_what_a_baseline_killed_for_its_clock_waits_on() -> None:
 
 def test_the_pages_say_a_card_budget_is_struck_from_the_first_card_that_traded() -> None:
     """Struck once from a baseline that traded nothing, a card that traded spent the headroom on
-    its fills (`docs/backlog.md` row 139); the pages say which card strikes it now."""
+    its fills; the pages say which card strikes it now, and that one card's wall can still be
+    short for a card that makes several times its fills."""
     from kanso.research import loop
 
     assert (loop.MIN_CARD_BUDGET_S, loop.HEADROOM) == (60.0, 3.0)
@@ -180,9 +312,42 @@ def test_the_pages_say_a_card_budget_is_struck_from_the_first_card_that_traded()
         "The wall-time budget is three times the wall of the run's first card that traded"
         in concepts
     )
-    row = next(line for line in page("backlog.md").splitlines() if line.startswith("| 139 |"))
-    assert "~~A card's time budget is three times its run's baseline wall" in row
-    assert "**closed:**" in row
+    assert (
+        "Struck from one card's wall, the budget can still kill a card that makes several times "
+        "that card's fills"
+    ) in concepts
+
+
+def test_the_pages_say_a_program_already_run_is_judged_on_its_stored_run() -> None:
+    """A card skips its backtest only as the pages say: one program, one runner as the process
+    loaded it, the event it appends and the budget it strikes; and every word the concepts
+    page names as keeping a file replayed leaves a file naming it with no fingerprint."""
+    from kanso import rerun
+    from kanso.research import loop
+
+    card = next(
+        line for line in page("cli.md").splitlines() if line.startswith("| `kanso research card")
+    )
+    concepts = prose(section(page("concepts.md"), "Card"))
+    skill = prose((ROOT / "src/kanso/skills/kanso-research/SKILL.md").read_text("utf-8"))
+    for text in (card, concepts, skill):
+        assert f"`{loop.SAME_PROGRAM}` event" in text
+    for text in (card, concepts):
+        assert "every distribution installed beside it by name and version" in text
+        assert "first card that traded" in text
+        assert (
+            "a dataset the snapshot pins carries another checksum than the snapshot recorded"
+            in text
+        )
+        assert "over its own span leaves under the same snapshot id" in text
+    assert "strikes the budget from that backtest's wall" in card
+    assert "strikes the card budget from that backtest's wall" in concepts
+    assert "a lane started before an upgrade judges nothing on a stored run" in card
+    for word in ("__doc__", "__name__", "__module__", "__file__", "__code__", "inspect"):
+        assert f"`{word}`" in concepts
+        assert rerun.fingerprint(f"x = y.{word}\n".encode()) is None
+    assert rerun.fingerprint(b"class A:\n    def __init__(self):\n        pass\n") is not None
+    assert "`kanso.rerun.fingerprint`" in card
 
 
 def test_the_cli_page_says_stop_sees_the_cards_it_left_end() -> None:
@@ -270,6 +435,226 @@ def test_the_cli_page_says_a_stage_speed_paces_nothing_in_this_version() -> None
     assert "the catch-up itself runs unpaced" in text
 
 
+def test_the_pages_say_a_stall_certifies_only_a_best_whose_research_gates_pass() -> None:
+    """A stall a research gate refuses on research data reads no certification window
+    (`kanso.certify.run.precheck`, `certify_at_stall`). The pages say so where the stall's
+    rule and its two commands are described, and name every key the `stalled` event records
+    for it — every reading under `gates` among them — so an operator reading one can tell a
+    spared stall from one that judged nothing, and which gate spared it."""
+    from kanso.certify.run import Precheck
+    from kanso.criteria.context import skipped
+
+    cli = prose(page("cli.md"))
+    concepts = prose(page("concepts.md"))
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    rule = "A stall certifies only a best whose research gates pass on research data."
+    for text in (cli, concepts, changelog):
+        assert f"**{rule}**" in text
+    recorded = Precheck([skipped("deflated_edge", "why")], measured=False).payload()
+    assert "gates" in recorded
+    for key in [*recorded, *recorded["gates"][0]]:  # type: ignore[misc]
+        assert f"`{key}`" in cli, key
+    for gate in ("walk_forward_consistency", "overfit_probability", "research_plateau"):
+        for text in (cli, concepts, changelog):
+            assert gate in text, gate
+    # The selection's refusal is printed in the terms of its own evidence, and every key of
+    # that evidence is named where the `stalled` event's keys are.
+    assert "`overfit_probability 0.667 > 0.250`" in cli
+    assert (
+        "The plan's research gates — its correction, `walk_forward_consistency`, "
+        "`overfit_probability` where the plan carries it, and `research_plateau` — are judged on "
+        "the research window before the certification window is read"
+    ) in cli, "`cert run` by hand judges the selection before the window too"
+    for key in ("pbo", "max_pbo", "rows", "subject_row", "searched", "excluded", "oos_loss"):
+        assert f"`{key}`" in cli, key
+    assert "`gates`, every reading in the order it was taken" in cli
+    assert "every reading under `gates`" in concepts
+    assert "never judged again" in cli and "never judged again" in concepts
+    research_run = next(
+        line for line in page("cli.md").splitlines() if line.startswith("| `kanso research run")
+    )
+    assert "carries `stall`" in research_run and "`certification` line" in research_run
+    assert "never read back from an earlier stall's event" in research_run
+    assert "which a spared stall leaves newest, is not this run's outcome" in research_run
+    assert "under the pin the stall judged them by, the pinned plan" in research_run
+    # The child runs no window on a snapshot that cannot support a claim, so the one stall
+    # that certifies without `measured: true` is named wherever the rule is stated.
+    exception = "but one on a snapshot that cannot support a claim"
+    assert f"so every stall that certified records `measured: true` {exception}" in cli
+    assert f"`measured` is `true` on every stall that certified {exception}" in changelog
+    assert "the child's wherever one was, judged or not" in cli
+    # A lane that judged nothing starts the child, so the lane's precheck a stall records is a
+    # spare; and the lane judges nothing on a snapshot certification judges nothing on, so its
+    # failing certificate, never a spare, is how that snapshot reaches the operator.
+    assert "a spare, since a lane that judged nothing starts one, so its reason is" in cli
+    for text in (cli, concepts, changelog):
+        assert "so a stall on one is never spared" in text
+    # The lane stands in for the child it would start, so it reads `kanso.toml` as the child
+    # does — again, at the stall — and a fault there ends as it did in the child.
+    assert "read again as the certification child reads it" in cli
+    assert "as the certification child reads them, not as the lane read them" in concepts
+    assert "read again, as the certification child reads it, not as the lane read it" in changelog
+    assert "remedy `kanso cert run ID`. Nor" in cli
+    workspace = prose(page("workspace.md"))
+    assert "A stall's certification is the exception" in workspace
+    assert "`dsr` and `min_dsr` under `deflated_sharpe`" in cli
+    status = next(
+        line for line in page("cli.md").splitlines() if line.startswith("| `kanso status`")
+    )
+    assert "`last_stall`" in status and "stall spared:" in status
+    assert "`cert run` by hand is never spared" in concepts
+    assert "measured on the research suite's synthetic workspace, a card the loop itself" in (
+        concepts
+    )
+
+
+def test_the_pages_say_how_hold_out_looks_are_counted_and_that_they_move_no_bar() -> None:
+    """Every certificate is a look at its window, counted over the lineage and recorded
+    (`kanso.certify.looks`), and the count judges nothing: each look's correction judges by the
+    threshold of the plan that judged it, where it judges, which bounds the lineage's false
+    passes by the sum of every look's complement, not by the threshold — `L` times one
+    complement only where every look judged by it, since a replan or a sibling's plan sets its
+    own — and every page that
+    states the count says so, so no reader takes a later look for a stricter test than it was,
+    or the planner's threshold for the lineage's level."""
+    from kanso.schemas import Holdout
+
+    concepts = prose(page("concepts.md"))
+    cli = prose(page("cli.md"))
+    workspace = prose(page("workspace.md"))
+    agents = prose((ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    bound = "`L × (1 − threshold)`"
+    for text in (concepts, cli, changelog):
+        assert bound in text
+    assert "lineage's chance of a false pass over its looks at one window is up to the sum of" in (
+        concepts
+    )
+    assert "it is more where an earlier plan, or a sibling's, sat lower" in concepts
+    for text in (cli, changelog, agents):
+        assert "up to the sum of each look's complement of the threshold its correction judged" in (
+            text
+        )
+    for text in (concepts, cli, changelog, agents):
+        assert "only where all `L` judged by one" in text or (
+            "Over `L` looks whose corrections all judged by one threshold that sum is "
+            "`L × (1 − threshold)`" in text
+        )
+    assert "over `L` looks at one window the lineage's chance of a false pass" not in concepts
+    assert "chance of a false pass over `L` looks is up to" not in cli + changelog
+    assert "a false pass up to `L × (1 − threshold)`, not the threshold" not in agents
+    assert "the gate holds the threshold the plan pins at every look" not in agents
+    assert "wherever the gate judges, at every look, it judges by the threshold the plan pins" in (
+        agents
+    )
+    assert "but one struck on a snapshot that cannot support a claim, which read no window" in (
+        agents
+    )
+    # A plan `cert run --sha` makes, none being pinned, is shown the looks at the named card's
+    # window (`kanso.certify.plan.plan`), not the best's, so a page saying the planner always
+    # counts at the best's window has a reader take that plan's count for the best's looks.
+    assert "the certification window its best is certified on" not in concepts
+    assert "at the window of the best it was made for" not in concepts
+    assert (
+        "the trial count and how many certificates the hypothesis's lineage has already made "
+        "that read the certification window its subject is certified on — its best's, or the "
+        "named card's where `cert run --sha` made the plan"
+    ) in concepts
+    assert (
+        "a plan already pinned was shown those at the window of the card it was made for — "
+        "the best's, or the named card's where `cert run --sha` made it"
+    ) in concepts
+    assert "a re-pin that drops a `derived_from` link can split the lineage" in concepts
+    assert "one onto a window sharing no day with the last" in concepts
+    assert "starts a new one once the subject is read there" in concepts
+    for where, text, said in (
+        (
+            "concepts",
+            concepts,
+            "the count `kanso status` shows and the planner is shown is the "
+            "one at the window the next certificate of the best reads",
+        ),
+        ("cli", cli, "the certification window the next certificate of its best reads"),
+        ("CHANGELOG", changelog, "Both count at the window the next certificate of the best reads"),
+    ):
+        assert said in text, (where, "a carried best is counted where it is certified")
+    assert "where there are any, `N hold-out look(s)`" in changelog, "the line is shown with looks"
+    for text in (concepts, changelog, cli, workspace, agents):
+        assert "1 − (1 − threshold) / L" not in text, "no rule splits the threshold"
+    assert "**Hold-out looks are counted and shown, and they move no bar.**" in concepts
+    assert "The count judges nothing." in concepts and "The count judges nothing" in changelog
+    assert "a sibling certified on the same window looked at the same data" in concepts
+    assert "struck on a snapshot that cannot support a claim read no window and is no look" in (
+        concepts
+    )
+    assert "two certifications of one lineage judged at once are two looks" in concepts
+    for key in Holdout.model_fields:
+        assert f"`{key}`" in cli and f"`{key}`" in workspace, key
+    assert "`holdout_looks`" in cli and "`inputs.looks`" in cli
+    assert "leaving out any struck on a snapshot that cannot support a claim" in cli
+    assert "counting one whose own window cannot be read as one that did" in cli, (
+        "`kanso status` counts a look whose window cannot be read, and its row says so"
+    )
+    assert "hold-out look 2 of 2025-01-06..2025-05-30 by demo_mr" in concepts
+    assert "demo_mr certified 9.986730 4 card(s) · 2 hold-out look(s)" in concepts
+    assert "**Migration 0018**" in changelog and "`kanso migrate`" in changelog
+
+
+def test_every_page_stating_the_bound_says_a_skipped_correction_judged_its_look_by_none() -> None:
+    """A deflation gate the plan carries with its threshold still skips — while fewer than
+    two cards behind the subject ran and traded, among other cases — and a skip passes, so
+    that look was judged by no correction and adds up to one to the lineage's bound, though
+    the gate's `params` still show the threshold. Each place that states the bound says so,
+    and none says the threshold holds at every look unqualified, or names a plan that carried
+    no correction as the only look held to none: summing each look's threshold off its
+    `params` undercounts every look whose correction skipped."""
+    import kanso.certify.plan as planning
+
+    statements = {
+        "concepts": prose(page("concepts.md")),
+        "cli": prose(page("cli.md")),
+        "AGENTS": prose((ROOT / "AGENTS.md").read_text(encoding="utf-8")),
+        "CHANGELOG": prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8")),
+        "skill": prose(
+            (ROOT / "src" / "kanso" / "skills" / "kanso-certify" / "SKILL.md").read_text(
+                encoding="utf-8"
+            )
+        ),
+        "plan": prose(planning.__doc__ or ""),
+    }
+    for name, text in statements.items():
+        assert "a look whose correction judged nothing" in text, name
+        assert "skipped" in text, name
+        for claim in (
+            "held to the threshold the plan pins at every look",
+            "the gate holds the threshold the plan pins at every look",
+            "its own plan held it to",
+            "up to one for a look judged under no correction",
+            "the threshold you set at every look this plan judges.",
+            "a plan that carried no correction — as one made before the hypothesis's second "
+            "card is — adds up to one",
+            "Each certificate keeps the threshold it was held to among its gates' `params`",
+            "held to the threshold of the plan that judged it",
+            "holds at every look its own plan judges",
+            "holds at every look the new plan judges",
+        ):
+            assert claim not in text, (name, claim)
+    concepts, cli = statements["concepts"], statements["cli"]
+    assert "a correction that skipped records why under `skipped` with its `params` unchanged" in (
+        concepts
+    )
+    assert "one for a correction that skipped or a plan that carried none" in concepts
+    assert "read the gate's `skipped` before its threshold" in statements["skill"]
+    assert "a search correction that skipped, which passes, judged that look by none" in cli
+    assert (
+        "under a plan that carried none, or one that skipped, which passes, as it does while "
+        "fewer than two cards behind the subject ran and traded"
+    ) in statements["CHANGELOG"], "the CHANGELOG's own statement of the skip, not any `skipped`"
+    assert "one whose certification window cannot be read counts as one that did" in cli, (
+        "a look whose window cannot be read is counted, and the planner's page says so"
+    )
+
+
 def test_the_cli_page_states_both_sides_of_the_paper_gate() -> None:
     monitoring = prose(section(page("cli.md"), "Monitoring"))
     assert "a short window is a fail" in monitoring
@@ -316,6 +701,118 @@ def test_both_pages_say_the_run_s_base_is_never_judged() -> None:
     assert "The run's base is never judged" in alignment
     assert "Nor is the file the last check left the lane on judged again" in alignment
     assert "`judged: false`" in alignment
+
+
+def test_both_pages_say_the_judge_reads_the_rewinds_of_earlier_runs() -> None:
+    """A run kept a filter an earlier run of its hypothesis had been rewound for, its judge
+    shown nothing of that verdict."""
+    row = next(
+        line for line in page("cli.md").splitlines() if line.startswith("| `kanso align check")
+    )
+    assert "those the hypothesis was rewound for in its earlier runs" in row
+    alignment = prose(section(page("concepts.md"), "Alignment"))
+    assert "A direction refused in one run is not met fresh in the next" in alignment
+    assert "`same_program` and `same_thesis`" in alignment
+    # a re-pin of what the syntax tree reads can lift a refusal, so it is said
+    assert "`bar_resolution` or `data_requirements` the syntax tree reads" in alignment
+    assert "cut to forty lines with the rest counted" in alignment
+    # a drift the syntax tree finds shows no model a diff, and records `from` all the same
+    assert "`from`, the bytes the run's last check left the lane on" in alignment
+    assert "the diff it was shown began from" not in alignment
+
+
+def test_the_pages_say_the_proposer_reads_the_rewinds_of_earlier_runs() -> None:
+    """The judge alone was shown the earlier runs' rewinds, and a proposal back into one of those
+    directions was carded, a trial, before a check could rewind it. The pages say what the
+    proposer is now shown, how much, and in which half of its prompt."""
+    row = prose(
+        next(
+            line for line in page("cli.md").splitlines() if line.startswith("| `kanso research run")
+        )
+    )
+    assert "It is shown, as `rewound_in_earlier_runs`, the directions the hypothesis's" in row
+    assert "one line per direction" in row
+    assert "the newest ten, each once, in the prompt's cached system turn" in row
+    alignment = prose(section(page("concepts.md"), "Alignment"))
+    assert "**The proposer is told the directions earlier runs were refused.**" in alignment
+    assert "as `rewound_in_earlier_runs`, the directions the hypothesis's earlier runs" in alignment
+    assert "one line per direction, the newest ten, each once, in the cached system turn" in (
+        alignment
+    )
+    assert "every earlier direction the judge is shown is one the proposer was told" in alignment
+    assert "the judge is never shown more of them than the proposer" in alignment
+    assert "the judge is shown fewer of them" not in alignment, "equal when few were refused"
+    assert "the proposals of the hypothesis's later runs" in alignment
+    card = prose(section(page("concepts.md"), "Card"))
+    assert "The stable half also carries `rewound_in_earlier_runs`" in card
+
+
+def test_the_pages_say_a_keep_is_judged_as_it_is_made_and_what_it_costs() -> None:
+    """On the clock alone a drift keep was built on for up to `align_every` cards, and a keep
+    followed by a spell of misses stalled unjudged, was certified and became the next run's
+    base. The pages say when a check runs now, what it costs, and what is left: a run ended by
+    hand, whose remedy differs by lane — `kanso align check` refuses a run a daemon lane owns,
+    so no page offers it as the remedy there."""
+    alignment = prose(section(page("concepts.md"), "Alignment"))
+    assert "on every keep the research driver makes, as it is made; every" in alignment
+    assert "**A keep is judged before it is built on.**" in alignment
+    assert "the clock is the backstop" in alignment
+    assert "one `align_check` call per keep the judge answers, and never more than one" in (
+        alignment
+    )
+    assert "`kanso research run ID --cards 0` makes it and proposes nothing" in alignment
+    assert "So is a keep you carded by hand in a run the driver then resumes, and it is judged" in (
+        alignment
+    )
+    assert "so the driver puts the best back in the lane first" in alignment
+    assert "A run ended by hand ends where you end it" in alignment
+    assert "For a run in lane `op`, `kanso align check ID` before `kanso research end ID`" in (
+        alignment
+    )
+    assert "For a run in a daemon lane it does not" in alignment
+    batch = prose(section(page("concepts.md"), "Card"))
+    assert "a turn that kept is judged once, on its kept slot" in batch
+    rows = {
+        name: prose(
+            next(
+                line for line in page("cli.md").splitlines() if line.startswith(f"| `kanso {name}")
+            )
+        )
+        for name in ("research run", "research end", "research stop")
+    }
+    assert (
+        "Every keep it makes — a card, or a turn's kept slot — is put to the alignment"
+        in (rows["research run"])
+    )
+    assert (
+        "A judge that cannot answer fails the command after the keep is recorded"
+        in (rows["research run"])
+    )
+    assert "`--cards 0` judges an owed keep and proposes nothing" in rows["research run"]
+    assert "on the run's best, which the driver puts back in the lane first" in rows["research run"]
+    assert "becomes the next run's base unjudged" in rows["research end"]
+    assert (
+        "For a run in lane `op`, `kanso align check ID` first; for a run in a daemon"
+        in (rows["research end"])
+    )
+    assert (
+        "let the lane work it once (`kanso research start`) before ending it"
+        in (rows["research end"])
+    )
+    assert "is owed, and judged when a lane next works the run" in rows["research stop"]
+    cli = prose(page("cli.md"))
+    assert "Every keep a run makes under the driver is checked as it is made" in cli
+    workspace = prose(page("workspace.md"))
+    assert "`[research] align_every` is the drift clock, and it is a backstop" in workspace
+    assert "one `align_check` call per keep and never more than one per card" in workspace
+    assert "for a run in a daemon lane, which `align check` refuses, the lane's own next turn" in (
+        workspace
+    )
+    for name, text in (("concepts", alignment), ("cli", cli), ("workspace", workspace)):
+        assert not re.search(r"daemon lane[^.]*`kanso align check ID` first", text), name
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "a periodic check" not in readme
+    assert "| alignment | a check, on every keep the research driver makes" in readme
 
 
 def test_the_pages_say_a_closed_day_is_no_hole_and_an_answer_closes_nothing() -> None:
@@ -367,8 +864,8 @@ def test_the_workspace_page_states_the_currency_check_as_the_account_currency() 
 
 
 def test_the_pages_state_the_settlement_check_and_the_fee_rate_refusal() -> None:
-    """Both refusals landed with the perpetual; the backlog row that asked for the first
-    is closed, and the pages that stated its absence say what it refuses now."""
+    """Both refusals landed with the perpetual, and the pages that stated the first's absence
+    say what it refuses now."""
     workspace = prose(page("workspace.md"))
     assert "An instrument's own quote currency is not compared" not in workspace
     assert "settles in a currency other than its venue's account currency" in workspace
@@ -377,8 +874,6 @@ def test_the_pages_state_the_settlement_check_and_the_fee_rate_refusal() -> None
         line for line in page("cli.md").splitlines() if line.startswith("| `kanso doctor")
     )
     assert "non-zero maker or taker rate" in doctor
-    backlog = next(line for line in page("backlog.md").splitlines() if line.startswith("| 46 |"))
-    assert backlog.split("|")[3].strip().startswith("~~")
 
 
 def test_the_concepts_page_says_what_a_perpetual_is_not_yet() -> None:
@@ -429,40 +924,437 @@ def test_the_workspace_page_states_the_funding_contract_and_its_refusal() -> Non
     assert "does not span the research and certification windows" in workspace
     refusals = section(page("workspace.md"), "What the workspace refuses")
     assert "does not list `funding`" in refusals
-    backlog = next(line for line in page("backlog.md").splitlines() if line.startswith("| 107 |"))
-    assert "~~A perpetual's funding is delivered and not booked~~ **booking closed**" in backlog
-    assert "the OKX package's `okx_funding` loader serves the exchange's settled rates" in backlog
+    concepts = prose(page("concepts.md"))
+    assert "a held perpetual pays nothing past the last settlement loaded" in concepts
 
 
 def test_the_pages_say_a_certification_groups_a_wrapped_custom_point_by_its_payload() -> None:
-    """A custom point read back from the catalog travels inside `CustomData`; the pages
-    say every in-process reader groups it by the type inside, and the backlog row that
-    recorded a certification dying on the wrapper is closed in place."""
+    """A custom point read back from the catalog travels inside `CustomData`; the pages say
+    every in-process reader groups it by the type inside."""
     extensions = prose(page("extensions.md"))
     assert "travels inside the engine's `CustomData` wrapper" in extensions
     assert "a certification's evidence gates among it" in extensions
-    backlog = next(line for line in page("backlog.md").splitlines() if line.startswith("| 111 |"))
-    assert "~~A certification of a hypothesis requiring a custom type died" in backlog
-    assert "**closed.**" in backlog
-    assert "`kanso.data.types.type_id_of` answers for the point a wrapper carries" in backlog
 
 
 def test_the_pages_say_the_venue_is_settled_at_a_marker_as_the_research_path_settles() -> None:
     """A command that came due by a held point lands before the marker hands that point to
-    the author on both code paths; the concepts page says where, the workspace page says it
-    under `costs.latency_ms`, and the backlog row that recorded the parity failure of a
-    level-two book under a latency is closed in place."""
+    the author on both code paths; the concepts page says where, and the workspace page says it
+    under `costs.latency_ms`."""
     concepts = prose(section(page("concepts.md"), "Delivery"))
     assert "The simulated venue is settled where the research path settles it." in concepts
     assert "now settle at each marker, above the sleeve" in concepts
     assert "A change to the book also stamps `data_time`" in concepts
     workspace = prose(page("workspace.md"))
     assert "the command lands before the sleeve's handler for it on both code paths" in workspace
-    backlog = next(line for line in page("backlog.md").splitlines() if line.startswith("| 118 |"))
-    assert "~~`parity_replay` failed on a level-two book under a latency" in backlog
-    assert "**closed.**" in backlog
-    assert "`SimulatedVenue.on_marker` settles the exchange at each marker's instant" in backlog
-    assert "`handle_order_book_deltas` stamps `data_time`" in backlog
+
+
+def test_the_concepts_page_reads_a_bar_s_session_as_the_clock_reads_it() -> None:
+    """The minutes the page gives for the bars stamped 09:30, 09:31 and 16:00, and for a daily
+    bar stamped at the next midnight, are the clock's in winter and in summer, and the page
+    says a strategy that binds the name is refused."""
+    concepts = prose(section(page("concepts.md"), "Delivery"))
+    stated = (
+        ((9, 30), "the bar stamped 09:30 is the pre-market's last, minute 569", ("pre", 569)),
+        ((9, 31), "the one stamped 09:31 is the first regular bar, minute 570", ("rth", 570)),
+        ((16, 0), "the one stamped 16:00 is the last regular bar, minute 959", ("rth", 959)),
+    )
+    for day in (date(2024, 1, 2), date(2024, 7, 2)):
+        for (hour, minute), said, (segment, of_day) in stated:
+            assert said in concepts
+            stamp = int(datetime.combine(day, time(hour, minute), NEW_YORK).timestamp()) * 10**9
+            assert session_of(stamp) == (segment, day, of_day)
+        midnight = (
+            int(datetime.combine(day + timedelta(days=1), time(), NEW_YORK).timestamp()) * 10**9
+        )
+        assert session_of(midnight) == ("overnight", day, 1439)
+    assert "a daily bar stamped at the next New York midnight as minute 1439" in concepts
+    assert "is refused by `strategy_integrity` once its workspace runs a kanso" in concepts
+
+
+def ny(day: date, hour: int, minute: int) -> int:
+    """A New York wall-clock reading, in nanoseconds since the epoch."""
+    return int(datetime.combine(day, time(hour, minute), NEW_YORK).timestamp()) * 10**9
+
+
+def test_the_pages_say_where_a_bar_s_session_and_the_book_s_hours_part() -> None:
+    """A sleeve reads the minute a bar covers and the book the instant it places an entry, so
+    the two part at the bars stamped 09:30 and 16:00; and a close published after its 16:00
+    reference time reads the minute it describes while its orders go in after it. The page
+    says so, the release note says what the book does with an entry sent on the second — it
+    refuses it — the clock reads so, and `test_shared_book.py` holds the book to it."""
+    concepts = prose(section(page("concepts.md"), "Delivery"))
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    assert "that is the last minute the bar covers, whatever its size" in concepts
+    for stated in (concepts, changelog):
+        assert (
+            "an entry sent on the bar stamped 09:30, which a sleeve reads as `pre`, is placed in "
+            "regular hours, and one sent on the bar stamped 16:00, which it reads as `rth`, is "
+            "placed outside them and refused there while the book's leverage outside regular "
+            "hours is unset (`outside_rth_unset`)"
+        ) in stated
+    assert (
+        "a close stamped 16:00 and published at 16:15 reads `rth`, minute 959, and an order "
+        "sent on it goes in during the post-market"
+    ) in concepts
+    assert "it reads its host's as `session_of(ctx.ts_event)`" in concepts
+    for day in (date(2024, 1, 2), date(2024, 7, 2)):
+        assert session_of(ny(day, 9, 30))[::2] == ("pre", 569)
+        assert segment_of(ny(day, 9, 30)) == ("rth", day)
+        assert session_of(ny(day, 16, 0))[::2] == ("rth", 959)
+        assert segment_of(ny(day, 16, 0)) == ("post", day)
+        assert segment_of(ny(day, 16, 15)) == ("post", day)
+        assert session_of(ny(day, 10, 0))[::2] == ("rth", 599)
+
+    clock_doc = prose(clock.__doc__ or "")
+    assert "the ledger places an entry sent on the first in regular hours" in clock_doc
+    assert "refuses one sent on the second as outside them" in clock_doc
+
+
+def test_the_workspace_page_names_the_session_among_a_sleeve_s_readers() -> None:
+    """An operator writing a seed `strategy.py` from the workspace page learns the base hands
+    it the session, and that the name is the base's."""
+    hypotheses = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
+    assert "`self.session` is New York time for the point being handled" in hypotheses
+    assert "of one-minute bars the one stamped 09:31 is the first regular bar" in hypotheses
+    assert "`session` is a name the base owns" in hypotheses
+    day = date(2024, 1, 2)
+    assert session_of(ny(day, 9, 31))[::2] == ("rth", 570)
+
+
+ZONE: Final = '`splits.ZoneInfo("America/New_York")`'
+CONVERTED: Final = '`unix_nanos_to_dt(self.data_time).tz_convert("America/New_York")`'
+SEGMENT: Final = '`Session.segment = property(lambda self: "rth")`'
+
+
+def test_the_clock_and_the_concepts_page_state_what_a_strategy_can_still_reach() -> None:
+    """The clock and the concepts page say a strategy is handed New York time as values, and
+    state the routes past them the integrity scan admits: the zone's class through `splits`,
+    New York's clock through a timestamp the engine converts, the machine's clock through
+    `datetime`, and a store on what its import binds, which changes what every sleeve beside
+    it is handed. Each route is a source the scan returns no problem for, beside the
+    `zoneinfo` import it refuses, so the pages change the day the scan closes one."""
+    from kanso.criteria.integrity import scan
+
+    said = prose(clock.__doc__ or "")
+    for spelling in (ZONE, CONVERTED, SEGMENT):
+        assert spelling in said, spelling
+    assert "a store on `kanso.nautilus.strategy.session_of` or on `Session`" in said
+    delivery = prose(section(page("concepts.md"), "Delivery"))
+    assert ZONE in delivery and CONVERTED in delivery
+    embargo = prose(section(page("concepts.md"), "The embargo"))
+    assert "`datetime.datetime.now()`, `datetime.datetime.utcnow()` and" in embargo
+    assert "Nor does the gate refuse a store on what a strategy imports" in embargo
+    assert "`harness.session_of = …` on `kanso.nautilus.strategy`" in embargo
+    routes = (
+        "from kanso.nautilus.strategy import splits\n\n"
+        'ZONE = splits.ZoneInfo("America/New_York")\n',
+        "from nautilus_trader.core.datetime import unix_nanos_to_dt\n\n\n"
+        "def read(self):\n"
+        '    return unix_nanos_to_dt(self.data_time).tz_convert("America/New_York")\n',
+        "import datetime\n\nNOW = datetime.datetime.now()\n",
+        "import kanso.nautilus.strategy as harness\n\nharness.session_of = None\n",
+        "from kanso.nautilus.strategy import Session\n\n"
+        'Session.segment = property(lambda self: "rth")\n',
+    )
+    for route in routes:
+        assert scan(route) == [], route
+    assert scan("import zoneinfo\n") != []
+
+
+def test_the_pages_say_nothing_sent_in_a_stopped_week_takes_the_sleeve_past_flat() -> None:
+    """A stopped week holds every order `submit_exit` did not size to what is left to close,
+    counting every exit still working, resting ones included, drops one sized in the quote's
+    currency and every modify asking more than the least the order holds or has been asked to
+    hold, and reads an order at no less than the most its modifies asked until it closes
+    (`tests/nautilus/strategy/test_period_target.py`). The workspace page, the strategy base,
+    the release note and the program template say so, none of them says a resting exit is read
+    as an exit whatever else is on its way, that a modify is dropped only past what is left, or
+    that only a growth against the order's last answer is, and the workspace page states the
+    route `submit_exit` keeps outside a stopped week."""
+    from kanso.nautilus import strategy
+
+    workspace = prose(page("workspace.md"))
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    template = prose((ROOT / "src" / "kanso" / "templates" / "program.md").read_text("utf-8"))
+    assert "So nothing the sleeve sends in a stopped week takes it past flat." in workspace
+    assert "into a short smaller than the long or larger" in workspace
+    assert "is read as an exit whatever else is on its way" not in workspace
+    assert "So nothing the sleeve sends while stopped can take it past flat" in prose(
+        strategy.__doc__ or ""
+    )
+    assert "so nothing sent in a stopped week takes the sleeve past flat" in changelog
+    assert "an order built by hand that opens never sent" not in changelog
+    assert "is sent only where it closes no more than you hold" in template
+    assert "never when it is sized in the quote's currency" in template
+    assert "asks more than the least the order holds or has been asked to hold is dropped" in (
+        template
+    )
+    for text in (workspace, prose(strategy.__doc__ or ""), changelog):
+        assert "more than the least" in text
+        assert "holds or has been asked to hold" in text
+        assert "at no less than the most any" in text
+        assert "grows an order is dropped whatever it grows it by" not in text
+        assert "by more than is left is dropped" not in text
+    assert "at the most it could close" in workspace
+    assert "sized in the quote's currency (`quote_quantity`)" in workspace
+    assert "is sized against the smaller order, and the two can sell past flat" in workspace
+    assert "A stopped week reads such an order at the most any modify kanso sent of it asked" in (
+        workspace
+    )
+
+
+def test_the_pages_say_a_stage_restart_resumes_the_week() -> None:
+    """A stage restart reads the week the strategy's newest window left open and resumes it
+    (`tests/portfolio/test_stage_run.py`): the workspace page and the Stages section say so, and
+    no page still says a window opens with no stopped week or is seeded with nothing."""
+    workspace = prose(page("workspace.md"))
+    stages = prose(section(page("concepts.md"), "Stages"))
+    assert "the week carries across the restart" in workspace
+    assert "one that had made 600 of a 1,000 bp target stops at 400 more" in workspace
+    assert "A week that had stopped stays stopped" in workspace
+    assert "seeded on a restart with the week its strategy's newest window on that stage" in stages
+    assert "a new version that replaces one on the stage" in workspace
+    assert "resumes it when it resumes trading inside that week" in workspace
+    assert "an entry sent from `on_start` among them" in workspace
+    assert "an order sent from `on_start` is held to it too" in stages
+    assert "resumes it when its own first point falls in" not in workspace
+    assert "resumes when its first point falls in it" not in stages
+    assert "does not carry to the other at a promotion or a demotion" in workspace
+    assert "The week keeps its bounds as it keeps its threshold" in workspace
+    assert "with another `opens` leaves a week struck under the old reading in force" in workspace
+    assert "the new reading's week holds the stop, whichever way the reading moved" in workspace
+    assert "so the `stops` line counts two weeks over the span they share" in workspace
+    assert "falls later in the week than the old" not in workspace
+    assert "a week the target had stopped stays stopped" in stages
+    for text in (workspace, stages):
+        assert "opens flat at the capital with no stopped week" not in text
+        assert "seeded with nothing" not in text
+
+
+def test_the_pages_say_the_fill_path_replays_the_runner_s_splits_and_holdings() -> None:
+    """A run records the splits its venue applied, and the fill path replays them and sets
+    every position to the runner's holdings at each end (`tests/criteria/test_gates.py`,
+    `tests/nautilus/backtest/test_splits.py`): the gate row, the measurement and the
+    `research show` row say so."""
+    gates = prose(section(page("concepts.md"), "What a card must satisfy"))
+    concepts = prose(page("concepts.md"))
+    assert "each split the venue applied to a held position is replayed" in gates
+    assert "every position is replaced by what the runner held there" in gates
+    assert "under zero where that was" in gates
+    assert "its path holds a split's lost shares until the next end" in gates
+    assert "A run whose venue applied a split to a position it held keeps each as" in concepts
+    assert "the ratio of the split the venue's event names" in concepts
+    assert "how many (`fills_before`), which come first among them in `fills`" in concepts
+    assert "after the fills of its name the venue matched before it there" in gates
+    assert "and `fills_before` where the venue matched some of that instant's fills" in (
+        prose(page("cli.md"))
+    )
+    assert "says so (`below_zero`), since its notional is an absolute" in concepts
+    cli = prose(page("cli.md"))
+    assert "`adjustments` — `ts_ns`, `instrument_id`, `qty`, `paid` and `ratio` each" in cli
+    assert "a holding in `held` whose mark was under zero carrying `below_zero: true`" in cli
+
+
+def test_the_pages_say_a_period_is_read_in_the_shares_held_at_its_end() -> None:
+    """The runner restates a split name's prices into the era in force at each period end
+    (`tests/nautilus/backtest/test_split_basis.py`): the gate row and the workspace page say
+    so; the concepts page states what still reads a split name's price in the old count — the
+    stage's end-of-window book, the quote a fill is read against, two gates, a trade's ledger
+    and the two code paths under a latency — and the workspace page that the key plays no part
+    in it."""
+    gates = prose(section(page("concepts.md"), "What a card must satisfy"))
+    concepts = prose(page("concepts.md"))
+    workspace = prose(page("workspace.md"))
+    assert "read in the shares held at the end, so a low printed before a split" in gates
+    assert "the runner marks it the same way at a period end" in concepts
+    actions = prose(section(page("concepts.md"), "Corporate actions"))
+    assert "**A period is read in the shares held at its end.**" in actions
+    assert "printed past the split's instant reaches it" in actions
+    assert "at the instant that point was published, and the runner books the split" in actions
+    assert "read off the stage's or the book's feed, not their own" in actions
+    assert "a point the node never released was never handed to the venue" in actions
+    assert "The runner reads a period in the shares held at its end." in workspace
+    assert "a stage-mate's or another member's — at the instant that point was published" in (
+        workspace
+    )
+    assert "an eve's daily bar published after the midnight it is stamped at" in workspace
+    assert "a point a halt left unreleased was never handed to the venue" in workspace
+    assert "read in the shares held at the end, so a price printed before a split" in workspace
+    assert "`corporate_actions` plays no part in it, and in nothing else at run time" in workspace
+    assert "values the restated shares at the old count's price" in actions
+    for still in (
+        "is compared with a quote in the old count",
+        "count a position from its fills alone",
+        "match each split adjustment to the latest split of its name effective at or before",
+        "land a command due at an instant at different points",
+    ):
+        assert still in concepts, still
+
+
+def test_the_pages_say_a_record_kept_for_a_split_alone_keeps_no_point() -> None:
+    """A record a run keeps for a split alone is heard on the bus and loads no venue half
+    (`Struck.points`; `tests/nautilus/backtest/test_split_basis.py`), so it keeps no point and
+    no fill's priced instant. `_refuse_members`, `execute_book` and `sandbox.attach` once said
+    a book's venues and a stage's kept each name's last point in it wherever a split was
+    declared."""
+    from kanso.nautilus import book, sandbox
+
+    refused = prose(book._refuse_members.__doc__ or "")
+    runner = prose(book.execute_book.__doc__ or "")
+    attach = prose(sandbox.attach.__doc__ or "")
+    assert "keeps that record only where a split is declared" not in refused
+    assert "then only the order its bus carried the fills and the splits in" in refused
+    assert "with no point and no fill's priced instant (`Struck.points`)" in refused
+    assert "venues keep wherever a split is declared" not in runner
+    assert "hears on its bus alone" in runner
+    assert "it keeps no point and no fill's priced instant (`Struck.points`)" in runner
+    assert "given `struck`, keeping each name's last point" not in attach
+    assert "where the record keeps points (`Struck.points`" in attach
+    assert "A record kept for a split alone keeps no point." in attach
+
+
+def test_the_restart_seed_is_said_as_it_is_read() -> None:
+    """The seed is the week the newest window that had one open left (`records.target_seed`),
+    a newer idle window passed over (`tests/portfolio/test_records.py`), where several
+    docstrings once said the strategy's last window; and a week a halt ended marks each name at
+    the last price the sleeve was handed of it, a fill struck after that price included
+    (`tests/portfolio/test_stage_run.py`), where `_target_record` once said a fill handed no
+    price after was marked at its own."""
+    from kanso.criteria import integrity
+    from kanso.nautilus import backtest, cross_section, node, strategy
+
+    sources = {
+        "RunRequest": prose(backtest.RunRequest.__doc__ or ""),
+        "Placement.target_seed": prose(
+            inspect.getsource(node.Placement).split("target_seed:")[1].split("@property")[0]
+        ),
+        "cross_section.target": prose(cross_section.target.__doc__ or ""),
+        "DENIED_TARGET": prose(
+            inspect.getsource(integrity).split("\nDENIED_TARGET: Final")[1].split('"""')[1]
+        ),
+        "strategy": prose(strategy.__doc__ or ""),
+        "_target_resume": prose(strategy.KansoStrategy._target_resume.__doc__ or ""),
+    }
+    for name, text in sources.items():
+        assert "last window on the stage" not in text, name
+        assert "the last window of the same strategy" not in text, name
+        assert "newest window" in text, name
+    halted = prose(strategy.KansoStrategy._target_record.__doc__ or "")
+    assert "at the fill's own" not in halted
+    assert "a fill struck after that price at that price" in halted
+    assert "at all at its own split-aware cost" in halted
+
+
+SCANS = frozenset({"check", "clashes", "scan"})
+"""What `kanso.criteria.integrity` scans a strategy's bytes with."""
+
+
+def imports_a_scan(node: ast.AST) -> bool:
+    """Whether the node imports the integrity module, or a scan from it."""
+    if isinstance(node, ast.Import):
+        return any(alias.name == "kanso.criteria.integrity" for alias in node.names)
+    if not isinstance(node, ast.ImportFrom):
+        return False
+    names = {alias.name for alias in node.names}
+    return "integrity" in names or (
+        (node.module or "").endswith("integrity") and bool(SCANS & names)
+    )
+
+
+def scanning() -> tuple[set[str], set[str]]:
+    """The modules of the package that import a scan of a strategy's bytes, and those that
+    hand the `strategy_integrity` gate a lane directory, without which it skips."""
+    package = ROOT / "src"
+    imports: set[str] = set()
+    lanes: set[str] = set()
+    for path in sorted((package / "kanso").rglob("*.py")):
+        parts = path.relative_to(package).with_suffix("").parts
+        module = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if imports_a_scan(node):
+                imports.add(module)
+            elif isinstance(node, ast.Call) and any(
+                keyword.arg == "lane_dir" for keyword in node.keywords
+            ):
+                lanes.add(module)
+    return imports, lanes
+
+
+def test_the_pages_name_every_step_that_runs_older_stored_bytes_unscanned() -> None:
+    """Of a card's or a version's stored bytes, only the baseline a research run begins from is
+    scanned again: the scans are imported by the research loop, by the `strategy_integrity`
+    gate — which skips without a lane directory, and only the research loop hands it one — by
+    the two commands that read the workspace's own files, by exploration, which scans an
+    answer's seed before it runs as the parent's card and refuses bytes the workspace already
+    stores, so it runs none of them, and by a sleeve book's card, which scans every member's
+    stored bytes again as the book's `strategy_integrity` and runs none of them either. So
+    certification — a book's included, which runs its members as stored — composition, a
+    deploy's measurement, a replay, a stage and a construct's research on its host run them as
+    stored. The concepts page and the release note name each of those steps, what bytes made
+    before `session` was the base's do there, and the way back: `kanso research end` first
+    while a run is active, and `--from-workspace`, which clears the hypothesis's `best`. They
+    say research meets the raise where the scan does not read the binding, as
+    `tests/research/test_loop.py` shows it does."""
+    imports, lanes = scanning()
+    assert imports == {
+        "kanso.cli.doctor",
+        "kanso.criteria.gates",
+        "kanso.hyp.validate",
+        "kanso.research.book",
+        "kanso.research.explore",
+        "kanso.research.loop",
+    }
+    assert lanes == {"kanso.research.loop"}
+
+    concepts = prose(section(page("concepts.md"), "Delivery"))
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    assert "kanso scans again only those a research run begins from, at its baseline" in concepts
+    assert (
+        "Every other step runs them as they were stored: certification (`kanso cert run`), "
+        "composition (`kanso strat compose`, and the one that follows a passing certificate), "
+        "the measurement a deploy, a promotion or a demotion makes again of a version at another "
+        "share, a replay, a stage, and the research of a construct attached to a version, which "
+        "runs the host's bytes beside its own"
+    ) in concepts
+    assert (
+        "or in a class before `KansoStrategy` in its method resolution order, such as a mixin "
+        "listed before it — keeps its own"
+    ) in concepts
+    assert "one in a mixin listed after `KansoStrategy` included, raises at that assignment" in (
+        concepts
+    )
+    assert (
+        "ends its run if one is active (`kanso research end ID`), renames the name in "
+        "`hypotheses/<id>/strategy.py`, and begins again with `kanso research begin ID "
+        "--from-workspace`, which starts from that file and clears the hypothesis's `best`"
+    ) in concepts
+    assert "(`kanso strat retire STRATEGY@V`)" in concepts
+    assert (
+        "kanso scans again only those a research run begins from; certification, composition, "
+        "the measurement a deploy, a promotion or a demotion makes again at another share, a "
+        "replay, a stage and the research of a construct attached to a version run them as stored"
+    ) in changelog
+    assert (
+        "end its run if one is active (`kanso research end ID`), rename the name in "
+        "`hypotheses/<id>/strategy.py` and begin again with `kanso research begin ID "
+        "--from-workspace`, which also clears its `best`; retire such a version with "
+        "`kanso strat retire STRATEGY@V`"
+    ) in changelog
+    assert "Certification, a replay and a stage run" not in concepts + changelog
+    assert "never meets that raise" not in concepts
+    assert "refused at its baseline's scan instead" not in changelog
+    assert (
+        "A sleeve's research meets that raise only where the scan does not read the binding"
+    ) in concepts
+    assert (
+        "one that assigns it another way, through another name for `self` say, raises at its "
+        "baseline, which refuses the run naming the error"
+    ) in concepts
+    assert (
+        "a sleeve's research is refused at its baseline instead: by the scan, naming the name, "
+        "where the best binds it as `self.session = …` or in a class body, and by the raise "
+        "where it assigns it another way"
+    ) in changelog
 
 
 def test_the_pages_say_kanso_checks_each_name_s_book_itself_of_every_point() -> None:
@@ -488,8 +1380,7 @@ def test_the_pages_say_kanso_checks_each_name_s_book_itself_of_every_point() -> 
 
 def test_the_pages_say_a_day_s_volume_is_struck_with_the_instrument_s_multiplier() -> None:
     """A bar counts the instrument's unit and a fill is `qty x px x multiplier`; the pages
-    say the capacity gate reads a day's volume in the same unit, and the backlog row that
-    recorded a perpetual's contracts compared against its fills' notional is closed."""
+    say the capacity gate reads a day's volume in the same unit."""
     concepts = prose(page("concepts.md"))
     assert "The volume a certification holds a day's fills to is the same product." in concepts
     assert (
@@ -501,10 +1392,6 @@ def test_the_pages_say_a_day_s_volume_is_struck_with_the_instrument_s_multiplier
         line for line in page("cli.md").splitlines() if line.startswith("| `kanso cert run")
     )
     assert "each day's volume struck as `volume x close x multiplier`" in cert_run
-    backlog = next(line for line in page("backlog.md").splitlines() if line.startswith("| 113 |"))
-    assert backlog.split("|")[3].strip().startswith("~~`capacity_vs_adv` compared")
-    assert "**closed**: the certifier strikes each day's volume with the multiplier" in backlog
-    assert "`kanso cert plan ID --replan` mints the next plan version" in backlog
 
 
 def test_the_pages_state_the_venue_model_s_precedence_and_its_five_origins() -> None:
@@ -697,6 +1584,103 @@ def test_the_pages_state_the_band_a_paper_window_is_judged_by_and_its_coverage()
         assert f"(`{name}`" in certification, name
 
 
+def test_the_pages_state_the_forward_check_and_every_key_its_evidence_records() -> None:
+    """The forward check fails until it can judge, never skips, and the monitoring section
+    names every key its evidence carries, from the gate's own output."""
+    from kanso.criteria.gates.forward_holdout import gate
+    from tests.monitor.builders import gate_context, stage_record
+
+    promotion = prose(section(page("concepts.md"), "Promotion and demotion"))
+    assert "The forward window is an extra check, never a replacement." in promotion
+    assert "Before that the gate **fails** — it does not skip" in promotion
+    monitoring = prose(section(page("cli.md"), "Monitoring"))
+    evidence = gate.evaluate(
+        gate_context(params={"resolve": 1.0, "min_fraction": 0.0}, record=stage_record())
+    ).evidence
+    for key in set(evidence) - {"objective", "expected", "resolve", "min_fraction"}:
+        assert f"`{key}`" in monitoring, key
+
+
+def test_the_pages_say_what_the_forward_check_reads_and_what_it_leaves_promotable() -> None:
+    """The monitor joins every window a version closed on a stage (`kanso.monitor.realised`),
+    so a redeploy restarts nothing; a pass marks and never unmarks, so a version marked
+    before the gate existed stays `promotable`; both paper gates are required; and the demo's
+    `cert plan` and `inbox` transcripts carry what this kanso prints for them."""
+    concepts, cli = page("concepts.md"), page("cli.md")
+    promotion = prose(section(concepts, "Promotion and demotion"))
+    monitoring = prose(section(cli, "Monitoring"))
+    promote = prose(next(line for line in cli.splitlines() if line.startswith("| `kanso promote")))
+
+    for text in (promotion, monitoring):
+        assert "a redeploy adds a window and restarts nothing" in text
+        assert "a redeploy restarts it" not in text
+    assert "every plan carries two, both required: `paper_forward` and `forward_holdout`" in (
+        promotion
+    )
+    assert "one marked before it stays `promotable` (below), and `promote --live` takes it" in (
+        promotion
+    )
+    assert "one already `promotable` before this release stays so, and this command takes it" in (
+        promote
+    )
+    plan_block = concepts[concepts.index("$ kanso cert plan demo_mr ") :].split("```")[0]
+    lines = [line.split()[0] for line in plan_block.splitlines()[1:] if line.strip()]
+    assert lines == ["power", "forward", "warning"], lines
+    assert "passed every paper gate (paper_forward, forward_holdout)" in concepts
+
+
+def test_the_pages_say_which_objectives_the_forward_check_drops_an_earlier_trade_under() -> None:
+    """`_forward` drops a trade opened before the forward start from `trades`, which only a
+    per-trade edge reads; a returns objective counts every period from the start, whatever was
+    open across it. Every page that says what the check credits says which, and none says no
+    trade opened before the start is counted at all."""
+    from kanso.criteria.gates import forward_holdout
+
+    texts = {
+        "concepts": prose(page("concepts.md")),
+        "cli": prose(section(page("cli.md"), "Monitoring")),
+        "CHANGELOG": prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8")),
+        "gate": prose(str(forward_holdout.__doc__)),
+    }
+    for name, text in texts.items():
+        assert "per-trade objective" in text, name
+        assert "returns objective" in text, name
+        assert "closed inside a period not counted" in text, name
+    for unscoped in (
+        "nor with a trade that opened before it or a period",
+        "A trade opened before that midnight is not counted",
+        "on — no trade opened before it,",
+        "A trade opened before it is not counted, wherever it closed.",
+    ):
+        assert all(unscoped not in text for text in texts.values()), unscoped
+
+
+def test_the_pages_state_no_forward_wait_and_no_fresh_memory_the_code_does_not_keep() -> None:
+    """A best at or below zero is one research's estimate states no forward wait from, not one
+    no window judges: the gate judges the certified value. An open run keeps the pins it began
+    under across an upgrade, so the proposer's memory starts afresh only at each hypothesis's
+    next run. `cert run` refuses a plan short of either paper gate, and the monitor's outcome is
+    quoted as it prints it."""
+    from kanso.certify.plan import Forward
+
+    cli = page("cli.md")
+    skill = (ROOT / "src/kanso/skills/kanso-certify/SKILL.md").read_text(encoding="utf-8")
+    for name, text in {"cli": cli, "skill": skill, "Forward": str(Forward.__doc__)}.items():
+        stated = prose(text)
+        assert "no forward window judges" not in stated, name
+        assert "which it never judges" not in stated, name
+        assert "at or too near zero to state a wait from" in stated, name
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    entry = next(line for line in changelog.splitlines() if "before it is promotable.**" in line)
+    assert "start afresh from the upgrade" not in entry
+    assert "from each hypothesis's first run begun after the upgrade" in entry
+    assert "a run left open across the upgrade keeps its pins and its window" in entry
+    run_row = next(line for line in cli.splitlines() if line.startswith("| `kanso cert run"))
+    assert "`paper_forward` and `forward_holdout`, each with both its parameters" in run_row
+    monitoring = prose(section(cli, "Monitoring"))
+    assert "``its plan lacks forward_holdout; run `kanso cert plan ID --replan` ``" in monitoring
+
+
 def test_the_concepts_page_says_the_venue_holds_every_point() -> None:
     """The engine's top-of-book venue ignored a quote or a print stamped before its book's
     last update while the sleeve was handed it; the page says the venue now applies it, and
@@ -735,8 +1719,8 @@ def test_the_pages_say_a_point_is_credited_to_each_order_it_fills() -> None:
 
 def test_the_concepts_page_says_where_the_two_paths_part_and_what_it_costs_parity() -> None:
     """The paths part wherever a command lands, a quote or a print being matched again on the
-    research path alone (`docs/backlog.md` row 154), not only where a print stands as the book;
-    and a sleeve that acts on its fills then fails `parity_replay`, more often since v0.15.0.
+    research path alone, not only where a print stands as the book; and a sleeve that acts on
+    its fills then fails `parity_replay`, more often since v0.15.0.
     Under the print rules they do not part where a sleeve sends no cancel (v0.15.0), and the
     pages say so no more broadly than it was measured."""
     delivery = prose(section(page("concepts.md"), "Delivery"))
@@ -904,32 +1888,39 @@ def test_spelled_numbers_read_as_the_test_expects(word: str, number: int) -> Non
     assert spelled(word) == number
 
 
-def test_a_backlog_count_the_readme_states_is_the_count_the_table_holds() -> None:
-    """The README may describe the backlog without counting it; a count it states must hold."""
-    rows = [
-        line.split("|")[1:4]
-        for line in page("backlog.md").splitlines()
-        if re.match(r"\| \d+ \|", line)
-    ]
-    closed = sum(1 for _, _, item in rows if item.strip().startswith("~~"))
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    stated = re.search(r"([a-z-]+) entries, ([a-z-]+) of them open", readme)
-    if stated is None:
-        return
-    assert (spelled(stated[1]), spelled(stated[2])) == (len(rows), len(rows) - closed)
+POINTERS: Final = (
+    re.compile(r"backlog[.]md|docs[/]backlog", re.IGNORECASE),
+    re.compile(r"backlog[ ](?:rows?|entr(?:y|ies))\b", re.IGNORECASE),
+    re.compile(r"(?<![\w`])[Rr]ows? \d{1,3}\b"),
+)
+"""A pointer at a record of limitations kept apart from the pages: its file, or one of its
+rows by name or by number. None of the three matches its own spelling here."""
 
 
-def test_every_backlog_row_has_its_own_number_and_follows_the_one_before() -> None:
-    """Rows are cited by number — from other rows, from these tests, from pull requests — so
-    two branches that each opened the next row must not both land it: a reader handed a
-    number would find two rows, and a test asking for the first would read the wrong one."""
-    numbers = [
-        int(line.split("|")[1])
-        for line in page("backlog.md").splitlines()
-        if re.match(r"\| \d+ \|", line)
+def test_no_page_docstring_skill_template_or_test_points_at_a_record_kept_elsewhere() -> None:
+    """A known limitation is stated on the `docs/` page that documents the behaviour it limits,
+    beside that behaviour, so nothing points at a list of them kept apart: not a page, a
+    docstring, a skill, a template, a test, nor a changelog line not yet released. A released
+    entry is history and is not read. The scan reads files and runs nothing."""
+    assert not (DOCS / "backlog").with_suffix(".md").exists()
+    sources = [ROOT / "README.md", ROOT / "AGENTS.md", *DOCS.rglob("*.md")]
+    sources += (ROOT / "skills").rglob("*.md")
+    for suffix in ("py", "md", "yaml", "toml"):
+        sources += (ROOT / "src" / "kanso").rglob(f"*.{suffix}")
+    sources += (ROOT / "tests").rglob("*.py")
+    texts = {path.relative_to(ROOT).as_posix(): path.read_text("utf-8") for path in sources}
+    assert {"src/kanso/nautilus/node.py", "tests/docs/test_pages.py"} <= set(texts)
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    texts["CHANGELOG.md, Unreleased"] = changelog.split("\n## Unreleased", 1)[1].split("\n## ")[0]
+    # a comment wrapped over lines is read as one sentence, as a page's prose is
+    joined = {name: prose(re.sub(r"\n\s*#", "\n", text)) for name, text in texts.items()}
+    found = [
+        f"{name}: {text[max(hit.start() - 60, 0) : hit.end() + 20]}"
+        for name, text in joined.items()
+        for pointer in POINTERS
+        for hit in pointer.finditer(text)
     ]
-    assert len(numbers) == len(set(numbers))
-    assert numbers == sorted(numbers)
+    assert found == []
 
 
 def test_the_repair_budget_the_cli_page_states_is_the_one_the_driver_enforces() -> None:
@@ -964,47 +1955,33 @@ def test_the_pages_define_the_plateau_around_an_edge_and_the_bootstrap_on_both_i
 ):
     """A fraction of a loss lies above the loss, so the pages say the plateau fails a
     non-positive objective before moving anything, that a failed window spares its
-    backtests, and that the bootstrap judges the band it records; the three backlog rows
-    that recorded a certificate right by accident are closed in place."""
+    backtests, and that the bootstrap judges the band it records."""
     concepts = prose(section(page("concepts.md"), "Certification, the plan and the certificate"))
     assert (
         "An unperturbed objective at or below zero therefore fails the gate before any "
         "parameter is moved" in concepts
     )
-    assert "The plateau and the latency stress are judged after every other cert gate" in concepts
+    assert (
+        "The plateau, the latency stress and `entry_timing` are judged after every other cert gate"
+        in concepts
+    )
     assert "A window gate that judged nothing spares nothing." in concepts
     assert "`bootstrap` judges both of the numbers it records" in concepts
     assert "a band that lies at or below zero says the population of trades carries no edge" in (
         concepts
     )
     cli = prose(page("cli.md"))
-    assert "once `embargoed_window` has failed it is recorded as skipped with the reason" in cli
-    rows = {
-        114: (
-            "~~`param_plateau` set its floor at a fraction of the unperturbed objective",
-            "fails an unperturbed objective at or below zero before any parameter is moved",
-        ),
-        115: (
-            "~~A certification ran the plateau's perturbation backtests after",
-            "judges `param_plateau` after every other cert gate",
-        ),
-        116: (
-            "~~`bootstrap` passed on the drawdown alone",
-            "a ninety-percent band that lies at or below zero fails the gate whatever the drawdown",
-        ),
-    }
-    for number, (claim, closure) in rows.items():
-        row = next(
-            line for line in page("backlog.md").splitlines() if line.startswith(f"| {number} |")
-        )
-        assert claim in row and "**closed.**" in row and closure in row, number
+    assert (
+        "`param_plateau`, `latency_stress` and `entry_timing` are judged after every other cert "
+        "gate, and once `embargoed_window` has failed each is recorded as skipped with the reason"
+        in cli
+    )
 
 
 def test_the_pages_say_a_stall_certifies_in_a_child_held_to_the_lane_s_share() -> None:
     """A lane that certified in its own process kept what the windows cost and stopped
     answering `SIGTERM`; the pages say where a stall's certification is made, what bounds it,
-    what records its cost, and that a lane stops whatever it ran, and both backlog rows that
-    recorded the two defects are closed in place."""
+    what records its cost, and that a lane stops whatever it ran."""
     lanes = prose(section(page("concepts.md"), "Run, lane and the envelope"))
     assert "A stall's certification is a child held to the same figure" in lanes
     assert "(`cert_peak_mem_gb`, `cert_wall_s`)" in lanes
@@ -1018,21 +1995,11 @@ def test_the_pages_say_a_stall_certifies_in_a_child_held_to_the_lane_s_share() -
         line for line in page("cli.md").splitlines() if line.startswith("| `kanso research stop")
     )
     assert "a stall's certification in flight is killed the same way" in stop
-    for number, opening in (
-        ("119", "~~A stall's certification ran in the lane's own process"),
-        ("120", "~~A lane that had replayed a parity on a node no longer answered `SIGTERM`~~"),
-    ):
-        row = next(
-            line for line in page("backlog.md").splitlines() if line.startswith(f"| {number} |")
-        )
-        assert row.split("|")[3].strip().startswith(opening)
-        assert "**closed.**" in row
 
 
 def test_the_pages_say_a_lane_runs_its_benchmark_hold_in_a_child() -> None:
     """The hold a benchmark objective differences against was the one whole-window run a lane
-    still made in its own process; the pages say a child runs it as a card is run, and the
-    backlog closes the row that recorded it and the open half of the row before it."""
+    still made in its own process; the pages say a child runs it as a card is run."""
     lanes = prose(section(page("concepts.md"), "Run, lane and the envelope"))
     assert "it makes no run in its own process" in lanes
     assert "the hold a benchmark objective differences against" in lanes
@@ -1040,21 +2007,11 @@ def test_the_pages_say_a_lane_runs_its_benchmark_hold_in_a_child() -> None:
     assert "it is the same run, element by element, as the lane made of it" in lanes
     hold = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
     assert "each card of a run (once per run, in a child of the lane as a card is" in hold
-    rows = {
-        line.split("|")[1].strip(): line
-        for line in page("backlog.md").splitlines()
-        if re.match(r"\| 1(19|21) \|", line)
-    }
-    item = rows["121"].split("|")[3].strip()
-    assert item.startswith("~~The hold a benchmark objective differences against was run in")
-    assert "in the lane's own process~~ **closed.**" in item
-    assert "a child runs it now (row 121)" in rows["119"].split("|")[5]
 
 
 def test_the_pages_say_the_monitor_demotes_in_a_child() -> None:
     """A monitor pass that demoted ran its stages' nodes in a process that runs all day; the
-    pages say a child makes it, that a stop leaves it to finish, and the backlog closes the
-    row that recorded it and the open half of the row before it."""
+    pages say a child makes it, and that a stop leaves it to finish."""
     stages = prose(section(page("concepts.md"), "Stages"))
     assert "**except a demotion the monitor makes**, which runs in a child of the monitor" in stages
     moves = prose(section(page("concepts.md"), "Promotion and demotion"))
@@ -1068,15 +2025,6 @@ def test_the_pages_say_the_monitor_demotes_in_a_child() -> None:
         line for line in page("cli.md").splitlines() if line.startswith("| `kanso research stop")
     )
     assert "A demotion the monitor is making is not: it is left to finish" in stop
-    rows = {
-        line.split("|")[1].strip(): line
-        for line in page("backlog.md").splitlines()
-        if re.match(r"\| 12[12] \|", line)
-    }
-    item = rows["122"].split("|")[3].strip()
-    assert item.startswith("~~A monitor pass that demoted a version ran its stages' nodes in")
-    assert "the monitor's own process~~ **closed.**" in item
-    assert "a child makes the monitor's demotion now (row 122)" in rows["121"].split("|")[5]
 
 
 def test_the_screen_ranges_the_docs_state_are_the_library_s() -> None:
@@ -1120,19 +2068,19 @@ def test_every_cost_key_is_described_on_the_workspace_page_and_named_in_the_temp
         assert re.search(rf"^#\s+{name}:", template, re.M), name
 
 
-def test_the_pages_say_what_slippage_ticks_charges_and_which_row_it_narrows() -> None:
+def test_the_pages_say_what_slippage_ticks_charges_and_what_it_leaves_open() -> None:
     """The key is the taker's tick over the touch, charged in the instrument's own increment and
-    never past an order's limit; the backlog row it narrows says which half it closed."""
+    never past an order's limit; the page says what it leaves open: it does not know what the
+    venue already did to the price."""
     costs = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
     assert "pays `slippage_ticks` times the instrument's price increment on each share" in costs
     assert "A fill the venue reports as a maker's never pays it" in costs
     assert "an order that carries a limit is never charged past it" in costs.lower()
-    assert "(`docs/backlog.md` row 157)" in costs
-    row = next(line for line in page("backlog.md").splitlines() if line.startswith("| 157 |"))
-    item = row.split("|")[3].strip()
-    assert item.startswith("~~The tick a taker pays over the touch could be stated only as a")
-    assert "~~ **narrowed in v0.15.0**: `costs.slippage_ticks`" in item
-    assert "Still open:" in item
+    assert "So it does not know what the venue already did to the price" in costs
+    assert "pays that increment in its price and the stated ticks on top" in costs
+    assert "a fill at an official open or close, which has no touch, pays them as any taker's" in (
+        costs
+    )
 
 
 def _print_rule_block() -> dict[str, object]:
@@ -1174,6 +2122,80 @@ def test_the_workspace_page_s_block_for_the_operator_s_rule_validates_as_stated(
     )
 
 
+def test_the_workspace_page_s_dated_block_resolves_as_shown_and_charges_what_it_says() -> None:
+    """The dated table an operator copies resolves as written, and a bar the page says pays
+    `open` pays the open's width of the row the page says is in force."""
+    from datetime import UTC, datetime
+
+    from kanso.nautilus.costs import dated_half_spread
+    from kanso.schemas import CostsOverride, resolve_venue_model
+
+    hypotheses = section(page("workspace.md"), "`hypotheses/<id>/`")
+    start = hypotheses.index(
+        "```yaml\ncosts:\n  commission_bps: 0.0\n  slippage_bps: 1.0\n  spread: dated"
+    )
+    block = yaml.safe_load(hypotheses[start:].split("```")[1].removeprefix("yaml\n"))["costs"]
+    rows = resolve_venue_model(
+        "SIM", hypothesis_costs=CostsOverride.model_validate(block)
+    ).costs.dated
+    assert rows is not None
+    opened = int(datetime(2024, 7, 2, 13, 33, tzinfo=UTC).timestamp()) * 1_000_000_000  # 09:33 EDT
+
+    assert dated_half_spread(rows, "DEMO.SIM", opened) == pytest.approx(8 / 2 / 10_000)
+    text = prose(hypotheses)
+    assert "`open` the bars stamped 09:31 to 09:35" in text
+    assert "The instant is the price's, never the fill's" in text
+    assert "They are stated in the hypothesis's own `costs` and nowhere else" in text
+
+
+def test_the_pages_say_a_daily_close_under_charges_a_row_whose_rth_is_wider_than_both_ends() -> (
+    None
+):
+    """A daily bar is stamped at the next New York midnight, so a fill at its close pays the
+    overnight width, the larger of its row's `pre` and `post`, and the reserve beside it reads
+    that width. A row's parts are held to no order, so a row whose `rth` is wider than both is
+    admitted and charged less at a daily close than at the regular close, fill and reserve
+    alike; the workspace page says so, and claims no over-charge the code does not keep."""
+    from kanso.nautilus.costs import dated_half_spread, dated_part, dated_reserve_bps
+    from kanso.schemas import CostsOverride, resolve_venue_model
+
+    block = {
+        "spread": "dated",
+        "dated": [
+            {
+                "instrument": "DEMO.SIM",
+                "from": "2024-01-01",
+                "pre": 5.0,
+                "open": 12.0,
+                "rth": 9.0,
+                "post": 4.0,
+                "n_sessions": 5,
+                "n_open": 25,
+            }
+        ],
+    }
+    rows = resolve_venue_model(
+        "SIM", hypothesis_costs=CostsOverride.model_validate(block)
+    ).costs.dated
+    assert rows is not None
+    daily = int(datetime(2024, 3, 2, tzinfo=NEW_YORK).timestamp()) * 1_000_000_000
+    close = int(datetime(2024, 3, 1, 16, tzinfo=NEW_YORK).timestamp()) * 1_000_000_000
+
+    assert dated_part(daily) == ("overnight", date(2024, 3, 1))
+    assert dated_part(close) == ("rth", date(2024, 3, 1))
+    assert dated_half_spread(rows, "DEMO.SIM", daily) == pytest.approx(5 / 2 / 10_000)
+    assert dated_half_spread(rows, "DEMO.SIM", close) == pytest.approx(9 / 2 / 10_000)
+    assert dated_reserve_bps(rows, "DEMO.SIM", daily) == 5.0
+    assert dated_reserve_bps(rows, "DEMO.SIM", close) == 9.0
+    hypotheses = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
+    assert (
+        "pays the larger of `pre` and `post`, which is less than `rth` where a row states its "
+        "`rth` wider than both; no rule holds a row's parts to an order"
+    ) in hypotheses
+    assert "is under-charged at a daily close, fill and reserve alike" in hypotheses
+    assert "never an under-charge" not in hypotheses
+
+
 def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> None:
     costs = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
     assert (
@@ -1184,7 +2206,10 @@ def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> No
     assert "A print at its price fills it only once the size ahead of it there has traded" in costs
     assert "`print_through_whole` is the same rule with the other reading" in costs
     assert "so a buy limit never pays above its limit" in costs
-    assert "`docs/backlog.md` row 158 records each" in costs
+    assert (
+        "sizes a clip down to the displayed size are approximated: a taker whose first point after "
+        "its delay is a print fills on the quote before it"
+    ) in costs
     assert "under `limit_fill: print_through` a command due by a print's instant lands before" in (
         costs
     )
@@ -1199,16 +2224,48 @@ def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> No
     assert "With cancels the paths can still part" in delivery
     assert "The venue no longer parts the two code paths" not in delivery
     assert "a print that trades strictly outside that quote ends it" in delivery
-    rows = {
-        line.split("|")[1].strip(): line
-        for line in page("backlog.md").splitlines()
-        if re.match(r"\| 1(51|58) \|", line)
-    }
-    assert "v0.15.0 reaches the fill under `limit_fill: print_through`" in rows["151"]
-    assert "133 of 4,456 market orders, and 26 of them" in rows["158"]
-    assert "A marketable limit's rest past the displayed size is neither sized down" in rows["158"]
-    assert "Four parts of a taker rule" in costs and "row 158 records each" in costs
+    assert "133 of 4,456 market orders, 26 of them priced otherwise" in costs
+    assert "a marketable limit's rest past the displayed size is not sized down" in costs
     assert "The quote in force is the last one the venue applied, until a print trades" in costs
+
+
+def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
+    """A print's terms move which prints fill a resting order and nothing else, and the pages say
+    what that leaves: a late print still moves the sleeve and the marks
+    (`tests/data/adapters/massive/test_conditions.py`), a record that amends a print is still
+    read as one, a print outside the quote ends it whatever its terms
+    (`tests/nautilus/test_tape.py::test_an_unlit_print_fills_nothing_and_moves_no_queue_and_
+    still_ends_the_quote`), so a card that rests no order reads a tape with terms as one without
+    (`tests/nautilus/backtest/test_print_terms.py`), and a stage reads a print as lit unless it
+    replays the catalog under a snapshot that pins the print's terms: the runner's `termed`,
+    which reads the catalog, is the one place a print is handed on unlit, so a broker's live
+    feed hands on none."""
+    adapters = prose(page("adapters.md"))
+    assert "Nor does `massive_trades` drop a print by its conditions" in adapters
+    assert "moves the sleeve and the marks like any other" in adapters
+    assert "a print outside the quote in force still ends it, whatever its terms" in adapters
+    assert "13,842 cancel and 1,804 correction records" in adapters
+    assert "Whether the request path serves such records was not measured" in adapters
+    costs = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
+    assert (
+        "a card that rests no order and takes no more than a quote shows reads a tape with terms "
+        "exactly as it reads one without"
+    ) in costs
+    assert "A live feed hands a stage plain prints, which it reads as lit" in costs
+    assert "only where the version's snapshot pins them over the stage's days" in costs
+    assert "fills more often on its stage than in its certificate" in costs
+    assert (
+        "a market order's rest past the displayed size — what the quote shows less what the "
+        "sleeve's earlier takers took from it — walks one increment"
+    ) in costs
+    concepts = prose(page("concepts.md"))
+    assert "`massive_print_terms` keeps both beside each print as `print_terms`" in concepts
+    built = {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "src" / "kanso").rglob("*.py")
+        if re.search(r"(?<!class )\bUnlit\(", path.read_text(encoding="utf-8"))
+    }
+    assert built == {"src/kanso/nautilus/backtest.py"}
 
 
 def test_no_page_says_nothing_kanso_loads_reaches_the_level_one_fill() -> None:
@@ -1308,7 +2365,127 @@ def test_the_pages_say_a_second_exit_past_the_rate_leaves_an_exit_rule_s_owed_ex
     the first is owed replaces it rather than adding to it — but not an exit rule's, which its
     host's ask neither replaces nor adds to, as the replay tests pin on both paths
     (`test_an_exit_rule_s_owed_exit_is_not_replaced_by_its_host_s`)."""
-    for name in ("workspace.md", "backlog.md"):
-        said = prose(page(name))
-        assert "replaces it rather than adding to it" in said, name
-        assert "unless the first was an exit rule's, which its host's ask neither" in said, name
+    said = prose(page("workspace.md"))
+    assert "replaces it rather than adding to it" in said
+    assert "unless the first was an exit rule's, which its host's ask neither" in said
+
+
+def test_the_pages_say_how_forward_looks_are_counted_and_that_they_move_no_bar() -> None:
+    """Every read of a forward window is in `state.db`, which the forward looks are counted
+    from, so deleting it forgets every look it counted; the concepts page says what a look at
+    the forward window is, what its one exemption is, how looks are counted and what is not
+    counted; the replay rows name what each command prints; and looks across lineages are
+    said to go uncounted."""
+    concepts = prose(page("concepts.md"))
+    cli = prose(page("cli.md"))
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    assert "**Looks at the forward window are counted and shown too, and they move no bar.**" in (
+        concepts
+    )
+    assert "Looks across lineages are not counted." in concepts
+    for anchor in (
+        "a replay that reads any day on or after its target's `windows.forward.start` is a look",
+        "`kanso replay parity` of a version inside the days a stage already ran it over is no look",
+        "A version is one look however many windows its stages close and however many passes "
+        "judge it",
+        "Stage windows realised and replays made before this release recorded no read and are "
+        "not counted",
+        "but one that joined a stage already running was never shown that day's earlier part, "
+        "and a parity of it over that day is a look",
+        "it exempts none of its days until a later window that did not halt covers them",
+        "Nor are screens, reads across windows",
+        "replays of a certification window, and the passes within one version",
+        "forward look 1 of 1 at demo_mr's forward window from 2025-06-02 · by demo_mr",
+    ):
+        assert anchor in concepts, anchor
+    forward = concepts[
+        concepts.index("**Looks at the forward window are counted") : concepts.index(
+            "**A failing verdict is not an error"
+        )
+    ]
+    assert "demo_child" not in forward and "2024-03-01" not in forward, "the demo has neither"
+    for name in ("`forward_look`", '`exempt: "stage"`', "`where: parity`"):
+        assert name in cli, name
+    assert "a replay that reads any day of it is counted as a look at it" in cli
+    assert "The judgements at the forward window are counted nowhere" not in concepts
+    assert "`forward_holdout`'s evidence says which look the version is" in concepts
+    assert "whatever look it is" in concepts
+    assert "`forward_holdout`'s evidence records `look`, which look this version is" in cli
+    assert "`looks`, how many the lineage has taken" in cli
+    assert "`inputs.forward_looks`" in cli
+    assert "a pinned plan is not asked again as looks accrue" in concepts
+    assert "replanned with `kanso cert plan ID --replan`" in concepts
+    assert "the planner is shown `forward_looks` beside `n_trials` and `looks`" in changelog
+    assert "`kanso status` prints `N forward look(s)`" in changelog
+    assert "demo_mr researching 9.986730 4 card(s) · 1 forward look(s)" in concepts
+    assert "`forward_looks`, how many looks its lineage has taken at its own forward window" in cli
+    assert "`· N forward look(s)`" in cli
+    assert "and the passes within one version; nor looks across lineages" in concepts
+    assert "A free screen whose window lies wholly after a hypothesis's certification end is" in (
+        concepts
+    )
+    assert "kept from choosing or tuning anything only by the `kanso-replay` skill's" in concepts
+    assert (
+        "**Looks at the forward window are counted per lineage and shown; they move no bar.**"
+        in changelog
+    )
+    assert "Skills `kanso-replay`" in changelog
+    state = prose(section(page("workspace.md"), "`state.db`"))
+    assert (
+        "every read of a hypothesis's forward window, a paper or live stage's and a replay's"
+        in (state)
+    )
+    assert "which the forward looks are counted from" in state
+    assert (
+        "nor any record of the forward window's reads, so every look it counted is forgotten"
+        in (state)
+    )
+
+
+def test_the_pages_say_a_stage_showed_a_version_only_as_far_as_its_series_were_served() -> None:
+    """A version whose series lagged its stage-mates' was shown its decisions only as far as the
+    catalog served them, and no later window shows it the rest, so a parity past that day is a
+    look."""
+    concepts = prose(page("concepts.md"))
+    for anchor in (
+        "The days a stage showed a version are its windows' days, less three kinds.",
+        "a universe whose sync lagged its stage-mates', a pair's leg or a quote series behind its "
+        "bars",
+        "its days end on the last day the catalog served every series it reads when the window "
+        "ran, and a parity past it, once a sync has filled those days, is a look",
+    ):
+        assert anchor in concepts, anchor
+    assert "less two kinds" not in concepts
+    assert (
+        "less the days past the last on which the catalog served every series the version reads "
+        "when the window ran" in prose(page("cli.md"))
+    )
+
+
+def test_the_pages_say_a_replay_s_read_is_written_before_its_session_s_files() -> None:
+    """A store that refuses the read leaves no session, and one that fails after it counts a look
+    rather than missing one."""
+    concepts = prose(page("concepts.md"))
+    cli = prose(page("cli.md"))
+    assert "A replay's read is recorded just before its session's files are written" in concepts
+    assert (
+        "a write that fails after the read leaves a look nobody took, counted rather than missed"
+        in concepts
+    )
+    assert "recorded as soon as its session's files are on disk" not in concepts
+    for anchor in (
+        "a store that refuses the read leaves nothing in `sessions/`, and no session on disk is "
+        "uncounted",
+        "a write that fails after it leaves a read with no session, which counts a look rather "
+        "than missing one",
+    ):
+        assert anchor in cli, anchor
+    assert "recorded as soon as the session's files are written" not in cli
+
+
+def test_the_pages_say_forward_holdout_carries_its_look_on_a_skip() -> None:
+    """A skip passes, so the version it passes is promotable at a look the evidence must name."""
+    assert (
+        "whether the gate judged or skipped, since a skip passes and its version is promotable "
+        "at its look" in prose(page("cli.md"))
+    )

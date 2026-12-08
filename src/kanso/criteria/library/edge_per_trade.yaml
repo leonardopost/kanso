@@ -1,6 +1,7 @@
 id: edge_per_trade
 kind: gate
 stage: card
+books: true
 required: false
 required_for: [wf_contribution_bps, marginal_wf_contribution_bps]
 together: true

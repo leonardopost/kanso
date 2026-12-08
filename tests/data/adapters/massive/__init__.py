@@ -188,6 +188,17 @@ def recorded(name: str) -> Response:
     )
 
 
+FUTURES = Path(__file__).parent / "fixtures" / "futures"
+"""Futures listings and aggregates recorded from the live source on 2026-10-29; each file's
+request and instant are in `provenance.json` there."""
+
+
+def futures_answer(name: str) -> Response:
+    """One recorded futures answer, its body as served and its status as recorded."""
+    files = json.loads((FUTURES / "provenance.json").read_text("utf-8"))["files"]
+    return Response(status=int(files[name]["status"]), body=(FUTURES / name).read_bytes())
+
+
 def next_url_of(name: str) -> str:
     """The `next_url` a recorded page carries, exactly as the source served it."""
     found: str = json.loads(recorded(name).body)["next_url"]

@@ -35,7 +35,7 @@ quote is in force, the node tells the venue it is closing (`kanso.nautilus.tape.
 close the quote in force cannot fill is filled from the engine's own book, as `touch` fills it.
 Where that book shows nothing on the side the close takes either — a last quote showing nothing
 there — the venue refuses the close under every rule and the stage stops still holding the
-position (`docs/backlog.md` row 164, which records both).
+position.
 
 **A benchmark is run beside the stage, not inside it.** A version whose sleeve is measured
 against a hold of its first leg has that hold produced after the node stops, by the backtest
@@ -97,17 +97,9 @@ import contextlib
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any
 
-from nautilus_trader.common import Environment
-from nautilus_trader.config import (
-    BacktestVenueConfig,
-    LiveDataEngineConfig,
-    LiveExecEngineConfig,
-    LiveRiskEngineConfig,
-    LoggingConfig,
-    TradingNodeConfig,
-)
+from nautilus_trader.config import BacktestVenueConfig, TradingNodeConfig
 from nautilus_trader.live.node import TradingNode
 from nautilus_trader.model.identifiers import TraderId
 
@@ -115,13 +107,25 @@ from kanso.criteria.objectives import measures_benchmark
 from kanso.criteria.run import CardRun, midnight_ns
 from kanso.errors import PreconditionError, ValidationError
 from kanso.nautilus import backtest, sandbox, splits, tape
-from kanso.nautilus.backtest import SUBMIT_RATE, RunRequest
+from kanso.nautilus.backtest import RunRequest
+from kanso.nautilus.costs import dated_rows
 from kanso.nautilus.cross_section import arm, coincident, deliver_from, warm
 from kanso.nautilus.replay_client import SETTLE_TURNS, ReplayDataClient
-from kanso.nautilus.session import SHUTDOWN_TOPIC, Halt, measured, ordered, signals_kept
+from kanso.nautilus.session import (
+    START_TURNS,
+    Halt,
+    _cleared,
+    _config,
+    _halted,
+    _wired,
+    measured,
+    ordered,
+    signals_kept,
+)
 from kanso.nautilus.strategy import BAR, BOOK, QUOTE, KansoConfig, _bar_resolution_of
+from kanso.nautilus.struck import Struck
 from kanso.nautilus.venue import PRINT_SIZE, venue_config, venues_of
-from kanso.schemas import Hypothesis, Limits, VenueModel
+from kanso.schemas import Hypothesis, Limits, PeriodStops, VenueModel
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from pathlib import Path
@@ -140,13 +144,6 @@ __all__ = [
     "trader_id",
     "venues_for",
 ]
-
-START_TURNS: Final = 100_000
-"""How many turns of the loop a node is given to come up before the stage gives up."""
-
-POST_STOP_S: Final = 0.1
-CONNECT_S: Final = 10.0
-DISCONNECT_S: Final = 5.0
 
 
 def trader_id(stage: str) -> TraderId:
@@ -179,6 +176,12 @@ class Placement:
     """Where this version's book policy stood when its last window on the stage closed: the
     cushion a monthly reset had set aside and the last period end it settled. The node
     restarts flat at `capital` every window, and these are what carry the policy across."""
+    target_seed: PeriodStops | None = None
+    """Where this strategy's `period_target` stood when its newest window on the stage that had
+    a week open closed, whichever of its versions ran it, a newer one that had none passed over:
+    the week open at that window's last point, with its stop when it had stopped, stated at
+    `capital` (`kanso.portfolio.records.target_seed`), which the next window resumes when it
+    resumes trading inside that week (`RunRequest.resumed`)."""
 
     @property
     def tag(self) -> str:
@@ -221,6 +224,7 @@ class Placement:
             cushion=self.cushion,
             settled_ns=self.settled_ns,
             resumes_ns=resumes_ns,
+            target_seed=self.target_seed,
         )
 
 
@@ -326,29 +330,11 @@ class StageNode:
 
     def config(self) -> TradingNodeConfig:
         """The node this stage is: sandboxed, silent, and capped per order per instrument."""
-        return TradingNodeConfig(
-            environment=Environment.SANDBOX,
-            trader_id=trader_id(self.stage),
-            logging=LoggingConfig(bypass_logging=True),
-            data_engine=LiveDataEngineConfig(graceful_shutdown_on_exception=True),
-            risk_engine=LiveRiskEngineConfig(
-                graceful_shutdown_on_exception=True,
-                max_order_submit_rate=SUBMIT_RATE,
-                max_order_modify_rate=SUBMIT_RATE,
-                max_notional_per_order=max_notional_per_order(
-                    self.placements, self.limits, self.capital
-                ),
+        return _config(
+            trader_id(self.stage),
+            max_notional_per_order=max_notional_per_order(
+                self.placements, self.limits, self.capital
             ),
-            exec_engine=LiveExecEngineConfig(
-                graceful_shutdown_on_exception=True,
-                reconciliation=False,
-                inflight_check_interval_ms=0,
-            ),
-            data_clients={},
-            exec_clients={},
-            timeout_connection=CONNECT_S,
-            timeout_disconnection=DISCONNECT_S,
-            timeout_post_stop=POST_STOP_S,
         )
 
 
@@ -540,46 +526,52 @@ def run(
     with signals_kept():
         built = TradingNode(config=node.config(), loop=loop)
     try:
-        built.build()
-        kernel = built.kernel
-        halt = Halt()
-        kernel.msgbus.subscribe(topic=SHUTDOWN_TOPIC, handler=halt.record)
-        for instrument in window.instruments:
-            kernel.cache.add_instrument(instrument)
-        client = ReplayDataClient(
+        halt, client = _wired(
+            built,
             loop,
-            kernel.msgbus,
-            kernel.cache,
-            kernel.clock,
-            points=points,
+            window.instruments,
+            points,
             speed=node.pace,
             settle_turns=settle_turns,
             sleep=sleep,
-            alive=halt.running,
         )
-        kernel.data_engine.register_client(client)
-        kernel.data_engine.register_default_client(client)
-        client.attach(kernel.data_engine, kernel.risk_engine, kernel.exec_engine)
-        venues = sandbox.attach(kernel, node.venues(), points)
+        kernel = built.kernel
+        struck_at = any(
+            dated_rows(request.venue_model) or request.hyp.period_target is not None
+            for request in requests
+        )
+        struck = (
+            Struck(points=struck_at)
+            if struck_at or any(splits.schedule_of(instrument) for instrument in window.instruments)
+            else None
+        )
+        venues = sandbox.attach(kernel, node.venues(), points, struck)
         strategies = _components(built, node.placements)
         for strategy, request in zip(strategies, requests, strict=True):
             arm(strategy, points)
             deliver_from(strategy, opens_ns if request.prefix is None else request.delivered[0])
             if request.prefix is not None:
                 warm(strategy, opens_ns)
-            backtest.booked(strategy, request)
+            backtest.booked(strategy, request, struck)
+            backtest.targeted(strategy, request, struck)
         books = loop.run_until_complete(_drive(built, client, strategies, halt, points, venues))
         realised = tuple(
-            _realised(placed, request, kernel, groups, books, window.instruments)
-            for placed, request, groups in zip(
-                node.placements, requests, window.per_version, strict=True
+            _realised(
+                placed,
+                request,
+                kernel,
+                groups,
+                books,
+                window.instruments,
+                struck,
+                strategy._target_record(),
+                feed=points[: client.released],
+            )
+            for placed, request, groups, strategy in zip(
+                node.placements, requests, window.per_version, strategies, strict=True
             )
         )
-        intents = tuple(
-            (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
-            for strategy in strategies
-            for i in strategy.intents
-        )
+        intents = tuple(intent for strategy in strategies for intent in backtest._intents(strategy))
         ran = StageRun(
             stage=node.stage,
             window=node.window,
@@ -642,7 +634,13 @@ def _idle(node: StageNode, requests: Sequence[RunRequest]) -> StageRun:
     A restart with nothing new to replay is not a failure and not a crash: the stage is
     current. It produces an empty window for every version, leaves the clock where it was,
     and builds no node at all — starting one to feed it nothing would only close and reopen
-    every position for no reason.
+    every position for no reason. A version under a `period_target` records an empty
+    `PeriodStops` — no week traded in and none open — so an idle window never reads as one of a
+    version with no target. That holds for a week its restart would resume too: no harness
+    runs to resume it, and the clock stands where it was, so the next restart resumes the week
+    from the window before. A window handed no point of its own in a node that does run, a
+    stage-mate's names printing, lists the week its restart resumed
+    (`KansoStrategy._target_resume`).
     """
     return StageRun(
         stage=node.stage,
@@ -655,7 +653,10 @@ def _idle(node: StageNode, requests: Sequence[RunRequest]) -> StageRun:
                 strategy_id=placed.strategy_id,
                 version=placed.version,
                 capital=placed.capital,
-                run=backtest._empty(request),
+                run=replace(
+                    backtest._empty(request),
+                    period_stops=None if placed.hyp.period_target is None else PeriodStops(),
+                ),
                 positions=(),
                 benchmark=backtest._empty(request) if measures_benchmark(placed.hyp) else None,
             )
@@ -827,13 +828,12 @@ async def _closed(
     after the flatten, an entry's fill was never closed, under every rule. An order a fill
     handler sends in answer to that landing, or to the flatten's own fill, is not closed: it
     lands with the flatten, which was sized before it, or after it, and the stage stops holding
-    what it fills, or with it in flight (`docs/backlog.md` row 164). Only then is each
-    venue's fill model told the node is closing (`kanso.nautilus.tape.closing`): under the
-    print rules a market order is refused where no quote is in force, as after a print outside
-    the last quote, and no point follows the window's last to bring one, so the close is
-    filled from the engine's own book there, as `touch` fills it. The close is stamped from the
-    window's last point, so under a latency it comes due at the instant the first advance
-    reached, and the second lands it.
+    what it fills, or with it in flight. Only then is each venue's fill model told the node is
+    closing (`kanso.nautilus.tape.closing`): under the print rules a market order is refused
+    where no quote is in force, as after a print outside the last quote, and no point follows
+    the window's last to bring one, so the close is filled from the engine's own book there,
+    as `touch` fills it. The close is stamped from the window's last point, so under a latency
+    it comes due at the instant the first advance reached, and the second lands it.
     """
     for venue in venues:
         venue.advance_past_latency()
@@ -860,8 +860,9 @@ def _flatten(strategies: Sequence[Any]) -> None:
     sent — so each finds its own position first, whatever order the strategies come in.
 
     The flatten is the stage's, not the sleeves': each is held to no `orders_per_minute` from
-    here on and sends the cancels its bucket deferred first (`KansoStrategy._lift_rate`), so
-    the flatten goes out whole however busy a sleeve was.
+    here on and sends the cancels its bucket deferred first (`KansoStrategy._lift_rate`), and
+    each close is sent past a week its `period_target` stopped (`KansoStrategy._target_close`),
+    so the flatten goes out whole however busy a sleeve was and however its week stood.
     """
     owners = {strategy.id: strategy for strategy in strategies}
     names: set[Any] = set()
@@ -876,7 +877,7 @@ def _flatten(strategies: Sequence[Any]) -> None:
         for position in strategies[0].cache.positions_open(instrument_id=instrument_id):
             owner = owners.get(position.strategy_id)
             if owner is not None and instrument_id in owner.universe:
-                owner.close_position(position)
+                owner._target_close(position)
 
 
 def _books(
@@ -917,6 +918,10 @@ def _realised(
     groups: Sequence[Sequence[Any]],
     books: Mapping[tuple[str, str], Book],
     instruments: Sequence[Any],
+    struck: Struck | None = None,
+    period_stops: PeriodStops | None = None,
+    *,
+    feed: Sequence[Any],
 ) -> Realised:
     """One version's window, extracted from the shared cache as if it had run alone.
 
@@ -927,22 +932,49 @@ def _realised(
     What the window *did* hold goes through `backtest.checked`, the same gate the research
     and replay paths pass, so a stage measuring a window whose corporate actions its
     definitions do not schedule refuses rather than reporting the action as return.
+
+    Under a dated spread each fill is priced at the instant the stage's venue struck it at,
+    as its record keeps it (`struck`, `kanso.nautilus.struck`) — the record the version's
+    harness read — and never at one read off the version's own view: that view orders its
+    series as no venue was handed them, holds none of the series the version's stage-mates
+    trade on its venue, and on a restart holds no prefix the venue was handed again. Wherever
+    the window's marks keep a record at all, under a dated spread, a period target or a split,
+    it is that one, so the marks hold no record of their own that no venue was loaded with —
+    and where a split was applied among the fills of its instant is the stage venue's order
+    too (`backtest._adjusted`). For
+    the same reason the era a split name's prices are read in at each period end is the
+    stage venue's, read off the feed the node released to it (`feed`, `Marks.clocked`): a
+    stage-mate's print can be the point that applied a split to the version's position, and
+    the version's own view need not hold it; and a point a halt left unreleased applied
+    nothing, so it moves no clock. The feed is required, by name: read off no feed, every
+    split would be in force at no end while the venue booked the new count, the old count's
+    prices beside the new count's shares.
+
+    What the version's period target did over the window is its harness's record, read once
+    the node has stopped — after its own flatten, or where a halt, which flattens nothing,
+    left the sleeve (`period_stops`, `KansoStrategy._target_record`) — and is carried on the
+    window's run, an empty one included.
     """
     if not any(groups):
         return Realised(
             strategy_id=placed.strategy_id,
             version=placed.version,
             capital=placed.capital,
-            run=backtest._empty(request),
+            run=replace(backtest._empty(request), period_stops=period_stops),
             positions=(),
         )
     marks = backtest.checked(request, instruments, groups)
+    marks.clocked(feed)
+    if marks.record is not None:
+        marks.record = struck
+    if marks.pricing is not None:
+        marks.pricing = struck
     view = _StrategyView(kernel.cache, placed.identity)
     return Realised(
         strategy_id=placed.strategy_id,
         version=placed.version,
         capital=placed.capital,
-        run=backtest._extract(request, _Engine(view), marks),
+        run=backtest._extract(request, _Engine(view), marks, period_stops),
         positions=tuple(
             book for (holder, _), book in sorted(books.items()) if holder == placed.identity
         ),
@@ -1000,21 +1032,3 @@ async def _started(built: TradingNode, client: ReplayDataClient, strategies: Seq
         "deploy: the stage node did not start",
         remedy="run `kanso doctor` to check the engine installation",
     )
-
-
-async def _halted(built: TradingNode) -> None:
-    """Yield until the kernel's own shutdown has run its course."""
-    for _ in range(START_TURNS):
-        if not built.kernel.is_running():
-            return
-        await asyncio.sleep(0)
-
-
-async def _cleared() -> None:
-    """Cancel whatever the node left running, so the loop closes with nothing pending."""
-    current = asyncio.current_task()
-    pending = [task for task in asyncio.all_tasks() if task is not current]
-    for task in pending:
-        task.cancel()
-    if pending:
-        await asyncio.gather(*pending, return_exceptions=True)

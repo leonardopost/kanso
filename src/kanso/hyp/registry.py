@@ -12,7 +12,10 @@ hypothesis is an edit, not a reclassification; a file whose classification has b
 cleared returns to `draft`, since there is no longer a construct to research it as.
 Either way it is refused outright while a run is active: the run is pinned to the bytes
 that were registered when it began, and moving the pin under it would make the lane's
-copy disagree with the run without anything having changed in the lane.
+copy disagree with the run without anything having changed in the lane. A lane whose
+baseline is running holds a claim and no run yet, so a re-pin then is not refused; that
+lane's begin is, in the write that would record the run (`kanso.research.loop.begin`), so no
+run begins on the bytes a re-pin replaced.
 
 The scope a `best` is comparable under is what `SCOPE` names: the universe, the
 resolution, the data the hypothesis is shown — the types it requires, which instrument is
@@ -35,6 +38,20 @@ baseline is judged under every gate the file now names, so the strategy is re-ju
 gate rather than inherited past it. A re-pin that only drops a gate keeps the best, which
 passed every gate it still names. The gates are not scope: a certificate earned under fewer
 of them still says what its window measured, so composition does not read them.
+
+Either move is recorded on the re-pin's own `repinned` event too, as `rescoped`, whether or
+not there was a best to clear: the stalls of the runs begun before it were measured under what
+it replaced, and the scheduler's park, which counts stalls on one best — no best among them —
+stops at one, as it stops at a `best_cleared`.
+
+A pin also records the keep rule its cards are judged under (`KEEP_RULE`), because `k_se` was
+chosen for a rule and the rule changed under it: every pin from this kanso on is `paired`, the
+bar on the error of the difference from the best, and a row pinned before holds no key and
+reads `own_floor`, the bar on the larger of that error and the card's own, which kept a change
+worth nothing a tenth as often at the same `k_se`. So a hypothesis pinned before keeps the rule
+its `k_se` was chosen for until a re-pin, by `hyp add` or `classify`, moves it — and the move
+is recorded on the `repinned` event and printed by the command that made it. The rule is not
+scope: a best kept under one is a best under the other, so a move clears nothing.
 """
 
 from __future__ import annotations
@@ -86,6 +103,8 @@ SCOPE: Final = (
     "book",
     "costs",
     "depth",
+    "period_target",
+    "members",
 )
 """What a `best` is comparable under; a change to any of them clears it."""
 
@@ -99,11 +118,15 @@ BENCHMARK: Final = "benchmark"
 BOOK: Final = "book"
 DEPTH: Final = "depth"
 BAR_RESOLUTION: Final = "bar_resolution"
-"""`sizing` joined the scope in 0.4.0, `warmup`, `benchmark` and `book` in 0.8.0, and `depth`
-and `bar_resolution` each with the key itself; `objective` in 0.5.0, answering from its own
-column. A row pinned before `sizing`, `warmup`, `benchmark`, `book`, `depth` or
-`bar_resolution` holds no key for it, which reads as `None` — the same answer a file without
-the key gives — so an older pin keeps its best until the file actually declares a rule."""
+PERIOD_TARGET: Final = "period_target"
+MEMBERS: Final = "members"
+"""`sizing` joined the scope in 0.4.0, `warmup`, `benchmark` and `book` in 0.8.0, and `depth`,
+`bar_resolution`, `period_target` and a sleeve book's `members` each with the key itself;
+`objective` in 0.5.0, answering
+from its own column. A row pinned before `sizing`, `warmup`, `benchmark`, `book`, `depth`,
+`bar_resolution` or `period_target` holds no key for it, which reads as `None` — the same
+answer a file without the key gives — so an older pin keeps its best until the file actually
+declares a rule."""
 COSTS: Final = "costs"
 """The scope field that joined in 0.13; a row pinned before it answers from its pinned file."""
 DATA_BY_INSTRUMENT: Final = "data_by_instrument"
@@ -117,10 +140,26 @@ answers it from the file it pinned: read as `None`, it would clear the best of e
 hypothesis stating one at its next re-pin, whatever changed, and read as unchanged, it would
 keep the best through any change."""
 
+KEEP_RULE: Final = "keep_rule"
+PAIRED: Final = "paired"
+OWN_FLOOR: Final = "own_floor"
+"""The key of the pins that names the keep rule, and the two rules: `paired`, the bar on the
+error of a card's difference from the best, which every pin from the release that made it
+records; `own_floor`, the bar on the larger of that error and the card's own, which a pin from
+before reads as, since that is the rule its `k_se` was chosen for (`kanso.research.keep`)."""
+
 REGISTERED: Final = "registered"
 REPINNED: Final = "repinned"
 BEST_CLEARED: Final = "best_cleared"
 """The event kinds this module appends, all under the hypothesis id as subject."""
+
+RESCOPED: Final = "rescoped"
+"""The key of every `repinned` event: true when the re-pin moved a field of the scope or added
+a card gate — one the held pin did not name, or named at other parameters — which is what
+clears a held best, whether or not there was a best to clear. A stall of a run begun before it
+was measured under what it replaced, so the scheduler's park counts no such stall
+(`kanso.research.scheduler.parked`), best or no best; with no best there is no `best_cleared`
+to say so, and this is the record that does."""
 
 _COLUMNS: Final = (
     "hyp_id",
@@ -179,6 +218,11 @@ class Registration:
         """Whether the workspace file still is the bytes this registration pinned."""
         return self.file_sha is not None and self.file_sha == self.hypothesis_sha
 
+    @property
+    def keep_rule(self) -> str:
+        """The keep rule this registration's cards are judged under (`KEEP_RULE`)."""
+        return str(self.pins.get(KEEP_RULE, OWN_FLOOR))
+
     def payload(self) -> dict[str, Any]:
         """The record as one JSON object."""
         return {
@@ -197,6 +241,7 @@ class Registration:
             "path": self.path,
             "file_sha": self.file_sha,
             "pinned": self.pinned,
+            "keep_rule": self.keep_rule,
             "active_run": self.active_run,
         }
 
@@ -226,7 +271,10 @@ def pin(store: StateStore, hyp: Hypothesis, source: bytes) -> str:
     thesis is needs no model to say so, which is the same override that is open to them
     after a classification. A re-pin keeps the status while the file is still classified
     and returns it to `draft` otherwise, and clears the hypothesis's `best` when any field
-    of `scope_of` moved from the scope the held row was pinned under.
+    of `scope_of` moved from the scope the held row was pinned under, or a card gate was
+    added. Its `repinned` event records under `RESCOPED` whether either happened, a best to
+    clear or none. Every pin records `PAIRED` as its keep rule, and a re-pin that moves a row
+    off `OWN_FLOOR` says so on the event, under `KEEP_RULE`.
     """
     refuse_active_run(store, hyp.id, "re-pin")
     held = _row(store, hyp.id)
@@ -234,7 +282,8 @@ def pin(store: StateStore, hyp: Hypothesis, source: bytes) -> str:
     scope = scope_of(hyp)
     before = {} if held is None else _scope_of(store, held, scope)
     added = [] if held is None else gates_added(_pinned_hypothesis(store, held), hyp)
-    cleared = held is not None and held["best_sha"] is not None and (before != scope or bool(added))
+    rescoped = held is not None and (before != scope or bool(added))
+    cleared = held is not None and held["best_sha"] is not None and rescoped
     status: Status
     if hyp.construct is None:
         status = DRAFT
@@ -247,7 +296,7 @@ def pin(store: StateStore, hyp: Hypothesis, source: bytes) -> str:
         hyp.id,
         status,
         sha,
-        json.dumps({"hypothesis_sha": sha, **scope}, sort_keys=True),
+        json.dumps({"hypothesis_sha": sha, KEEP_RULE: PAIRED, **scope}, sort_keys=True),
         hyp.construct.id if hyp.construct else None,
         hyp.objective.id if hyp.objective else None,
         None if cleared or held is None else held["best_sha"],
@@ -270,11 +319,13 @@ def pin(store: StateStore, hyp: Hypothesis, source: bytes) -> str:
             hyp.id,
             {"reason": "; ".join(reasons), "scope": scope, "gates_added": added},
         )
-    store.event(
-        REGISTERED if held is None else REPINNED,
-        hyp.id,
-        {"hypothesis_sha": sha, "status": status},
-    )
+    detail: dict[str, object] = {"hypothesis_sha": sha, "status": status}
+    if held is not None:
+        detail[RESCOPED] = rescoped
+        was = str(_pins(held).get(KEEP_RULE, OWN_FLOOR))
+        if was != PAIRED:
+            detail[KEEP_RULE] = {"from": was, "to": PAIRED}
+    store.event(REGISTERED if held is None else REPINNED, hyp.id, detail)
     return sha
 
 
@@ -283,7 +334,8 @@ def show(
 ) -> Registration | list[Registration]:
     """One registration, or every one of them in id order when no id is given."""
     if hyp_id is None:
-        return [_registration(ws, store, held) for held in _rows(store)]
+        rows = store.connection.execute("SELECT * FROM hypotheses ORDER BY hyp_id").fetchall()
+        return [_registration(ws, store, held) for held in rows]
     held = _row(store, hyp_id)
     if held is None:
         raise PreconditionError(
@@ -423,10 +475,6 @@ def refuse_active_run(store: StateStore, hyp_id: str, action: str) -> None:
         )
 
 
-def _rows(store: StateStore) -> list[sqlite3.Row]:
-    return list(store.connection.execute("SELECT * FROM hypotheses ORDER BY hyp_id").fetchall())
-
-
 def _registration(ws: Workspace, store: StateStore, held: sqlite3.Row) -> Registration:
     hyp_id = str(held["hyp_id"])
     path = hypothesis_file(ws, hyp_id)
@@ -449,13 +497,21 @@ def _registration(ws: Workspace, store: StateStore, held: sqlite3.Row) -> Regist
     )
 
 
+def keep_rule(store: StateStore, hyp_id: str) -> str:
+    """The keep rule the cards of `hyp_id` are judged under: the one its pin records, and
+    `OWN_FLOOR` for a pin from before pins recorded one. A hypothesis cannot be re-pinned
+    while a run of it is active, so every card of one run reads the same answer."""
+    held = _row(store, hyp_id)
+    return PAIRED if held is None else str(_pins(held).get(KEEP_RULE, OWN_FLOOR))
+
+
 def _pins(held: sqlite3.Row) -> dict[str, Any]:
     loaded: Any = json.loads(str(held["pins"]))
     return loaded if isinstance(loaded, dict) else {}
 
 
 def scope_of(hyp: Hypothesis) -> dict[str, Any]:
-    """The fourteen fields a metric is only comparable within, in a stable order.
+    """The sixteen fields a metric is only comparable within, in a stable order.
 
     The data a strategy is shown is scope, however the file narrows it: the types it
     requires, the bar size a tick sleeve reads its bars at (`bar_resolution`), which of them
@@ -487,7 +543,19 @@ def scope_of(hyp: Hypothesis) -> dict[str, Any]:
     of what a number is comparable under, read in both places. A row pinned before a field
     joined is read by `_scope_of`; for the cost model, the instruments' own types and the
     session scope that means this function again, over the file the row pinned.
+
+    It is returned as the pins store it, through JSON, because a re-pin compares it with a
+    held row's pins read back from JSON: a model holds a dated spread table as a tuple of
+    rows and JSON reads it back as a list, and a tuple never equals a list, so the same
+    table compared unequal — measured clearing seven bests with "costs changed" from a
+    table to the same table on a re-pin that only declared each hypothesis's grid.
     """
+    scope: dict[str, Any] = json.loads(json.dumps(_scope_fields(hyp)))
+    return scope
+
+
+def _scope_fields(hyp: Hypothesis) -> dict[str, Any]:
+    """`scope_of`'s fields as the models dump them, before they are put in the pins' shape."""
     return {
         "universe": sorted(hyp.universe),
         "resolution": hyp.resolution,
@@ -509,6 +577,8 @@ def scope_of(hyp: Hypothesis) -> dict[str, Any]:
         BOOK: hyp.book.model_dump() if hyp.book else None,
         COSTS: hyp.costs.model_dump(exclude_none=True) if hyp.costs else None,
         DEPTH: hyp.depth.model_dump() if hyp.depth else None,
+        PERIOD_TARGET: hyp.period_target.model_dump() if hyp.period_target else None,
+        MEMBERS: sorted(hyp.members) if hyp.members is not None else None,
     }
 
 
@@ -526,20 +596,21 @@ def _by_instrument(hyp: Hypothesis) -> dict[str, list[str]] | None:
 def _scope_of(store: StateStore, held: sqlite3.Row, now: dict[str, Any]) -> dict[str, Any]:
     """The scope the row was pinned under, to be compared with `now`.
 
-    The construct and the objective were pinned in their own columns before they joined
-    the pins, and the columns are written with the pins, so a row from before then answers
-    from its column rather than reporting a move that never happened. `sizing`, `warmup`,
-    `benchmark`, `book`, `depth` and `bar_resolution` joined later still and have no column,
+    The construct and the objective were pinned in their own columns before they joined the
+    pins, and the columns are written with the pins, so a row from before then answers from its
+    column rather than reporting a move that never happened. `sizing`, `warmup`, `benchmark`,
+    `book`, `depth`, `bar_resolution`, `period_target` and `members` joined later still and have
+    no column,
     and each joined with its key, so no file pinned before could state one: a pin without the
     key answers `None`. `costs`, `data_by_instrument` and `session_scope` joined after files
     could state them (`FROM_FILE`), so a pin without one answers from the file it pinned — the
     bytes stored under the row's `hypothesis_sha`, read by `scope_of` exactly as the file being
-    pinned now is, latency included. Only when the store holds no such bytes, or this kanso
-    no longer reads them as a hypothesis, does it answer `now`'s, since nothing then says
-    what the old pin stated. Answering `now` whenever the key was missing was measured
-    keeping the bests of four hypotheses scored at no latency through a re-pin that added
-    20 ms; answering `None` would clear the best of every hypothesis that states a session
-    scope on the first re-pin after an upgrade, whatever it changed.
+    pinned now is, latency included. Only when the store holds no such bytes, or this kanso no
+    longer reads them as a hypothesis, does it answer `now`'s, since nothing then says what the
+    old pin stated. Answering `now` whenever the key was missing was measured keeping the bests
+    of four hypotheses scored at no latency through a re-pin that added 20 ms; answering `None`
+    would clear the best of every hypothesis that states a session scope on the first re-pin
+    after an upgrade, whatever it changed.
     """
     pins = _pins(held)
     scope = {name: pins.get(name) for name in SCOPE}
@@ -592,7 +663,14 @@ def gates_added(before: Hypothesis | None, after: Hypothesis) -> list[str]:
 
 
 def _gate_key(gate: str, params: dict[str, Any]) -> str:
-    return f"{gate} {json.dumps(params, sort_keys=True)}"
+    """A gate at its parameters, a number keyed by its value: `2` and `2.0` are one threshold,
+    because a gate reads a `float` parameter as a float (`criteria.context.number`) and a
+    file can only state an `int` one as an integer (`criteria.library.check_params`)."""
+    values = {
+        name: float(value) if isinstance(value, int) and not isinstance(value, bool) else value
+        for name, value in params.items()
+    }
+    return f"{gate} {json.dumps(values, sort_keys=True)}"
 
 
 def moved(before: dict[str, Any], after: dict[str, Any]) -> str:

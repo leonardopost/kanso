@@ -24,8 +24,9 @@ running on the operator's own machine speaks too. The facts this client relies o
   rules rather than by a response. The second is not met today — `classify.construct`
   leaves `host` and `params` out of `required`, and `classify.constraints[]` leaves out
   `params` — so a strict server may refuse `classify` for a reason the Anthropic wire
-  does not have. `docs/backlog.md` row 57 holds that half open; what closes it is a
-  measurement, since making the two keys required changes what a model must answer.
+  does not have. It is left so on purpose: what closes it is a measurement — a 200 or a 400
+  from a server that speaks the protocol — since making the two keys required changes what a
+  model must answer.
 * Thinking depth is `reasoning_effort`, a `low` / `medium` / `high` scale that kanso's own
   effort maps onto one for one. A server with no reasoning control ignores the field.
 * The output cap is `max_tokens`. The newer `max_completion_tokens` is not universally
@@ -48,7 +49,7 @@ import httpx
 
 from kanso.models.call import Answer, Call
 from kanso.models.ledger import cost_of
-from kanso.models.wire import api_key, as_object, post
+from kanso.models.wire import api_key, as_object, count, post
 from kanso.schemas.models import ModelSpec
 
 __all__ = ["OpenAICompatClient"]
@@ -108,8 +109,8 @@ def body(spec: ModelSpec, call: Call) -> dict[str, object]:
 def _answer(spec: ModelSpec, call: Call, payload: Mapping[str, object]) -> Answer:
     usage = payload.get("usage")
     usage = usage if isinstance(usage, Mapping) else {}
-    tokens_in = _count(usage, "prompt_tokens")
-    tokens_out = _count(usage, "completion_tokens")
+    tokens_in = count(usage, "prompt_tokens")
+    tokens_out = count(usage, "completion_tokens")
     return Answer(
         data=as_object(_content(payload)),
         model=spec.id,
@@ -140,9 +141,4 @@ def _cache_hit(usage: Mapping[str, object]) -> bool | None:
     details = usage.get("prompt_tokens_details")
     if not isinstance(details, Mapping) or "cached_tokens" not in details:
         return None
-    return _count(details, "cached_tokens") > 0
-
-
-def _count(usage: Mapping[str, object], key: str) -> int:
-    value = usage.get(key)
-    return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
+    return count(details, "cached_tokens") > 0

@@ -16,7 +16,7 @@ old one instead of contradicting it.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from math import isfinite
 from typing import Literal
 
@@ -34,6 +34,7 @@ from kanso.schemas.base import (
 )
 from kanso.schemas.duration import parse_duration
 from kanso.schemas.hypothesis import ConstructRef
+from kanso.schemas.run import PeriodStops
 from kanso.schemas.venue import VenueModel
 
 PlanStage = Literal["cert", "paper", "live"]
@@ -69,6 +70,35 @@ class PlanInputs(KansoModel):
     construct_: ConstructRef = Field(alias="construct")
     data_availability: DataAvailability
     n_trials: int = Field(ge=0)
+    prior_trials: int = Field(default=0, ge=0)
+    """The settings the hypothesis's family declared tried outside kanso (`prior_trials` in
+    `hypothesis.yaml`, `kanso.research.records.prior_trials`) when the plan was made, beside
+    kanso's own cards in `n_trials`: the plan carries its search correction once the two
+    together reach two. 0 where none is declared, and on a plan made before kanso read them."""
+    looks: int = Field(default=0, ge=0)
+    """How many certificates the hypothesis's lineage had already made, when the plan was
+    made, that read a window sharing a day with the certification window its subject is read
+    on: the one declared by the file the run that carded its best — or the card the
+    certification that made the plan names — pinned (`kanso.certify.looks.subject_pin`), so
+    that subject's next certificate is look `looks + 1`; 0 on a plan made before kanso
+    counted them."""
+    forward_looks: int = Field(default=0, ge=0)
+    """How many looks the hypothesis's lineage had already taken at its forward window, the
+    days from its registered `windows.forward.start` on, when the plan was made: each composed
+    version of a lineage member a paper or live stage ran over any of those days, once however
+    many windows and passes it had, and each replay that read any of them, save a parity of a
+    version over days a stage showed it (`kanso.certify.looks.forward_looks`); 0 on a plan made
+    before kanso counted them. It judges nothing, and no check of a pinned plan reads it."""
+    readings: int = Field(default=0, ge=0)
+    """How many readings the search correction had already made of the hypothesis's search
+    when the plan was made — one per count of draws it judged at a stall's precheck or on a
+    certificate, of the hypothesis or of any it derives from (`kanso.certify.looks.readings`);
+    0 on a sleeve book, whose correction prices its own draws directly, and on a plan made
+    before kanso counted them."""
+    readings_bound: float = Field(default=0.0, ge=0.0, le=1.0)
+    """The chance a search with no edge passed at least one of those readings, each at the
+    level it was struck at, under independent draws (`kanso.criteria.gates.realised`): 0 with
+    none, on a sleeve book, and on a plan made before kanso counted them. It judges nothing."""
 
     @property
     def construct(self) -> ConstructRef:  # type: ignore[override]
@@ -261,6 +291,32 @@ class NetPerTrade(KansoModel):
         return self
 
 
+class Holdout(KansoModel):
+    """Which look at its certification window a certificate was, and by whom.
+
+    `window_start` and `window_end` are the certification window the certificate read, and
+    `lineage` the hypotheses joined to its own by `derived_from` when it was made
+    (`kanso.research.records.lineage`), its own first. `look` is one more than the
+    certificates of that lineage already made on a window intersecting this one that read a
+    window at all (`kanso.certify.looks`), counted when this one was written. It is shown and
+    judges nothing: the certificate's gates judged by the thresholds its plan pins, where they
+    judged at all.
+    """
+
+    window_start: date
+    window_end: date
+    look: int = Field(ge=1)
+    lineage: list[HypId] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _ordered_and_named_once(self) -> Holdout:
+        if self.window_end < self.window_start:
+            raise ValueError(f"window_end: {self.window_end} is before {self.window_start}")
+        if len(set(self.lineage)) != len(self.lineage):
+            raise ValueError("lineage: names a hypothesis twice")
+        return self
+
+
 class Certificate(Versioned):
     """The immutable record of one plan run against one strategy under one engine."""
 
@@ -290,6 +346,17 @@ class Certificate(Versioned):
     struck from the run the gates judged; `None` on a certificate written before it was
     recorded, on a snapshot nothing could be measured on, and on a window that closed no
     trade."""
+    period_stops: PeriodStops | None = None
+    """What the hypothesis's `period_target` did over the certification run the gates judged
+    (`kanso.criteria.run.CardRun.period_stops`): every week it traded in, each week it stopped
+    and the week open at its last point; `None` for a hypothesis that declares no target, on a
+    snapshot nothing could be measured on, and on a certificate written before it was
+    recorded."""
+    holdout: Holdout | None = None
+    """Which look at its certification window this certificate was, over which window and
+    by whose lineage; `None` on a certificate written before kanso counted looks, and on one
+    struck on a snapshot nothing could be measured on, which read no window and so is no
+    look."""
 
     @property
     def construct(self) -> ConstructRef:  # type: ignore[override]
@@ -323,6 +390,8 @@ class Certificate(Versioned):
         ids = [g.id for g in self.gates]
         if len(set(ids)) != len(ids):
             raise ValueError("gates: names a gate twice")
+        if self.holdout is not None and self.hyp_id not in self.holdout.lineage:
+            raise ValueError(f"holdout: its lineage does not name {self.hyp_id}")
         evaluated = [g for g in self.gates if g.skipped is None]
         expected: Verdict = "pass" if all(g.passed for g in evaluated) else "fail"
         if self.verdict != expected:

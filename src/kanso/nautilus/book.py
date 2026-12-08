@@ -60,14 +60,14 @@ So an order the member builds itself and sends from a handler the engine runs in
 submission of kanso's own — `on_order_submitted` — is refused like any other: its
 `OrderInitialized` comes after the one let through. What no layer refuses is a route only
 the scan refuses, taken by a strategy it did not pass — measured in a book of one at no
-latency and at 20 ms, each went out (`docs/backlog.md` row 210) — or reached by a spelling
-the scan does not follow (row 211): the bus, reached by a name held in a string through
-`pickle` or the engine's `resolve_path`, which allowed modules hand out, passed the scan
-sized or not and sent a buy of a million in a book of one at no latency and at 20 ms; and
-the engine's class held under the name `self`, which passes the scan unsized, reaches the
-engine's own methods — the bus check refuses the orders and modifies they send, but not a
-cancel, and `cancel_order` reached that way cancelled the member's resting exit. Resting
-orders the venue fills at the instant are open before the entries are placed.
+latency and at 20 ms, each went out — or reached by a spelling the scan does not follow: the
+bus, reached by a name held in a string through `pickle` or the engine's `resolve_path`,
+which allowed modules hand out, passed the scan sized or not and sent a buy of a million in a
+book of one at no latency and at 20 ms; and the engine's class held under the name `self`,
+which passes the scan unsized, reaches the engine's own methods — the bus check refuses the
+orders and modifies they send, but not a cancel, and `cancel_order` reached that way
+cancelled the member's resting exit. Resting orders the venue fills at the instant are open
+before the entries are placed.
 
 **Each entry is placed in that order, then cut.** It is sized by its member's own rule at
 that moment — its own room under its own limits, as a sleeve alone is — and then cut to the
@@ -82,7 +82,8 @@ smallest of:
   closing side adds nothing. The balance is the capital plus every member's realised net
   profit; `L` is the block's regular-hours leverage, and outside 09:30–16:00 New York time,
   on every venue, no entry is placed while the leverage there is not set
-  (`outside_rth_unset`);
+  (`outside_rth_unset`) — the instant the entry is placed at, read on the harness's New York
+  clock (`kanso.nautilus.clock.segment_of`);
 * the cap on the name, `max_name_c` of the capital, less what the book already holds, rests
   and has in flight in it;
 * for a taker — a market entry, or a limit marketable at the latest quote — what is left of
@@ -127,12 +128,12 @@ from datetime import date, datetime
 from math import fsum, isfinite
 from pathlib import Path
 from typing import Any, Final, cast
-from zoneinfo import ZoneInfo
 
 from kanso.criteria import CardRun
 from kanso.errors import PreconditionError, ValidationError
 from kanso.nautilus import backtest, splits
 from kanso.nautilus.backtest import RunRequest
+from kanso.nautilus.clock import RTH, segment_of
 from kanso.nautilus.sizing import BOOK_ENTRY, Refusal, SizingError
 from kanso.nautilus.strategy import _id_of, _order_price
 from kanso.schemas import NetPerTrade, SharedBook, VenueModel
@@ -180,36 +181,6 @@ COUNTERS: Final = (
     UNFILLED,
 )
 """What the ledger counts, per member and per session: each refused entry once."""
-
-NEW_YORK: Final = ZoneInfo("America/New_York")
-RTH: Final = "rth"
-PRE: Final = "pre"
-POST: Final = "post"
-OVERNIGHT: Final = "overnight"
-_SEGMENTS: Final = (
-    (4 * 3600, PRE),
-    (9 * 3600 + 1800, RTH),
-    (16 * 3600, POST),
-    (20 * 3600, OVERNIGHT),
-)
-"""Each segment from the New York second of the day it opens at; before 04:00 is overnight."""
-
-_NS: Final = 1_000_000_000
-
-
-def segment_of(ts_ns: int) -> tuple[str, date]:
-    """Which segment of the session an instant is in, and the New York date of its session.
-
-    Regular hours are 09:30 to 16:00 New York time, the pre-market from 04:00 and the
-    post-market to 20:00; anything else is overnight.
-    """
-    local = datetime.fromtimestamp(ts_ns // _NS, tz=NEW_YORK)
-    second = local.hour * 3600 + local.minute * 60 + local.second
-    found = OVERNIGHT
-    for opens, name in _SEGMENTS:
-        if second >= opens:
-            found = name
-    return found, local.date()
 
 
 @dataclass(frozen=True)
@@ -792,8 +763,19 @@ class BookRun:
 
 def _refuse_members(book: SharedBook, members: Sequence[BookMember]) -> None:
     """What a book cannot hold: no member, a member twice, a member at another capital,
-    window or period, a member under a `book` policy, with an attached construct, or holding
-    a level-two book, and a window its hypothesis does not declare."""
+    window or period, a member under a `book` policy, with an attached construct, holding
+    a level-two book, charged a dated spread or held to a period target, and a window its
+    hypothesis does not declare.
+
+    A dated spread is read at the instant the venue priced each fill at, which a book's venues
+    never keep: a book's runner keeps a record only where a split is declared, and then only
+    the order its bus carried the fills and the splits in, for its extraction, with no point
+    and no fill's priced instant (`Struck.points`), and hands neither a record nor the table to
+    a member's sleeve (`kanso.nautilus.struck`), so a member charged one is refused rather than
+    charged nothing. A member's entries are the ledger's to place, under the book's own hours
+    and leverage, and a period target's stop and flatten would be a second halt beside them that
+    no run composes, so a member that declares one is refused rather than run unstopped."""
+    from kanso.nautilus.costs import dated_rows
     from kanso.nautilus.cross_section import BOOK
 
     if not members:
@@ -829,6 +811,10 @@ def _refuse_members(book: SharedBook, members: Sequence[BookMember]) -> None:
             if request.modifiers
             else "the level-two book"
             if BOOK in request.hyp.data_requirements
+            else "a dated spread"
+            if dated_rows(request.venue_model)
+            else "a period target"
+            if request.hyp.period_target is not None
             else None
         )
         if refused is not None:
@@ -859,7 +845,13 @@ def execute_book(
     refused as a run of it alone refuses it (`backtest.checked`), it is fed only the span its
     own request delivers (`deliver_from`) and trades from its window's open (`warm`), and it is
     extracted from its own positions and its own points' marks, as a stage node extracts a
-    version.
+    version — with a split name's prices read in the era the shared venue had applied at
+    each end, off the whole feed (`Marks.clocked`), since another member's print can be the
+    point that applied a split to this member's position, and each split ordered among the
+    fills of its instant by the book's record (`kanso.nautilus.struck`), which the book keeps
+    wherever a split is declared and hears on its bus alone: no member is charged a dated
+    spread or held to a period target (`_refuse_members`), so its venues load no part of it
+    and it keeps no point and no fill's priced instant (`Struck.points`).
 
     The venues are the members', agreed as a stage's are (`kanso.nautilus.node.agree`), each
     opened at the book's capital and at the largest leverage the block declares, so the
@@ -906,9 +898,12 @@ def execute_book(
     measured = replace(
         deepest.request, capital=book.capital, cushion=0.0, settled_ns=None, resumes_ns=None
     )
-    union = backtest.Marks(measured, models[deepest.id])
+    union = backtest.Marks(measured, models[deepest.id], instruments)
     union.take(points)
     union.check()
+    for member in order:
+        marks[member.id].clocked(points)
+        marks[member.id].record = union.record
     backtest._seed_globals(_seed_of(members))
     engine = backtest.engine_for()
     try:
@@ -916,7 +911,10 @@ def execute_book(
             backtest.add_venue(
                 engine,
                 venue_config(venue, model, book.capital, book.leverage.largest, book=held_book),
+                union.record,
             )
+        if union.record is not None:
+            union.record.listen(engine.kernel.msgbus)
         for instrument in instruments:
             engine.add_instrument(instrument)
         strategies = []
@@ -956,15 +954,12 @@ def execute_book(
             union,
             fills,
             backtest.multipliers_of(engine.cache.instruments()),
-            backtest._adjusted(backtest._positions(engine.cache)),
+            backtest._adjusted(
+                backtest._positions(engine.cache),
+                backtest.schedules_of(engine.cache.instruments()),
+            ),
         )
-        intents = tuple(
-            tuple(
-                (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
-                for i in strategy.intents
-            )
-            for strategy in strategies
-        )
+        intents = tuple(backtest._intents(strategy) for strategy in strategies)
     finally:
         engine.dispose()
     return BookRun(

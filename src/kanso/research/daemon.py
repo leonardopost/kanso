@@ -121,6 +121,7 @@ __all__ = [
     "Status",
     "Stopped",
     "WORK_SUFFIX",
+    "baseline_unmoved",
     "claim",
     "clear_stop",
     "ending",
@@ -131,7 +132,6 @@ __all__ = [
     "log_path",
     "main",
     "monitor",
-    "parked",
     "pid_of",
     "pid_path",
     "request_drain",
@@ -607,8 +607,7 @@ def stop(ws: Workspace, *, drain: bool = False) -> Stopped:
             _gone(pid, GRACE_S)
             _released(ws, killed)
         pid_path(ws).unlink(missing_ok=True)
-    orphans = _end(ws)
-    return Stopped(pid, orphans, _settle(ws))
+    return Stopped(pid, _end(ws), _settle(ws))
 
 
 def status(ws: Workspace, store: StateStore) -> Status:
@@ -741,8 +740,10 @@ def worker(ws: Workspace, lane: str, supervisor: int) -> int:
     The driver is asked for `CARDS_PER_TURN` cards rather than for the run, so the lane
     reaches this loop between cards and a stop request is answered there. Everything the
     driver needs to carry on — how many non-keeps in a row, how long since the last
-    alignment check, what the last diff was — it reads back out of the run, so a turn is
-    a resumption and the run is unaware it was interrupted.
+    alignment check, whether a keep is still owed its check, what the last diff was — it
+    reads back out of the run, so a turn is a resumption and the run is unaware it was
+    interrupted: a keep whose check a stop or a drain skipped is judged at the lane's next
+    turn on the run, before its first proposal.
 
     A failure is recorded with the remedy its error carried, because the message says which
     step gave up and only the remedy says why: a proposer's ladder names the models it
@@ -750,10 +751,11 @@ def worker(ws: Workspace, lane: str, supervisor: int) -> int:
 
     A hypothesis it could not research goes back in the queue rather than out of it — a
     baseline that will not run returns behind the stalled ones, and anything that failed
-    mid-run returns beside them — and the lane waits before taking anything else, so a
-    provider that is down costs a call a minute rather than a call a second. The two
-    exceptions are the operator's: a hypothesis retired, or taken out of the queue, while
-    the lane held it stays out. One taken out before its run began is not a failure at
+    mid-run returns beside them, either at −3 instead while it is parked
+    (`[research] park_after_stalls`, `scheduler.parked`) — and the lane waits before taking
+    anything else, so a provider that is down costs a call a minute rather than a call a
+    second. The two exceptions are the operator's: a hypothesis retired, or taken out of the
+    queue, while the lane held it stays out. One taken out before its run began is not a failure at
     all: the lane lets go of it at the next catalog read of its baseline, or within a
     second of the card (`loop.begin`), records nothing and claims the next hypothesis
     without waiting. Nor is a run the operator ended while the lane worked it
@@ -771,9 +773,15 @@ def worker(ws: Workspace, lane: str, supervisor: int) -> int:
     `lane_failed`. The lane itself is held while it explores, and claims nothing: the
     `explore` class is routed to the top tier, so its ladder is two attempts, each waiting up
     to `REQUEST_TIMEOUT_S` (420 s) for an answer — about fourteen minutes at worst, once per
-    spell — and a supervisor that died meanwhile is noticed only when the call returns. A
+    spell — and a supervisor that died meanwhile is noticed only when the call returns. Each
+    answer that passes the static checks adds one probe, its seed run once as the parent's
+    card under the parent's newest run's `card_budget_s` and memory cap, and the parent's
+    host-alone or hold run is computed once beside them where its objective reads one. A
     `research stop` is not delayed by it: the lane is killed after the shared grace and the
-    call with it.
+    call with it, and a probe's child with it. The lane passes `stopping` to the exploration:
+    a drain arriving mid-probe lets the child finish, as every child under a drain does, and
+    the model is then not asked again; a stop or a drain that arrives first starts no probe.
+    None of these leaves an event, so the spell of stalls is not spent.
 
     A lane told to stop starts nothing more: the driver asks before every proposal and
     every card, and an exploration is not begun either. The same holds once `supervisor`,
@@ -808,7 +816,7 @@ def worker(ws: Workspace, lane: str, supervisor: int) -> int:
                 _wait(BACKOFF_S)
             else:
                 if outcome.ended and not stopping():
-                    explore.after_stall(ws, store, subject, lane)
+                    explore.after_stall(ws, store, subject, lane, stop=stopping)
     return 0
 
 
@@ -840,8 +848,8 @@ def monitor(ws: Workspace, supervisor: int) -> int:
 
 
 def claim(ws: Workspace, store: StateStore, lane: str) -> str | None:
-    """What this lane works next: its own unfinished run, else the head of the queue that is
-    not `parked`.
+    """What this lane works next: its own unfinished run, else the head of the queue whose
+    baseline is not waiting on unmoved inputs (`baseline_unmoved`).
 
     Its own run comes first, which is what makes a lane started in a dead one's place
     resume the run the dead one left.
@@ -849,18 +857,18 @@ def claim(ws: Workspace, store: StateStore, lane: str) -> str | None:
     mine = _run_in(store, lane)
     if mine is not None:
         return mine
-    return scheduler.dequeue(store, lane, lambda hyp_id: parked(ws, store, hyp_id))
+    return scheduler.dequeue(store, lane, lambda hyp_id: baseline_unmoved(ws, store, hyp_id))
 
 
-def parked(ws: Workspace, store: StateStore, hyp_id: str) -> bool:
+def baseline_unmoved(ws: Workspace, store: StateStore, hyp_id: str) -> bool:
     """Whether a lane leaves `hyp_id` in the queue rather than begin its run: its last
     attempt to begin one ended on a baseline killed for its clock, no run has begun since,
     and a baseline begun now would run on what that one ran on (`loop.baseline_inputs`).
 
     Before this a baseline killed for its clock was put back and begun again `BACKOFF_S`
     later on the same strategy, hypothesis, snapshot and budget, and killed again a budget
-    later (`docs/backlog.md` row 73). It stays where `put_back` put it. When what a baseline
-    would run on cannot be read — a file gone — it is not parked, so the begin says why.
+    later. It stays where `put_back` put it. When what a baseline
+    would run on cannot be read — a file gone — it is not passed over, so the begin says why.
     """
     failed = store.events(kind=research_loop.BASELINE_FAILED, subject=hyp_id)
     if not failed or research_loop.INPUTS not in failed[-1].detail:
@@ -1244,7 +1252,7 @@ def _refuse_outlived(ws: Workspace, then: str) -> None:
     left = living(ws)
     if left:
         raise PreconditionError(
-            f"still running from a daemon that is gone: {_named(left)}",
+            f"still running from a daemon that is gone: {', '.join(c.label for c in left)}",
             remedy=f"run `kanso research stop`, which ends it, then {then}",
         )
 
@@ -1313,11 +1321,6 @@ def _settle(ws: Workspace) -> tuple[ChildPid, ...]:
     while ending(ws) and time.monotonic() < deadline:
         time.sleep(_TICK)
     return ending(ws)
-
-
-def _named(found: Sequence[ChildPid]) -> str:
-    """`lane l1 (pid 4242), monitor (pid 4243)`."""
-    return ", ".join(child.label for child in found)
 
 
 def _await_pid(ws: Workspace, child: subprocess.Popen[bytes]) -> int:

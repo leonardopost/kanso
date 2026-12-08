@@ -1,7 +1,10 @@
 """`kanso align`: asking now whether a run still tests the idea it began with.
 
-The driver runs this check on a clock; this command runs the same one on demand, which is
-what an operator reaches for after editing the lane's `strategy.py` by hand. The
+The driver runs this check on every keep it makes and on a clock; this command runs the same
+one on demand, which is what an operator reaches for after editing the lane's `strategy.py`
+by hand, or before `kanso research end` would carry a keep the driver has not yet judged
+into the next run as its base. It checks the run of lane `op`: a run a daemon lane owns is
+refused, and that lane's next turn makes the check it owes. The
 deterministic checks come first and the model is asked only when they pass, so a drift the
 syntax tree can prove costs nothing. Nor is the model asked about a lane still on the run's
 base, which no check judges, or on the bytes the last check left it on, which one already
@@ -19,20 +22,17 @@ interpret.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
 import typer
 
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field
 from kanso.research import align, records
 from kanso.research.lanes import DEFAULT_LANE
 from kanso.workspace import Workspace
 
 app = typer.Typer(help="Whether a run still tests its hypothesis.", no_args_is_help=True)
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
 
 
 @app.command("check")

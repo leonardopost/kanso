@@ -69,8 +69,7 @@ def find(start: Path | None = None) -> Workspace:
 
     Raises `PreconditionError` when no `kanso.toml` is at or above `start`.
     """
-    here = Path(start).expanduser() if start is not None else Path.cwd()
-    here = here.resolve()
+    here = (Path(start).expanduser() if start is not None else Path.cwd()).resolve()
     if here.is_file():
         here = here.parent
     found = _nearest_config(here)
@@ -302,19 +301,14 @@ def _write_demo(root: Path) -> None:
     hyp = root / "hypotheses" / "demo_mr"
     _write_new(hyp / "hypothesis.yaml", _template("demo/hypothesis.yaml"))
     _write_new(
-        hyp / "program.md",
-        _render(
-            _template("program.md"),
-            hyp_id="demo_mr",
-            today=_today(),
-        ),
+        hyp / "program.md", _render(_template("program.md"), hyp_id="demo_mr", today=utc_today())
     )
     # The three scoped files, exactly as `hyp new` renders them: a run copies all three
     # into its lane directory, so a demo missing the stub cannot begin one.
     _write_new(hyp / "strategy.py", _render(_template("strategy_sleeve.py"), hyp_id="demo_mr"))
 
 
-def _today() -> str:
+def utc_today() -> str:
     """Today in UTC as eight digits.
 
     UTC because every other date kanso writes is a UTC day — windows, spans, run tags —

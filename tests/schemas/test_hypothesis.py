@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import date, timedelta
+from importlib import resources
 from typing import Any
 
 import pytest
 from hypothesis import given
 
 from kanso.errors import Exit, ValidationError
-from kanso.schemas import Hypothesis, embargo, embargo_days
-from tests.schemas.strategies import hypotheses
+from kanso.schemas import Hypothesis, PeriodTarget, PriorTrials, embargo, embargo_days
+from kanso.schemas.hypothesis import WEEKDAYS
+from tests.schemas.strategies import hypotheses, period_targets, prior_trials
 
 BASE: dict[str, Any] = {
     "schema": 1,
@@ -263,6 +266,82 @@ def test_derived_from_names_other_hypotheses_once_each() -> None:
         build(derived_from=[build().id])
     with pytest.raises(ValidationError, match="derived_from"):
         build(derived_from=["Not-An-Id"])
+
+
+def test_a_book_names_two_or_more_members_once_each_and_never_itself() -> None:
+    assert build().members is None
+    assert build(members=["demo_one", "demo_two"]).members == ["demo_one", "demo_two"]
+    with pytest.raises(ValidationError, match="members: a sleeve book holds 2 or more"):
+        build(members=["demo_one"])
+    with pytest.raises(ValidationError, match="members: repeats an id"):
+        build(members=["demo_one", "demo_one"])
+    with pytest.raises(ValidationError, match="cannot hold itself"):
+        build(members=[build().id, "demo_two"])
+
+
+GRID: dict[str, Any] = {"count": 27, "source": "evidence/grid.md", "sha256": "3f" * 32}
+"""An offline grid of 27 settings and the evidence it is stated from."""
+
+
+def test_prior_trials_is_optional_and_reads_back_as_stated() -> None:
+    assert build().prior_trials is None
+    stated = build(prior_trials=GRID).prior_trials
+    assert stated is not None
+    assert stated.model_dump() == GRID
+
+
+@pytest.mark.parametrize(
+    ("block", "field"),
+    [
+        ({**GRID, "count": 0}, "prior_trials.count"),
+        ({**GRID, "count": -27}, "prior_trials.count"),
+        ({**GRID, "count": 10**16}, "prior_trials.count"),
+        ({**GRID, "count": True}, "prior_trials.count"),
+        ({**GRID, "count": "27"}, "prior_trials.count"),
+        ({**GRID, "count": 27.0}, "prior_trials.count"),
+        ({**GRID, "source": ""}, "prior_trials.source"),
+        ({**GRID, "sha256": "3F" * 32}, "prior_trials.sha256"),
+        ({**GRID, "sha256": "3f5c"}, "prior_trials.sha256"),
+        ({"count": 27, "source": "evidence/grid.md"}, "prior_trials.sha256"),
+        ({**GRID, "settings": 27}, "prior_trials.settings"),
+    ],
+)
+def test_a_grid_is_a_count_of_one_or_more_with_its_evidence_and_nothing_else(
+    block: dict[str, Any], field: str
+) -> None:
+    with pytest.raises(ValidationError, match=field.replace(".", r"\.")):
+        build(prior_trials=block)
+
+
+def test_a_grid_is_never_wider_than_a_margin_can_be_struck_over() -> None:
+    """Past about 6.6e15 draws the expected maximum cannot be struck in floating point, and a
+    baseline over a count the file admitted would raise; the bound keeps every admitted count
+    priceable beside any number of cards a workspace could run."""
+    from kanso.criteria.gates import search_margin
+    from kanso.schemas.hypothesis import MAX_PRIOR_TRIALS
+
+    stated = build(prior_trials={**GRID, "count": MAX_PRIOR_TRIALS}).prior_trials
+    assert stated is not None
+    assert search_margin(stated.count + 10**9) > search_margin(stated.count)
+    with pytest.raises(ValidationError, match=r"prior_trials\.count"):
+        build(prior_trials={**GRID, "count": MAX_PRIOR_TRIALS + 1})
+
+
+def test_a_grid_is_known_by_the_digest_of_its_evidence_whatever_names_it() -> None:
+    """A name can be respelled without end — `./`, `..`, a symlink, another case — and the
+    bytes cannot, so the digest alone is what makes two blocks one grid."""
+    plain = PriorTrials.model_validate(GRID)
+    dotted = PriorTrials.model_validate({**GRID, "source": "./evidence/x/../grid.md"})
+    linked = PriorTrials.model_validate({**GRID, "source": "notes/../grid.md"})
+
+    assert plain.grid == dotted.grid == linked.grid == GRID["sha256"]
+    assert dotted.source == "./evidence/x/../grid.md", "the operator's spelling is kept"
+
+
+@given(prior_trials())
+def test_prior_trials_round_trips(grid: PriorTrials) -> None:
+    assert PriorTrials.model_validate(grid.model_dump(mode="json")) == grid
+    assert build(prior_trials=grid.model_dump(mode="json")).prior_trials == grid
 
 
 @pytest.mark.parametrize("bad", ["ab", "Demo", "demo-mr", "d" * 41, ""])
@@ -538,6 +617,204 @@ def test_depth_refuses_a_quote_series_beside_its_own_level_one() -> None:
 def test_depth_survives_the_round_trip(hyp: Hypothesis) -> None:
     again = Hypothesis.model_validate(hyp.model_dump(by_alias=True, mode="json"))
     assert again.depth == hyp.depth
+
+
+WEEKLY: dict[str, Any] = {
+    "period": "week",
+    "opens": "Mon 04:00",
+    "tz": "America/New_York",
+    "target_bp": 1000,
+    "of": "capital",
+}
+
+
+def refusal(**changes: Any) -> ValidationError:
+    with pytest.raises(ValidationError) as refused:
+        build(**changes)
+    return refused.value
+
+
+def test_a_period_target_carries_its_week_its_return_and_its_base() -> None:
+    assert build().period_target is None
+    target = build(period_target=WEEKLY).period_target
+    assert target is not None
+    assert (target.period, target.opens, target.tz, target.target_bp, target.of) == (
+        "week",
+        "Mon 04:00",
+        "America/New_York",
+        1000.0,
+        "capital",
+    )
+    assert (target.weekday, target.minute) == (0, 240)
+    later = build(period_target={**WEEKLY, "opens": "Fri 23:59", "of": "period_open"})
+    assert later.period_target is not None
+    assert (later.period_target.weekday, later.period_target.minute) == (4, 1439)
+
+
+OPERATOR_KEYS: dict[str, dict[str, Any]] = {
+    "sizing": {"sizing": {"mode": "full_book", "budget": 30_000}},
+    "warmup": {"warmup": {"sessions": 20}},
+    "benchmark": {"benchmark": {"hold": "first_leg"}},
+    "book": {"book": {"reset": "monthly"}},
+    "depth": {**TICK_BOOK, "depth": {"every_ms": 100, "levels": 3}},
+    "derived_from": {"derived_from": ["demo_parent"]},
+    "required_constraints": {"required_constraints": [{"id": "max_drawdown"}]},
+    "period_target": {"period_target": WEEKLY},
+}
+
+
+@pytest.mark.parametrize("key", sorted(OPERATOR_KEYS))
+def test_the_classifying_model_is_shown_every_key_the_operator_owns(key: str) -> None:
+    """kanso never writes an operator-owned key into the operator's file, and the document a
+    classification sends the model carries each of them whole: only `schema` and the
+    classification's own keys, `construct`, `objective` and `constraints`, are left out."""
+    from kanso.classify.classify import _document
+
+    hyp = build(**OPERATOR_KEYS[key])
+    shown = _document(hyp)
+
+    assert shown[key] == hyp.model_dump(mode="json", by_alias=True, exclude_none=True)[key]
+    assert not {"schema", "construct", "objective", "constraints"} & set(shown)
+
+
+def test_no_docstring_of_an_operator_owned_key_says_classification_does_not_read_it() -> None:
+    """Each operator-owned key's docstring says kanso never writes it and the classifying
+    model reads it with the rest of the file, not that classification never reads it; and
+    `period_target`'s does not say that no file kanso writes holds it: a draft
+    `kanso hyp explore` writes is the model's whole file, which can drop or change it."""
+    from kanso.schemas.hypothesis import Benchmark, Depth, Sizing
+
+    source = inspect.getsource(Hypothesis)
+    derived_from = source[source.index("derived_from:") : source.index("prior_trials:")]
+    card_gates = Hypothesis.card_gates.__doc__ or ""
+    docs = {
+        "sizing": Sizing.__doc__ or "",
+        "benchmark": Benchmark.__doc__ or "",
+        "depth": Depth.__doc__ or "",
+        "period_target": PeriodTarget.__doc__ or "",
+        "derived_from": derived_from,
+        "required_constraints": card_gates,
+    }
+    said = {key: " ".join(doc.split()) for key, doc in docs.items()}
+    template = (
+        resources.files("kanso.templates").joinpath("hypothesis.yaml").read_text(encoding="utf-8")
+    )
+
+    for key, text in said.items():
+        assert "neither reads nor writes" not in text, key
+        assert "does not read or write" not in text, key
+        assert "kanso never writes it" in text, key
+        assert "the classifying model reads it with the rest of the file" in text, key
+    assert "`kanso hyp explore` drafts is a file the model writes whole" in said["period_target"]
+    assert "which can drop or change it" in said["period_target"]
+    assert "classification never touches it" not in template
+
+
+@pytest.mark.parametrize("missing", sorted(WEEKLY))
+def test_every_key_of_a_period_target_is_the_operator_s_and_none_has_a_default(
+    missing: str,
+) -> None:
+    stated = {key: value for key, value in WEEKLY.items() if key != missing}
+    refused = refusal(period_target=stated)
+    assert f"period_target: states no {missing}; every key" in refused.message
+    assert "of: capital or of: period_open" in (refused.remedy or "")
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "said", "remedy"),
+    [
+        ("tz", "UTC", "period_target: tz: 'UTC' is not America/New_York", "America/New_York"),
+        ("tz", "America/Chicago", "is not America/New_York", "set period_target.tz"),
+        ("opens", "Mon 4:00", "period_target: opens: 'Mon 4:00' is not a weekday", "HH:MM"),
+        ("opens", "Monday 04:00", "is not a weekday and a 24-hour wall time", '"Mon 04:00"'),
+        ("opens", "Mon 24:00", "is not a weekday and a 24-hour wall time", '"Mon 04:00"'),
+        ("opens", "mon 04:00", "is not a weekday and a 24-hour wall time", '"Mon 04:00"'),
+        ("opens", "Mon 04:00\n", "opens: 'Mon 04:00\\n' is not a weekday", '"Mon 04:00"'),
+        ("target_bp", 0, "period_target: target_bp: 0 is not a return above zero", "1000"),
+        ("target_bp", -50, "target_bp: -50 is not a return above zero", "+10%"),
+        ("target_bp", float("nan"), "target_bp: nan is not a return above zero", "+10%"),
+        ("target_bp", float("inf"), "target_bp: inf is not a return above zero", "+10%"),
+    ],
+)
+def test_a_period_target_that_cannot_be_read_is_refused_with_its_remedy(
+    field: str, value: object, said: str, remedy: str
+) -> None:
+    refused = refusal(period_target={**WEEKLY, field: value})
+    assert said in refused.message
+    assert remedy in (refused.remedy or "")
+
+
+@pytest.mark.parametrize(("field", "value"), [("period", "month"), ("of", "equity")])
+def test_a_period_target_names_the_one_period_and_the_two_bases_built(
+    field: str, value: str
+) -> None:
+    with pytest.raises(ValidationError, match=f"period_target.{field}"):
+        build(period_target={**WEEKLY, field: value})
+
+
+@pytest.mark.parametrize(
+    ("changes", "said", "remedy"),
+    [
+        ({"book": {"reset": "monthly"}}, "beside book.reset: monthly", "set book.reset to none"),
+        ({"benchmark": {"hold": "first_leg"}}, "beside benchmark", "drop benchmark"),
+        (
+            {"resolution": "tick", "data_requirements": ["book", "trade"]},
+            "requires 'book'",
+            "drop book from data_requirements",
+        ),
+    ],
+)
+def test_a_period_target_beside_what_it_cannot_be_applied_with_is_refused(
+    changes: dict[str, Any], said: str, remedy: str
+) -> None:
+    refused = refusal(period_target=WEEKLY, **changes)
+    assert said in refused.message
+    assert remedy in (refused.remedy or "")
+    assert build(period_target=WEEKLY, book={"financing_rate_bps": 250}).book is not None
+
+
+@pytest.mark.parametrize(
+    ("opens", "day"),
+    [("Sun 02:30", "2024-03-10"), ("Sun 01:30", "2024-11-03"), ("Sun 01:00", "2024-11-03")],
+)
+def test_an_opening_a_change_of_clocks_skips_or_repeats_is_refused(opens: str, day: str) -> None:
+    """New York's clocks change at 02:00 on a Sunday: in March 02:00 to 02:59 never reads, and in
+    November 01:00 to 01:59 reads twice."""
+    refused = refusal(period_target={**WEEKLY, "opens": opens})
+    assert (
+        f"period_target.opens: {opens} America/New_York does not exist, or exists twice, on "
+        in (refused.message)
+    )
+    assert day in refused.message
+    assert '"Mon 04:00" never is' in (refused.remedy or "")
+
+
+def test_an_opening_is_held_to_the_forward_window_s_first_year_too() -> None:
+    """No research or certification date meets a change, and the open forward window's first
+    year does."""
+    windows = {
+        "research": {"start": "2024-04-01", "end": "2024-06-30"},
+        "certification": {"start": "2024-07-08", "end": "2024-09-30"},
+        "forward": {"start": "2024-10-07"},
+    }
+    refused = refusal(windows=windows, period_target={**WEEKLY, "opens": "Sun 01:30"})
+    assert "on 2024-11-03" in refused.message
+    assert build(windows=windows, period_target={**WEEKLY, "opens": "Sun 03:00"}).period_target
+
+
+@given(hypotheses())
+def test_a_period_target_survives_the_round_trip(hyp: Hypothesis) -> None:
+    again = Hypothesis.model_validate(hyp.model_dump(by_alias=True, mode="json"))
+    assert again.period_target == hyp.period_target
+
+
+@given(period_targets())
+def test_a_period_target_reads_back_its_weekday_and_minute(target: PeriodTarget) -> None:
+    again = PeriodTarget.model_validate(target.model_dump(mode="json"))
+    assert again == target
+    assert f"{WEEKDAYS[again.weekday]} {again.minute // 60:02d}:{again.minute % 60:02d}" == (
+        target.opens
+    )
 
 
 MIXED: dict[str, Any] = {

@@ -12,20 +12,21 @@ import asyncio
 import signal
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, time
 from typing import Any
 
 import pytest
 import uvloop
-from nautilus_trader.model.data import CustomData, DataType, QuoteTick, TradeTick
+from nautilus_trader.model.data import Bar, CustomData, DataType, QuoteTick, TradeTick
 from nautilus_trader.model.enums import AggressorSide
 from nautilus_trader.model.identifiers import ClientId, InstrumentId, TradeId
 from nautilus_trader.model.objects import Price, Quantity
 
-from kanso.criteria.run import midnight_ns
+from kanso.criteria.run import day_of, midnight_ns
 from kanso.data.types import CorporateAction, Funding
 from kanso.errors import PreconditionError
 from kanso.nautilus import backtest, session
+from kanso.nautilus.clock import NEW_YORK, session_of
 from kanso.nautilus.cross_section import coincident, is_marker
 from kanso.nautilus.session import Halt, measured, ordered
 from tests.replay.conftest import (
@@ -43,6 +44,7 @@ from tests.replay.conftest import (
     SPAN,
     SPLIT_EX,
     SPLIT_SCHEDULE,
+    bar_type,
     bars,
     flickering,
     hypothesis,
@@ -76,6 +78,65 @@ def test_the_live_path_submits_what_the_research_path_submits() -> None:
 
     assert node.intents == engine.intents
     assert node.intents
+
+
+SESSIONED = b'''
+from kanso.nautilus.strategy import KansoConfig, KansoStrategy
+
+
+class Strategy(KansoStrategy):
+    """Buys a day's first regular-hours bar and sells its first after-hours one, each read off
+    the New York session the harness hands it."""
+
+    config_cls = KansoConfig
+
+    def on_bar(self, bar) -> None:
+        name = bar.bar_type.instrument_id
+        now = self.session
+        if (now.segment, now.minute) == ("rth", 570) and self.held(name) == 0:
+            self.submit_entry(name, "BUY", qty=100)
+        elif now.segment == "post" and self.held(name) > 0:
+            self.submit_exit(name)
+'''
+
+
+def stamped(day: date, hour: int, minute: int) -> Bar:
+    """A bar of the name at 10.00, stamped at a New York reading and published a second on."""
+    ts = int(datetime.combine(day, time(hour, minute), tzinfo=NEW_YORK).timestamp()) * SECOND_NS
+    price = Price(10.0, 2)
+    return Bar(
+        bar_type(),
+        price,
+        price,
+        price,
+        price,
+        Quantity.from_int(10_000),
+        ts_event=ts,
+        ts_init=ts + SECOND_NS,
+    )
+
+
+def test_the_two_paths_hand_a_sleeve_the_same_new_york_session() -> None:
+    """On the Friday before New York's clocks went forward and the Monday after, the sleeve
+    buys the bar stamped 09:31 — not the one stamped 09:30, which covers a pre-market minute —
+    and sells the one stamped 16:01 — not the one stamped 16:00, the last regular minute — on
+    both paths, at the instants `session_of` reads those minutes at."""
+    readings = ((9, 30), (9, 31), (16, 0), (16, 1))
+    points = [stamped(day, *at) for day in (date(2024, 3, 8), date(2024, 3, 11)) for at in readings]
+
+    node, engine = both(request_for(source=SESSIONED), [instrument()], [tuple(points)])
+
+    assert node.intents == engine.intents
+    assert [(intent[0], intent[2]) for intent in engine.intents] == [
+        (points[1].ts_event, "BUY"),
+        (points[3].ts_event, "SELL"),
+        (points[5].ts_event, "BUY"),
+        (points[7].ts_event, "SELL"),
+    ]
+    assert [session_of(intent[0])[::2] for intent in engine.intents] == [
+        ("rth", 570),
+        ("post", 960),
+    ] * 2
 
 
 def test_the_two_paths_price_their_fills_at_the_quotes_alike() -> None:
@@ -1106,6 +1167,68 @@ def test_the_two_paths_apply_a_corporate_action_identically() -> None:
     assert node.run.equity == engine.run.equity
 
 
+HOLDING_DEMO = b"""
+from kanso.nautilus.strategy import KansoStrategy
+
+
+class Strategy(KansoStrategy):
+    def on_start(self) -> None:
+        self.bought = False
+
+    def on_bar(self, bar) -> None:
+        if not self.bought and bar.bar_type.instrument_id.symbol.value == "DEMO":
+            self.bought = True
+            self.submit_entry(bar.bar_type.instrument_id, "BUY", notional=10_050.0)
+"""
+"""Buys DEMO on its first bar and holds it to the window's close."""
+
+
+def test_the_two_paths_mark_a_held_name_unprinted_since_its_split_restated() -> None:
+    """DEMO prints nothing on its ex-date and OTHR, on DEMO's venue, does, which applies the
+    split: both paths hold 100 new shares at that end, mark DEMO's eve price restated into
+    them and strike what the eve struck. Marked as printed, the 100 were worth a tenth of
+    that, on either path."""
+    demo = [bar for bar in restated(FORWARD) if day_of(bar.ts_event) != SPLIT_EX]
+    node, engine = both(
+        request_for(source=HOLDING_DEMO, hyp=hypothesis(universe=[INSTRUMENT, OTHER_ID])),
+        [instrument(info=SPLIT_SCHEDULE), instrument(OTHER)],
+        [tuple(demo), tuple(bars(FORWARD, OTHER))],
+    )
+
+    ends = engine.run.period_ends_ns
+    ex = next(index for index, end in enumerate(ends) if day_of(end) == SPLIT_EX)
+    assert [held.qty for held in engine.run.held if held.ts_ns == ends[ex]] == [100.0]
+    assert engine.run.equity[ex] == pytest.approx(engine.run.equity[ex - 1])
+    assert node.run.equity == engine.run.equity
+    assert node.run.held == engine.run.held
+
+
+def test_the_two_paths_order_a_split_among_the_fills_of_its_instant_alike() -> None:
+    """DEMO's eve bar and OTHR's first bar of the ex-date are both published at 00:30, the
+    eve's first: it fills a resting buy of DEMO at 9 in the old shares, and OTHR's bar then
+    applies the split. Both paths record that one fill of the instant came before the split,
+    and their fill paths read one fall."""
+    from kanso.criteria.quantities import fill_path_drawdown_pct
+    from tests.nautilus.backtest.test_split_basis import (
+        RESTS,
+        _latent,
+        _listed,
+        _straddling,
+    )
+    from tests.nautilus.backtest.test_splits import REVERSE
+
+    node, engine = both(
+        _latent((INSTRUMENT, OTHER_ID), RESTS.replace(b"HOLDS", b"True"), 0.0),
+        [_listed(INSTRUMENT, info=REVERSE), _listed(OTHER_ID)],
+        _straddling(),
+    )
+
+    assert [item.fills_before for item in engine.run.adjustments] == [1]
+    assert node.run.adjustments == engine.run.adjustments
+    assert node.run.fills == engine.run.fills
+    assert fill_path_drawdown_pct(node.run) == fill_path_drawdown_pct(engine.run)
+
+
 def test_the_two_paths_cancel_across_a_corporate_action_identically() -> None:
     """The order the venue has to reach before the exchange does, on both paths.
 
@@ -1490,8 +1613,7 @@ def test_stale_prints_at_the_price_fill_by_their_size_on_both_paths() -> None:
     """A buy of 320 at 9.90 and the four prints: the first used to be skipped, and now each
     print fills by its own size. At no latency only — under 20 ms the buy lands on the first
     print's instant, which the venue used to skip on both paths and now applies, and there
-    the two paths credit the print differently (`docs/backlog.md`, row 154; pinned in
-    `tests/replay/test_parity.py`)."""
+    the two paths credit the print differently (pinned in `tests/replay/test_parity.py`)."""
     node, engine = posted(320, 9.9, STALE_PRINTS)
 
     assert node.intents == engine.intents

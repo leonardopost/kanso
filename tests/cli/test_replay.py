@@ -174,6 +174,109 @@ def test_a_divergence_is_rendered_as_the_two_values_and_nothing_else() -> None:
     assert found.payload()["divergence"] == found.divergence.render()
 
 
+def test_a_replay_of_the_forward_window_says_which_look_it_was(
+    runner: CliRunner, deployed: Path
+) -> None:
+    """The paper stage's window was the lineage's first look at its forward window, so a
+    replay of the best card over the same days is the second."""
+    result = at(runner, deployed, "replay", "run", "--hyp", HYP_ID, "--json")
+
+    assert result.exit_code == Exit.OK, result.stdout
+    assert payload(result)["forward_look"] == {
+        "hyp": HYP_ID,
+        "forward_start": "2024-06-03",
+        "from": "2024-06-03",
+        "to": "2024-06-28",
+        "exempt": None,
+        "look": 2,
+        "looks": 2,
+        "lineage": [HYP_ID],
+    }
+    said = at(runner, deployed, "replay", "run", "--hyp", HYP_ID)
+    assert said.exit_code == Exit.OK
+    assert f"look 3 of 3 at {HYP_ID}'s forward window from 2024-06-03 · by {HYP_ID}" in (
+        said.stdout
+    )
+
+
+def test_a_replay_that_reads_no_forward_day_says_so(runner: CliRunner, deployed: Path) -> None:
+    result = at(
+        runner,
+        deployed,
+        "replay",
+        "run",
+        "--strategy",
+        HYP_ID,
+        "--from",
+        "2024-05-01",
+        "--to",
+        "2024-05-31",
+        "--json",
+    )
+
+    assert result.exit_code == Exit.OK, result.stdout
+    assert payload(result)["forward_look"] is None
+    said = at(
+        runner,
+        deployed,
+        "replay",
+        "run",
+        "--strategy",
+        HYP_ID,
+        "--from",
+        "2024-05-01",
+        "--to",
+        "2024-05-31",
+    )
+    assert said.exit_code == Exit.OK, said.stdout
+    assert "no look: the range reads no day of its hypothesis's forward window" in said.stdout
+
+
+def test_parity_carries_its_look_beside_a_payload_the_gate_reads_unchanged(
+    runner: CliRunner, deployed: Path
+) -> None:
+    """A guard: `Parity.payload` is the `parity_replay` gate's evidence on certificates, so the
+    look goes beside it in the command's object and never inside it."""
+    result = at(runner, deployed, "replay", "parity", "--hyp", HYP_ID, "--json")
+
+    assert result.exit_code == Exit.OK, result.stdout
+    parity = payload(result)
+    look = parity.pop("forward_look")
+    assert look["look"] == 2 and look["exempt"] is None, "a card is never exempt"
+    assert set(parity) == {
+        "node",
+        "engine",
+        "ts_ns",
+        "identical",
+        "compared",
+        "node_intents",
+        "engine_intents",
+        "node_released",
+        "engine_released",
+        "node_stream",
+        "engine_stream",
+        "max_ts_delta_ns",
+        "divergence",
+    }
+
+
+def test_parity_inside_a_stage_s_days_says_it_was_no_look(
+    runner: CliRunner, deployed: Path
+) -> None:
+    """The paper stage showed the version every day of its forward window the catalog holds,
+    so a parity of it over them is recorded and counts nothing."""
+    result = at(runner, deployed, "replay", "parity", "--strategy", HYP_ID, "--json")
+
+    assert result.exit_code == Exit.OK, result.stdout
+    look = payload(result)["forward_look"]
+    assert (look["exempt"], look["look"], look["looks"]) == ("stage", None, 1)
+    said = at(runner, deployed, "replay", "parity", "--strategy", HYP_ID)
+    assert said.exit_code == Exit.OK
+    assert f"no look: the paper or live stage already ran {HYP_ID}@1 over these days" in (
+        said.stdout
+    )
+
+
 def test_show_lists_the_sessions_the_workspace_holds(runner: CliRunner, deployed: Path) -> None:
     made = payload(at(runner, deployed, "replay", "run", "--strategy", HYP_ID, "--json"))
 
@@ -246,6 +349,50 @@ def test_a_session_prints_the_commands_it_counted_only_where_it_recorded_them(
     assert result.exit_code == Exit.OK, result.stdout
     assert payload(result)["commands"]["submits"] == 3
     assert payload(result)["commands"]["cancels"] == 1
+
+
+def test_a_session_prints_its_period_stops_only_where_it_recorded_them(
+    runner: CliRunner, deployed: Path
+) -> None:
+    """The demo declares no period target, so its sessions record no stops and `--json`
+    prints each with no `period_stops` field, as before kanso kept them, and no `stops` line.
+    A session of a hypothesis that declares one recorded them: `--json` carries the record,
+    and the human view counts the weeks stopped of the target's weeks it traded in."""
+    made = payload(at(runner, deployed, "replay", "run", "--strategy", HYP_ID, "--json"))
+    plain = at(runner, deployed, "replay", "show", made["session_id"])
+
+    assert "period_stops" not in made
+    assert "stops" not in [line.split()[0] for line in plain.stdout.splitlines() if line]
+
+    from tests.replay.test_record import LEGACY
+
+    stopped = deployed / "sessions" / "20261001T025018Z-node-9994868"
+    stopped.mkdir(parents=True)
+    recorded = (
+        "period_stops:\n  openings: [100, 200]\n  stops:\n  - opening_ns: 100\n"
+        "    anchor: 100000.0\n    threshold: 500.0\n    hit_ns: 150\n    segment: rth\n"
+        "    equity: 100520.0\n"
+    )
+    (stopped / "session.yaml").write_text(LEGACY + recorded)
+    shown = at(runner, deployed, "replay", "show", stopped.name, "--json")
+    read = at(runner, deployed, "replay", "show", stopped.name)
+
+    assert shown.exit_code == Exit.OK, shown.stdout
+    assert payload(shown)["period_stops"]["openings"] == [100, 200]
+    assert payload(shown)["period_stops"]["stops"][0]["hit_ns"] == 150
+    assert "stops      1 of 2 target periods" in read.stdout
+
+
+def test_parity_prints_each_path_s_stops_where_either_recorded_them() -> None:
+    """A `stops` line beside the verdict, each path's count or `none`, and no line where
+    neither session recorded any."""
+    from kanso.cli.replay import _stops_lines
+    from kanso.schemas import PeriodStops
+
+    weeks = PeriodStops.model_validate({"openings": [100, 200]})
+
+    assert _stops_lines(None, None) == ()
+    assert _stops_lines(weeks, None) == ("stops      node 0 of 2 target periods · engine none",)
 
 
 def test_a_session_this_workspace_never_ran_is_refused(runner: CliRunner, deployed: Path) -> None:

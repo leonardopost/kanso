@@ -28,9 +28,14 @@ document is parsed. Everything else needs the workspace, and that is this module
   account currency. A spread taken from quotes needs quotes, and is admitted with a warning
   where it states no width (`fixed_bps`) over an instrument of its venue asked for neither
   quote nor book, since a fill there has no quote to read one from (`cost_warnings`); a fixed
-  spread needs its width; a universe spanning two account currencies would have a leg priced
-  at a rate nothing in the workspace records, so it is refused — and so, for the same reason,
-  is an instrument that settles in a currency other than its venue's account currency;
+  spread needs its width; a dated spread is the hypothesis's own, and one a broker's
+  declaration or a `venues.<MIC>` entry states is refused, naming the venue (the table's own
+  rules are the file's, `kanso.schemas.Hypothesis`), and under a warmup the catalog resolves,
+  a traded name with no row in force on the New York date of the first instant its sessions
+  deliver is refused too (`_check_dated_warmup`); a universe spanning two account
+  currencies would have a leg priced at a rate nothing in the workspace records, so it is
+  refused — and so, for the same reason, is an instrument that settles in a currency other
+  than its venue's account currency;
 * a venue model whose `limit_fill` is `print_through` or `print_through_whole` fills a
   resting limit on prints and a taker on quotes, on the top-of-book venue, so the hypothesis
   must require `quote` and `trade`, may not require `book`, and may not ask an instrument for
@@ -49,14 +54,20 @@ document is parsed. Everything else needs the workspace, and that is this module
   funding at every settlement, so a card not handed the realised rates measures a P&L the
   contract never had. What makes an instrument a perpetual is its resolved definition — the
   same one the settlement check reads — never its id;
+* under a `[research] return_period` of whole weeks, a `period_target` week opens on the
+  weekday every window does, so the objective's weeks are cut on the target's weekday — the
+  same weeks only where no point falls between a window's first UTC midnight and the
+  target's opening, which on US equities fed from 04:00 to 20:00 New York, with no overnight
+  point, is an opening on a Sunday, or on a Monday no later than 04:00;
 * when classification has been written, its construct is in the catalogue, its host is
   present exactly when the construct needs one and names a certified strategy, its
   parameters are ones that construct declares with values inside the sets it declares
   them over, its objective applies to this hypothesis and its parameters are inside the
   toolbox's ranges, every constraint is a card-stage gate whose parameters are inside
-  theirs, and every gate the toolbox declares `required_for` its objective is among the
-  card gates — the operator's `required_constraints` or the classifier's `constraints` —
-  with every parameter it declares set. The construct's own parameters are checked by
+  theirs, and every card gate the toolbox declares `required_for` its objective is among
+  the card gates — the operator's `required_constraints` or the classifier's `constraints`
+  — with every parameter it declares set (a cert gate declared `required_for` it is a
+  certification plan's to carry, never a constraint). The construct's own parameters are checked by
   asking the construct, which is the same call the runner makes when it builds the
   harness: a classification this command calls admissible is one the first card of a run
   does not reject. A draft may state its objective alone, which `kanso classify` keeps when
@@ -89,9 +100,14 @@ adapter supplied it.
 
 from __future__ import annotations
 
+import posixpath
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
+from hashlib import sha256
+from pathlib import Path
+from stat import S_ISREG
 from typing import TYPE_CHECKING, Any, Final
 
 from kanso import ext
@@ -116,6 +132,8 @@ from kanso.schemas import (
     ConstructRef,
     Hypothesis,
     ObjectiveRef,
+    PeriodTarget,
+    PriorTrials,
     StrategyFile,
     VenueDeclaration,
     VenueModel,
@@ -124,7 +142,8 @@ from kanso.schemas import (
     resolve_venue_model,
     single_currency,
 )
-from kanso.schemas.duration import TICK_RESOLUTIONS, is_duration
+from kanso.schemas.duration import TICK_RESOLUTIONS, is_duration, parse_duration
+from kanso.schemas.hypothesis import WEEKDAYS
 from kanso.schemas.venue import (
     DEFAULT_ACCOUNT,
     DEFAULT_CURRENCY,
@@ -140,15 +159,12 @@ SIZELESS: Final = frozenset({"filter", "exit"})
 
 OVERLAY: Final = "overlay"
 """The attached construct that places orders of its own, and so carries a budget."""
-"""Constructs that place no order of their own, so a sizing rule on them sizes nothing."""
 
 ASKING_MORE: Final = "that asks for more than bar"
 """The `data_by_instrument` entries a remedy over a host reading bars asks for its kind: a name
 asked for bars alone is a bar signal, which carries no quotes or prints to ask it for."""
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
-    from pathlib import Path
-
     from kanso.workspace import Workspace
 
 CARD_STAGE: Final = "card"
@@ -157,6 +173,9 @@ CARD_STAGE: Final = "card"
 QUOTE_TYPE: Final = "quote"
 
 STATE_DB: Final = "state.db"
+
+BOOK: Final = "sleeve_book"
+"""The construct a file that runs nothing is classified as: no venue model is resolved for it."""
 """Where the workspace's state store lives, which records what every screen read."""
 """The data requirement a spread read from quotes needs."""
 
@@ -211,18 +230,69 @@ def admit(ws: Workspace, path: Path, source: bytes | None = None) -> Admitted:
     _check_location(ws, path, hyp)
     _check_data_requirements(ws, hyp)
     instruments = resolve_universe(ws, hyp.universe, hyp.windows.research.start, record=False)
-    models = venue_models(ws, hyp, instruments)
+    # A sleeve book runs nothing, so no venue model is resolved for it: its members' were,
+    # when each was registered, and each runs under its own.
+    book = hyp.members is not None or (hyp.construct is not None and hyp.construct.id == BOOK)
+    models = {} if book else venue_models(ws, hyp, instruments)
     _check_funding(hyp, instruments)
     _check_required(ws, hyp)
     _check_sizing(ws, hyp)
     _check_benchmark(hyp)
+    _check_period_target(ws, hyp)
+    _check_dated_warmup(ws, hyp)
     _check_book(hyp, models)
     _check_print_through(hyp, models)
     check_tick_costs(ws, hyp, models)
     _check_classification(ws, hyp)
     _check_derived_from(ws, hyp)
+    _check_members(ws, hyp)
+    _check_prior_trials(ws, hyp)
     _check_screened(ws, hyp)
     return Admitted(hyp, cost_warnings(ws, hyp, instruments, models))
+
+
+def _check_members(ws: Workspace, hyp: Hypothesis) -> None:
+    """A sleeve book holds what it may (`kanso.research.book.check`): registered sleeves, one
+    per lineage, every lineage named in `derived_from`, read under the book's own facts."""
+    from kanso.research.book import check
+
+    check(ws, hyp)
+
+
+def _check_dated_warmup(ws: Workspace, hyp: Hypothesis) -> None:
+    """A dated table holds a row in force, for every name the hypothesis trades, on the New
+    York date of the first instant its warmup delivers, where the catalog resolves the
+    sessions (`kanso.nautilus.backtest.warmup_prefix`, at the hypothesis's own grain).
+
+    The file alone holds the rows as far back as a warmup of N sessions reaches at the latest,
+    N days before the window (`kanso.schemas.Hypothesis`); the sessions themselves are
+    resolved from the days the catalog holds prints on (`kanso.nautilus.backtest.warmup_prefix`),
+    so they are read here when it holds them. A catalog that does not hold them yet resolves
+    nothing to refuse, and the run is held to them where it is built
+    (`kanso.nautilus.backtest.RunRequest`)."""
+    rows = None if hyp.costs is None else hyp.costs.dated
+    if not rows or hyp.warmup is None:
+        return
+    from kanso.data.manifest import catalog_path
+    from kanso.errors import PreconditionError
+    from kanso.nautilus import backtest
+    from kanso.schemas.venue import first_new_york_day
+
+    window = (hyp.windows.research.start, hyp.windows.research.end)
+    try:
+        prefix = backtest.warmup_prefix(hyp, window, catalog_path(ws))
+    except PreconditionError:
+        return
+    day = first_new_york_day(prefix[0]) if prefix is not None else None
+    uncovered = [] if day is None else hyp.unpriced(rows, day)
+    if uncovered:
+        raise ValidationError(
+            f"costs.dated: {', '.join(uncovered)} has no row in force on {day}, the New York "
+            f"date of the first instant the {hyp.warmup.sessions} warmup session(s) the "
+            f"catalog holds before {window[0]} deliver, so a fill priced there would be "
+            "charged no spread",
+            remedy=f"state a row from {day} or earlier for {', '.join(uncovered)}",
+        )
 
 
 def _check_derived_from(ws: Workspace, hyp: Hypothesis) -> None:
@@ -251,6 +321,120 @@ def _check_derived_from(ws: Workspace, hyp: Hypothesis) -> None:
             f"derived_from: {', '.join(missing)} is not a registered hypothesis of this "
             "workspace, so its cards cannot count toward this one's trials",
             remedy="register the parent with `kanso hyp add` first, or drop it from derived_from",
+        )
+
+
+def _check_prior_trials(ws: Workspace, hyp: Hypothesis) -> None:
+    """A declared offline grid names evidence inside the workspace whose bytes are the ones
+    the count was stated from, and is not a grid an ancestor already states.
+
+    The count is the operator's, and kanso never derives it; what is checked is that the
+    statement can be read back, when it is made. A block the hypothesis's newest
+    registration does not already state — count, source and digest — has its evidence read
+    here (`_check_evidence`); one it does state was read when it was pinned, so the evidence
+    is never read again, by a re-pin of the same block or by `kanso classify`'s, and may move
+    or change after `kanso hyp add` without refusing either. A block an ancestor's newest
+    registration states — the same grid, `PriorTrials.grid`: the same evidence by its digest,
+    whatever name `source` gives it — is one `derived_from` already
+    counts (`kanso.research.records.prior_trials` counts it once whoever states it), so a
+    file that repeats it is refused rather than read as a second grid. Must run after
+    `_check_derived_from`, which guarantees every parent is registered and so that the store
+    exists wherever the file names one.
+    """
+    declared = hyp.prior_trials
+    if declared is None:
+        return
+    from kanso.research import records
+    from kanso.state import StateStore
+
+    path = ws.path(STATE_DB)
+    if not path.is_file():
+        _check_evidence(ws, declared)
+        return
+    with StateStore(path) as store:
+        if records.declared_prior(store, hyp.id) != declared:
+            _check_evidence(ws, declared)
+        for parent in hyp.derived_from or ():
+            for ancestor in records.family(store, parent):
+                stated = None if ancestor == hyp.id else records.declared_prior(store, ancestor)
+                if stated is not None and stated.grid == declared.grid:
+                    raise ValidationError(
+                        f"prior_trials: repeats {ancestor}'s block, whose grid derived_from "
+                        "already counts",
+                        remedy="drop prior_trials from this file: the search behind it counts "
+                        f"{ancestor}'s grid through derived_from",
+                    )
+
+
+def _check_evidence(ws: Workspace, declared: PriorTrials) -> None:
+    """The evidence a grid is stated from is a file inside the workspace, named relative to
+    its root, whose bytes hash to the digest stated.
+
+    A path that is absolute, resolves outside the root, climbs above the root to name a file
+    inside it, cannot be named or read on this host — a NUL in it, a name longer than the
+    filesystem holds, a symlink loop, a mode that forbids reading — is not there or is not a
+    file is refused, and so is a digest its bytes do not hash to. The climb is refused as the
+    absolute path is: a name that leaves the root by its own directory's name and comes back
+    names the file only while the workspace sits under that name. Python 3.12's
+    `Path.resolve` raises `RuntimeError` on a symlink loop where 3.13's returns the path, and
+    `is_file` answers some errors as no file on one and raises them on the other, so the path
+    is resolved and then `stat`ed, and every interpreter refuses the same source the same way.
+    The name is the operator's and is never what makes a grid one (`PriorTrials.grid`).
+    """
+    root = ws.root.resolve()
+    named = Path(declared.source)
+    place = f"copy the evidence under {root}, e.g. into `evidence/`, and name it from there"
+    if named.is_absolute():
+        raise ValidationError(
+            f"prior_trials.source: {declared.source} is not named relative to the workspace "
+            "root, so the pin would name a file only this host holds",
+            remedy=place,
+        )
+
+    def unopenable(exc: Exception) -> ValidationError:
+        reason = getattr(exc, "strerror", None) or str(exc)
+        return ValidationError(
+            f"prior_trials.source: {declared.source!r} is not a path this host can open: {reason}",
+            remedy=place,
+        )
+
+    try:
+        target = (root / named).resolve()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise unopenable(exc) from None
+    if not target.is_relative_to(root):
+        raise ValidationError(
+            f"prior_trials.source: {declared.source} is outside the workspace", remedy=place
+        )
+    if posixpath.normpath(declared.source).split("/")[0] == "..":
+        raise ValidationError(
+            f"prior_trials.source: {declared.source} leaves the workspace root to name a file "
+            "inside it, so it is not named relative to the root",
+            remedy=f"name it `{target.relative_to(root).as_posix()}`, as the workspace root "
+            "names it",
+        )
+    try:
+        mode = target.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        raise ValidationError(
+            f"prior_trials.source: {declared.source} does not exist in the workspace",
+            remedy=place,
+        ) from None
+    except (OSError, ValueError) as exc:
+        raise unopenable(exc) from None
+    if not S_ISREG(mode):
+        raise ValidationError(f"prior_trials.source: {declared.source} is not a file", remedy=place)
+    try:
+        held = target.read_bytes()
+    except OSError as exc:
+        raise unopenable(exc) from None
+    digest = sha256(held).hexdigest()
+    if digest != declared.sha256:
+        raise ValidationError(
+            f"prior_trials.sha256: the bytes of {declared.source} hash to {digest}, not the "
+            f"{declared.sha256} the count was stated with",
+            remedy=f"run `shasum -a 256 {target}` (`sha256sum` where shasum is not installed) "
+            "and state that digest, or restore the file the count was stated from",
         )
 
 
@@ -305,6 +489,44 @@ def _check_benchmark(hyp: Hypothesis) -> None:
         "over one; a hypothesis held under a day is measured per trade, and a hold has none",
         remedy="remove benchmark from this file, or lengthen the horizon to a day or more",
     )
+
+
+def _check_period_target(ws: Workspace, hyp: Hypothesis) -> None:
+    """Under a return period of whole weeks, every window opens on the target's weekday.
+
+    The runner cuts return periods one after another from the UTC midnight that opens the
+    window, and the target cuts New York weeks at its own opening, so the two can meet only
+    when the window opens on that weekday; a window opening on another day would score each
+    week across two target weeks. On that weekday they are the same weeks only where no point
+    falls between the two cuts, and the check reads no point: on US equities fed from 04:00
+    to 20:00 New York on weekdays, with no `overnight` point (`kanso.nautilus.clock`), whose
+    Sunday evening would come between the cuts too, that holds of an opening on a Sunday, or
+    on a Monday no later than 04:00 — the UTC midnight is a weekend evening — and of none later
+    that Monday, whose morning's points come between, nor of one on Tuesday to Saturday,
+    whose evening before holds the post-market minutes from 19:00 under standard time, and the
+    bar stamped 20:00 under daylight saving, after the UTC midnight. The remedy names the
+    windows, not another opening. The rest of the key's rules are the file's own
+    (`kanso.schemas.Hypothesis`).
+    """
+    target = hyp.period_target
+    if target is None:
+        return
+    period = parse_duration(ws.config.research.return_period, "return_period")
+    if period % timedelta(weeks=1):
+        return
+    weekday = WEEKDAYS[target.weekday]
+    for name, opens in (
+        ("research", hyp.windows.research.start),
+        ("certification", hyp.windows.certification.start),
+        ("forward", hyp.windows.forward.start),
+    ):
+        if opens.weekday() != target.weekday:
+            raise ValidationError(
+                f"windows.{name}.start: {opens} is a {WEEKDAYS[opens.weekday()]}, and under "
+                f"[research] return_period {ws.config.research.return_period} the return "
+                f"periods are cut from it while period_target opens each week on a {weekday}",
+                remedy=f"start windows.{name} on a {weekday}",
+            )
 
 
 def venue_models(
@@ -1086,17 +1308,18 @@ def _check_host_pairing(
     ws: Workspace, hyp: Hypothesis, construct_id: str, host: str, strategy: StrategyFile
 ) -> None:
     """What an attached construct must agree with its host on: the grain, the warmup, the
-    book policy, the size the host's bars are read at and the sizing rule.
+    book policy, the period target, the size the host's bars are read at and the sizing rule.
 
     A filter or an exit rule is consulted on the host's grain and has no clock of its own,
     so its resolution is the host's — and, over a host that reads bars beside ticks, its
     `bar_resolution` with it. A card of an attached construct runs the host sleeve
     underneath it, warmed as this file says, so the warmup has to be the host's own or the
     host is measured cold — or warm — under a construct that never asked for that; the
-    book policy likewise, since a construct's cards run under this file's policy and its
-    version is deployed under the sleeve's; and `bar_resolution` too, since the host's bars
-    are read at the size this file states, and a host certified on one size would be
-    handed another, bars of no size, or bars it never read (`_host_bars`). So an overlay
+    book policy and the period target likewise, since a construct's cards run under this
+    file's policy and target and its version is deployed under the sleeve's; and
+    `bar_resolution` too, since the host's bars are read at the size this file states, and a
+    host certified on one size would be handed another, bars of no size, or bars it never read
+    (`_host_bars`). So an overlay
     with a bar clock of its own is refused over a host that reads bars beside ticks: a file
     at a bar-size resolution states no `bar_resolution`, so its cards would hand the host
     bars of no size, and the one way off is the host's own resolution and size. A
@@ -1134,6 +1357,22 @@ def _check_host_pairing(
                 f"drop book to match {path}"
                 if host_hyp.book is None
                 else f"set book to {host_book} to match {path}"
+            ),
+        )
+    if hyp.period_target != host_hyp.period_target:
+        host_target = (
+            "none" if host_hyp.period_target is None else _target_text(host_hyp.period_target)
+        )
+        raise ValidationError(
+            f"period_target: {label} runs under a period target of {host_target} and this "
+            f"file declares "
+            f"{'none' if hyp.period_target is None else _target_text(hyp.period_target)}; a "
+            "construct's cards run its host under this file's target, and its version is "
+            "deployed under the host's",
+            remedy=(
+                f"drop period_target to match {path}"
+                if host_hyp.period_target is None
+                else f"set period_target to the host's, {host_target}, to match {path}"
             ),
         )
     if construct_id in SIZELESS and hyp.resolution != host_hyp.resolution:
@@ -1208,22 +1447,21 @@ def _host_bars(
     """Why this file's `bar_resolution` does not pair it with its host, and the remedy that does.
 
     A host that states `bar_resolution` reads its bars at that size, and a construct's cards run
-    it reading them at the size the construct's own file states. One that states none reads
-    them at its own resolution where that is a bar size, and, at `tick`, `quote` or `trade`,
-    reads no bars at all, since the schema requires the key wherever `bar` is required there.
-    A construct that states one is at such a resolution and requires `bar`, and dropping the
-    key alone would leave that requirement at no size, which the schema refuses. So over a
-    host reading none it drops the bars with the size — and a name it asked for bars alone,
-    since a name left asking for nothing is refused too, and with no remedy — and over a
-    bar-size host it takes the host's resolution and drops the key, reading bars at the
-    host's size on the host's own clock. Only an overlay states a size over a bar-size host
-    here, since a filter or an exit stating one is off the host's grain and refused on it first,
-    and the overlay's card would hand the host the overlay's own tick, quote or trade clock as a
-    bar grain beside the host's, at which no bar can be subscribed (`docs/backlog.md` row 244),
-    whatever size it states. `regrain` is that grain refusal's: its one remedy takes the host's
-    resolution as well — and, at `quote` or `trade`, requires that kind, since a file at either
-    resolution requires it and asks some instrument for it, which a file off that grain need
-    not have done.
+    it reading them at the size the construct's own file states. One that states none reads them
+    at its own resolution where that is a bar size, and, at `tick`, `quote` or `trade`, reads no
+    bars at all, since the schema requires the key wherever `bar` is required there. A construct
+    that states one is at such a resolution and requires `bar`, and dropping the key alone would
+    leave that requirement at no size, which the schema refuses. So over a host reading none it
+    drops the bars with the size — and a name it asked for bars alone, since a name left asking
+    for nothing is refused too, and with no remedy — and over a bar-size host it takes the
+    host's resolution and drops the key, reading bars at the host's size on the host's own
+    clock. Only an overlay states a size over a bar-size host here, since a filter or an exit
+    stating one is off the host's grain and refused on it first, and the overlay's card would
+    hand the host the overlay's own tick, quote or trade clock as a bar grain beside the host's,
+    at which no bar can be subscribed, whatever size it states. `regrain` is that grain
+    refusal's: its one remedy takes the host's resolution as well — and, at `quote` or `trade`,
+    requires that kind, since a file at either resolution requires it and asks some instrument
+    for it, which a file off that grain need not have done.
     """
     stated = hyp.bar_resolution or "none"
     size = host_hyp.bar_resolution
@@ -1272,6 +1510,14 @@ def _book_text(book: Book) -> str:
     """A book policy as the file would spell it, for a refusal naming the host's."""
     fields = book.model_dump(exclude_none=True)
     return "{" + ", ".join(f"{name}: {value}" for name, value in fields.items()) + "}"
+
+
+def _target_text(target: PeriodTarget) -> str:
+    """A period target as the file would spell it, for a refusal naming the host's."""
+    return (
+        f'{{period: {target.period}, opens: "{target.opens}", tz: {target.tz}, '
+        f"target_bp: {target.target_bp:g}, of: {target.of}}}"
+    )
 
 
 def _check_objective(ws: Workspace, hyp: Hypothesis, ref: ObjectiveRef, mode: str) -> None:
