@@ -64,10 +64,12 @@ Every venue account is funded with the whole run capital, because the engine kee
 account per venue and has no cross-venue book. What bounds exposure across venues is what
 the sleeve sizes to. An unsized sleeve sizes against `max_position_pct` per instrument and
 `max_leverage` gross over every position it holds, both of the smaller of the capital and
-its balance. A sized one does not: under `sizing: full_book` every entry is the whole
-budget whatever the balance, and nothing at run time holds it to either ceiling —
-`kanso hyp validate` holds the budget to both on the capital, once, and in a shared book the
-book's room can cut it. The venue balance only has to be large enough not to reject an
+its balance. A sized one does not unless its rule states `cap: room`: under `sizing:
+full_book` without it every entry is the whole budget whatever the balance, and nothing at
+run time holds it to either ceiling — `kanso hyp validate` holds the budget to both on the
+capital, once, and in a shared book the book's room can cut it; under `cap: room` each entry
+is the smaller of the budget and the unsized sleeve's room. The venue balance only has to be
+large enough not to reject an
 order the sleeve already allowed; on a margin account the venue rejects none for want of
 it (`kanso.nautilus.facts`).
 

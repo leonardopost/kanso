@@ -191,6 +191,27 @@ def test_a_version_carries_its_attached_constructs(
     assert target.modifiers[0][2] == {"allow": False}
 
 
+CAPPED = document(id="demo_capped", sizing={"mode": "full_book", "budget": 10_000, "cap": "room"})
+"""The demo sleeve under a sizing rule that caps each entry to the room."""
+
+
+def test_a_capped_rule_reaches_the_run_of_a_card_and_of_a_version(
+    ws: Workspace, store: StateStore, carded_hyp: str
+) -> None:
+    """`cap: room` is read from the card's pinned file and from the version's manifest, and
+    reaches the run a replay asks for on either, so a replay sizes as the cards and the
+    certificate did; a rule without it reaches neither."""
+    hyp_id = carded(ws, store, doc=CAPPED)
+    composed(ws, store, hyp_id, doc=CAPPED)
+    composed(ws, store, carded_hyp)
+
+    for target in (resolve(ws, store, hyp=hyp_id), resolve(ws, store, strategy=hyp_id)):
+        assert (target.sleeve_budget, target.sleeve_room) == (10_000.0, True)
+        assert target.request(FORWARD).sleeve_room is True
+    for target in (resolve(ws, store, hyp=carded_hyp), resolve(ws, store, strategy=carded_hyp)):
+        assert target.request(FORWARD).sleeve_room is False
+
+
 def test_a_version_is_pinned_to_what_it_was_certified_under(
     ws: Workspace, store: StateStore, carded_hyp: str
 ) -> None:

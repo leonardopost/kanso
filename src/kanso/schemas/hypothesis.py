@@ -147,11 +147,25 @@ class Sizing(KansoModel):
     the price, floored to whole lots, with the round-trip cost reserved inside it — at most
     one instrument held at a time, and every exit the whole position. The harness computes
     each quantity: `submit_entry` and `submit_exit` take no size, and an attached overlay
-    names a `Clip` and never a `Hedge`. The budget is the same at every entry, whatever the
-    account has lost: `kanso hyp validate` holds it to `max_position_pct` and `max_leverage`
-    on the capital, and nothing reads either ceiling at run time, so an entry's leverage is
-    the budget over the balance — past `max_leverage` once the balance is below `budget /
-    max_leverage` — and the sleeve keeps entering below a balance of zero.
+    names a `Clip` and never a `Hedge`. Without `cap` the budget is the same at every entry,
+    whatever the account has lost: `kanso hyp validate` holds it to `max_position_pct` and
+    `max_leverage` on the capital, and nothing reads either ceiling at run time, so an entry's
+    leverage is the budget over the balance — past `max_leverage` once the balance is below
+    `budget / max_leverage` — and the sleeve keeps entering below a balance of zero.
+
+    `cap: room` is the opt-in other answer: each entry, and each clip, is the smaller of the
+    budget and the room the risk limits leave at that instant — `max_position_pct` of the
+    smaller of the capital and the balance in the name, and `max_leverage` x the same less
+    the gross already held, the overlay's clips and the host's own share counted together —
+    so the full book is the whole of what is left once the book has shrunk, and nothing is
+    entered where nothing is left. Above the capital, with nothing else held, it is the
+    budget, as without the key, on the capital `kanso hyp validate` holds the budget to the
+    limits on; a stage's share below `budget x 100 / max_position_pct` or `budget /
+    max_leverage` cuts every entry below it from the first.
+    `position_size` then judges each entry against the base it was sized to. Left out, the
+    key is not in the scope — `kanso.hyp.registry` dumps the rule without its keys left
+    `None`; the model itself dumps it as `None` — so a file that does not state it keeps the
+    scope it was pinned under.
     Operator-owned like `required_constraints`: kanso never writes it into the operator's
     file, and the classifying model reads it with the rest of the file; and scope, so a
     `best` earned under one rule is not compared with a card run under another.
@@ -159,6 +173,7 @@ class Sizing(KansoModel):
 
     mode: Literal["full_book"]
     budget: float = Field(gt=0)
+    cap: Literal["room"] | None = None
 
 
 class Warmup(KansoModel):
@@ -662,10 +677,12 @@ class Hypothesis(Versioned):
 
         A book fully levered to `max_leverage` holds equity of `100 / max_leverage` percent
         of its gross before any price moves, so a floor above that would be breached by the
-        first entry the limits admit. Under `sizing: full_book` that is a check of the first
-        entry alone: every entry is the whole budget, so a long book that has lost money holds
-        equity of about its balance over the budget at entry, and breaches the floor at entry
-        once the balance is below `maintenance_pct` of the budget.
+        first entry the limits admit. Under `sizing: full_book` without `cap` that is a check
+        of the first entry alone: every entry is the whole budget, so a long book that has
+        lost money holds equity of about its balance over the budget at entry, and breaches
+        the floor at entry once the balance is below `maintenance_pct` of the budget. Under
+        `cap: room` it holds at every entry, since each entry is at most `max_leverage` x the
+        smaller of the capital and the balance.
         """
         if self.book is None or self.book.maintenance_pct is None:
             return

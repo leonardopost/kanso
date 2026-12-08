@@ -26,15 +26,17 @@ from kanso.config import Config, ResearchConfig, render_config
 from kanso.env.envelope import MIN_DECLARED_MEM_PER_LANE_GB
 from kanso.errors import ValidationError
 from kanso.hyp.registry import SCOPE
+from kanso.hyp.validate import _check_sizing
 from kanso.models.wire import REQUEST_TIMEOUT_S
 from kanso.nautilus import clock, facts, venue
 from kanso.nautilus.adapters.okx.reference import PAUSE_S, RETRIES
+from kanso.nautilus.backtest import HOLD
 from kanso.nautilus.clock import NEW_YORK, segment_of, session_of
 from kanso.nautilus.costs import maintenance_ratio
 from kanso.nautilus.strategy import KansoConfig, KansoStrategy, refuse_own_bar_resolution
 from kanso.research import driver
 from kanso.research.explore import Seed
-from kanso.schemas import CostsOverride
+from kanso.schemas import CostsOverride, Hypothesis
 from tests.cli.test_doctor import CHECKS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1830,7 +1832,7 @@ def test_the_pages_say_a_full_book_entry_reads_no_ceiling_and_no_balance_at_run_
     and its ceilings are read once, on the capital, at `hyp validate`."""
     workspace = prose(page("workspace.md"))
     assert (
-        "**Under the key the budget is the same at every entry, however much the account has "
+        "**Without `cap` the budget is the same at every entry, however much the account has "
         "lost.** `kanso hyp validate` refuses (exit 3) a budget above `max_position_pct` of the "
         "capital or above `max_leverage` x the capital, and that is the only place either "
         "ceiling is read"
@@ -1849,10 +1851,10 @@ def test_the_pages_say_a_full_book_entry_reads_no_ceiling_and_no_balance_at_run_
     ) in concepts
     assert "only a shared book's room cuts it" not in concepts
     assert "A proposal that names a size is discarded by `strategy_integrity`" in concepts
-    assert "The budget is the same at every entry, however much the account has lost." in concepts
+    assert "Without `cap` the budget is the same at every entry, however much the" in concepts
     for module in (venue, facts):
         doc = prose(module.__doc__ or "")
-        assert "A `sizing: full_book` sleeve has none" in doc or (
+        assert "Without the cap a `sizing: full_book` sleeve has none" in doc or (
             "nothing at run time holds it to either ceiling" in doc
         ), module.__name__
     assert "the sleeve's own room" not in prose(facts.__doc__ or "")
@@ -1860,7 +1862,7 @@ def test_the_pages_say_a_full_book_entry_reads_no_ceiling_and_no_balance_at_run_
         facts.__doc__ or ""
     )
     entry = prose(KansoStrategy.submit_entry.__doc__ or "")
-    assert "**Under a sizing rule the room is not read.**" in entry
+    assert "**Under a sizing rule the room is read only where it states `cap: room`.**" in entry
     assert "The bucket and the filters are still asked" in entry
 
 
@@ -1868,13 +1870,20 @@ def test_the_book_section_s_full_book_floor_is_the_ratio_the_gate_reads() -> Non
     """The fall a full-book long may take before the floor, as the section states it, is what
     `maintenance_ratio` reads on that book: equity over gross at the period's low."""
     text = prose(page("workspace.md"))
-    start = text.index("**Under `sizing: full_book` the floor moves with the balance.**")
-    stated = text[start : text.index("a size that follows the book is an unsized one", start)]
-    budget, floor = 34_500.0, 0.75
+    start = text.index(
+        "**Under `sizing: full_book` without `cap` the floor moves with the balance.**"
+    )
+    stated = text[start : text.index("On a paper or live stage the node restarts flat", start)]
+    budget, capital, floor = 34_500.0, 30_000.0, 0.75
 
-    def worst(balance: float) -> float:
+    def worst(balance: float, gross: float = budget) -> float:
         """The low, as a fraction of the entry price, at which the ratio reaches the floor."""
-        return (1.0 - balance / budget) / (1.0 - floor)
+        return (1.0 - balance / gross) / (1.0 - floor)
+
+    def capped(balance: float, room: float) -> float:
+        """What `cap: room` buys with nothing else held, where `room` is the smaller of
+        `max_position_pct / 100` and `max_leverage`."""
+        return min(budget, room * min(capital, balance))
 
     for balance in (30_000.0, 29_000.0, 25_875.0):
         cash = balance - budget
@@ -1885,6 +1894,92 @@ def test_the_book_section_s_full_book_floor_is_the_ratio_the_gate_reads() -> Non
     assert worst(25_875.0) == pytest.approx(1.0)
     assert worst(25_875.0 - 1.0) > 1.0, "below 25,875 the ratio is under the floor at entry"
     assert "at a balance of 25,875 it sits on the floor at entry, and below it breaches" in stated
+
+    cap = stated[stated.index("Under `cap: room` it holds at every entry") :]
+    assert budget / capital == pytest.approx(1.15), "the least room validate admits"
+    assert "Where the smaller of `max_position_pct / 100` and `max_leverage` is 1.15" in cap
+    fall = 1.0 - worst(capital)
+    for balance in (30_000.0, 25_000.0, 20_000.0, 10_000.0):
+        gross = capped(balance, 1.15)
+        cash = balance - gross
+        assert maintenance_ratio(cash, [gross * worst(balance, gross)]) == pytest.approx(floor)
+        assert 1.0 - worst(balance, gross) == pytest.approx(fall)
+    assert 1.0 - worst(31_000.0, capped(31_000.0, 1.15)) > fall
+    assert f"the {fall * 100:.1f}% of the example is the fall it allows at each" in cap
+    assert "above the capital it allows more" in cap
+    assert capped(28_000.0, 1.25) == budget
+    late = 1.0 - worst(28_000.0, capped(28_000.0, 1.25))
+    assert "a balance of 28,000 still buys the whole 34,500" in cap
+    assert f"that long breaches after a fall of {late * 100:.1f}%" in cap
+
+
+def test_the_pages_say_what_cap_room_sizes_and_what_a_file_without_it_keeps() -> None:
+    """`cap: room` is the other answer to what a full book is once the book has shrunk; the
+    pages say what it sizes, what it places at no room, what `position_size` judges, and that
+    it is opt-in, beside the statement of what a file without it still does."""
+    workspace = prose(page("workspace.md"))
+    start = workspace.index("**`cap: room` makes the full book the whole of what is left.**")
+    stated = workspace[start : workspace.index("takes the whole room described next", start)]
+    for claim in (
+        "the smaller of the budget and the room the risk limits leave at that instant",
+        "an overlay's clips and the host's own share counted together",
+        "Above the capital, with nothing else held, it is the budget",
+        "on the hypothesis's capital, the one `kanso hyp validate` holds the budget to the limits",
+        "a share below `budget x 100 / max_position_pct` or `budget / max_leverage` cuts every "
+        "entry below the budget from the first",
+        "at a balance of zero or below nothing is placed, and `submit_entry` answers `None`",
+        "the budget itself below one lot is refused (`budget_below_lot`)",
+        "`position_size` judges the entry's fills against it rather than against the budget",
+        "a file that does not state it is pinned, digested and run exactly as before",
+    ):
+        assert claim in stated, claim
+    assert "Under `cap: room` it holds at every entry" in workspace
+    assert (
+        "**Under `sizing: full_book` without `cap` the floor moves with the balance.**"
+    ) in workspace
+    assert "a sized one the whole budget, or under `cap: room` the room that is left" in workspace
+    concepts = prose(page("concepts.md"))
+    assert "`cap: room` the base the run recorded for it" in concepts
+    assert "Under `cap: room` each entry is the smaller of the budget and this room." in concepts
+    assert "its budget, which only a shared book's cut or `cap: room` makes smaller" in concepts
+    assert (
+        "a `sizing: full_book` sleeve whose rule states `cap: room` is held to the same room"
+    ) in prose(facts.__doc__ or "")
+    assert (
+        "under `cap: room` each entry is the smaller of the budget and the unsized sleeve's room"
+    ) in prose(venue.__doc__ or "")
+    assert "Under `cap: room` the run reads both again at every entry" in prose(
+        _check_sizing.__doc__ or ""
+    )
+
+
+def test_the_floor_check_and_the_hold_say_what_cap_room_changes_of_them() -> None:
+    """The floor check was said to be of the first entry alone under any `full_book` rule, and
+    the hold to buy the whole budget under any `sizing` rule; under `cap: room` each entry is
+    at most the room, so the check holds at every entry and the hold buys the smaller of the
+    budget and that room."""
+    workspace = prose(page("workspace.md"))
+    assert (
+        "under `sizing: full_book` without `cap` a check of the first entry alone, and under "
+        "`cap: room` of every entry (below)"
+    ) in workspace
+    assert "under `sizing: full_book` a check of the first entry alone" not in workspace
+    assert "capital, sizing budget and its cap, warmup and `book` policy" in workspace
+    book = prose(Hypothesis._check_book.__doc__ or "")
+    assert "Under `sizing: full_book` without `cap` that is a check of the first entry" in book
+    assert "Under `sizing: full_book` that is a check" not in book
+    assert (
+        "Under `cap: room` it holds at every entry, since each entry is at most `max_leverage` "
+        "x the smaller of the capital and the balance"
+    ) in book
+    hold = prose(ast.get_docstring(ast.parse(HOLD.read_text())) or "")
+    assert (
+        "the whole budget under a `sizing` rule, or under `cap: room` the smaller of it and "
+        "that room"
+    ) in hold
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    assert "at run time every sized entry of a rule without `cap` is the whole budget" in changelog
+    assert "at run time every sized entry is the whole budget" not in changelog
 
 
 # -- docs/constructs.md ---------------------------------------------------------------

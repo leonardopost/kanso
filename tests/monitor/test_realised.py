@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 
-from kanso.criteria.run import NS_PER_DAY, Adjustment, FundingPayment, midnight_ns
+from kanso.criteria.run import NS_PER_DAY, Adjustment, FundingPayment, Sized, midnight_ns
 from kanso.monitor import combined, tenure
 from kanso.monitor.realised import combined_benchmark
 from kanso.portfolio.records import StageResult
@@ -130,6 +130,30 @@ def test_the_splits_applied_in_every_window_are_joined_in_time_order() -> None:
 
     assert joined is not None
     assert joined.adjustments == (applied(START), applied(SECOND_DAY))
+
+
+def test_the_bases_of_every_window_are_joined_in_time_order() -> None:
+    """A stage window's run carries the base each `cap: room` entry was sized to, and the
+    joined run carries them all, for `position_size` to judge each paper entry against its own
+    rather than against the budget."""
+
+    def sized(day: date, base: float) -> Sized:
+        return Sized(
+            ts_ns=midnight_ns(day) + 15 * 3_600 * 1_000_000_000,
+            instrument_id="DEMO.XNAS",
+            side="BUY",
+            base=base,
+        )
+
+    early = result((10.0,))
+    early = replace(early, run=replace(early.run, sized=(sized(START, 30_000.0),)))
+    late = result((10.0,), start=SECOND_DAY)
+    late = replace(late, run=replace(late.run, sized=(sized(SECOND_DAY, 24_000.0),)))
+
+    joined = combined([early, late])
+
+    assert joined is not None
+    assert joined.sized == (sized(START, 30_000.0), sized(SECOND_DAY, 24_000.0))
 
 
 WEEK = midnight_ns(START) + 9 * 3_600 * 1_000_000_000

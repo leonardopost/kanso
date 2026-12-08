@@ -236,7 +236,9 @@ def run_node_chunked(
         del first
         loop.run_until_complete(_drive(node, client, strategy, halt, chunked))
         feed.close()
-        card = backtest._extract(request, kernel, marks, strategy._target_record())
+        card = backtest._extract(
+            request, kernel, marks, strategy._target_record(), strategy._sized_record()
+        )
         intents = backtest._intents(strategy)
         commands = strategy._command_tally.summary()
         stopped = halt.reason

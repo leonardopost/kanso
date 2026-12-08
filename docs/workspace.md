@@ -551,6 +551,7 @@ capital: 30000
 sizing:                            # scope: adding or changing it clears `best`
   mode: full_book                  # every entry is the whole budget in one instrument, whole lots, at market;
   budget: 30000                    # one instrument held at a time; every exit the whole position; no size argument
+  # cap: room                      # opt-in: each entry the smaller of the budget and the room the risk limits leave
 ```
 
 Under it `submit_entry(id, side)` and `submit_exit(id)` take no `notional`, `qty` or
@@ -562,7 +563,7 @@ sizes, reserves or reads back on either path. `submit_entry` also takes `edge_bp
 the entry predicts less its round trip's cost in basis points, which only a book reads — it
 orders an instant's entries by it (`docs/concepts.md`, *Stages*) — and a sleeve run alone
 ignores.
-**Under the key the budget is the same at every entry, however much the account has lost.**
+**Without `cap` the budget is the same at every entry, however much the account has lost.**
 `kanso hyp validate` refuses (exit 3) a budget above `max_position_pct` of the capital or
 above `max_leverage` x the capital, and that is the only place either ceiling is read: at run
 time an entry reads neither, nor the balance, and nothing asks whether the book can fund it.
@@ -572,9 +573,28 @@ max_leverage` — and at a balance of zero or below it still buys the whole budg
 venue nothing stops it, since kanso's instruments carry no margin rates and the venue locks
 none and liquidates nothing; under a `book` it pays the `carry` on what it borrows, and
 `maintenance_margin` reads the floor it breaches (`book`, below). Only in a shared book is a
-sized entry cut, to what the book has left (`docs/concepts.md`, *Stages*). A size that should
-follow the book is an unsized one: leave the key out, and `submit_entry(id, side)` takes the
-whole room described next.
+sized entry cut, to what the book has left (`docs/concepts.md`, *Stages*).
+**`cap: room` makes the full book the whole of what is left.** Each entry is then the smaller of
+the budget and the room the risk limits leave at that instant — `max_position_pct` of the
+smaller of the capital and the balance in the name, and `max_leverage` x the same less the
+gross already held, an overlay's clips and the host's own share counted together — and is sized
+from it by the same arithmetic, in whole lots, at market. Above the capital, with nothing else
+held, it is the budget, as without the key — on the hypothesis's capital, the one `kanso hyp
+validate` holds the budget to the limits on. A paper or live stage runs the version on the
+share it funds it with instead, and deployment asks only that the share cover the budget, so a
+share below `budget x 100 / max_position_pct` or `budget / max_leverage` cuts every entry below
+the budget from the first. After a loss it shrinks with the balance, so no
+entry is levered past `max_leverage`; at a balance of zero or below nothing is placed, and
+`submit_entry` answers
+`None`, as it does where an unsized entry finds no room — a room below one lot answers `None`
+too, where the budget itself below one lot is refused (`budget_below_lot`). A sized overlay's
+clip is cut the same way when its own file states the key. Every other rule of `full_book`
+holds: one instrument at a time, every exit the whole position, no size argument. Each base an
+entry was sized to is recorded with the run (`sized`), and `position_size` judges the entry's
+fills against it rather than against the budget. The key is opt-in and scope: a file that does
+not state it is pinned, digested and run exactly as before it existed, and adding it clears
+`best`. A size the strategy should choose for itself is an unsized one: leave `sizing` out,
+and `submit_entry(id, side)` takes the whole room described next.
 Without the key, `submit_entry(id, side,
 notional=…)` or `qty=…` sizes to the smaller of what was asked and what the risk limits leave,
 floored onto the instrument's lot — a `qty` the limits leave whole is submitted whole, never
@@ -726,9 +746,10 @@ write instead; what the scan cannot see — a second
 instrument while one is held, the other side of a held name — is refused inside the handler,
 the run stops, and the card is a `discard` whose `sizing` gate carries the rule, the
 instrument, the instant and the book held. `position_size` under the rule judges entry fills
-over the budget, gathered per order, and is the backstop that should never fire. Classification
-never writes the key, though the classifying model reads it with the rest of the file. `kanso
-hyp validate` refuses (exit 3) a budget above what
+over the base each was sized to — the budget, or under `cap: room` the base the run recorded —
+gathered per order, and is the backstop that should never fire. Classification never writes the
+key, though the classifying model reads it with the rest of the file. `kanso hyp validate`
+refuses (exit 3) a budget above what
 `max_position_pct` or `max_leverage` admits, a rule on a `filter` or an `exit`, a budgeted
 overlay on an unbudgeted host or the reverse, an overlay whose host budget and own budget
 together exceed what its own `capital × max_leverage` funds or whose host budget exceeds its
@@ -1029,8 +1050,8 @@ benchmark:                         # scope: adding or changing it clears `best`
 
 The hold is not arithmetic on prices. It is a sleeve kanso ships
 (`src/kanso/templates/strategy_hold.py`) run by the same runner as the strategy — the same
-window, snapshot, venue model, costs, splits, capital, sizing budget, warmup and `book`
-policy, with every order in the warmup dropped like the strategy's — and never gated by `max_hold`, because it
+window, snapshot, venue model, costs, splits, capital, sizing budget and its cap, warmup and
+`book` policy, with every order in the warmup dropped like the strategy's — and never gated by `max_hold`, because it
 is a benchmark rather than a card. Classification is then offered `wf_sharpe_vs_hold` instead
 of `wf_sharpe_net` (`docs/constructs.md`): the strategy's fold-wise Sharpe minus the hold's,
 fold by fold, with the paired error of a difference of Sharpes on the same periods. The hold is run on every
@@ -1055,8 +1076,9 @@ refuses (exit 2) a certificate earned before it, naming the same two.
 
 **`book` is yours, and it is scope as a whole.** Without it the book is what the fills
 leave: a strategy that made money compounds on its gains, an unsized one that lost keeps
-trading on what is left — a sized one the whole budget (`sizing`, above) — borrowing costs
-nothing and nothing floors the margin. With it the runner
+trading on what is left — a sized one the whole budget, or under `cap: room` the room that
+is left (`sizing`, above) — borrowing costs nothing and nothing floors the margin. With it
+the runner
 applies a policy at every period end, once, in the extraction, and the harness mirrors it
 so `self.balance` reads the same book:
 
@@ -1086,23 +1108,33 @@ window when the sleeve's do, and a composed version whenever the floor is declar
 compose` refuses (exit 2) a version whose own run over the certification window falls
 through it. `kanso hyp validate` refuses (exit 3) a floor above
 `100 / max_leverage`, which a book levered to the ceiling breaches at entry — under
-`sizing: full_book` a check of the first entry alone (below); a reset or a
+`sizing: full_book` without `cap` a check of the first entry alone, and under `cap: room`
+of every entry (below); a reset or a
 carry on a venue whose account is `cash`, which can neither fund a restore nor hold a
 borrowed notional; and an attached construct whose `book` is not its host's, because its
 cards run the host under its own file's policy and its version is deployed under the
 host's. Classification never writes the key, though the classifying model reads it with the
 rest of the file.
 
-**Under `sizing: full_book` the floor moves with the balance.** Every entry is the whole
-budget whatever the account has lost (`sizing`, above), so the ratio at the instant of entry
+**Under `sizing: full_book` without `cap` the floor moves with the balance.** Every entry is
+the whole budget whatever the account has lost (`sizing`, above), so the ratio at the instant
+of entry
 is about the balance over the budget, not `100 / max_leverage`, and a book breaches the floor
 at entry, before any price moves, once its balance is below `maintenance_pct` of the budget.
 Above that the fall it allows shrinks with each dollar lost. With a budget of 34,500 on 30,000
 of capital and a floor of 75, a long bought on the capital breaches once the period's lowest
 low is 47.8% below its entry; each 1,000 lost before an entry takes about 11.6 points off
 that, and at a balance of 25,875 it sits on the floor at entry, and below it breaches. `kanso
-hyp validate` sees the first entry alone, so it refuses none of this; a size that follows the
-book is an unsized one.
+hyp validate` sees the first entry alone, so it refuses none of this. Under `cap: room` it holds
+at every entry: an entry is at most `max_leverage` x the smaller of the capital and the balance,
+so a long holds at least `100 / max_leverage` of its gross the instant it is bought, as an
+unsized book does. The fall it allows then turns on the limits rather than on what was lost.
+Where the smaller of `max_position_pct / 100` and `max_leverage` is 1.15, the least `kanso hyp
+validate` admits for this budget, every entry at a balance at or below the capital is 1.15 x
+that balance, so the 47.8% of the example is the fall it allows at each, and above the capital
+it allows more.
+Where it is 1.25, a balance of 28,000 still buys the whole 34,500, and that long breaches after
+a fall of 24.6%.
 
 On a paper or live stage the node restarts flat at the version's capital every window, as
 it always has. What carries across a restart is the policy's own state, read from the

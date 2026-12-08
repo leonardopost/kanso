@@ -292,6 +292,23 @@ def test_a_share_below_the_version_s_budgets_is_blocked_and_escalated(
     assert "raise limits.per_strategy_max_pct" in row[1]
 
 
+def test_a_capped_version_is_placed_and_run_with_its_cap(ws: Workspace, store: StateStore) -> None:
+    """A stage runs a version whose sleeve's rule states `cap: room` capped, as its cards and
+    its certificate ran it: the cap is read from the manifest and reaches the node's run."""
+    from kanso.portfolio.deploy import Admitted, _placement
+    from kanso.replay.target import resolve
+    from tests.replay.conftest import FORWARD, document
+
+    rule = {"mode": "full_book", "budget": 10_000, "cap": "room"}
+    deployable(ws, store, "demo_capped", doc=document(id="demo_capped", sizing=rule))
+    admitted = Admitted("demo_capped", 1, 40_000.0, datetime(2024, 3, 1, tzinfo=UTC))
+
+    placed = _placement(ws, resolve(ws, store, strategy="demo_capped"), admitted)
+
+    assert (placed.capital, placed.sleeve_budget, placed.sleeve_room) == (40_000.0, 1e4, True)
+    assert placed.request(FORWARD).sleeve_room is True
+
+
 def test_two_versions_share_a_stage_and_are_measured_apart(
     ws: Workspace, store: StateStore, composed_strategy: StrategyFile
 ) -> None:

@@ -89,7 +89,7 @@ def test_the_scaffold_says_a_bar_only_hypothesis_needs_a_fixed_spread() -> None:
 
 def test_the_scaffold_says_a_full_book_budget_is_held_to_the_ceilings_once() -> None:
     """The comment named the check `hyp validate` makes and not that it is the only one: at
-    run time a sized entry is the whole budget whatever the account has lost."""
+    run time a sized entry without `cap` is the whole budget whatever the account has lost."""
     text = template("hypothesis.yaml")
     sizing = " ".join(
         line.lstrip("# ").strip()
@@ -97,8 +97,35 @@ def test_the_scaffold_says_a_full_book_budget_is_held_to_the_ceilings_once() -> 
     )
     assert "capital x max_leverage >= budget, on the capital, once" in sizing
     assert "every entry is the whole budget whatever the account has lost" in sizing
+    assert "once: without cap, at run time every entry is the whole budget" in sizing
     assert "at a leverage of budget / balance, past max_leverage once the balance" in sizing
     assert "still bought below a balance of zero" in sizing
+    assert "cap: room" in sizing and "opt-in: each entry the smaller of the budget" in sizing
+
+
+def test_the_program_tells_the_proposer_what_cap_room_sizes_and_when_it_places_nothing() -> None:
+    """The proposer reads `program.md` on every card, not the pages: under `cap: room` an
+    entry, and an overlay's clip, is the smaller of the budget and the room, and an entry the
+    room leaves less than a lot for answers `None` as the held leg does."""
+    bullet = next(
+        line
+        for line in template("program.md").splitlines()
+        if line.startswith("- Under `sizing: full_book` the size is not your decision.")
+    )
+    assert (
+        "Every entry is the whole budget in one instrument at market — or, where "
+        "`hypothesis.yaml` states `cap: room` in its `sizing`, the smaller of the budget and "
+        "the room the risk limits leave at that instant on the smaller of the capital and the "
+        "balance — and kanso computes the quantity"
+    ) in bullet
+    assert (
+        "under `cap: room` so does an entry the room leaves less than a lot for, at a balance "
+        "of zero or below among them"
+    ) in bullet
+    assert (
+        "sized by kanso to its own budget — under its own `cap: room`, to the smaller of that "
+        "and the room — and never a `Hedge`"
+    ) in bullet
 
 
 def test_the_program_states_the_repair_budget_the_driver_enforces() -> None:

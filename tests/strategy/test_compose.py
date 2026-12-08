@@ -301,6 +301,36 @@ def test_a_sized_sleeve_composes_with_its_budget_in_the_manifest(
     assert manifest.sleeve.config["capital"] == 100_000.0
 
 
+def test_a_capped_sleeve_composes_and_is_measured_with_its_cap(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The expectation a composed version is held to is measured as the certificate was: a
+    sleeve whose rule states `cap: room` records it in its manifest and runs capped there."""
+    rule = {"mode": "full_book", "budget": 10_000, "cap": "room"}
+    a_certificate(
+        ws,
+        store,
+        "demo_capped",
+        SIZED_HOST,
+        construct={"id": "sleeve"},
+        objective_id="wf_sharpe_net",
+        doc=document(id="demo_capped", sizing=rule, **BOOK),
+    )
+    asked: list[bool] = []
+    measured = composition.backtest.run
+
+    def run(request, catalog, *args, **kwargs):  # type: ignore[no-untyped-def]
+        asked.append(request.sleeve_room)
+        return measured(request, catalog, *args, **kwargs)
+
+    monkeypatch.setattr(composition.backtest, "run", run)
+
+    compose(ws, store, "demo_capped")
+
+    assert impl.read_manifest(ws, "demo_capped", 1).sleeve.config["sizing_room"] is True
+    assert asked and all(asked), asked
+
+
 def test_a_sized_overlay_composes_with_its_budget_in_its_attached_ref(
     ws: Workspace, store: StateStore
 ) -> None:
@@ -539,6 +569,10 @@ def test_an_attached_budget_travels_in_its_params_and_the_book_is_the_largest_si
 
     assert _with_budget({"a": 1}, sized) == {"a": 1, "sizing_budget": 20_000.0}
     assert _with_budget(None, sized) == {"sizing_budget": 20_000.0}
+    capped = sized.model_copy(
+        update={"sizing": sized.sizing.model_copy(update={"cap": "room"})}  # type: ignore[union-attr]
+    )
+    assert _with_budget(None, capped) == {"sizing_budget": 20_000.0, "sizing_room": True}
     assert _with_budget(None, plain) is None
     assert _with_budget({"a": 1}, plain) == {"a": 1}
 
