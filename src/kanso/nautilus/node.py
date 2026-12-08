@@ -101,6 +101,7 @@ from typing import TYPE_CHECKING, Any
 
 from nautilus_trader.config import BacktestVenueConfig, TradingNodeConfig
 from nautilus_trader.live.node import TradingNode
+from nautilus_trader.model.data import TradeTick
 from nautilus_trader.model.identifiers import TraderId
 
 from kanso.criteria.objectives import measures_benchmark
@@ -699,12 +700,19 @@ def _window_data(
     On a restart that view holds the points after the clock and not the re-fed prefix,
     so the extraction marks a name that last printed in the prefix at nothing until it
     prints again; the first deploy's view holds the prefix and marks it at that print.
+
+    A name's prints are one series to the venue whichever versions read them, so they are read
+    with their terms only where every version reading them is — its snapshot pinning them over
+    its own days — and fed plain, each read as lit, for all of them where one is not
+    (`backtest.read_plain`).
     """
     instruments: dict[str, Any] = {}
     seen: dict[tuple[str, str], tuple[Any, ...]] = {}
     per_version: list[tuple[tuple[Any, ...], ...]] = []
+    bare = backtest.read_plain(requests, catalog)
     for request in requests:
-        found, groups = backtest.window_data(request, catalog)
+        found, read = backtest.window_data(request, catalog)
+        groups = backtest.plain(read, bare)
         for instrument in found:
             instruments.setdefault(str(getattr(instrument, "id", instrument)), instrument)
         kept = tuple(_since(group, after) for group in groups)
@@ -731,12 +739,16 @@ def _since(group: Sequence[Any], after: int | None) -> tuple[Any, ...]:
 
 
 def _group_key(group: Sequence[Any]) -> tuple[str, str]:
-    """What makes two loaded groups the same series: their type and their identifier."""
+    """What makes two loaded groups the same series: their type and their identifier. A print
+    handed on `Unlit` (`kanso.nautilus.backtest.termed`) is a print of its name's trade series,
+    so a group that begins with one — the whole series, or a version's view cut at the stage's
+    clock — is the series one beginning with a lit print is, and is never fed beside it."""
     point = group[0]
     inner = getattr(point, "data", point)
     bar_type = getattr(inner, "bar_type", None)
     identifier = str(bar_type) if bar_type is not None else str(getattr(inner, "instrument_id", ""))
-    return type(inner).__name__, identifier
+    kind = type(inner)
+    return (TradeTick if kind is tape.Unlit else kind).__name__, identifier
 
 
 def _components(built: TradingNode, placements: Sequence[Placement]) -> tuple[Any, ...]:

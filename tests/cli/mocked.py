@@ -138,7 +138,7 @@ PLAN: dict[str, Any] = {
             "id": "embargoed_window",
             "stage": "cert",
             "params": pairs({"min_fraction": 0.0}),
-            "rationale": "required; the only out-of-sample evidence there is",
+            "rationale": "required; past the embargo the objective stays above zero",
         },
         {
             "id": "publication_lag",
@@ -168,7 +168,7 @@ PLAN: dict[str, Any] = {
             "id": "book_correlation",
             "stage": "cert",
             "params": pairs({"max_corr": 0.8}),
-            "rationale": "a candidate that repeats a deployed book adds risk, not return",
+            "rationale": "named to show a skip: it judges nothing in this version",
         },
         {
             "id": "deflated_edge",
@@ -201,8 +201,8 @@ PLAN: dict[str, Any] = {
 }
 """All three required cert gates, one gate that can only skip, then one gate per remaining
 stage. Fewer gates is fewer engine runs, and what the CLI slice tests is the command
-around the plan rather than the gates inside it; `book_correlation` is here because a
-workspace with nothing deployed is how a skipped gate reaches the rendering."""
+around the plan rather than the gates inside it; `book_correlation` is here because it skips
+in this version whatever is deployed, which is how a skipped gate reaches the rendering."""
 
 
 CLASSIFICATION: dict[str, Any] = {

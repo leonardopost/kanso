@@ -5,7 +5,7 @@ books: true
 required: false
 required_for: [wf_contribution_bps, wf_sharpe_net]
 together: true
-meaningful_when: "The trades against the same trades shifted by whole sessions over the window (same names, sides, sizes, holds; costed alike), so drift is not timing. p is at least 1/(1+D), D about the sessions."
+meaningful_when: "The trades against themselves shifted by whole sessions (same names, sides, sizes, holds; costed alike), so drift is not timing. p >= 1/(1+D), D = S - 2h + 1, S sessions, h the most one trade spans."
 params: {max_p: float}
 ranges: {max_p: [0.01, 0.25]}
 impl: kanso.criteria.gates.entry_timing.gate

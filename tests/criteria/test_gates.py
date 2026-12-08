@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from datetime import date, timedelta
 from math import nextafter
@@ -11,9 +12,11 @@ from typing import Any
 
 import pytest
 
-from kanso.criteria import Adjustment, CardRun, DatasetFacts, Held, Trade, gates
+import kanso
+from kanso.criteria import Adjustment, CardRun, DatasetFacts, Held, Trade, catalogue, gates
 from kanso.criteria.gates import (
     NEVER_HELD,
+    NO_DEPLOYED_BOOK,
     NO_FLOOR,
     book_correlation,
     bootstrap,
@@ -314,6 +317,18 @@ def test_max_hold_for_an_attached_construct_that_added_nothing_judges_nothing() 
     assert result.passed and result.skipped is not None
 
 
+def test_max_hold_tells_the_classifier_how_an_attached_construct_is_timed() -> None:
+    """The classifier reads `meaningful_when` while it chooses a construct and this gate
+    together; a text naming the fills reading alone told it an attached construct's cap was
+    timed on the combined run's fills, where the gate times only what the construct added to
+    its host, at period ends."""
+    told = catalogue()["max_hold"].meaningful_when
+
+    assert told is not None
+    assert "fill to fill, an open one to the window's close" in told
+    assert "an attached one only what it adds to its host at period ends" in told
+
+
 # --- min_trades -------------------------------------------------------------------
 
 
@@ -337,6 +352,21 @@ def test_min_trades_fails_when_a_fold_traded_nothing() -> None:
 def test_min_trades_without_a_minimum_judges_nothing() -> None:
     result = min_trades.evaluate(context(trading_run(1.0, 1.0, 1.0, 1.0)))
     assert result.passed and result.skipped is not None
+
+
+def test_min_trades_says_nothing_of_where_the_metric_was_earned() -> None:
+    """A metric one fold earned passes it, every other fold closing a losing trade, and only
+    `positive_folds` refuses that card; the text the classifier reads once said a metric
+    earned in one fold was refused here, beside `positive_folds`' text in almost its words."""
+    lopsided = trading_run(40.0, -1.0, -1.0, -1.0)
+    told = catalogue()["min_trades"].meaningful_when
+
+    assert min_trades.evaluate(context(lopsided, params={"min": 4})).passed
+    assert not positive_folds.evaluate(context(lopsided, params={"min_positive_folds": 4})).passed
+    assert told is not None
+    assert "a closed trade in every fold" in told
+    assert "says nothing of where the metric was earned: positive_folds judges that" in told
+    assert "earned in one fold is refused" not in told
 
 
 # --- leg_edge ---------------------------------------------------------------------
@@ -1014,6 +1044,18 @@ def test_embargoed_window_fails_a_negative_certification_metric() -> None:
 def test_embargoed_window_without_its_context_judges_nothing(overrides: Any) -> None:
     result = embargoed_window.evaluate(context(trading_run(1.0, 1.0, 1.0, 1.0), **overrides))
     assert result.passed and result.skipped is not None
+
+
+def test_embargoed_window_does_not_tell_the_planner_it_is_the_one_out_of_sample_test() -> None:
+    """Every plan carries `forward_holdout`, which asks the same of the forward window, and
+    `bootstrap` and `cost_stress` judge the same certification run; the text the planner reads
+    once called this gate the one out-of-sample test."""
+    told = catalogue()["embargoed_window"].meaningful_when
+
+    assert told is not None
+    assert "keep min_fraction of what research measured" in told
+    assert "forward_holdout asks the same of the forward window" in told
+    assert "out-of-sample test" not in told
 
 
 def test_embargoed_window_reads_each_window_against_its_own_benchmark() -> None:
@@ -1782,8 +1824,33 @@ def test_book_correlation_passes_a_diversifying_book() -> None:
 
 
 def test_book_correlation_with_nothing_deployed_judges_nothing() -> None:
+    """The reason names what is missing, a book handed to the gate, and never says nothing is
+    deployed: it is recorded on certificates struck while versions run on a stage."""
     result = book_correlation.evaluate(context(build_run((1.0, 2.0)), params={"max_corr": 0.5}))
-    assert result.passed and result.skipped is not None
+    assert result.passed and result.skipped == NO_DEPLOYED_BOOK
+    assert NO_DEPLOYED_BOOK.startswith("no deployed book was supplied to correlate against")
+    assert "whatever is deployed" in NO_DEPLOYED_BOOK
+    assert "nothing is deployed" not in NO_DEPLOYED_BOOK
+
+
+def test_book_correlation_tells_the_planner_it_never_judges_in_this_version() -> None:
+    """No caller in the package hands a gate the deployed books, so the gate skips wherever a
+    plan names it; the text the planner reads once said it was informative once something was
+    deployed. The scan fails the day a caller starts supplying them, so that the text and the
+    skip reason change with it."""
+    told = catalogue()["book_correlation"].meaningful_when
+    package = Path(kanso.__file__).parent
+    supplying = [
+        path.relative_to(package).as_posix()
+        for path in sorted(package.rglob("*.py"))
+        if re.search(r"DeployedBook\(|\bdeployed=", path.read_text(encoding="utf-8"))
+    ]
+
+    assert told is not None
+    assert told.startswith("Never judges in this version: ")
+    assert "skips even while versions run" in told
+    assert "once something is deployed" not in told
+    assert supplying == []
 
 
 def test_book_correlation_with_no_overlap_judges_nothing() -> None:

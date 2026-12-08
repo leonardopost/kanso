@@ -135,7 +135,7 @@ PLAN: dict[str, Any] = {
             "id": "embargoed_window",
             "stage": "cert",
             "params": pairs({"min_fraction": 0.0}),
-            "rationale": "required; the only out-of-sample evidence there is",
+            "rationale": "required; past the embargo the objective stays above zero",
         },
         {
             "id": "publication_lag",

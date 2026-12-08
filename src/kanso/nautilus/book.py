@@ -101,10 +101,16 @@ counted in the order the rules name them and stay zero here: the book has no dai
 this version, and a minimum of one lot leaves no cut at or above the minimum that floors to
 nothing. `unfilled` counts the resting entries the book placed that filled nothing.
 
-**The touch budget is the book's, not the venue's.** With `liquidity_consumption` off a
-simulated venue credits a point to each order it fills rather than sharing it, so two members
-taking one touch in one instant would each be filled the whole of it; the budget is what
-stops that for the book's takers. A resting order is still credited as the venue credits it.
+**The touch budget is the book's, not the venue's.** Under `touch` and `through`, with
+`liquidity_consumption` off, a simulated venue credits a point to each order it fills rather
+than sharing it, so two members taking one touch in one instant would each be filled the whole
+of it; the budget is what stops that for the book's takers. Under the print rules the venue
+shares too: its fill model (`kanso.nautilus.tape`) shares the quote in force among every taker
+on the venue, every member's. The two do not count alike — the budget is one per instant and
+drawn by entries alone, the venue's share one per quote and drawn by every taker — so an entry
+the budget places whole at a later instant on a quote earlier takers drew from, or any member's
+exit, takes only what they left at the touch, and a market order's rest walks one increment
+past it. A resting order is still credited as the venue credits it.
 
 Engine facts this module relies on (nautilus_trader 1.231.0, `kanso.nautilus.facts`): a
 topic's handlers at one priority run in subscription order, a higher priority first; an
@@ -983,16 +989,20 @@ def run_book(book: SharedBook, members: Sequence[BookMember], catalog_path: Path
     """Read each member's window from the catalog and run the book over it.
 
     Each member's window must be one its hypothesis declares, as a run of it alone must,
-    and is refused before anything is read; the window is read whole, a member at a time.
+    and is refused before anything is read; the window is read whole, a member at a time. The
+    members share one venue, which is fed one series of a name's prints, so they are read with
+    their terms only where every member reading them is, and plain for all where one is not
+    (`backtest.read_plain`).
     """
     _refuse_members(book, members)
     instruments: dict[str, object] = {}
     groups = []
+    bare = backtest.read_plain([member.request for member in members], catalog_path)
     for member in members:
         found, held = backtest.window_data(member.request, catalog_path)
         for instrument in found:
             instruments.setdefault(str(getattr(instrument, "id", instrument)), instrument)
-        groups.append(held)
+        groups.append(backtest.plain(held, bare))
     return execute_book(
         book, members, tuple(instruments[name] for name in sorted(instruments)), groups
     )

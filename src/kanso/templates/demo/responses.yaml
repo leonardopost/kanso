@@ -17,7 +17,7 @@ classify:
   - {construct: {id: sleeve}, objective: net_edge_bps, objective_params: {min_delta: 0.0, k_se: 1.0}, constraints: [{id: strategy_integrity, params: []}, {id: min_trades, params: [{name: min, value: 30}]}, {id: max_drawdown, params: []}], rationale: "A complete signal-to-trade thesis with nothing deployed to attach to: a sleeve."}
 certify_plan:
   - gates:
-      - {id: embargoed_window, stage: cert, params: [{name: min_fraction, value: 0.5}], rationale: "required; the only out-of-sample evidence"}
+      - {id: embargoed_window, stage: cert, params: [{name: min_fraction, value: 0.5}], rationale: "required; past the embargo the objective keeps half of what research measured"}
       - {id: publication_lag, stage: cert, params: [{name: tolerance_s, value: 0}], rationale: "required; the synthetic series is realtime, so any lag at all is a surprise"}
       - {id: parity_replay, stage: cert, params: [{name: ts_ns, value: 0}], rationale: "required; the live code path and the research one must submit the same orders"}
       - {id: walk_forward_consistency, stage: cert, params: [{name: min_positive_folds, value: 3}], rationale: "required; the edge recurs in three of the four research folds rather than arriving once"}

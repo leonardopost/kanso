@@ -9,6 +9,7 @@ from math import sqrt
 import numpy as np
 import pytest
 
+from kanso.criteria import catalogue
 from kanso.criteria.gates.paper_forward import (
     NO_DISPERSION,
     NOT_A_PAPER_TEST,
@@ -59,7 +60,7 @@ def test_the_required_window_is_the_longer_of_the_two_the_plan_names() -> None:
 
 
 def test_a_version_that_has_not_waited_long_enough_fails() -> None:
-    """Elapsed is measured on the stage clock, from the current join."""
+    """Elapsed is measured on the stage clock, from the join the stage record carries."""
     record = stage_record(joined=date(2024, 3, 19))
 
     result = gate.evaluate(gate_context(params=PARAMS, record=record))
@@ -68,15 +69,20 @@ def test_a_version_that_has_not_waited_long_enough_fails() -> None:
     assert result.evidence["elapsed_s"] < result.evidence["required_s"]
 
 
-def test_a_redeploy_restarts_the_clock() -> None:
-    """The window is the one since the current join, not the life of the version."""
-    early = gate.evaluate(gate_context(params=PARAMS, record=stage_record(joined=date(2024, 3, 1))))
-    rejoined = gate.evaluate(
-        gate_context(params=PARAMS, record=stage_record(joined=date(2024, 3, 18)))
-    )
+def test_the_planner_is_told_the_window_runs_from_the_first_join() -> None:
+    """`meaningful_when` is what the planner reads while it chooses `min_duration`. The monitor
+    joins every window the version has closed on the stage since it first joined
+    (`kanso.monitor.realised`), so the text says a redeploy keeps that window, and never that
+    it restarts the window or that the window runs from the wall-clock `joined_at`. It claims
+    no more than the window: a redeploy restarts the node flat, and a version with no `warmup`
+    cold."""
+    told = catalogue()["paper_forward"].meaningful_when
 
-    assert early.passed
-    assert not rejoined.passed
+    assert told is not None
+    assert "since the version first joined; a redeploy keeps that window" in told
+    assert "restarts nothing" not in told
+    assert "restarts it" not in told
+    assert "joined_at" not in told
 
 
 def test_a_benchmark_objective_realises_the_difference_from_the_stage_s_hold() -> None:

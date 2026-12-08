@@ -45,6 +45,7 @@ from kanso.nautilus import backtest, node
 from kanso.nautilus.backtest import Marks, RunRequest, _equity, execute, folded
 from kanso.nautilus.book import execute_book
 from kanso.nautilus.node import Placement, StageNode
+from kanso.nautilus.tape import Unlit
 from kanso.schemas import Hypothesis, Limits, VenueModel
 from kanso.strategy.impl import Built, Loaded
 
@@ -498,14 +499,29 @@ def _print(ts: int) -> TradeTick:
     )
 
 
+def _unlit(ts: int) -> Unlit:
+    """The same print, its terms marking it not lit: the venue still applies it."""
+    held = _print(ts)
+    return Unlit(
+        held.instrument_id,
+        held.price,
+        held.size,
+        held.aggressor_side,
+        held.trade_id,
+        held.ts_event,
+        held.ts_init,
+    )
+
+
 @pytest.mark.parametrize(
     ("point", "mark"),
     [
         (_print, (at(date(2024, 1, 2)), 100.0)),
+        (_unlit, (at(date(2024, 1, 2)), 100.0)),
         (_delta, (at(date(2024, 1, 2)), 100.0)),
         (_action, None),
     ],
-    ids=["print", "book change", "data"],
+    ids=["print", "unlit print", "book change", "data"],
 )
 def test_a_view_is_read_in_the_era_the_feed_s_venue_applied(request_for, point, mark) -> None:
     """A view that folds DEMO and a name of another venue holds no point of DEMO's venue past

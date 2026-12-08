@@ -1605,17 +1605,26 @@ def test_the_pages_state_the_forward_check_and_every_key_its_evidence_records() 
 
 def test_the_pages_say_what_the_forward_check_reads_and_what_it_leaves_promotable() -> None:
     """The monitor joins every window a version closed on a stage (`kanso.monitor.realised`),
-    so a redeploy restarts nothing; a pass marks and never unmarks, so a version marked
-    before the gate existed stays `promotable`; both paper gates are required; and the demo's
-    `cert plan` and `inbox` transcripts carry what this kanso prints for them."""
+    so a redeploy restarts nothing the paper gates read, and `paper_forward`'s library text,
+    which the planner reads, says a redeploy keeps that window and claims no more, so no page
+    says it says otherwise; a pass marks and never unmarks, so a version marked before the
+    gate existed stays `promotable`; both paper gates are required; and the demo's `cert plan`
+    and `inbox` transcripts carry what this kanso prints for them."""
+    from kanso.criteria import catalogue as toolbox
+
     concepts, cli = page("concepts.md"), page("cli.md")
     promotion = prose(section(concepts, "Promotion and demotion"))
     monitoring = prose(section(cli, "Monitoring"))
     promote = prose(next(line for line in cli.splitlines() if line.startswith("| `kanso promote")))
+    told = toolbox()["paper_forward"].meaningful_when
 
     for text in (promotion, monitoring):
         assert "a redeploy adds a window and restarts nothing" in text
         assert "a redeploy restarts it" not in text
+        assert "says otherwise" not in text
+    assert told is not None and "a redeploy keeps that window" in told
+    assert "restarts nothing" not in told
+    assert "a redeploy restarts it" not in told
     assert "every plan carries two, both required: `paper_forward` and `forward_holdout`" in (
         promotion
     )
@@ -1629,6 +1638,65 @@ def test_the_pages_say_what_the_forward_check_reads_and_what_it_leaves_promotabl
     lines = [line.split()[0] for line in plan_block.splitlines()[1:] if line.strip()]
     assert lines == ["power", "forward", "warning"], lines
     assert "passed every paper gate (paper_forward, forward_holdout)" in concepts
+
+
+def test_the_cert_plan_row_says_a_pinned_plan_s_refusal_calls_no_value_its_reader_s() -> None:
+    """`as_pinned` leaves every ownership suffix off a complaint said of a plan already pinned
+    (`tests/certify/test_plan.py`); the row once said a pinned plan's refusal told its reader
+    a search correction's threshold or a scenario's width was theirs, which it then did."""
+    row = prose(
+        next(line for line in page("cli.md").splitlines() if line.startswith("| `kanso cert plan"))
+    )
+
+    assert "None of these refusals of a pinned plan tells its reader a value is theirs" in row
+    assert "the value is yours" not in row
+    assert "the width is yours" not in row
+
+
+def test_the_pages_say_book_correlation_never_judges_and_no_skill_blames_an_empty_book() -> None:
+    """Nothing hands a gate the deployed books (`tests/criteria/test_gates.py`), so
+    `book_correlation` skips wherever a plan names it, while versions run as much as before:
+    its library text, its skip reason, the certification page and the certify skill say so,
+    and none of them puts the skip down to nothing being deployed."""
+    from kanso.criteria import catalogue as toolbox
+    from kanso.criteria.gates import NO_DEPLOYED_BOOK
+
+    concepts = page("concepts.md")
+    certification = prose(section(concepts, "Certification, the plan and the certificate"))
+    skill = prose((ROOT / "src/kanso/skills/kanso-certify/SKILL.md").read_text(encoding="utf-8"))
+    told = toolbox()["book_correlation"].meaningful_when
+
+    assert "`book_correlation` judges nothing in this version." in certification
+    assert "while versions run on a stage as much as before any does" in certification
+    assert (
+        "its reason, where the plan sets `max_corr`, saying no deployed book was supplied"
+    ) in certification
+    assert NO_DEPLOYED_BOOK.startswith("no deployed book was supplied")
+    assert told is not None and told.startswith("Never judges in this version")
+    assert "`book_correlation` always skips in this version, whatever is deployed" in skill
+    assert "no deployed strategies" not in skill
+
+
+def test_the_card_gate_rows_say_what_min_trades_and_max_hold_read() -> None:
+    """`min_trades` passes a metric one fold earned so long as every fold closed a trade, and
+    `max_hold` reads an attached construct at period ends (`tests/criteria/test_gates.py`): the
+    rows once said the first refused a metric earned on one fold alone, and that the second's
+    attached reading was a floor on the hold, which a stretch read in calendar days as a period
+    more than its ends span is not, and which a leg closed and reopened between two ends, read
+    as one hold across both, is not either."""
+    gates = prose(section(page("concepts.md"), "What a card must satisfy"))
+
+    assert "| `min_trades` | a metric earned on too few trades, or with a fold that closed no " in (
+        gates
+    )
+    assert "where the metric was earned is `positive_folds`'s question" in gates
+    assert "on one fold alone" not in gates
+    assert (
+        "read in calendar days as one period more than the whole periods between its first end "
+        "and its last, and in trading days as the ends it spans"
+    ) in gates
+    assert "a leg closed and reopened between two ends is read as one hold across both" in gates
+    assert "a floor on the hold" not in gates
 
 
 def test_the_pages_say_which_objectives_the_forward_check_drops_an_earlier_trade_under() -> None:
@@ -2328,10 +2396,11 @@ def test_the_pages_say_a_daily_close_under_charges_a_row_whose_rth_is_wider_than
 def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> None:
     costs = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
     assert (
-        "**`print_through` fills a resting limit only on a print through it, and a taker only"
+        "**`print_through` fills a resting limit on the prints that reach it once the size ahead"
         in (costs)
     )
-    assert "and by that print's own size, shared across the orders it reaches" in costs
+    assert "fills it by that print's own size, shared across the orders it reaches" in costs
+    assert "A print at its price fills it only once the size ahead of it there has traded" in costs
     assert "`print_through_whole` is the same rule with the other reading" in costs
     assert "so a buy limit never pays above its limit" in costs
     assert (
@@ -2342,7 +2411,7 @@ def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> No
         costs
     )
     delivery = prose(page("concepts.md"))
-    assert "**Under `print_through` only a print through a resting order fills it, and a taker" in (
+    assert "**Under `print_through` a resting order fills on the lit prints that reach it" in (
         delivery
     )
     assert "Where a sleeve sends no cancel the venue's rule is built not to part the two" in (
@@ -2355,6 +2424,134 @@ def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> No
     assert "133 of 4,456 market orders, 26 of them priced otherwise" in costs
     assert "a marketable limit's rest past the displayed size is not sized down" in costs
     assert "The quote in force is the last one the venue applied, until a print trades" in costs
+    assert (
+        "under the print rules at the seventh, eighth and ninth, as on the book, past the 500 the "
+        "quote showed ahead of it"
+    ) in delivery
+
+
+def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
+    """A print's terms move which prints fill a resting order and nothing else, and the pages say
+    what that leaves: a late print still moves the sleeve and the marks
+    (`tests/data/adapters/massive/test_conditions.py`), a record that amends a print is still
+    read as one, a print outside the quote ends it whatever its terms
+    (`tests/nautilus/test_tape.py::test_an_unlit_print_fills_nothing_and_moves_no_queue_and_
+    still_ends_the_quote`), so a card that rests no order reads a tape with terms as one without
+    (`tests/nautilus/backtest/test_print_terms.py`), and a stage reads a print as lit unless it
+    replays the catalog under a snapshot that pins the print's terms: the runner's `termed`,
+    which reads the catalog, is the one place a print is handed on unlit, so a broker's live
+    feed hands on none."""
+    adapters = prose(page("adapters.md"))
+    assert "Nor does `massive_trades` drop a print by its conditions" in adapters
+    assert "moves the sleeve and the marks like any other" in adapters
+    assert "a print outside the quote in force still ends it, whatever its terms" in adapters
+    assert "13,842 cancel and 1,804 correction records" in adapters
+    assert "Whether the request path serves such records was not measured" in adapters
+    costs = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
+    assert (
+        "a card that rests no order and takes no more than a quote shows reads a tape with terms "
+        "exactly as it reads one without"
+    ) in costs
+    assert "A live feed hands a stage plain prints, which it reads as lit" in costs
+    assert "only where the version's snapshot pins them over the stage's days" in costs
+    assert "fills more often on its stage than in its certificate" in costs
+    assert (
+        "so `research begin` refuses (exit 2) a name whose terms its snapshot pins over one of "
+        "the two and not the other"
+    ) in costs
+    assert (
+        "it is fed one series of a name's prints: read with their terms only where every version "
+        "reading the name's prints reads them so"
+    ) in costs
+    assert (
+        "a market order's rest past the displayed size — what the quote shows less what the "
+        "venue's earlier takers took from it, any version's or member's that shares it — walks "
+        "one increment"
+    ) in costs
+    concepts = prose(page("concepts.md"))
+    assert "`massive_print_terms` keeps both beside each print as `print_terms`" in concepts
+    assert "so no halt or reopening is told from the tape" in concepts
+    assert "a cross trade, which the reference lets set the last price, is not among them" in (
+        adapters
+    )
+    built = {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "src" / "kanso").rglob("*.py")
+        if re.search(r"(?<!class )\bUnlit\(", path.read_text(encoding="utf-8"))
+    }
+    assert built == {"src/kanso/nautilus/backtest.py"}
+
+
+def test_the_pages_say_every_taker_on_a_print_rule_venue_shares_its_quote() -> None:
+    """Under the print rules one fill model serves a venue and every strategy on it, so a
+    stage's versions and a book's members share the quote in force and a price's queue
+    (`tests/replay/test_print_through.py`, two strategies on one venue). The pages said a
+    stage's versions were each filled against the whole touch as if they traded alone, that the
+    venue fills two takers of one touch from all of it, and that the takers sharing a quote
+    were one sleeve's own: true under `touch` and `through`, which the doctor's fact probes,
+    and false under the print rules."""
+    from kanso.nautilus import book, tape
+
+    concepts = prose(page("concepts.md"))
+    workspace = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    modelled = prose(tape.__doc__ or "")
+    booked = prose(book.__doc__ or "")
+    held = prose(
+        " ".join(
+            each.__doc__ or ""
+            for each in (tape.PrintThrough, tape._ahead, tape._less, tape._shares)
+        )
+    )
+    assert (
+        "Nor do they compete for the market: each is filled against the whole touch" not in concepts
+    )
+    assert (
+        "Under `touch` and `through` they do not compete for the touch either: each taker is "
+        "filled against the whole touch as if it traded alone (`kanso doctor` checks it). Under "
+        "the print rules they do: one fill model serves the venue (`kanso.nautilus.tape`), so "
+        "the quote in force is shared among every version's takers"
+    ) in concepts
+    assert "and a price's queue among every version's resting orders" in concepts
+    assert "is where versions share one capital, one room and, under every rule, one touch" in (
+        concepts
+    )
+    assert (
+        "instant: under `touch` and `through` the venue fills two takers of one touch from all of "
+        "it (`kanso doctor` checks it), and the book does not. Under the print rules the venue "
+        "shares the quote in force among every taker on it too, but by the quote and not the "
+        "instant, and among exits as well as entries"
+    ) in concepts
+    assert (
+        "A taker takes what the quote in force shows less what the venue's takers took from it — "
+        "the sleeve's own, and on a stage or in a book, which share one venue, every version's "
+        "or member's"
+    ) in concepts
+    assert (
+        "The venue's takers and its resting orders are every strategy's on it, not one sleeve's: "
+        "a stage's versions share one venue, as a book's members do"
+    ) in workspace
+    assert "less what the venue's takers have taken from it since" in workspace
+    assert "**One model serves a venue, and every strategy on it.**" in modelled
+    assert (
+        "the takers that share the quote in force and the orders that queue at a price are all "
+        "of theirs, not one sleeve's"
+    ) in modelled
+    assert (
+        "**The touch budget is the book's, not the venue's.** Under `touch` and `through`, with "
+        "`liquidity_consumption` off"
+    ) in booked
+    assert "Under the print rules the venue shares too" in booked
+    assert "the budget is one per instant and drawn by entries alone" in booked
+    assert "every taker on the venue has taken from it, whichever strategy sent it" in held
+    assert "less what the venue's earlier takers took from it — every version's on a stage" in (
+        changelog
+    )
+    for text in (concepts, workspace, modelled, held, changelog):
+        said = text.lower()
+        assert "sleeve's own takers" not in said
+        assert "sleeve's earlier takers" not in said
+        assert "sleeve's own orders at one price" not in said
 
 
 def test_no_page_says_nothing_kanso_loads_reaches_the_level_one_fill() -> None:
