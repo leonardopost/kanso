@@ -1669,8 +1669,8 @@ for its last three months (`docs/adapters.md`) — and a held perpetual pays not
 last settlement loaded. And
 neither margin nor liquidation is simulated: what bounds an unsized perpetual book is the
 sleeve's room, `max_leverage` and the `maintenance_margin` gate; what bounds a `sizing:
-full_book` one is its budget, which only a shared book's cut makes smaller, and that gate
-(below).
+full_book` one is its budget, which only a shared book's cut or `cap: room` makes smaller,
+and that gate (below).
 
 Every held period is judged rather than an average of them, because a size instruction is
 broken by one period that breaks it. For a construct attached to a host, the host's quantity is
@@ -1682,8 +1682,9 @@ the capital, less what its fills paid and were charged, plus its positions marke
 print — the equity curve's own number, computed as the run goes. An unsized strategy that has
 lost money therefore cannot keep entering at its original size on borrowed money, and one that
 has made money does not grow past its capital; a strategy under a `sizing` rule reads none of
-this unless the rule states `cap: room` (below). The room counts orders in flight as filled and holds back
-what a resting limit or stop entry would add. `submit_entry` is cut to it, and so is each hedge
+this unless the rule states `cap: room` (below). The room counts orders in flight as filled and
+holds back what a resting limit or stop entry would add. `submit_entry` is cut to it, and so is
+each hedge
 leg an overlay asks for, with the legs before it counted. An entry a strategy builds by hand is
 not rebuilt at another size, and only the funding question is asked of it: one that would take
 gross exposure past `max_leverage` of the book is refused inside the handler that placed it as

@@ -579,8 +579,9 @@ the budget and the room the risk limits leave at that instant — `max_position_
 smaller of the capital and the balance in the name, and `max_leverage` x the same less the
 gross already held, an overlay's clips and the host's own share counted together — and is sized
 from it by the same arithmetic, in whole lots, at market. Above the capital, with nothing else
-held, it is the budget, as without the key; after a loss it shrinks with the balance, so no entry is levered past
-`max_leverage`; at a balance of zero or below nothing is placed, and `submit_entry` answers
+held, it is the budget, as without the key; after a loss it shrinks with the balance, so no
+entry is levered past `max_leverage`; at a balance of zero or below nothing is placed, and
+`submit_entry` answers
 `None`, as it does where an unsized entry finds no room — a room below one lot answers `None`
 too, where the budget itself below one lot is refused (`budget_below_lot`). A sized overlay's
 clip is cut the same way when its own file states the key. Every other rule of `full_book`
@@ -1071,8 +1072,9 @@ refuses (exit 2) a certificate earned before it, naming the same two.
 
 **`book` is yours, and it is scope as a whole.** Without it the book is what the fills
 leave: a strategy that made money compounds on its gains, an unsized one that lost keeps
-trading on what is left — a sized one the whole budget (`sizing`, above) — borrowing costs
-nothing and nothing floors the margin. With it the runner
+trading on what is left — a sized one the whole budget, or under `cap: room` the room that
+is left (`sizing`, above) — borrowing costs nothing and nothing floors the margin. With it
+the runner
 applies a policy at every period end, once, in the extraction, and the harness mirrors it
 so `self.balance` reads the same book:
 

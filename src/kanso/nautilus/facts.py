@@ -698,11 +698,12 @@ the venue lock margin beside whatever kanso computes, the maker/taker rule in
 and 250,000 maintenance on 100,000 shares at 10.00 at leverage 1. At zero the
 venue locks no margin, calls none and liquidates nothing, and the only borrowing
 limit in a kanso backtest is what the sleeve sizes to. An unsized sleeve's is its room,
-`max_leverage` x the smaller of its capital and balance. A `sizing: full_book` sleeve has
-none: every entry is the whole budget whatever the balance, at a leverage of the budget over
-the balance — past `max_leverage` once the balance is below `budget / max_leverage` — and at
-a balance of zero or below it still buys the budget; only a shared book's cut makes it
-smaller: its room, its cap on the name and the size at the touch.
+`max_leverage` x the smaller of its capital and balance, and a `sizing: full_book` sleeve
+whose rule states `cap: room` is held to the same room. Without the cap a `sizing: full_book`
+sleeve has none: every entry is the whole budget whatever the balance, at a leverage of the
+budget over the balance — past `max_leverage` once the balance is below `budget /
+max_leverage` — and at a balance of zero or below it still buys the budget; only a shared
+book's cut makes it smaller: its room, its cap on the name and the size at the touch.
 
 Network I/O
 -----------

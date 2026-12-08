@@ -26,6 +26,7 @@ from kanso.config import Config, ResearchConfig, render_config
 from kanso.env.envelope import MIN_DECLARED_MEM_PER_LANE_GB
 from kanso.errors import ValidationError
 from kanso.hyp.registry import SCOPE
+from kanso.hyp.validate import _check_sizing
 from kanso.models.wire import REQUEST_TIMEOUT_S
 from kanso.nautilus import clock, facts, venue
 from kanso.nautilus.adapters.okx.reference import PAUSE_S, RETRIES
@@ -1784,7 +1785,7 @@ def test_the_pages_say_a_full_book_entry_reads_no_ceiling_and_no_balance_at_run_
     assert "Without `cap` the budget is the same at every entry, however much the" in concepts
     for module in (venue, facts):
         doc = prose(module.__doc__ or "")
-        assert "A `sizing: full_book` sleeve has none" in doc or (
+        assert "Without the cap a `sizing: full_book` sleeve has none" in doc or (
             "nothing at run time holds it to either ceiling" in doc
         ), module.__name__
     assert "the sleeve's own room" not in prose(facts.__doc__ or "")
@@ -1842,9 +1843,20 @@ def test_the_pages_say_what_cap_room_sizes_and_what_a_file_without_it_keeps() ->
     assert (
         "**Under `sizing: full_book` without `cap` the floor moves with the balance.**"
     ) in workspace
+    assert "a sized one the whole budget, or under `cap: room` the room that is left" in workspace
     concepts = prose(page("concepts.md"))
     assert "`cap: room` the base the run recorded for it" in concepts
     assert "Under `cap: room` each entry is the smaller of the budget and this room." in concepts
+    assert "its budget, which only a shared book's cut or `cap: room` makes smaller" in concepts
+    assert (
+        "a `sizing: full_book` sleeve whose rule states `cap: room` is held to the same room"
+    ) in prose(facts.__doc__ or "")
+    assert (
+        "under `cap: room` each entry is the smaller of the budget and the unsized sleeve's room"
+    ) in prose(venue.__doc__ or "")
+    assert "Under `cap: room` the run reads both again at every entry" in prose(
+        _check_sizing.__doc__ or ""
+    )
 
 
 # -- docs/constructs.md ---------------------------------------------------------------
