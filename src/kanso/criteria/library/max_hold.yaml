@@ -3,7 +3,7 @@ kind: gate
 stage: card
 books: true
 required: false
-meaningful_when: "Informative when the thesis bounds how long a position may be held, in calendar days or in trading days (daily period ends): fill to fill, an open one to the window's close."
+meaningful_when: "Informative when the thesis caps a hold, in calendar or trading days (daily period ends): fill to fill, an open one to the window's close; an attached one only what it adds to its host at period ends."
 params: {days: int, trading_days: int}
 ranges: {days: [1, 366], trading_days: [1, 252]}
 impl: kanso.criteria.gates.max_hold

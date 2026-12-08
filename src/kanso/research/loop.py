@@ -146,7 +146,7 @@ from kanso.criteria.integrity import check as check_integrity
 from kanso.criteria.objectives import measures_benchmark
 from kanso.data.instruments import run_definitions
 from kanso.data.manifest import Manifest, catalog_path, manifest_file, snapshots_path
-from kanso.data.snapshot import Snapshot, covering, snapshot_file
+from kanso.data.snapshot import Snapshot, covering, snapshot_file, with_terms
 from kanso.env import read as read_envelope
 from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.hyp import (
@@ -171,7 +171,7 @@ from kanso.research import lanes, records
 from kanso.research.keep import Against, compared, noise_floor
 from kanso.research.keep import grew_by as lines_added
 from kanso.research.keep import keep as keep_rule
-from kanso.research.passages import BEGUN, RESEED_FROM, reseed_of, taken
+from kanso.research.passages import BEGUN, RESEED_FROM, WITHOUT_TERMS, reseed_of, taken
 from kanso.research.results import write_results
 from kanso.schemas import (
     Card,
@@ -1367,12 +1367,13 @@ def begin(
 
     Refuses a hypothesis that is not registered, is not classified, already has an active
     run, whose workspace `hypothesis.yaml` no longer equals its pin, or which no snapshot
-    covers, and one at tick resolution whose venue model, as the workspace resolves it now, a
-    validation would refuse (`kanso.hyp.validate.check_tick_costs`) — a file registered before
-    the rule, or a `portfolio.yaml` edited since — and one whose card gates carry a value its
-    range excludes under `[research] folds` as `kanso.toml` now sets it, lowered beneath a
-    `positive_folds` count, say (`_refuse_unadmitted`). A baseline that will not run leaves no
-    record and no lane directory.
+    covers or whose snapshot pins a name's print terms over one window and not the other
+    (`_without_terms`), and one at tick resolution whose venue model, as the workspace
+    resolves it now, a validation would refuse (`kanso.hyp.validate.check_tick_costs`) — a
+    file registered before the rule, or a `portfolio.yaml` edited since — and one whose card
+    gates carry a value its range excludes under `[research] folds` as `kanso.toml` now sets
+    it, lowered beneath a `positive_folds` count, say (`_refuse_unadmitted`). A baseline that
+    will not run leaves no record and no lane directory.
 
     Nor does a begin whose `hypothesis.yaml` a re-pin replaced while its baseline ran. The file
     is read and pinned before the baseline and the run recorded after it, and a re-pin waits
@@ -1442,6 +1443,7 @@ def begin(
             f"windows{warmed} at {hyp.grain}",
             remedy="load the data and run `kanso data snapshot`",
         )
+    bare = _without_terms(ws, hyp, snapshot, setup, prefixes)
     program = hypothesis_dir(ws, hyp_id) / PROGRAM_FILE
     if not program.is_file():
         raise PreconditionError(
@@ -1508,6 +1510,8 @@ def begin(
     begun: dict[str, object] = {"run_id": run.run_id, "tag": run.tag, "lane": lane}
     if reseeded is not None:
         begun[RESEED_FROM] = reseeded
+    if bare is not None:
+        begun[WITHOUT_TERMS] = list(bare)
     with store.transaction():
         repinned = _registered_sha(store, hyp_id) != pins[HYPOTHESIS_FILE]
         if not repinned:
@@ -1541,6 +1545,62 @@ def begin(
         runner=vouched,
     )
     return records.require_active(store, hyp_id)
+
+
+def _without_terms(
+    ws: Workspace,
+    hyp: Hypothesis,
+    snapshot: Snapshot,
+    setup: Setup,
+    prefixes: Sequence[tuple[date, date]],
+) -> tuple[str, ...] | None:
+    """Under a print rule, each name the hypothesis asks for `trade` whose prints the pinned
+    snapshot holds no terms for, by the rule the runner reads terms by
+    (`kanso.data.snapshot.with_terms`): its resting orders fill on every print the tape holds,
+    each read as lit (`kanso.nautilus.tape`). `None` under any other rule, where a print's
+    terms move no fill.
+
+    A card is fed the research window and its warmup, and the certificate that judges the
+    run's best the certification window and its warmup (`prefixes`, research first, empty for
+    a hypothesis that declares no warmup), each read with the terms the snapshot pins over its
+    own span. A name read with terms over one and without them over the other would be carded
+    under one fill rule and certified under another, so it is refused, naming the window
+    short of terms; every other name reads alike over both, and the names returned are those
+    read without terms over both."""
+    from kanso.nautilus.venue import PRINT_SIZE
+
+    if setup.venue_model.costs.limit_fill not in PRINT_SIZE:
+        return None
+    names = [name for name in sorted(hyp.universe) if "trade" in hyp.required_of(name)]
+    certification = hyp.windows.certification
+    spans = {
+        "research": (setup.window[0] if setup.prefix is None else setup.prefix[0], setup.window[1]),
+        "certification": (
+            certification.start if not prefixes else prefixes[-1][0],
+            certification.end,
+        ),
+    }
+    read = {
+        window: with_terms(catalog_path(ws), snapshot.snapshot_id, names, span)
+        for window, span in spans.items()
+    }
+    split = [
+        f"{name} (none over the {'certification' if name in read['research'] else 'research'} "
+        "window or its warmup)"
+        for name in names
+        if (name in read["research"]) != (name in read["certification"])
+    ]
+    if split:
+        raise PreconditionError(
+            f"snapshot {snapshot.snapshot_id} pins print terms over one window and not the other "
+            f"for {', '.join(split)}, so its cards and its certificate would fill resting "
+            "orders on different prints",
+            remedy=(
+                "load the prints' terms over both windows, each with its warmup, then run "
+                "`kanso data snapshot`"
+            ),
+        )
+    return tuple(name for name in names if name not in read["research"])
 
 
 def baseline_inputs(ws: Workspace, store: StateStore, hyp_id: str) -> dict[str, object]:

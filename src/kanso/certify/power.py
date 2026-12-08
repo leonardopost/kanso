@@ -17,9 +17,9 @@ follow:
 * **what the window resolves**: the true value a one-sided five-percent test on the
   certification window detects four times in five, `(z₀.₉₅ + z₀.₈₀) × se`, 2.49 errors —
   a property of the windows and the dispersion, whatever the plan;
-* **the probability of passing at the research estimate**, and **at zero**: for the one
-  out-of-sample gate every plan includes, `embargoed_window`, whose estimate must exceed
-  `bar = max(0, min_fraction × research)`, so `Φ((truth − bar) / se)`. At the research
+* **the probability of passing at the research estimate**, and **at zero**: for
+  `embargoed_window`, the required gate on the certification window, whose estimate must
+  exceed `bar = max(0, min_fraction × research)`, so `Φ((truth − bar) / se)`. At the research
   estimate it is optimistic by however much selection inflated that estimate; at zero it
   is the gate's false-pass rate on a candidate with no edge at all, before any deflation.
 
@@ -55,7 +55,7 @@ RESOLVES: Final = NormalDist().inv_cdf(1 - TEST) + NormalDist().inv_cdf(POWER)
 and power: 1.645 + 0.842."""
 
 WINDOW_GATE: Final = "embargoed_window"
-"""The out-of-sample gate every plan includes, whose pass probability is stated."""
+"""The required certification-window gate, whose pass probability is stated."""
 
 
 def window_days(window: tuple[date, date]) -> int:

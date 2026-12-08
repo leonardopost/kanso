@@ -1521,12 +1521,12 @@ already over. There are twelve.
 | gate | what it refuses |
 |---|---|
 | `strategy_integrity` | a file that reads what the embargo hides, imports outside the allow-list, calls the harness's own sends, reaches a method the base overrides past it, reaches the message bus, or applies an event to an order by hand; or one whose top-level class reaching a harness base binds in its body a name that base owns, or `bar_resolution` in a `Config`'s — a `Config` that gives `bar_resolution` a default of its own any other way is refused where the runner builds the class |
-| `min_trades` | a metric earned on too few trades, or on one fold alone |
+| `min_trades` | a metric earned on too few trades, or with a fold that closed no trade: where the metric was earned is `positive_folds`'s question |
 | `max_drawdown` | a run that fell further than the hypothesis permits, read at the period ends |
 | `intraday_drawdown` | a run that fell further than the hypothesis permits between the period ends: the same limit read on the path through every fill — cash after each fill, every open position at the price it last traded at, or at the runner's mark at the last period end when it has not traded since — re-anchored at each period end to the equity the runner struck there, so a book flat at its ends is judged on the fall it took inside them. The path holds what the runner holds: each split the venue applied to a held position is replayed where the runner booked it, the instant the venue applied it, after the fills of its name the venue matched before it there — an order landing behind the instant's first point, or a resting order an earlier point of it filled, is struck in the old shares — the quantity it changed, the last price divided by the ratio of the split it names, the cash it paid in lieu — and at each end every position is replaced by what the runner held there, at the runner's mark, under zero where that was, so a split's lost shares are never marked and a move to an end's mark is not counted again at the next fill. A run stored before runs kept their splits (`adjustments`) has none to replay, and its path holds a split's lost shares until the next end; one stored before holdings said their mark was under zero reads a position held there at the same price above zero, and the next fill of its name moves the path by twice that price on every unit held. Carries no parameter; its evidence carries the period-end reading beside it and the instant of the trough |
 | `maintenance_margin` | a book whose equity over its gross, with each period-end holding valued at that period's adverse extreme — a long at its lowest low, a short at its highest high, read in the shares held at the end, so a low printed before a split inside the period is divided by its ratio — fell below the `book.maintenance_pct` the hypothesis declares. Carries no parameter; skipped without a floor, and on a run that held nothing at any period end |
 | `position_size` | a position worth more, **or less**, than the hypothesis says it should be |
-| `max_hold` | a position held longer than the hypothesis allows: `days` in calendar days, `trading_days` in the sessions it was held across — the period ends of a daily return period, one per UTC day that holds a point, so a weekend or a holiday inside a hold adds nothing where nothing is stamped on it; no calendar is read, so a US equity's Friday post-market below a bar of a day, stamped past 00:00 UTC, makes Saturday one, and the evening before a weekday holiday the holiday. A closed position is timed from its entry fill to its exit fill, one still open when the window closes to that close; an attached construct on what it added to its host at period ends, a floor on the hold rather than a ceiling |
+| `max_hold` | a position held longer than the hypothesis allows: `days` in calendar days, `trading_days` in the sessions it was held across — the period ends of a daily return period, one per UTC day that holds a point, so a weekend or a holiday inside a hold adds nothing where nothing is stamped on it; no calendar is read, so a US equity's Friday post-market below a bar of a day, stamped past 00:00 UTC, makes Saturday one, and the evening before a weekday holiday the holiday. A closed position is timed from its entry fill to its exit fill, one still open when the window closes to that close; an attached construct on what it added to its host at period ends, a stretch of ends holding one sign read in calendar days as one period more than the whole periods between its first end and its last, and in trading days as the ends it spans — no exact hold, since only the ends are seen: an unbroken hold across a stretch ran longer than the span of its ends and shorter than the span to the ends either side, and a leg closed and reopened between two ends is read as one hold across both |
 | `trading_hours` | a fill outside a stated daily session, or a position not opened and closed inside one session — held overnight, or still open when the window closes: `session` is clock times on one day, `tz` the zone the clock is kept in, so daylight saving moves the session with the market. The evidence names the earliest and the latest fill outside it and the earliest and the latest position held outside it, each on the zone's clock |
 | `leg_edge` | a card whose named leg did not earn its place: in a fold that closed one of that leg's spells, the annualised Sharpe of their returns — `pnl_net / notional`, net of the leg's own fill costs — below `min_sharpe`. A spell belongs to the fold that closed it; one still open at the window's close counts nowhere; a fold whose spells cannot vary — one spell, or spells that returned the same, or the same but for the last bits of the arithmetic — scores zero; a leg that never closed one is skipped, not failed, and every skip says so in its evidence |
 | `positive_folds` | a card whose objective was positive in fewer of its `[research] folds` than `min_positive_folds`: the arithmetic and the evidence of `walk_forward_consistency`, which certification judges on the research window, taken of the card's own run — against its host's run for an attached construct and its hold's where it is measured against one — so an edge one fold earned and the others did not is a discard and never a keep, at no engine run beyond the card's. Never carried unasked: the classifier may name it among the constraints, or you state it in `required_constraints`, with its count set from one to the fold count — every fold positive is the count equal to `[research] folds`, a value you state and never a default. `[research] folds` lowered beneath a registered count is refused wherever a run or a card is set up under it (exit 3), naming the count, since no card could meet it: set the folds back, or change the count and re-pin |
@@ -2537,9 +2537,10 @@ that price, as a maker. Whether *reaching* is enough is the venue model's `limit
 that does not hold quotes and prints at tick resolution — one that asks every name for both,
 none for bars and nothing for a book, resolves to `print_through` — a bar whose low is a buy's
 price fills it; under `through` the low has to go under it, a sell's high over it,
-a print past it. Under `print_through` only a print past it fills it, by that print's own size,
-and a taker fills on the quote rather than on a print (below). On a bar the venue walks the
-open, the high, the low and the close as prints in turn, so a bar that only touched the level
+a print past it. Under `print_through` a print past it fills it, by that print's own size, and a
+print at it once the size ahead of it there has traded; a print its terms mark not lit fills it
+neither way, and a taker fills on the quote rather than on a print (below). On a bar the venue
+walks the open, the high, the low and the close as prints in turn, so a bar that only touched the level
 at its low fills a resting buy at the limit under `touch` and leaves it resting under
 `through`; on a quote the engine asks the rule only when the order's own side of the book is
 at the price, so an ask falling to a resting buy fills it under either. Both code paths build their venue from the same configuration, so a
@@ -2590,15 +2591,23 @@ the whole fill beyond it, two orders at one price each credited a point whole, a
 two orders filling only the better-priced, the print standing as the book and why
 `liquidity_consumption` stays off as engine facts.
 
-**Under `print_through` only a print through a resting order fills it, and a taker fills on the
-quote in force.** The venue's fill model is kanso's own there (`kanso.nautilus.tape`): the
-matching engine asks it for the fills of every order it has matched, and a venue module tells
-it before each point which point is in hand, which orders rested before a print and at what
-price, and the last quote. So a quote never fills a resting order and neither does a print at
-its price; a print through it fills it once, by the print's own size shared with the other
+**Under `print_through` a resting order fills on the lit prints that reach it once the size
+ahead of it has traded, and a taker fills on the quote in force.** The venue's fill model is
+kanso's own there (`kanso.nautilus.tape`): the matching engine asks it for the fills of every
+order it has matched, and a venue module tells it before each point which point is in hand,
+which orders rested before a print and at what price, and the last quote. So a quote never fills
+a resting order; a print through it fills it once, by the print's own size shared with the other
 orders it reaches, in price priority and then time at the price — the size the tape shows
-traded there — or, under `print_through_whole`, for all that is left; a print the venue
-applied before the order landed, or before a modify moved it to its price, fills nothing. A
+traded there — or, under `print_through_whole`, for all that is left; a print at its price fills
+it by what of the print is left past the size estimated ahead of it there, which starts as what
+the quote showed at the price when the order took its place — nothing for an order inside the
+spread, unknown for one behind the touch — and falls with every print at the price, with every
+quote that shows less there, taking a size cancelled there from behind the order first, and to
+nothing once the price trades through; and a print the venue applied before the order landed,
+before a modify moved it to its price, or whose terms mark it not lit — off-exchange, an odd
+lot, late, out of sequence (`print_terms`, `docs/workspace.md`) — fills nothing and moves no
+queue. A taker takes what the quote in force shows less what the sleeve's own takers took from
+it, so clips sent into one quote share its size. A
 taker fills at the touch of the last quote, up to the size it shows and never past its own limit, not at a print standing as the
 book — and a print that trades strictly outside that quote ends it: until the next quote a
 market order is refused for want of a market and a limit rests at its price, so a sleeve buying
@@ -2640,9 +2649,12 @@ The simulated venue knows no short-sale restriction and no trading halt. A short
 name down a tenth from its prior close fills at the bid, where the rule would let it rest only,
 and a market order sent during a halt fills against the quote in force under `touch` and
 `through`; the print rules refuse it once a print trades outside the quote. `massive_trades`
-keeps neither a print's exchange nor its conditions (`docs/adapters.md`), so a reopening print
-is not told from any other, and a sleeve that must not short into the restriction withholds
-shorts under a rule of its own from the prior close.
+keeps neither a print's exchange nor its conditions; `massive_print_terms` keeps both beside each
+print as `print_terms` (`docs/adapters.md`), which the venue reads for which prints may fill a
+resting order and for nothing else, so no halt or reopening is told from the tape: a reopening
+print, unlit where its terms are held, fills no resting order and ends nothing a halt would. A
+sleeve that must not short into the restriction withholds shorts under a rule of its own from
+the prior close.
 
 In the match it triggers, a trade print reaches a resting order only from the side that can
 trade with it: for that match the engine moves only the ask down for a seller's print and only
@@ -2666,10 +2678,10 @@ print by print, so joining the touch is as honest as improving it. Measured thro
 runner and on both code paths: 500 shown on the bid, an order of 300 joining it, and eight
 sellers' prints of 100 a second apart fill the order at the seventh, eighth and ninth prints;
 the top-of-book venue a hypothesis without `book` gets fills the same order at the second,
-third and fourth, credited with what stood ahead of it — which is why a posting thesis on
-that venue rests a level of its own, though even there a print or a quote beyond the order
-fills all of it, when it is the best-priced order the point reaches. `kanso doctor` checks
-both engine facts.
+third and fourth under `touch`, credited with what stood ahead of it, and under the print rules
+at the seventh, eighth and ninth, as on the book, past the 500 the quote showed ahead of it —
+though under `touch` a print or a quote beyond the order fills all of it, when it is the
+best-priced order the point reaches. `kanso doctor` checks both engine facts.
 
 **Under `depth` the strategy sees the book its account would, and the venue every change.**
 Without the key a sleeve is handed each change to the book as the venue is. With it
@@ -2710,7 +2722,7 @@ inside the quote, as there, and not on the ones its quotes made; a close at or b
 touch is a fill at the touch like any other, and pays neither. Under `touch` and `through` a taker that lands on the book a print left
 fills at the print's price, and pays the half-spread when that is inside the quote and
 nothing when the print hit the far side. A maker filled at its own price inside the quote — on
-a print through it under the print rules, or on a print at it under `touch` — pays both unless
+a print at or through it under the print rules, or on a print at it under `touch` — pays both unless
 the model states a maker schedule (below). Of several quotes at one instant the one read is
 the last the venue applied there. The quote a fill is read against is its name's last as
 published, in the share count it was printed in. A split restates the venue's book but not that
@@ -3345,6 +3357,13 @@ validate`, `hyp add` and `research begin` (`docs/workspace.md`) — so a lane be
 rule states one. `cert plan` and `cert run` do not check it again: the gate reads the latency
 recorded on the card it judges, and a card recorded at zero — from a run begun before the
 rule, or one that went on past an upgrade — is skipped as any latency of zero is.
+
+`book_correlation` judges nothing in this version. It would hold the subject's returns against
+each deployed book's and refuse a correlation above `max_corr`, but nothing hands a gate the
+deployed books, so it skips, and a skip passes, wherever a plan names it — while versions run on
+a stage as much as before any does — its reason, where the plan sets `max_corr`, saying no
+deployed book was supplied. Its library text tells the planner so: naming it guards nothing,
+and excluding it loses nothing.
 
 `research_plateau` is `param_plateau` on the research window: the same arithmetic and the same
 evidence keys, each numeric parameter of the subject's own moved `perturb_pct` both ways and the

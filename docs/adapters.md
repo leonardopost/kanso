@@ -212,6 +212,7 @@ fetches through it needs `KANSO_MASSIVE_API_KEY`, as any request-path load does.
 |---|---|---|
 | `massive_bars` | aggregate bars for any class — futures from `/futures/v1/aggs`, at sizes under a day (Futures, below) | REST |
 | `massive_trades` | trade prints | REST |
+| `massive_print_terms` | each print's exchange and condition codes, and whether they make it lit, as `print_terms` | REST |
 | `massive_quotes` | top-of-book quotes | REST |
 | `massive_bulk` | `1d` and `1m` bars for the classes the object store lays out | flat files over a signed object store |
 | `massive_corporate_actions` | splits and dividends, as `CorporateAction` | REST |
@@ -224,8 +225,9 @@ instant in the `us_stocks_sip/quotes_v1` flat file carrying the same 400 and 200
 shares on both transports, and the loader multiplies nothing. The displayed size a taker
 fills against under `print_through`, and a book's touch budget, read that unit.
 
-`massive_trades` and `massive_quotes` declare `chunk_days` 1: a liquid name's day is millions of
-ticks — 3.4 million TQQQ quotes and 1.4 million NVDA prints on 2026-09-14 — so every load,
+`massive_trades`, `massive_print_terms` and `massive_quotes` declare `chunk_days` 1: a liquid
+name's day is millions of ticks — 3.4 million TQQQ quotes and 1.4 million NVDA prints on
+2026-09-14 — so every load,
 backfill and screen fetch writes one dataset a day as the pages stream in, and a walk that
 fails loses that day and no other. A day costs its pages: the source serves 50,000 ticks a
 page in a few seconds, every page of a walk at the size its first page asked for, and a
@@ -371,14 +373,51 @@ META and AMD listed on Nasdaq, UBER, JPM, CAT and LLY on NYSE — over 2026-08-1
 So a bar is the wrong source for anything that needs the auction's price, such as an
 opening-gap measure or a market-on-open fill, and kanso's trade points are no better:
 `massive_trades` keeps neither a print's exchange nor its conditions, because a
-`TradeTick` has no field for either, so the official open cannot be picked out of the
-catalog. It is in the vendor's `/v3/trades` rows, as the listing exchange's condition-16
-print. The close needs nothing of the kind. Nor does `massive_trades` drop a print by its
-conditions: one reported late or out of sequence is kept at the instant the tape published
-it, and moves the venue, the sleeve and the marks like any other. Measured on 2026-10-09 over
-unfiltered tapes, all hours: 0.94 % of QQQ's prints, 0.43 % of SPY's and 0.65 % of SMH's
-were published more than a second after their participant time, at a median 11, 4.7 and
-17 bp from the live level.
+`TradeTick` has no field for either. Both are in the vendor's `/v3/trades` rows — the official
+open is the listing exchange's condition-16 print — and `massive_print_terms` keeps them, one
+`print_terms` point per print `massive_trades` keeps, at its instants and under its trade id.
+The close needs nothing of the kind.
+
+Nor does `massive_trades` drop a print by its conditions: one reported late or out of sequence
+is kept at the instant the tape published it, and moves the sleeve and the marks like any other.
+Measured on 2026-10-09 over unfiltered tapes, all hours: 0.94 % of QQQ's prints, 0.43 % of
+SPY's and 0.65 % of SMH's were published more than a second after their participant time, at a
+median 11, 4.7 and 17 bp from the live level. Where its terms are held it is not lit (below), so
+under the print rules it fills no resting order and moves no queue, but a print outside the
+quote in force still ends it, whatever its terms (`docs/workspace.md`, `limit_fill`). Nor does
+it leave out a record that amends a print rather than trading: the vendor's flat files carry a
+cancel, an error or a correction (correction 10, 11 or 12) as a row of its own at the instant it
+reached the tape, and `massive_trades` builds a print from every row with a positive price and
+size, so the sleeve, the marks and the venue read each such record as a print — over the flat
+files of 139 sessions of twenty names, 13,842 cancel and 1,804 correction records. Its terms
+mark it not lit. Whether the request path serves such records was not measured.
+
+### Which prints are lit
+
+`massive_print_terms` reads the same `/v3/trades` rows as `massive_trades` — a second walk of
+the same pages, asked with a spec that names it in place of `massive_trades` — and keeps for
+each print the vendor's `exchange` and
+`conditions` as served and `lit`: whether the print was an execution on an exchange's
+displayed book in the regular way, which a displayed order resting at its price there could
+have been part of. Under the print rules only a lit print fills a resting order or moves the
+queue ahead of one (`docs/workspace.md`, `limit_fill`). A print is lit when it was not
+reported to a FINRA trade reporting facility (exchange 4, or a `trf_id`); when each of its
+conditions is one the vendor's reference lets set the consolidated last price, or an
+indicator it gives no update rule, and none marks an auction, official open or close, cash,
+next-day, prior-reference, sold-last, out-of-sequence, average-price, contingent or
+stock-option print (a cross trade, which the reference lets set the last price, is not among
+them); when it is not one of the vendor's correction records; when it is priced in whole
+cents; and when the tape carried it within a second of the participant's own instant. The
+reference is `/v3/reference/conditions?asset_class=stocks&data_type=trade` as it answered on
+2026-10-28, which the suite holds. Measured on the vendor's flat files of 139
+sessions of twenty names by an independent derivation of these rules, which also keeps a print
+to the regular session, 18.4 % of the 992.5 million prints in the session were lit, 34.4 % of
+the shares; 41.4 % of them traded off any exchange and 67.6 % were odd lots, and 16,991 prints
+outside the session met every other rule. On 376 SPY prints recorded from two seconds of
+2025-01-02, the loader reads 134 lit, print for print the derivation's reading of the same
+prints in that day's file. A file of your own carries terms through `csv_parquet` as any
+custom type: map `trade_id` to the column your trade file's `trade_id` came from, and
+`exchange`, `conditions` and `lit` to yours (`docs/workspace.md`).
 
 ### Reference resolution
 

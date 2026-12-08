@@ -118,7 +118,7 @@ def test_a_skipped_gate_does_not_decide_the_verdict() -> None:
             "params": {},
             "evidence": {},
             "pass": True,
-            "skipped": "nothing deployed",
+            "skipped": "no deployed book was supplied",
         },
     ]
     assert Certificate.model_validate({**CERT, "gates": gates}).verdict == "pass"

@@ -1656,7 +1656,9 @@ class _Evidence:
     The subject's run over the certification window is handed the window through `take`, a
     chunk at a time, and each chunk is folded here on its way to the engine and handed on
     unchanged: the smallest publication delay seen per instrument and data type, and each
-    instrument's traded notional per day. Nothing of a chunk is kept, so the evidence costs
+    instrument's traded notional per day. A print its terms mark not lit, handed on as a
+    `kanso.nautilus.tape.Unlit`, is a print of its name's `trade` series like any other, its
+    delay and its notional counted with theirs. Nothing of a chunk is kept, so the evidence costs
     a number per instrument and type and a number per instrument and day however long the
     window is.
 
@@ -1704,7 +1706,8 @@ class _Evidence:
                 stamped = cast("Any", point)
                 if int(stamped.ts_init) < self.opens_ns:
                     continue
-                key = (_instrument_of(point), type_id_of(point))
+                kind = "trade" if isinstance(point, TradeTick) else type_id_of(point)
+                key = (_instrument_of(point), kind)
                 delay = (int(stamped.ts_init) - int(stamped.ts_event)) / NANOS_PER_SECOND
                 self.lags[key] = min(self.lags.get(key, inf), delay)
                 if isinstance(point, Bar):

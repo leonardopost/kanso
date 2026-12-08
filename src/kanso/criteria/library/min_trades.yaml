@@ -3,7 +3,7 @@ kind: gate
 stage: card
 books: true
 required: false
-meaningful_when: "Informative once the window is long enough to hold the trades asked for; it also requires every fold to trade, so a metric earned in one fold is refused."
+meaningful_when: "Informative once the window is long enough to hold the trades asked for; it also needs a closed trade in every fold, which says nothing of where the metric was earned: positive_folds judges that."
 params: {min: int}
 ranges: {min: [1, 10000]}
 impl: kanso.criteria.gates.min_trades

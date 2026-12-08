@@ -982,16 +982,20 @@ def run_book(book: SharedBook, members: Sequence[BookMember], catalog_path: Path
     """Read each member's window from the catalog and run the book over it.
 
     Each member's window must be one its hypothesis declares, as a run of it alone must,
-    and is refused before anything is read; the window is read whole, a member at a time.
+    and is refused before anything is read; the window is read whole, a member at a time. The
+    members share one venue, which is fed one series of a name's prints, so they are read with
+    their terms only where every member reading them is, and plain for all where one is not
+    (`backtest.read_plain`).
     """
     _refuse_members(book, members)
     instruments: dict[str, object] = {}
     groups = []
+    bare = backtest.read_plain([member.request for member in members], catalog_path)
     for member in members:
         found, held = backtest.window_data(member.request, catalog_path)
         for instrument in found:
             instruments.setdefault(str(getattr(instrument, "id", instrument)), instrument)
-        groups.append(held)
+        groups.append(backtest.plain(held, bare))
     return execute_book(
         book, members, tuple(instruments[name] for name in sorted(instruments)), groups
     )
