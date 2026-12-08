@@ -1814,8 +1814,9 @@ bought on, and in one hypothesis 1,606 of its 1,967 entries bought at an equity 
 below. `sizing: {mode: full_book, budget: N, cap: room}` is the opt-in other answer to what a
 full book is once the book has shrunk: each entry, and each clip of a sized overlay whose file
 states the key, is the smaller of the budget and the room the risk limits leave at that
-instant — the budget above the capital with nothing else held, a share of the balance after a
-loss, nothing at a
+instant — the budget above the capital with nothing else held, on the capital `kanso hyp
+validate` held the budget to the limits on (a stage's smaller share can cut it), a share of the
+balance after a loss, nothing at a
 balance of zero or below — with every other rule of the mode unchanged; the run records the
 base each entry was sized to (`sized`). A
 proposal that names a size is discarded by `strategy_integrity` before any backtest, with the

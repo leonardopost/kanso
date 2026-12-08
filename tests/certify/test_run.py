@@ -59,6 +59,7 @@ from kanso.workspace import Workspace
 from tests.criteria.builders import build_run
 from tests.own_bar_size import REFUSED, version_remedy
 from tests.research.conftest import (
+    BOOK,
     CERTIFICATION,
     DOCUMENT,
     ENVELOPE,
@@ -69,6 +70,7 @@ from tests.research.conftest import (
     RESEARCH,
     REVERTING,
     SHALLOW,
+    SIZED_HOST,
     SPAN,
     bar_type,
     bars,
@@ -1687,6 +1689,20 @@ def test_an_attached_subject_carries_its_own_budget_as_a_parameter() -> None:
         "sizing_budget": 2_500.0,
         "sizing_room": True,
     }
+
+
+def test_a_capped_sleeve_is_certified_as_its_cards_ran(ws: Workspace, store: StateStore) -> None:
+    """`cap: room` is read off the file the run pinned and reaches the run of every window a
+    certificate asks for, so the certificate sizes as the cards it certifies did."""
+    capped = document(sizing={"mode": "full_book", "budget": 10_000, "cap": "room"}, **BOOK)
+    classify(ws, store, capped, SIZED_HOST)
+    a_card(ws, store, SIZED_HOST, document=capped)
+
+    subject = run._subject(ws, store, HYP_ID, None)
+
+    assert (subject.sleeve_budget, subject.sleeve_room) == (10_000.0, True)
+    for window in (subject.research, subject.certification):
+        assert run._request(subject, window).sleeve_room is True
 
 
 # --- warming ------------------------------------------------------------------

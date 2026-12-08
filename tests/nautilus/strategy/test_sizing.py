@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from nautilus_trader.model.data import Bar
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.objects import Quantity
 
+from kanso.criteria.gates import _base
 from kanso.nautilus.hooks import OVERLAY
 from kanso.nautilus.sizing import (
     BUDGET_BELOW_LOT,
@@ -24,7 +26,7 @@ from kanso.nautilus.strategy import (
     KansoStrategy,
 )
 
-from .conftest import DEEP, DEMO, HEDGE, bar, flat, intents
+from .conftest import DEEP, DEMO, HEDGE, LATENCY_NS, MINUTE_NS, bar, flat, intents
 from .test_sleeve import config
 
 BUDGET = 30_000.0
@@ -370,6 +372,69 @@ def test_under_cap_room_an_entry_is_the_smaller_of_the_budget_and_the_room(
         assert run.strategy.seen[2] is None
     recorded = [(item.side, item.base, item.clip) for item in run.strategy._sized_record()]
     assert recorded == [("BUY", budget, False)] + ([] if base is None else [("BUY", base, False)])
+
+
+def test_under_cap_room_a_base_is_stamped_on_the_clock_its_fills_are(backtest) -> None:
+    """A base carries the instant the point it was sized on was delivered — the clock the
+    fills are stamped on — never that point's own time. The second entry is sized on a HEDGE
+    bar for the minute that closed at 0:01 and published at 0:08:30, after the first entry
+    filled; stamped at 0:01 its 50,050 would read as the first entry's base, and the first
+    entry's 99,900 as twice what it was sized to."""
+
+    class Late(Enters):
+        def on_bar(self, bar_: object) -> None:
+            if str(bar_.bar_type.instrument_id) == "HEDGE.XNAS":  # type: ignore[attr-defined]
+                self.seen.append(self.submit_entry(DEMO, "BUY"))
+                return
+            super().on_bar(bar_)
+
+        def after(self, bars: int) -> None:
+            if bars == 6:
+                self.submit_exit(DEMO)
+
+    closed = bar(HEDGE, 0, 20.0, DEEP)
+    published = 8 * MINUTE_NS + MINUTE_NS // 2
+    late = Bar(
+        closed.bar_type,
+        closed.open,
+        closed.high,
+        closed.low,
+        closed.close,
+        closed.volume,
+        ts_event=closed.ts_event,
+        ts_init=published,
+    )
+    rule = sized(sizing_budget=100_000.0, sizing_room=True)
+    run = backtest(Late(rule), data=[*moved(5.0), late], instruments=(DEMO, HEDGE))
+
+    bought = [("DEMO.XNAS", "BUY", 9_990.0)]
+    assert intents(run) == [*bought, ("DEMO.XNAS", "SELL", 9_990.0), *bought]
+    records = run.strategy._sized_record()
+    first = 3 * MINUTE_NS + LATENCY_NS
+    assert [(item.ts_ns, item.base) for item in records] == [
+        (first, 100_000.0),
+        (published, 50_050.0),
+    ]
+    fills = sorted(
+        int(order.ts_last) for order in run.engine.cache.orders() if order.side == OrderSide.BUY
+    )
+    assert fills == [first, published]
+    entries = [(ts, "DEMO.XNAS", "BUY", 0.0) for ts in fills]
+    assert [_base(records, entry, 100_000.0) for entry in entries] == [100_000.0, 50_050.0]
+
+
+def test_under_cap_room_a_capital_below_the_budget_over_the_limits_cuts_the_first_entry(
+    backtest,
+) -> None:
+    """A stage runs a version on the share it funds it with, and deployment asks only that the
+    share cover the budget. A 30,000 budget under a `max_position_pct` of 50 is within the
+    limits on 60,000 of capital; run on a share of 30,000, the first entry is sized to the
+    15,000 the limit leaves on it, not to the budget."""
+    rule = sized(sizing_budget=30_000.0, sizing_room=True, capital=30_000.0, max_position_pct=50.0)
+    run = backtest(Enters(rule), data=two_names(), instruments=(DEMO, HEDGE))
+
+    assert [item.base for item in run.strategy._sized_record()] == [15_000.0]
+    assert intents(run) == [("DEMO.XNAS", "BUY", 1_498.0)], "floor(15,000 / 10.01)"
 
 
 def test_without_the_cap_no_base_is_recorded(backtest) -> None:

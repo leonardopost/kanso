@@ -159,10 +159,13 @@ class Sizing(KansoModel):
     the gross already held, the overlay's clips and the host's own share counted together —
     so the full book is the whole of what is left once the book has shrunk, and nothing is
     entered where nothing is left. Above the capital, with nothing else held, it is the
-    budget, as without the key.
+    budget, as without the key, on the capital `kanso hyp validate` holds the budget to the
+    limits on; a stage's share below `budget x 100 / max_position_pct` or `budget /
+    max_leverage` cuts every entry below it from the first.
     `position_size` then judges each entry against the base it was sized to. Left out, the
-    key dumps as nothing, so a file that does not state it keeps the scope it was pinned
-    under.
+    key is not in the scope — `kanso.hyp.registry` dumps the rule without its keys left
+    `None`; the model itself dumps it as `None` — so a file that does not state it keeps the
+    scope it was pinned under.
     Operator-owned like `required_constraints`: kanso never writes it into the operator's
     file, and the classifying model reads it with the rest of the file; and scope, so a
     `best` earned under one rule is not compared with a card run under another.

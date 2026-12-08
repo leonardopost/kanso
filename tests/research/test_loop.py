@@ -2119,6 +2119,32 @@ def test_every_field_of_a_setup_is_a_reading_or_is_not(ws: Workspace, store: Sta
         assert replace(setup, **{name: same}).measured_under == setup.measured_under, name
 
 
+def test_a_setup_without_the_cap_digests_as_it_did_before_the_cap_existed(
+    ws: Workspace, store: StateStore
+) -> None:
+    """Every stored card's reading is the digest of its setup, so a sleeve that does not state
+    `cap: room` digests its budget alone, as the number it always was, and reads each card it
+    kept as it read it before; only the cap's own setups digest the budget beside it."""
+    setup = replace(loop._setup(ws, store, Hypothesis.model_validate(DOCUMENT)), sleeve_budget=1e4)
+    assert setup.harness.host is None and setup.sleeve_room is False
+
+    def digest(budget: object) -> str:
+        measured = (
+            setup.capital,
+            setup.folds,
+            setup.period,
+            setup.venue_model.model_dump(mode="json"),
+            None,
+            budget,
+            setup.grains,
+            None if setup.prefix is None else [day.isoformat() for day in setup.prefix],
+        )
+        return sha256(json.dumps(measured, sort_keys=True).encode("utf-8")).hexdigest()[:12]
+
+    assert setup.measured_under == digest(10_000.0)
+    assert replace(setup, sleeve_room=True).measured_under == digest([10_000.0, "room"])
+
+
 def test_a_setup_imports_the_workspace_s_extensions_and_hands_them_to_its_cards(
     ws: Workspace, store: StateStore
 ) -> None:

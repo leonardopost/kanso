@@ -3084,7 +3084,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             side = OrderSide.BUY if signed > 0 else OrderSide.SELL
             if room and not self._warming():
                 self._sized_to.append(
-                    Sized(self._data_time, key, order_side_to_str(side), base, clip=True)
+                    Sized(self._delivered_ns, key, order_side_to_str(side), base, clip=True)
                 )
         order: object = self.order_factory.market(instrument_id, side, quantity)
         self._forget_kept()
@@ -4017,7 +4017,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         more than `max_leverage` x the smaller of the capital and the balance, and where the
         room leaves nothing — a balance of zero or below — nothing is placed and `None` is
         answered, as an unsized entry with no room is. The base is recorded with the instant
-        (`_sized_record`), for `position_size` to judge the entry's fills against.
+        the point it was sized on was delivered (`_sized_record`) — its `ts_init`, the clock
+        its fills are stamped on, never its `ts_event`, which a point published late puts
+        before fills that went out ahead of it — for `position_size` to judge the entry's
+        fills against.
 
         Already holding the budget on this side is the ordinary bar and answers `None`;
         the other side of a held instrument, or any other instrument held with no exit
@@ -4122,7 +4125,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             finally:
                 self._sizing_call = False
             if placed is not None and room:
-                self._sized_to.append(Sized(self._data_time, key, asked, base))
+                self._sized_to.append(Sized(self._delivered_ns, key, asked, base))
             return placed
         finally:
             self._entry_answers = None
@@ -4135,8 +4138,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         together and marked as the unsized room marks them (`_gross_intended`). `unit` is one
         contract's notional at the price the entry is sized at. Both limits are shares of the
         smaller of the capital and `balance`, so above the capital, with nothing else held, it
-        is the budget, which `kanso hyp validate` holds to them, and at a balance of zero or
-        below it is nothing.
+        is the budget on the hypothesis's capital, on which `kanso hyp validate` holds the
+        budget to them; a stage runs the sleeve on its share instead, and a share below
+        `budget x 100 / max_position_pct` or `budget / max_leverage` cuts every entry below
+        the budget from the first. At a balance of zero or below it is nothing.
         """
         host, clips = self._holdings(), self._clips()
         held = (abs(host.get(key, 0.0)) + abs(clips.get(key, 0.0))) * unit

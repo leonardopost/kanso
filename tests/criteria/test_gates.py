@@ -2020,5 +2020,29 @@ def test_position_size_under_cap_room_judges_each_entry_against_the_base_it_was_
     assert without.evidence["smallest_pct"] == pytest.approx(49.7475)
 
 
+def test_position_size_reads_each_entry_s_base_by_its_instant_not_by_where_it_was_listed() -> None:
+    """Each entry is judged against the latest base at or before its fill, latest by its
+    instant: listed first, the 10,000 the first entry was sized to is still not the second's."""
+    later = START + timedelta(days=2)
+    fills = (
+        _fill(START, "BUY", 99.0, 100.5),
+        _fill(START + timedelta(days=1), "SELL", 99.0, 50.0),
+        _fill(later, "BUY", 99.0, 50.25),
+    )
+    bases = (
+        Sized(ts_ns=at(later), instrument_id="DEMO", side="BUY", base=5_000.0),
+        Sized(ts_ns=at(START), instrument_id="DEMO", side="BUY", base=10_000.0),
+    )
+    hyp = make_hyp(sizing={"mode": "full_book", "budget": 10_000.0, "cap": "room"})
+    run = replace(build_run((0.0,) * 3, fills=fills), sized=bases)
+
+    result = position_size.evaluate(
+        context(run, hyp=hyp, params={"min_pct": 98.0, "max_pct": 100.0})
+    )
+
+    assert result.passed, result.evidence
+    assert result.evidence["smallest_pct"] == pytest.approx(99.495)
+
+
 def test_position_size_with_no_entry_filled_judges_nothing_under_sizing() -> None:
     assert position_size.evaluate(filled(params={"min_pct": 98.0})).skipped is not None

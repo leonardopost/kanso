@@ -102,6 +102,31 @@ def test_the_scaffold_says_a_full_book_budget_is_held_to_the_ceilings_once() -> 
     assert "cap: room" in sizing and "opt-in: each entry the smaller of the budget" in sizing
 
 
+def test_the_program_tells_the_proposer_what_cap_room_sizes_and_when_it_places_nothing() -> None:
+    """The proposer reads `program.md` on every card, not the pages: under `cap: room` an
+    entry, and an overlay's clip, is the smaller of the budget and the room, and an entry the
+    room leaves less than a lot for answers `None` as the held leg does."""
+    bullet = next(
+        line
+        for line in template("program.md").splitlines()
+        if line.startswith("- Under `sizing: full_book` the size is not your decision.")
+    )
+    assert (
+        "Every entry is the whole budget in one instrument at market — or, where "
+        "`hypothesis.yaml` states `cap: room` in its `sizing`, the smaller of the budget and "
+        "the room the risk limits leave at that instant on the smaller of the capital and the "
+        "balance — and kanso computes the quantity"
+    ) in bullet
+    assert (
+        "under `cap: room` so does an entry the room leaves less than a lot for, at a balance "
+        "of zero or below among them"
+    ) in bullet
+    assert (
+        "sized by kanso to its own budget — under its own `cap: room`, to the smaller of that "
+        "and the room — and never a `Hedge`"
+    ) in bullet
+
+
 def test_the_program_states_the_repair_budget_the_driver_enforces() -> None:
     """The program tells an interactive proposer how many goes one fault buys, in words,
     and the driver holds the same number as a constant. The two drifted apart once: the

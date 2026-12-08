@@ -458,14 +458,16 @@ def _entries(
 
 def _base(sized: Sequence[Sized], entry: tuple[int, str, str, float], budget: float) -> float:
     """The base an entry was sized to: the latest base a `cap: room` rule recorded in its name
-    and side at or before its fill, and the budget where none was."""
+    and side at or before its fill — latest by its instant, and of one instant's, the last
+    recorded — and the budget where none was."""
     ts, instrument_id, side, _ = entry
-    found = [
-        item.base
-        for item in sized
-        if item.instrument_id == instrument_id and item.side == side and item.ts_ns <= ts
-    ]
-    return found[-1] if found else budget
+    latest: Sized | None = None
+    for item in sized:
+        if item.instrument_id != instrument_id or item.side != side or item.ts_ns > ts:
+            continue
+        if latest is None or item.ts_ns >= latest.ts_ns:
+            latest = item
+    return budget if latest is None else latest.base
 
 
 def _own(ctx: GateContext) -> tuple[Held, ...]:

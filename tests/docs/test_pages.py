@@ -1804,12 +1804,17 @@ def test_the_book_section_s_full_book_floor_is_the_ratio_the_gate_reads() -> Non
     start = text.index(
         "**Under `sizing: full_book` without `cap` the floor moves with the balance.**"
     )
-    stated = text[start : text.index("Under `cap: room` it holds at every entry", start)]
-    budget, floor = 34_500.0, 0.75
+    stated = text[start : text.index("On a paper or live stage the node restarts flat", start)]
+    budget, capital, floor = 34_500.0, 30_000.0, 0.75
 
-    def worst(balance: float) -> float:
+    def worst(balance: float, gross: float = budget) -> float:
         """The low, as a fraction of the entry price, at which the ratio reaches the floor."""
-        return (1.0 - balance / budget) / (1.0 - floor)
+        return (1.0 - balance / gross) / (1.0 - floor)
+
+    def capped(balance: float, room: float) -> float:
+        """What `cap: room` buys with nothing else held, where `room` is the smaller of
+        `max_position_pct / 100` and `max_leverage`."""
+        return min(budget, room * min(capital, balance))
 
     for balance in (30_000.0, 29_000.0, 25_875.0):
         cash = balance - budget
@@ -1820,6 +1825,23 @@ def test_the_book_section_s_full_book_floor_is_the_ratio_the_gate_reads() -> Non
     assert worst(25_875.0) == pytest.approx(1.0)
     assert worst(25_875.0 - 1.0) > 1.0, "below 25,875 the ratio is under the floor at entry"
     assert "at a balance of 25,875 it sits on the floor at entry, and below it breaches" in stated
+
+    cap = stated[stated.index("Under `cap: room` it holds at every entry") :]
+    assert budget / capital == pytest.approx(1.15), "the least room validate admits"
+    assert "Where the smaller of `max_position_pct / 100` and `max_leverage` is 1.15" in cap
+    fall = 1.0 - worst(capital)
+    for balance in (30_000.0, 25_000.0, 20_000.0, 10_000.0):
+        gross = capped(balance, 1.15)
+        cash = balance - gross
+        assert maintenance_ratio(cash, [gross * worst(balance, gross)]) == pytest.approx(floor)
+        assert 1.0 - worst(balance, gross) == pytest.approx(fall)
+    assert 1.0 - worst(31_000.0, capped(31_000.0, 1.15)) > fall
+    assert f"the {fall * 100:.1f}% of the example is the fall it allows at each" in cap
+    assert "above the capital it allows more" in cap
+    assert capped(28_000.0, 1.25) == budget
+    late = 1.0 - worst(28_000.0, capped(28_000.0, 1.25))
+    assert "a balance of 28,000 still buys the whole 34,500" in cap
+    assert f"that long breaches after a fall of {late * 100:.1f}%" in cap
 
 
 def test_the_pages_say_what_cap_room_sizes_and_what_a_file_without_it_keeps() -> None:
@@ -1833,6 +1855,9 @@ def test_the_pages_say_what_cap_room_sizes_and_what_a_file_without_it_keeps() ->
         "the smaller of the budget and the room the risk limits leave at that instant",
         "an overlay's clips and the host's own share counted together",
         "Above the capital, with nothing else held, it is the budget",
+        "on the hypothesis's capital, the one `kanso hyp validate` holds the budget to the limits",
+        "a share below `budget x 100 / max_position_pct` or `budget / max_leverage` cuts every "
+        "entry below the budget from the first",
         "at a balance of zero or below nothing is placed, and `submit_entry` answers `None`",
         "the budget itself below one lot is refused (`budget_below_lot`)",
         "`position_size` judges the entry's fills against it rather than against the budget",

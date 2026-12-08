@@ -199,6 +199,9 @@ class Sized:
     it, its instrument and side, and the base it was sized to — the smaller of the budget and
     the room the risk limits left then (`kanso.nautilus.strategy.KansoStrategy._sized_base`).
 
+    The instant is the `ts_init` of the point the harness was handling — the clock the fills
+    are stamped on (`Fill.ts_ns`), which no fill of the order precedes — never that point's
+    `ts_event`, which a point published late puts before fills that went out ahead of it.
     `clip` says it was an overlay's clip rather than the host's own entry, so a gate judging
     the overlay's entries reads the bases of its clips. What `position_size` judges each entry
     fill against: the base of the latest of these in its name and side at or before the fill.

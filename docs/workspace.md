@@ -579,7 +579,11 @@ the budget and the room the risk limits leave at that instant — `max_position_
 smaller of the capital and the balance in the name, and `max_leverage` x the same less the
 gross already held, an overlay's clips and the host's own share counted together — and is sized
 from it by the same arithmetic, in whole lots, at market. Above the capital, with nothing else
-held, it is the budget, as without the key; after a loss it shrinks with the balance, so no
+held, it is the budget, as without the key — on the hypothesis's capital, the one `kanso hyp
+validate` holds the budget to the limits on. A paper or live stage runs the version on the
+share it funds it with instead, and deployment asks only that the share cover the budget, so a
+share below `budget x 100 / max_position_pct` or `budget / max_leverage` cuts every entry below
+the budget from the first. After a loss it shrinks with the balance, so no
 entry is levered past `max_leverage`; at a balance of zero or below nothing is placed, and
 `submit_entry` answers
 `None`, as it does where an unsized entry finds no room — a room below one lot answers `None`
@@ -1123,7 +1127,13 @@ that, and at a balance of 25,875 it sits on the floor at entry, and below it bre
 hyp validate` sees the first entry alone, so it refuses none of this. Under `cap: room` it holds
 at every entry: an entry is at most `max_leverage` x the smaller of the capital and the balance,
 so a long holds at least `100 / max_leverage` of its gross the instant it is bought, as an
-unsized book does, and the 47.8% of the example is the fall it allows at every entry.
+unsized book does. The fall it allows then turns on the limits rather than on what was lost.
+Where the smaller of `max_position_pct / 100` and `max_leverage` is 1.15, the least `kanso hyp
+validate` admits for this budget, every entry at a balance at or below the capital is 1.15 x
+that balance, so the 47.8% of the example is the fall it allows at each, and above the capital
+it allows more.
+Where it is 1.25, a balance of 28,000 still buys the whole 34,500, and that long breaches after
+a fall of 24.6%.
 
 On a paper or live stage the node restarts flat at the version's capital every window, as
 it always has. What carries across a restart is the policy's own state, read from the
