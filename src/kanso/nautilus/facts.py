@@ -701,7 +701,8 @@ limit in a kanso backtest is what the sleeve sizes to. An unsized sleeve's is it
 `max_leverage` x the smaller of its capital and balance. A `sizing: full_book` sleeve has
 none: every entry is the whole budget whatever the balance, at a leverage of the budget over
 the balance — past `max_leverage` once the balance is below `budget / max_leverage` — and at
-a balance of zero or below it still buys the budget; only a shared book's room cuts it.
+a balance of zero or below it still buys the budget; only a shared book's cut makes it
+smaller: its room, its cap on the name and the size at the touch.
 
 Network I/O
 -----------

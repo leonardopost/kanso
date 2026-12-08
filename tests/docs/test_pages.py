@@ -31,7 +31,7 @@ from kanso.nautilus import clock, facts, venue
 from kanso.nautilus.adapters.okx.reference import PAUSE_S, RETRIES
 from kanso.nautilus.clock import NEW_YORK, segment_of, session_of
 from kanso.nautilus.costs import maintenance_ratio
-from kanso.nautilus.strategy import KansoConfig, refuse_own_bar_resolution
+from kanso.nautilus.strategy import KansoConfig, KansoStrategy, refuse_own_bar_resolution
 from kanso.research import driver
 from kanso.research.explore import Seed
 from kanso.schemas import CostsOverride
@@ -1769,9 +1769,18 @@ def test_the_pages_say_a_full_book_entry_reads_no_ceiling_and_no_balance_at_run_
     ) in workspace
     assert "at a balance of zero or below it still buys the whole budget" in workspace
     assert "Only in a shared book is a sized entry cut" in workspace
+    assert "an unsized one that lost keeps trading on what is left" in workspace
+    assert "one that lost keeps trading on what is left, borrowing" not in workspace
     concepts = prose(page("concepts.md"))
     assert "An unsized strategy that has lost money therefore cannot keep entering" in concepts
     assert "the budget is funded by definition" not in concepts
+    assert "what bounds a perpetual book is the sleeve's room" not in concepts
+    assert (
+        "what bounds an unsized perpetual book is the sleeve's room, `max_leverage` and the "
+        "`maintenance_margin` gate; what bounds a `sizing: full_book` one is its budget"
+    ) in concepts
+    assert "only a shared book's room cuts it" not in concepts
+    assert "A proposal that names a size is discarded by `strategy_integrity`" in concepts
     assert "The budget is the same at every entry, however much the account has lost." in concepts
     for module in (venue, facts):
         doc = prose(module.__doc__ or "")
@@ -1779,6 +1788,12 @@ def test_the_pages_say_a_full_book_entry_reads_no_ceiling_and_no_balance_at_run_
             "nothing at run time holds it to either ceiling" in doc
         ), module.__name__
     assert "the sleeve's own room" not in prose(facts.__doc__ or "")
+    assert "only a shared book's cut makes it smaller: its room, its cap on the name" in prose(
+        facts.__doc__ or ""
+    )
+    entry = prose(KansoStrategy.submit_entry.__doc__ or "")
+    assert "**Under a sizing rule the room is not read.**" in entry
+    assert "The bucket and the filters are still asked" in entry
 
 
 def test_the_book_section_s_full_book_floor_is_the_ratio_the_gate_reads() -> None:
@@ -1800,7 +1815,8 @@ def test_the_book_section_s_full_book_floor_is_the_ratio_the_gate_reads() -> Non
     assert f"{(1.0 - worst(30_000.0)) * 100:.1f}% below its entry" in stated
     assert f"about {(worst(29_000.0) - worst(30_000.0)) * 100:.1f} points" in stated
     assert worst(25_875.0) == pytest.approx(1.0)
-    assert "at a balance of 25,875 it breaches at entry" in stated
+    assert worst(25_875.0 - 1.0) > 1.0, "below 25,875 the ratio is under the floor at entry"
+    assert "at a balance of 25,875 it sits on the floor at entry, and below it breaches" in stated
 
 
 # -- docs/constructs.md ---------------------------------------------------------------

@@ -759,8 +759,9 @@ def _check_sizing(ws: Workspace, hyp: Hypothesis) -> None:
 
     `full_book` sizes every entry to the whole budget in one instrument, so the position
     ceiling and the leverage ceiling must each reach it on the capital — a budget above
-    either would be an entry the limits never admitted. This is the only place either
-    ceiling is read under the rule: at run time an entry is the whole budget whatever the
+    either would be an entry the limits never admitted. `kanso hyp validate` is the only
+    place either ceiling is read under the rule — here, and for a sized overlay beside its
+    host (`_check_host_pairing`): at run time an entry is the whole budget whatever the
     balance (`KansoStrategy._sized_entry`), so once the balance is below `budget /
     max_leverage` an entry holds more than `max_leverage` x what is left, and below a balance
     of zero it still enters the budget.

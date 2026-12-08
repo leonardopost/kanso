@@ -1667,8 +1667,10 @@ handed and pays the settlements the catalog holds for its window — loaded from
 fetched by the OKX package's `okx_funding` loader, which serves the exchange's settled rates
 for its last three months (`docs/adapters.md`) — and a held perpetual pays nothing past the
 last settlement loaded. And
-neither margin nor liquidation is simulated: what bounds a perpetual book is the sleeve's
-room, `max_leverage` and the `maintenance_margin` gate.
+neither margin nor liquidation is simulated: what bounds an unsized perpetual book is the
+sleeve's room, `max_leverage` and the `maintenance_margin` gate; what bounds a `sizing:
+full_book` one is its budget, which only a shared book's cut makes smaller, and that gate
+(below).
 
 Every held period is judged rather than an average of them, because a size instruction is
 broken by one period that breaks it. For a construct attached to a host, the host's quantity is
@@ -1801,12 +1803,13 @@ holds it to `max_position_pct` of the capital and to `max_leverage` × the capit
 reads either ceiling, or the balance, at run time: a sized entry's leverage is the budget over
 the balance, past `max_leverage` once the balance is below `budget / max_leverage`, and at a
 balance of zero or below it still buys the whole budget — on a margin venue nothing stops it,
-and only a shared book's room cuts it. Measured on 2026-11-22
+and only a shared book's cut makes it smaller: its room, its cap on the name and the size at
+the touch. Measured on 2026-11-22
 over six SOXL and SOXS regime-holding hypotheses on 0.20.0, each with a budget of 34,500 on
 30,000 of capital at `max_leverage: 1.15`: entries at up to 39 times the equity they were
 bought on, and in one hypothesis 1,606 of its 1,967 entries bought at an equity of zero or
 below. A
-proposal that names one is discarded by `strategy_integrity` before any backtest, with the
+proposal that names a size is discarded by `strategy_integrity` before any backtest, with the
 line and the reason; a shape the scan cannot see — an entry into a second instrument while
 one is held with no exit in flight, the other side of a held name, a hand-built order — is
 refused inside the handler that asked for it, the run stops there, and the card is a

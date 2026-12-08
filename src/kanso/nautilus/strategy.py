@@ -3792,10 +3792,11 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         bucket is asked first, so an entry it would not send is dropped and counted as refused
         before it is sized (`_drop_rate`), and the room is read only for one it lets through.
 
-        **Under a sizing rule none of this is read.** The entry is `_sized_entry`'s, returned
-        before the room: the whole budget, whatever the balance, so `max_position_pct` and
+        **Under a sizing rule the room is not read.** The entry is `_sized_entry`'s, returned
+        before it: the whole budget, whatever the balance, so `max_position_pct` and
         `max_leverage` bind it only where `kanso hyp validate` held the budget to them on the
-        capital, once.
+        capital, once. The bucket and the filters are still asked, and an overlay that scales
+        it is refused.
 
         **In a book the entry is the book's to place** (`kanso.nautilus.book`). It is
         collected, returning `None`, and placed when the instant ends, after every member's

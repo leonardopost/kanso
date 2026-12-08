@@ -1054,8 +1054,9 @@ event naming both fields that moved, `objective` and `benchmark`, and `strat com
 refuses (exit 2) a certificate earned before it, naming the same two.
 
 **`book` is yours, and it is scope as a whole.** Without it the book is what the fills
-leave: a strategy that made money compounds on its gains, one that lost keeps trading on
-what is left, borrowing costs nothing and nothing floors the margin. With it the runner
+leave: a strategy that made money compounds on its gains, an unsized one that lost keeps
+trading on what is left — a sized one the whole budget (`sizing`, above) — borrowing costs
+nothing and nothing floors the margin. With it the runner
 applies a policy at every period end, once, in the extraction, and the harness mirrors it
 so `self.balance` reads the same book:
 
@@ -1099,8 +1100,9 @@ at entry, before any price moves, once its balance is below `maintenance_pct` of
 Above that the fall it allows shrinks with each dollar lost. With a budget of 34,500 on 30,000
 of capital and a floor of 75, a long bought on the capital breaches once the period's lowest
 low is 47.8% below its entry; each 1,000 lost before an entry takes about 11.6 points off
-that, and at a balance of 25,875 it breaches at entry. `kanso hyp validate` sees the first
-entry alone, so it refuses none of this; a size that follows the book is an unsized one.
+that, and at a balance of 25,875 it sits on the floor at entry, and below it breaches. `kanso
+hyp validate` sees the first entry alone, so it refuses none of this; a size that follows the
+book is an unsized one.
 
 On a paper or live stage the node restarts flat at the version's capital every window, as
 it always has. What carries across a restart is the policy's own state, read from the
