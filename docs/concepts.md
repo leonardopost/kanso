@@ -2606,8 +2606,9 @@ quote that shows less there, taking a size cancelled there from behind the order
 nothing once the price trades through; and a print the venue applied before the order landed,
 before a modify moved it to its price, or whose terms mark it not lit — off-exchange, an odd
 lot, late, out of sequence (`print_terms`, `docs/workspace.md`) — fills nothing and moves no
-queue. A taker takes what the quote in force shows less what the sleeve's own takers took from
-it, so clips sent into one quote share its size. A
+queue. A taker takes what the quote in force shows less what the venue's takers took from it —
+the sleeve's own, and on a stage or in a book, which share one venue, every version's or
+member's — so clips sent into one quote share its size. A
 taker fills at the touch of the last quote, up to the size it shows and never past its own limit, not at a print standing as the
 book — and a print that trades strictly outside that quote ends it: until the next quote a
 market order is refused for want of a market and a limit rests at its price, so a sleeve buying
@@ -4136,10 +4137,14 @@ account's net position, which adds both up. So each realises the fills it realis
 The node's flatten at the end of the window closes each version's own position too, though
 the simulated venue holds a close to the first open position in the name, whoever's: it
 closes a name's positions in that order, each by the version that holds it, so each close
-finds its own and both end the window flat. Nor do they compete for
-the market: each is filled against the whole touch as if it traded alone, and two that hold
-opposite sides of a name are each charged their own legs, where a broker would net them. A
-book (below) is where versions share one capital, one room and one touch.
+finds its own and both end the window flat. Under `touch` and `through` they do not compete
+for the touch either: each taker is filled against the whole touch as if it traded alone
+(`kanso doctor` checks it). Under the print rules they do: one fill model serves the venue
+(`kanso.nautilus.tape`), so the quote in force is shared among every version's takers — a
+version's market order past what the others left of it walks one increment past the touch —
+and a price's queue among every version's resting orders. Either way two that hold opposite
+sides of a name are each charged their own legs, where a broker would net them. A book (below)
+is where versions share one capital, one room and, under every rule, one touch.
 
 **A book runs several versions on one capital, and hands its room out in its own order.**
 The runner can run a book (`kanso.nautilus.book.execute_book`, and `run_book` over a
@@ -4164,8 +4169,13 @@ is sized by its own member's rule first and then cut to the smallest of the book
 their own cost, its resting entries at their limits and its market orders in flight at the
 price they were sized at, over the entry's own round trip — the name's cap, and, for a taker,
 what is left of the size the latest quote displays on its side, one budget per name, side and
-instant: the venue fills two takers of one touch from all of it (`kanso doctor` checks it),
-and the book does not. The balance is the capital plus every member's realised net profit.
+instant: under `touch` and `through` the venue fills two takers of one touch from all of it
+(`kanso doctor` checks it), and the book does not. Under the print rules the venue shares the
+quote in force among every taker on it too, but by the quote and not the instant, and among
+exits as well as entries, so an entry the budget places whole at a later instant on a quote
+earlier takers drew from, or any member's exit, takes only what they left at the touch, and a
+market order's rest walks one increment past it. The balance is the capital plus every
+member's realised net profit.
 An entry opposite to any member's position, working entry or entry in flight in the name is
 refused, as is one its own rule sized below a lot or one the cut left below a lot, counted
 by the cap that bound it; a smaller entry is placed and recorded with what was asked. Each

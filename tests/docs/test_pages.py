@@ -2400,7 +2400,8 @@ def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
     ) in costs
     assert (
         "a market order's rest past the displayed size — what the quote shows less what the "
-        "sleeve's earlier takers took from it — walks one increment"
+        "venue's earlier takers took from it, any version's or member's that shares it — walks "
+        "one increment"
     ) in costs
     concepts = prose(page("concepts.md"))
     assert "`massive_print_terms` keeps both beside each print as `print_terms`" in concepts
@@ -2414,6 +2415,78 @@ def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
         if re.search(r"(?<!class )\bUnlit\(", path.read_text(encoding="utf-8"))
     }
     assert built == {"src/kanso/nautilus/backtest.py"}
+
+
+def test_the_pages_say_every_taker_on_a_print_rule_venue_shares_its_quote() -> None:
+    """Under the print rules one fill model serves a venue and every strategy on it, so a
+    stage's versions and a book's members share the quote in force and a price's queue
+    (`tests/replay/test_print_through.py`, two strategies on one venue). The pages said a
+    stage's versions were each filled against the whole touch as if they traded alone, that the
+    venue fills two takers of one touch from all of it, and that the takers sharing a quote
+    were one sleeve's own: true under `touch` and `through`, which the doctor's fact probes,
+    and false under the print rules."""
+    from kanso.nautilus import book, tape
+
+    concepts = prose(page("concepts.md"))
+    workspace = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    modelled = prose(tape.__doc__ or "")
+    booked = prose(book.__doc__ or "")
+    held = prose(
+        " ".join(
+            each.__doc__ or ""
+            for each in (tape.PrintThrough, tape._ahead, tape._less, tape._shares)
+        )
+    )
+    assert (
+        "Nor do they compete for the market: each is filled against the whole touch" not in concepts
+    )
+    assert (
+        "Under `touch` and `through` they do not compete for the touch either: each taker is "
+        "filled against the whole touch as if it traded alone (`kanso doctor` checks it). Under "
+        "the print rules they do: one fill model serves the venue (`kanso.nautilus.tape`), so "
+        "the quote in force is shared among every version's takers"
+    ) in concepts
+    assert "and a price's queue among every version's resting orders" in concepts
+    assert "is where versions share one capital, one room and, under every rule, one touch" in (
+        concepts
+    )
+    assert (
+        "instant: under `touch` and `through` the venue fills two takers of one touch from all of "
+        "it (`kanso doctor` checks it), and the book does not. Under the print rules the venue "
+        "shares the quote in force among every taker on it too, but by the quote and not the "
+        "instant, and among exits as well as entries"
+    ) in concepts
+    assert (
+        "A taker takes what the quote in force shows less what the venue's takers took from it — "
+        "the sleeve's own, and on a stage or in a book, which share one venue, every version's "
+        "or member's"
+    ) in concepts
+    assert (
+        "The venue's takers and its resting orders are every strategy's on it, not one sleeve's: "
+        "a stage's versions share one venue, as a book's members do"
+    ) in workspace
+    assert "less what the venue's takers have taken from it since" in workspace
+    assert "**One model serves a venue, and every strategy on it.**" in modelled
+    assert (
+        "the takers that share the quote in force and the orders that queue at a price are all "
+        "of theirs, not one sleeve's"
+    ) in modelled
+    assert (
+        "**The touch budget is the book's, not the venue's.** Under `touch` and `through`, with "
+        "`liquidity_consumption` off"
+    ) in booked
+    assert "Under the print rules the venue shares too" in booked
+    assert "the budget is one per instant and drawn by entries alone" in booked
+    assert "every taker on the venue has taken from it, whichever strategy sent it" in held
+    assert "less what the venue's earlier takers took from it — every version's on a stage" in (
+        changelog
+    )
+    for text in (concepts, workspace, modelled, held, changelog):
+        said = text.lower()
+        assert "sleeve's own takers" not in said
+        assert "sleeve's earlier takers" not in said
+        assert "sleeve's own orders at one price" not in said
 
 
 def test_no_page_says_nothing_kanso_loads_reaches_the_level_one_fill() -> None:
