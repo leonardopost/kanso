@@ -344,3 +344,24 @@ def test_a_card_that_rests_no_order_reads_a_tape_with_terms_as_one_without(
     assert held.run.fills  # type: ignore[attr-defined]
     assert held.run == bare.run  # type: ignore[attr-defined]
     assert held.intents == bare.intents  # type: ignore[attr-defined]
+
+
+def test_a_print_series_is_one_series_to_a_shared_feed_whether_it_begins_lit_or_not(
+    tmp_path: Path, request_for
+) -> None:
+    """A stage's feed and a book's union keep one group per series, the longest
+    (`kanso.nautilus.node._window_data`, `kanso.nautilus.book`). A version's view cut at the
+    stage's clock can begin with an unlit print where the whole series, a warming version's,
+    begins with a lit one; keyed by the first point's type, the two were fed side by side and
+    every print after the clock reached the venue twice."""
+    from kanso.nautilus.node import _group_key
+
+    root = catalog(tmp_path / "catalog", [*tape(), *terms(READINGS)], [instrument()])
+    rule = taped("print_through")
+    request = pinned(root, request_for(RESEARCH, source=POSTING, hypothesis_=rule), TAPED)
+    _, groups = window_data(request, root)
+    whole = next(group for group in groups if isinstance(group[0], TradeTick))
+    cut = tuple(point for point in whole if int(point.ts_init) > OPEN_NS + SECOND_NS)  # type: ignore[attr-defined]
+
+    assert [type(group[0]).__name__ for group in (whole, cut)] == ["TradeTick", "Unlit"]
+    assert _group_key(whole) == _group_key(cut) == ("TradeTick", INSTRUMENT)
