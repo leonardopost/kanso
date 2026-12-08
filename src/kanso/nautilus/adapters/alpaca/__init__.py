@@ -149,11 +149,15 @@ class AlpacaBroker:
         return None
 
     def transport(self, ws: Workspace, *, factory: Any = None) -> Transport:
-        """One rate-limited connection for this workspace, shared by everything here.
+        """A rate-limited connection for this workspace, built afresh on every call.
 
-        Built once and handed to the execution client, the data client and the tradability
-        overlay alike, because the quota belongs to the account rather than to any caller:
-        three connections would be three times the published limit. `factory` is how the
+        Each call builds its own engine HTTP client, and the quota lives in that client, so
+        each connection this returns holds the whole `requests_per_minute`. The execution
+        client's factory calls it for every client it builds, and the live data client and
+        the tradability overlay each call it unless handed a connection. The quota belongs to
+        the account rather than to any caller, so a process that built all three, each with a
+        connection of its own, would be held to three times the published limit; nothing in
+        this version builds more than one of the three in a process. `factory` is how the
         suite drives the plumbing without a socket; nothing else passes one.
         """
         settings = self.config(ws)

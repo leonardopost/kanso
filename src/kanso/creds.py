@@ -63,14 +63,10 @@ def parse_env_file(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for line in text.splitlines():
         stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        if "=" not in stripped:
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
             continue
         key, _, value = stripped.partition("=")
-        key = key.strip()
-        if key.startswith("export "):
-            key = key.removeprefix("export ").strip()
+        key = key.strip().removeprefix("export ").strip()
         if not key:
             continue
         out[key] = _unquote(value.strip())

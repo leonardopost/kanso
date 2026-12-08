@@ -58,6 +58,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
+from functools import partial
 from math import isclose
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -167,15 +168,10 @@ def compose(ws: Workspace, store: StateStore, hyp_id: str) -> StrategyVersion:
         else _with_budget(passed.construct.params, current)
     )
     created = datetime.now(tz=UTC)
-    draft = construct.compose(
-        held,
-        hyp_id,
-        passed.strategy_sha,
-        params,
-        pins=pins,
-        expectation=_UNMEASURED,
-        created_at=created,
+    composed = partial(
+        construct.compose, held, hyp_id, passed.strategy_sha, params, pins=pins, created_at=created
     )
+    draft = composed(expectation=_UNMEASURED)
     sleeve_hyp = _hypothesis(ws, store, draft.sleeve.hyp_id)
     book = _book(ws, store, sleeve_hyp, draft)
     manifest = impl.generate(ws, store, strategy_id, draft, sleeve_hyp, book, created)
@@ -188,15 +184,7 @@ def compose(ws: Workspace, store: StateStore, hyp_id: str) -> StrategyVersion:
         passed,
         book=book,
     )
-    version = construct.compose(
-        held,
-        hyp_id,
-        passed.strategy_sha,
-        params,
-        pins=pins,
-        expectation=measured,
-        created_at=created,
-    )
+    version = composed(expectation=measured)
     files.write(ws, files.appended(held, strategy_id, version))
     files.record(store, strategy_id, version)
     store.event(

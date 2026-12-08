@@ -19,21 +19,18 @@ kept by, so one that changed is not left for a reader to find in a diff.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
 import typer
 
 from kanso.classify import catalogue
 from kanso.classify.classify import StatedObjective, classify
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.hyp import STRATEGY_FILE, hypothesis_dir
 from kanso.research.lanes import DEFAULT_LANE
 from kanso.schemas import Hypothesis
 from kanso.workspace import Workspace
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
 
 
 def classify_command(

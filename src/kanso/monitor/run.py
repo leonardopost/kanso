@@ -71,9 +71,9 @@ from kanso.errors import KansoError
 from kanso.inbox import escalate
 from kanso.monitor.realised import Tenure, tenure
 from kanso.monitor.stage import UNKNOWN, StageRecord
-from kanso.portfolio import clients, files, records
+from kanso.portfolio import clients, files, records, set_state
 from kanso.portfolio.child import demote_in_child
-from kanso.portfolio.deploy import clock_of, restated
+from kanso.portfolio.deploy import clock_of
 from kanso.research import records as research_records
 from kanso.schemas import (
     CertificationPlan,
@@ -249,12 +249,7 @@ def mark(ws: Workspace, store: StateStore, strategy_id: str, version: int, state
     The stage is untouched: a version becoming `promotable` is still the version on paper,
     and only a promotion moves it anywhere.
     """
-    held = strategy_files.require(ws, strategy_id)
-    strategy_files.write(ws, restated(held, {version: state}))
-    store.connection.execute(
-        "UPDATE strategy_versions SET state = ? WHERE strategy_id = ? AND version = ?",
-        (state, strategy_id, version),
-    )
+    set_state(ws, store, strategy_id, version, state)
     store.event(
         state,
         records.subject_of(strategy_id, version),

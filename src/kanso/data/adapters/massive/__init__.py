@@ -40,8 +40,6 @@ from kanso.data.adapters.massive.client import (
 from kanso.data.adapters.massive.entitlement import REFERENCE
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
-    from datetime import date
-
     from kanso.data.instruments import InstrumentProvider
     from kanso.data.loader import Loader
     from kanso.data.registry import Survey

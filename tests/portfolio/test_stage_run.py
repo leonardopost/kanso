@@ -1212,8 +1212,7 @@ def test_a_window_a_halt_ended_leaves_its_week_where_the_halt_left_the_sleeve(
     Wednesday's 10.00, the last price it was handed — the 1,100 too, struck after it — about
     595 bp made after the entry's costs. The window's own marks reach Thursday's 10.50, which
     takes the week past its 1,000 bp; the seed never reads it, and the next restart, after
-    Thursday's bar, is handed the week at what the sleeve read, resumes it and buys at Friday's
-    (`docs/backlog.md` row 283)."""
+    Thursday's bar, is handed the week at what the sleeve read, resumes it and buys at Friday's."""
     from kanso.criteria.run import day_of
     from kanso.nautilus import cross_section
 
@@ -1346,8 +1345,8 @@ FRIDAY_WEEK_NS = int(datetime(2024, 3, 8, 21, tzinfo=UTC).timestamp()) * NS
 def test_a_re_pin_to_an_earlier_reading_trades_after_the_old_close_in_a_week_holding_the_stop(
     ws: Workspace, store: StateStore
 ) -> None:
-    """A reading moved earlier in the week holds a resumed stop no longer than one moved later
-    (`docs/backlog.md` row 284). Struck under `Fri 16:00` at Friday March 8's 16:00 and stopped
+    """A reading moved earlier in the week holds a resumed stop no longer than one moved later.
+    Struck under `Fri 16:00` at Friday March 8's 16:00 and stopped
     at Tuesday March 12's close, the week is re-pinned with `Mon 04:00` and resumed after the
     stop, and held to its own close at Friday March 15's 16:00. No Monday 04:00 comes between
     Tuesday's stop and Saturday's bar, the first after that close, so the sleeve buys there, in

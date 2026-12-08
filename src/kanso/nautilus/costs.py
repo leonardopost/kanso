@@ -184,7 +184,7 @@ def dated_reserve_bps(
     force reaches the strategy through it. It covers a fill priced in the part of the session
     it was sized in, and only that: under a latency an order sized on the bar stamped 16:00
     can be priced at its name's bar of 16:01, in `post`, and pay a half-width larger than the
-    `rth` width reserved (`docs/backlog.md` row 261)."""
+    `rth` width reserved."""
     held = [row for row in rows if instrument is None or row.instrument == instrument]
     if instrument is None or at_ns is None:
         return max((_width(row, part) for row in held for part in PARTS), default=0.0)

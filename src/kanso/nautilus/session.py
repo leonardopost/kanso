@@ -218,28 +218,12 @@ def run_node_chunked(
     started = time.perf_counter()
     loop = asyncio.new_event_loop()
     with signals_kept():
-        node = TradingNode(config=_config(), loop=loop)
+        node = TradingNode(config=_config(TraderId(TRADER_ID)), loop=loop)
     try:
-        node.build()
-        kernel = node.kernel
-        halt = Halt()
-        kernel.msgbus.subscribe(topic=SHUTDOWN_TOPIC, handler=halt.record)
-        for instrument in instruments:
-            kernel.cache.add_instrument(instrument)
-        client = ReplayDataClient(
-            loop,
-            kernel.msgbus,
-            kernel.cache,
-            kernel.clock,
-            points=first,
-            speed=speed,
-            settle_turns=settle_turns,
-            sleep=sleep,
-            alive=halt.running,
+        halt, client = _wired(
+            node, loop, instruments, first, speed=speed, settle_turns=settle_turns, sleep=sleep
         )
-        kernel.data_engine.register_client(client)
-        kernel.data_engine.register_default_client(client)
-        client.attach(kernel.data_engine, kernel.risk_engine, kernel.exec_engine)
+        kernel = node.kernel
         venues = _venues(request, kernel, first, marks.record)
         strategy = _strategy(request, node)
         strategy._hold_until_cross_section = marked or any(is_marker(p) for p in first)
@@ -255,10 +239,7 @@ def run_node_chunked(
         card = backtest._extract(
             request, kernel, marks, strategy._target_record(), strategy._sized_record()
         )
-        intents = tuple(
-            (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
-            for i in strategy.intents
-        )
+        intents = backtest._intents(strategy)
         commands = strategy._command_tally.summary()
         stopped = halt.reason
         released = feed.released
@@ -396,17 +377,19 @@ def measured(points: Sequence[Any], opens_ns: int) -> tuple[Any, ...]:
     )
 
 
-def _config() -> TradingNodeConfig:
-    """The node a replay runs in: sandboxed, silent, and with no background reconciliation."""
+def _config(trader: TraderId, **risk: Any) -> TradingNodeConfig:
+    """The node a replay runs in, and a stage node with its cap per order (`risk`): sandboxed,
+    silent, and with no background reconciliation."""
     return TradingNodeConfig(
         environment=Environment.SANDBOX,
-        trader_id=TraderId(TRADER_ID),
+        trader_id=trader,
         logging=LoggingConfig(bypass_logging=True),
         data_engine=LiveDataEngineConfig(graceful_shutdown_on_exception=True),
         risk_engine=LiveRiskEngineConfig(
             graceful_shutdown_on_exception=True,
             max_order_submit_rate=SUBMIT_RATE,
             max_order_modify_rate=SUBMIT_RATE,
+            **risk,
         ),
         exec_engine=LiveExecEngineConfig(
             graceful_shutdown_on_exception=True,
@@ -419,6 +402,42 @@ def _config() -> TradingNodeConfig:
         timeout_disconnection=DISCONNECT_S,
         timeout_post_stop=POST_STOP_S,
     )
+
+
+def _wired(
+    node: TradingNode,
+    loop: asyncio.AbstractEventLoop,
+    instruments: Iterable[Any],
+    points: Sequence[Any],
+    *,
+    speed: float,
+    settle_turns: int,
+    sleep: Callable[[float], Awaitable[None]],
+) -> tuple[Halt, ReplayDataClient]:
+    """Build the node and hand it `instruments` and a replay feed of `points`, with a `Halt`
+    hearing its shutdown: what a replay session and a stage node both do before they attach
+    their venues."""
+    node.build()
+    kernel = node.kernel
+    halt = Halt()
+    kernel.msgbus.subscribe(topic=SHUTDOWN_TOPIC, handler=halt.record)
+    for instrument in instruments:
+        kernel.cache.add_instrument(instrument)
+    client = ReplayDataClient(
+        loop,
+        kernel.msgbus,
+        kernel.cache,
+        kernel.clock,
+        points=points,
+        speed=speed,
+        settle_turns=settle_turns,
+        sleep=sleep,
+        alive=halt.running,
+    )
+    kernel.data_engine.register_client(client)
+    kernel.data_engine.register_default_client(client)
+    client.attach(kernel.data_engine, kernel.risk_engine, kernel.exec_engine)
+    return halt, client
 
 
 def _venues(

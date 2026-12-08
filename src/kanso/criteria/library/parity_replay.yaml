@@ -1,6 +1,7 @@
 id: parity_replay
 kind: gate
 stage: cert
+books: true
 required: true
 meaningful_when: "Backtest and replay must produce identical order intents within a tolerance in nanoseconds; a difference means the deployed code path is not the researched one."
 params: {ts_ns: int}

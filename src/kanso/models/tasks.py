@@ -245,12 +245,25 @@ INSTRUCTIONS: Final[dict[TaskClass, str]] = {
         "it stands, with its keep rule, whenever your construct is measured in its mode, so "
         "name it; otherwise name one that applies, and the operator is told it was "
         "replaced.\n"
-        "3. The keep rule's parameters. `min_delta` is the smallest improvement in the "
-        "objective worth keeping and `k_se` how many standard errors an improvement must "
-        "clear, so both are noise floors: set them from how noisy this hypothesis's "
-        "objective will be, not from ambition. `min_delta` is zero or more and `k_se` is "
-        "above zero; the schema states no numeric range, so those two bounds are stated "
-        "here.\n"
+        "3. The keep rule's parameters. A card replaces the run's best only when its "
+        "objective beats the best's by more than `max(min_delta, k_se × se)`, `se` the "
+        "error of the difference between the two cards read off both runs period by period "
+        "— the card's own error only where the two cannot be paired. `min_delta` is the "
+        "smallest improvement worth keeping, in the objective's own units: basis points of "
+        "the capital per return period for a contribution, basis points of the position per "
+        "trade for a per-trade edge, an annualised Sharpe for a Sharpe. `k_se` is how many "
+        "errors of the difference an improvement must clear, and it sets how often a change "
+        "worth nothing is kept: about `1 − Φ(k_se)` of the comparisons — 0.31 at 0.5, 0.16 "
+        "at 1, 0.067 at 1.5, 0.023 at 2, 0.0062 at 2.5, 0.0013 at 3 — and, for a change that "
+        "moves only a handful of periods, up to half at 0.5, a quarter at 1 and almost never "
+        "at 2 or more. The error already grows with how noisy the objective is, so raising "
+        "`k_se` because the objective is noisy counts its noise twice. The same two numbers "
+        "also set the redundancy rule's noise floor, on the card's own error rather than the "
+        "difference's: a card that did not keep and held a book already measured is a "
+        "repeat, refused, when its metric is within `max(min_delta, k_se × its own error)` "
+        "of that book's, so a larger `k_se` or `min_delta` also refuses more candidates as "
+        "repeats. `min_delta` is zero or more and `k_se` is above zero; the schema states no "
+        "numeric range, so those two bounds are stated here.\n"
         "4. The constraints every card of this hypothesis must satisfy. Choose ids from "
         "the card-stage gate catalogue and stay inside each parameter's stated range; a "
         "parameter typed `instrument` names one id of the hypothesis's universe, one typed "
@@ -584,13 +597,11 @@ def build(task: TaskClass, route: Route, inputs: CallInputs) -> Call:
             "Answer with a JSON object matching this schema exactly, and nothing else:\n"
             + canonical(schema),
             f"These facts do not change while you work on {inputs.subject}:\n"
-            + canonical(_plain(inputs.stable)),
+            + canonical(dict(inputs.stable)),
         )
     )
     user = (
-        canonical(_plain(inputs.dynamic))
-        if inputs.dynamic
-        else "Answer for the facts already given."
+        canonical(dict(inputs.dynamic)) if inputs.dynamic else "Answer for the facts already given."
     )
     return Call(
         task_class=task,
@@ -677,7 +688,3 @@ def _sub(schema: Mapping[str, object], name: str) -> Mapping[str, object]:
         if isinstance(found, Mapping):
             return found
     return {}
-
-
-def _plain(value: Mapping[str, object]) -> dict[str, object]:
-    return dict(value)

@@ -404,28 +404,24 @@ def _fund(
     admitted: list[Admitted] = []
     blocked: list[str] = []
     struck: dict[str, Expectation] = {}
+
+    def block(subject: str, summary: str, actions: str = "") -> None:
+        blocked.append(subject)
+        escalate(ws, store, BLOCKED, subject, summary, actions=actions)
+
     for candidate in chosen:
         strategy_id = candidate.file.id
         version = candidate.version.version
         share = assign(working, limits, strategy_id)
         held = files.held(working, strategy_id)
         if share <= 0:
-            blocked.append(candidate.subject)
-            escalate(
-                ws,
-                store,
-                BLOCKED,
-                candidate.subject,
-                f"stages.{stage} has no capital left to fund {candidate.subject}",
+            block(
+                candidate.subject, f"stages.{stage} has no capital left to fund {candidate.subject}"
             )
             continue
         needed = budgets(ws, strategy_id, version)
         if share < needed:
-            blocked.append(candidate.subject)
-            escalate(
-                ws,
-                store,
-                BLOCKED,
+            block(
                 candidate.subject,
                 f"stages.{stage} funds {candidate.subject} with {share:g} and its budgets sum "
                 f"to {needed:g}; a sized version deployed below its budgets would size every "
@@ -436,17 +432,11 @@ def _fund(
         try:
             restruck = restrike(ws, store, strategy_id, candidate.version, share)
         except KansoError as refused:
-            blocked.append(candidate.subject)
-            escalate(
-                ws,
-                store,
-                BLOCKED,
+            block(
                 candidate.subject,
                 f"stages.{stage} funds {candidate.subject} with {share:g}, and measured again "
                 f"at that share it is refused: {refused.message}",
-                actions=" · ".join(
-                    (f"kanso strat retire {candidate.subject}", "kanso portfolio show")
-                ),
+                " · ".join((f"kanso strat retire {candidate.subject}", "kanso portfolio show")),
             )
             continue
         if restruck is not None:

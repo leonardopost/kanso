@@ -89,6 +89,16 @@ class PlanInputs(KansoModel):
     many windows and passes it had, and each replay that read any of them, save a parity of a
     version over days a stage showed it (`kanso.certify.looks.forward_looks`); 0 on a plan made
     before kanso counted them. It judges nothing, and no check of a pinned plan reads it."""
+    readings: int = Field(default=0, ge=0)
+    """How many readings the search correction had already made of the hypothesis's search
+    when the plan was made — one per count of draws it judged at a stall's precheck or on a
+    certificate, of the hypothesis or of any it derives from (`kanso.certify.looks.readings`);
+    0 on a sleeve book, whose correction prices its own draws directly, and on a plan made
+    before kanso counted them."""
+    readings_bound: float = Field(default=0.0, ge=0.0, le=1.0)
+    """The chance a search with no edge passed at least one of those readings, each at the
+    level it was struck at, under independent draws (`kanso.criteria.gates.realised`): 0 with
+    none, on a sleeve book, and on a plan made before kanso counted them. It judges nothing."""
 
     @property
     def construct(self) -> ConstructRef:  # type: ignore[override]

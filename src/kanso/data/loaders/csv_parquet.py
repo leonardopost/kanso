@@ -269,9 +269,8 @@ def _ref(entry: FileSpec, timezone: str) -> DatasetRef:
 
 def _encoded(entry: FileSpec) -> dict[str, str]:
     """The file entry as the string map a ref carries, so `load` needs only the ref."""
-    dumped = entry.model_dump(mode="json")
     encoded: dict[str, str] = {}
-    for key, value in dumped.items():
+    for key, value in entry.model_dump(mode="json").items():
         if key == "columns":
             encoded[key] = ";".join(f"{field}={column}" for field, column in value.items())
         elif value is None:
@@ -373,8 +372,7 @@ def _parquet_rows(path: Path) -> Iterator[Mapping[str, object]]:
     # catalog, to count a written file's rows off its footer.
     import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
-    table = pq.read_table(path)
-    yield from table.to_pylist()
+    yield from pq.read_table(path).to_pylist()
 
 
 def _cell(row: Mapping[str, object], column: str, entry: FileSpec) -> object:
@@ -555,7 +553,6 @@ def _custom_builder(entry: FileSpec, timezone: str) -> Builder:
     """A builder for any registered custom type, driven by its own annotations."""
     data_cls = resolve_type(entry.type)
     fields = _custom_fields(data_cls)
-
     tz = zone(timezone)
 
     def build(

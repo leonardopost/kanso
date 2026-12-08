@@ -192,15 +192,18 @@ from kanso.schemas.venue import first_new_york_day
 
 __all__ = [
     "ALLOWED_ENV",
+    "AUTHOR_FILES",
     "BUDGET",
     "DEFAULT_PERIOD",
     "DIED",
+    "ConfigError",
     "DrainedError",
     "EXCEPTION",
     "INTERRUPTED",
     "MEMORY",
     "RunRequest",
     "RunResult",
+    "authored",
     "booked",
     "checked",
     "checked_chunks",
@@ -698,11 +701,9 @@ def _seed(snapshot_id: str) -> int:
 
 def _seed_globals(snapshot_id: str) -> None:
     """Seed every global random source a strategy could reach, from the snapshot id."""
-    import numpy
-
     value = _seed(snapshot_id)
     random.seed(value)
-    numpy.random.seed(value)
+    np.random.seed(value)
 
 
 # --- loading the window ------------------------------------------------------
@@ -1346,8 +1347,45 @@ def _instrument_of(point: object) -> str | None:
 # --- loading the code --------------------------------------------------------
 
 
+AUTHOR_FILES: Final = frozenset({"<sleeve>", "<modifier>"})
+"""The file names `_module` compiles what an author wrote under — a sleeve, an attached
+construct — and so the `co_filename` of every frame of that code a traceback holds."""
+
+
+class ConfigError(ValidationError):
+    """A sleeve's or an attached construct's configuration class refused the values it was
+    built with: its own check of a field, or a parameter it does not take."""
+
+
+def authored(fault: BaseException) -> bool:
+    """Whether `fault` is the author's code refusing the setting it was run at, rather than a
+    fault of the process it ran in.
+
+    It is when the configuration class refused its values (`ConfigError`), when the harness
+    refused an order the strategy placed (`SizingError`, raised inside the handler that placed
+    it), or when an exception kanso did not raise unwound through a frame of the author's own
+    file (`AUTHOR_FILES`) — the engine's frames between that and the run are of no account.
+    Any other refusal kanso raised is not, and neither is an `OSError` or a `MemoryError`
+    wherever it surfaced: reading the catalog and holding the run are the process's.
+
+    Engine fact (nautilus_trader 1.231.0): a handler's exception is logged and re-raised as it
+    was raised, so its traceback still holds the frame of the handler that raised it.
+    """
+    if isinstance(fault, ConfigError | SizingError):
+        return True
+    if isinstance(fault, KansoError | OSError | MemoryError):
+        return False
+    frame = fault.__traceback__
+    while frame is not None:
+        if frame.tb_frame.f_code.co_filename in AUTHOR_FILES:
+            return True
+        frame = frame.tb_next
+    return False
+
+
 def _module(source: bytes, kind: str) -> ModuleType:
-    """The bytes of a strategy file as a module, named after the digest of those bytes.
+    """The bytes of a strategy file as a module, named after the digest of those bytes, and
+    compiled under `<kind>` (`AUTHOR_FILES`).
 
     Naming by digest means the same file loaded twice is one entry rather than one per
     run, and two different files never collide however they are spelled.
@@ -1428,7 +1466,7 @@ def _sleeve(request: RunRequest) -> tuple[Any, Any]:
             **dict(request.overrides),
         )
     except ValueError as exc:
-        raise ValidationError(f"strategy.py: {cls.config_cls.__name__}: {exc}") from None
+        raise ConfigError(f"strategy.py: {cls.config_cls.__name__}: {exc}") from None
     return cls, config
 
 
@@ -1470,7 +1508,7 @@ def _modifier(
     try:
         config = cls.config_cls(host_strategy_id=host, hyp_id=hyp.id, **dict(params))
     except TypeError as exc:
-        raise ValidationError(
+        raise ConfigError(
             f"construct.params: {cls.config_cls.__name__} does not take these parameters: {exc}"
         ) from None
     modifier = cls(config=config)
@@ -1662,10 +1700,7 @@ def execute_chunked(
         if ran:
             engine.end()
         card = _extract(request, engine, marks, strategy._target_record(), strategy._sized_record())
-        intents = tuple(
-            (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
-            for i in strategy.intents
-        )
+        intents = _intents(strategy)
         commands = strategy._command_tally.summary()
     finally:
         engine.dispose()
@@ -1675,6 +1710,14 @@ def execute_chunked(
         peak_mem_gb=_own_peak_gb(),
         intents=intents,
         commands=commands,
+    )
+
+
+def _intents(strategy: Any) -> tuple[tuple[int, str, str, float, str, float | None], ...]:
+    """The order intents a sleeve recorded, as a run carries them."""
+    return tuple(
+        (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
+        for i in strategy.intents
     )
 
 
@@ -1727,14 +1770,6 @@ def _book_days(
     """Add to `fed` the instruments each UTC day of this stream holds market data for — bars,
     quotes, prints or book changes — and to `changed` those whose book it changed that day;
     both keyed by the day's number since the epoch."""
-    from nautilus_trader.model.data import (
-        Bar,
-        OrderBookDelta,
-        OrderBookDeltas,
-        QuoteTick,
-        TradeTick,
-    )
-
     for point in points:
         kind = type(point)
         if kind is OrderBookDeltas or kind is OrderBookDelta:
@@ -2536,8 +2571,6 @@ def checked(
 
 def _price_of(point: object) -> float | None:
     """The price a point marks its instrument at: a bar close, a quote mid, a trade."""
-    from nautilus_trader.model.data import Bar, QuoteTick, TradeTick
-
     if isinstance(point, Bar):
         return float(point.close)
     if isinstance(point, QuoteTick):
@@ -2564,8 +2597,6 @@ def _funding_type() -> type:
 def _range_of(point: object) -> tuple[float | None, float | None]:
     """The adverse range a point spans: a bar's low and high, a quote's bid and ask, a
     trade's own price on both sides, and nothing for a point that prices nothing."""
-    from nautilus_trader.model.data import Bar, QuoteTick, TradeTick
-
     if isinstance(point, Bar):
         return float(point.low), float(point.high)
     if isinstance(point, QuoteTick):
@@ -2621,7 +2652,6 @@ def _load_stream(engine: Any, points: Sequence[object], *, book: bool = False) -
     client was registered when the venue was added, and every instrument was added before
     any point.
     """
-    from nautilus_trader.model.data import OrderBookDelta, OrderBookDeltas
     from nautilus_trader.model.identifiers import ClientId
 
     plain = (Bar, QuoteTick, TradeTick, OrderBookDelta, OrderBookDeltas)
@@ -3355,15 +3385,7 @@ def run_subprocess(
     The result carries each return period's first instant as the window passed
     (`RunResult.firsts_ns`).
     """
-    stage = stage_of(request.hyp, request.window)
-    if stage != RESEARCH:
-        raise PreconditionError(
-            f"window: {request.window[0]}..{request.window[1]} is the {stage} window of "
-            f"{request.hyp.id}; a card runs on research data only, because the embargo keeps "
-            "the window that judges a strategy out of the loop that writes it",
-            remedy=f"run the research window {request.hyp.windows.research.start}.."
-            f"{request.hyp.windows.research.end}",
-        )
+    _research_only(request)
     _refuse_if_interrupted()
     room = _card_room(workdir)
     firsts: dict[int, int] = {}
@@ -3395,15 +3417,7 @@ def run_subprocesses(
     """
     if not requests:
         return []
-    stage = stage_of(requests[0].hyp, requests[0].window)
-    if stage != RESEARCH:
-        raise PreconditionError(
-            f"window: {requests[0].window[0]}..{requests[0].window[1]} is the {stage} window of "
-            f"{requests[0].hyp.id}; a card runs on research data only, because the embargo keeps "
-            "the window that judges a strategy out of the loop that writes it",
-            remedy=f"run the research window {requests[0].hyp.windows.research.start}.."
-            f"{requests[0].hyp.windows.research.end}",
-        )
+    _research_only(requests[0])
     _refuse_if_interrupted()
     root = workdir / CARD_ROOM
     shutil.rmtree(root, ignore_errors=True)
@@ -3422,6 +3436,19 @@ def run_subprocesses(
         shutil.rmtree(root, ignore_errors=True)
     noted = _in_order(firsts)
     return [replace(result, firsts_ns=noted) for result in results]
+
+
+def _research_only(request: RunRequest) -> None:
+    """Refuse a card over any window but the research window: the embargo."""
+    stage = stage_of(request.hyp, request.window)
+    if stage != RESEARCH:
+        raise PreconditionError(
+            f"window: {request.window[0]}..{request.window[1]} is the {stage} window of "
+            f"{request.hyp.id}; a card runs on research data only, because the embargo keeps "
+            "the window that judges a strategy out of the loop that writes it",
+            remedy=f"run the research window {request.hyp.windows.research.start}.."
+            f"{request.hyp.windows.research.end}",
+        )
 
 
 def _marked_chunks(
@@ -3506,6 +3533,13 @@ class _Slot:
     def close(self) -> None:
         with contextlib.suppress(OSError):
             self.pipe.close()
+
+    def end(self, peak: float) -> None:
+        """Hold the peak the child reached and its wall time, once it has been reaped."""
+        self.peak = peak
+        self.wall = time.monotonic() - self.started
+        self.alive = False
+        self.close()
 
 
 def _fan(
@@ -3605,10 +3639,7 @@ def _poll_slot(slot: _Slot, request: RunRequest) -> None:
     pid, status, usage = os.wait4(slot.child.pid, os.WNOHANG)
     if pid != 0:
         slot.child.returncode = os.waitstatus_to_exitcode(status)
-        slot.peak = usage.ru_maxrss * _MAXRSS_BYTES / GIB
-        slot.wall = time.monotonic() - slot.started
-        slot.alive = False
-        slot.close()
+        slot.end(usage.ru_maxrss * _MAXRSS_BYTES / GIB)
         return
     now = time.monotonic()
     breach: str | None = None
@@ -3620,10 +3651,7 @@ def _poll_slot(slot: _Slot, request: RunRequest) -> None:
             breach = MEMORY
     if breach is not None:
         slot.breach = breach
-        slot.peak = _killed(slot.child)
-        slot.wall = time.monotonic() - slot.started
-        slot.alive = False
-        slot.close()
+        slot.end(_killed(slot.child))
         return
     if now - slot.asked >= WANTED_POLL_S:
         slot.asked = now
@@ -3656,10 +3684,7 @@ def _stop_slots(slots: Sequence[_Slot], breach: str | None) -> None:
             continue
         if breach is not None:
             slot.breach = breach
-        slot.peak = _killed(slot.child)
-        slot.wall = time.monotonic() - slot.started
-        slot.alive = False
-        slot.close()
+        slot.end(_killed(slot.child))
 
 
 def _slot_result(slot: _Slot, request: RunRequest) -> RunResult:
@@ -3839,7 +3864,6 @@ def _row_groups(files: Iterable[str], edge: int, step: int) -> list[tuple[int, i
     step in 0.2-0.4 s, and one of three funds' five-second bars over a year, 5.1 million
     rows, in 0.3 s, where the footers alone took 0.01 s; neither held 5 MB more.
     """
-    import numpy
     import pyarrow.parquet as pq  # type: ignore[import-untyped,unused-ignore]
 
     counted: list[tuple[int, int, int]] = []
@@ -3860,8 +3884,8 @@ def _row_groups(files: Iterable[str], edge: int, step: int) -> list[tuple[int, i
                     counted.append((first, last, group.num_rows))
                     continue
                 read = handle.read_row_group(index, columns=["ts_init"], use_threads=False)
-                instants = read.column(0).to_numpy().astype(numpy.int64)
-                held, rows = numpy.unique((instants - edge) // step, return_counts=True)
+                instants = read.column(0).to_numpy().astype(np.int64)
+                held, rows = np.unique((instants - edge) // step, return_counts=True)
                 for number, count in zip(held.tolist(), rows.tolist(), strict=True):
                     stepped[number] = stepped.get(number, 0) + count
     counted.extend(

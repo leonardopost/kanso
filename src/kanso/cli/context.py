@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Annotated
 
 import typer
 
@@ -24,6 +25,9 @@ from kanso.workspace import Workspace
 
 STATE_DB = "state.db"
 """The workspace file the state store lives in."""
+
+JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
+IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
 
 
 def global_json(ctx: typer.Context) -> bool:

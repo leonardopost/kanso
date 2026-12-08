@@ -392,9 +392,9 @@ class PublicClient:
             ) from exc
 
 
-def _unanswered(answer: Answer) -> KansoError:
+def _unanswered(answer: Answer, path: str = INSTRUMENTS) -> KansoError:
     return KansoError(
-        f"okx: {INSTRUMENTS} did not answer as the exchange's API does ({answer.said()})",
+        f"okx: {path} did not answer as the exchange's API does ({answer.said()})",
         Exit.ERROR,
         remedy=(
             "re-run the command; if it repeats, lower `rate_per_second` in [adapters.okx] or "

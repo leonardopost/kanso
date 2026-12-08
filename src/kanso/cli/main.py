@@ -23,6 +23,7 @@ import typer
 
 from kanso import __version__, env, skills_sync, workspace
 from kanso.cli import align as align_commands
+from kanso.cli import book as book_commands
 from kanso.cli import cert as cert_commands
 from kanso.cli import classify as classify_commands
 from kanso.cli import data as data_commands
@@ -39,7 +40,7 @@ from kanso.cli import screen as screen_commands
 from kanso.cli import state as state_commands
 from kanso.cli import status as status_commands
 from kanso.cli import strat as strat_commands
-from kanso.cli.context import STATE_DB, global_json, open_workspace, workspace_option
+from kanso.cli.context import STATE_DB, JsonOption, global_json, open_workspace, workspace_option
 from kanso.cli.render import Report, emit, field, indent
 from kanso.env import envelope as envelope_module
 from kanso.errors import Exit
@@ -53,7 +54,6 @@ WorkspaceOption = Annotated[
     Path | None,
     typer.Option("--workspace", "-w", metavar="PATH", help="Workspace directory (default: cwd)."),
 ]
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
 
 app = typer.Typer(
     name="kanso",
@@ -70,6 +70,7 @@ app.add_typer(data_commands.app, name="data")
 app.add_typer(screen_commands.app, name="screen")
 app.add_typer(hyp_commands.app, name="hyp")
 app.add_typer(research_commands.app, name="research")
+app.add_typer(book_commands.app, name="book")
 app.add_typer(models_commands.app, name="models")
 app.add_typer(align_commands.app, name="align")
 app.add_typer(cert_commands.app, name="cert")

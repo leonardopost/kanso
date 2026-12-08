@@ -283,10 +283,7 @@ def instrument_drift(ws: Workspace, snapshot: Snapshot) -> InstrumentDrift | Non
 
 def newest(ws: Workspace) -> Snapshot | None:
     """The snapshot taken last, by `created_at`, or `None` when none has been taken."""
-    taken = snapshots(ws)
-    if not taken:
-        return None
-    return max(taken, key=lambda s: s.created_at)
+    return max(snapshots(ws), key=lambda s: s.created_at, default=None)
 
 
 def _definitions(ws: Workspace, universe: Sequence[str]) -> dict[str, Any]:
@@ -390,8 +387,8 @@ def pinned_datasets(ws: Workspace) -> frozenset[str]:
     so writing one freezes what it names against every write but a load naming it in
     `supersedes`. Over the dataset's own span that load keeps its id, so it rewrites the
     pinned dataset under that id, and a snapshot taken before it still covers the series
-    until `kanso data snapshot` takes a newer one (`docs/backlog.md` row 232). There is no
-    separate act of pinning to consult: the promise is the file.
+    until `kanso data snapshot` takes a newer one. There is no separate act of pinning to
+    consult: the promise is the file.
     """
     return frozenset(name for snapshot in snapshots(ws) for name in snapshot.datasets)
 

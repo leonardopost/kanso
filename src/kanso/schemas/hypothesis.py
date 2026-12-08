@@ -66,6 +66,8 @@ MINIMUM_EMBARGO = timedelta(days=1)
 PERCENT = 100.0
 EMBARGO_HORIZONS = 5
 INTEGRITY_GATE = "strategy_integrity"
+MIN_MEMBERS: Final = 2
+"""The fewest sleeves a book holds: one would be the sleeve itself, measured again."""
 
 
 def embargo(horizon: str) -> timedelta:
@@ -138,10 +140,6 @@ class RiskLimits(KansoModel):
     max_leverage: float = Field(gt=0)
 
 
-FULL_BOOK: Final = "full_book"
-"""The one sizing rule: every entry is the whole budget in one instrument."""
-
-
 class Sizing(KansoModel):
     """How every order is sized when the hypothesis says so and the strategy may not.
 
@@ -165,9 +163,9 @@ class Sizing(KansoModel):
     `position_size` then judges each entry against the base it was sized to. Left out, the
     key dumps as nothing, so a file that does not state it keeps the scope it was pinned
     under.
-    Operator-owned like `required_constraints`, so classification neither reads nor writes
-    it; and scope, so a `best` earned under one rule is not compared with a card run under
-    another.
+    Operator-owned like `required_constraints`: kanso never writes it into the operator's
+    file, and the classifying model reads it with the rest of the file; and scope, so a
+    `best` earned under one rule is not compared with a card run under another.
     """
 
     mode: Literal["full_book"]
@@ -209,9 +207,10 @@ class Benchmark(KansoModel):
     beside unless it does better. The runner produces it — the same engine, costs, splits,
     sizing and warmup as the strategy it is measured against, from a sleeve kanso ships —
     and the objective is the strategy's fold-wise Sharpe minus the hold's, fold by fold.
-    Operator-owned like `sizing`, so classification neither reads nor writes it, and
-    scope: a best that beat nothing is not compared with a card that has to beat a hold,
-    and the leg held is part of it, so reordering the universe moves it too.
+    Operator-owned like `sizing`: kanso never writes it into the operator's file, and the
+    classifying model reads it with the rest of the file; and scope: a best that beat
+    nothing is not compared with a card that has to beat a hold, and the leg held is part of
+    it, so reordering the universe moves it too.
     """
 
     hold: Literal["first_leg"]
@@ -264,9 +263,10 @@ class Depth(KansoModel):
     ask with their sizes — on every instant the top moved, as a quote. That is what an
     account subscribed to an exchange's sampled depth channel and to its top-of-book channel
     sees, and no more. The grid is milliseconds because the duration grammar is whole
-    seconds, as `costs.latency_ms` is. Operator-owned like `book`, so classification neither
-    reads nor writes it; and scope, so a best that read every change is not compared with a
-    card that saw the book a tenth of a second at a time.
+    seconds, as `costs.latency_ms` is. Operator-owned like `book`: kanso never writes it into
+    the operator's file, and the classifying model reads it with the rest of the file; and
+    scope, so a best that read every change is not compared with a card that saw the book a
+    tenth of a second at a time.
     """
 
     every_ms: int = Field(gt=0)
@@ -307,10 +307,9 @@ class PeriodTarget(KansoModel):
     (`kanso.nautilus.strategy.KansoStrategy`). Every key is required and none has a default:
     it is a rule the operator states, not a threshold kanso picks. Operator-owned like
     `sizing`: kanso never writes it into the operator's file, and the classifying model reads
-    it with the rest of the file (`docs/backlog.md` row 278) — though a candidate
-    `kanso hyp explore` drafts is a file the model writes whole, which can drop or change it
-    (row 277); and scope, so a best that traded every week is not compared with a card stopped
-    in some.
+    it with the rest of the file — though a candidate `kanso hyp explore` drafts is a file the
+    model writes whole, which can drop or change it; and scope, so a best that traded every
+    week is not compared with a card stopped in some.
     """
 
     period: Literal["week"]
@@ -512,8 +511,9 @@ class Hypothesis(Versioned):
     search a certificate prices, the trials `edge_per_trade` holds a card to and the
     `n_trials` a certificate is stamped with count every card of the hypothesis and of every
     hypothesis it derives from, transitively. A hypothesis that names none counts its own.
-    Operator-owned: classification neither reads nor writes it, and `kanso hyp validate`
-    refuses a name the workspace has not registered."""
+    Operator-owned: kanso never writes it into the operator's file, and the classifying model
+    reads it with the rest of the file; `kanso hyp validate` refuses a name the workspace has
+    not registered."""
     prior_trials: PriorTrials | None = None
     """The offline grid that chose this hypothesis's seed. Its settings join every count a
     search is priced by — `edge_per_trade`'s margin, the deflation gates' draws, the rule from
@@ -526,6 +526,13 @@ class Hypothesis(Versioned):
     refuses evidence outside the workspace or whose bytes hash otherwise — read where the
     hypothesis's pinned file does not already state the block, and never again once it does,
     by a re-pin or by `kanso classify` — and a block an ancestor already states."""
+    members: list[HypId] | None = None
+    """The sleeves a `sleeve_book` holds: the registered hypotheses whose research bests it
+    combines at fixed weights and is carded and certified as (`docs/constructs.md`). Two or
+    more, each once, never the book itself; `kanso hyp validate` holds the rest — every member
+    a registered sleeve, one per lineage, and `derived_from` naming each member's lineage so
+    every count of trials holds its search. Scope, like the universe: changing it clears
+    `best`."""
     required_constraints: list[ConstraintRef] | None = None
     construct_: ConstructRef | None = Field(default=None, alias="construct")
     objective: ObjectiveRef | None = None
@@ -541,11 +548,12 @@ class Hypothesis(Versioned):
         """Every card-stage gate this hypothesis is judged by, the operator's first.
 
         `constraints` is the classifier's, rewritten on every classification.
-        `required_constraints` is the operator's, and classification does not read or
-        write it: `classify` owns three keys of the file and this is a fourth, so it
-        survives a re-classification byte for byte. Where both name a gate the operator's
-        entry stands and the classifier's is dropped, which is the whole of the rule —
-        a model may add to what an operator requires and may not remove or reprice it.
+        `required_constraints` is the operator's: kanso never writes it, and the classifying
+        model reads it with the rest of the file, a classification counting it toward the
+        gates its objective requires. `classify` owns three keys of the file and this is a
+        fourth, so it survives a re-classification byte for byte. Where both name a gate the
+        operator's entry stands and the classifier's is dropped, which is the whole of the
+        rule — a model may add to what an operator requires and may not remove or reprice it.
         """
         required = tuple(self.required_constraints or ())
         named = {ref.id for ref in required}
@@ -568,6 +576,7 @@ class Hypothesis(Versioned):
             raise ValueError("derived_from: repeats an id")
         if self.id in self.derived_from:
             raise ValueError(f"derived_from: {self.id!r} cannot derive from itself")
+        self._check_members()
         self.windows.check_embargo(self.horizon)
         self._check_resolution()
         self._check_by_instrument()
@@ -578,6 +587,21 @@ class Hypothesis(Versioned):
         self._check_depth()
         self._check_constraints()
         return self
+
+    def _check_members(self) -> None:
+        """A book's members are two or more sleeves, each named once, never the book."""
+        members = self.members
+        if members is None:
+            return
+        if len(members) < MIN_MEMBERS:
+            raise ValueError(
+                f"members: a sleeve book holds {MIN_MEMBERS} or more sleeves, and names "
+                f"{len(members)}"
+            )
+        if len(set(members)) != len(members):
+            raise ValueError("members: repeats an id")
+        if self.id in members:
+            raise ValueError(f"members: {self.id!r} cannot hold itself")
 
     def _check_period_target(self) -> None:
         """A period target the rest of the file lets the harness apply as it is written.

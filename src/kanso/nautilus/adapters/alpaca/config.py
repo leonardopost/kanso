@@ -435,12 +435,13 @@ class Transport(Protocol):
     """How a request is actually sent.
 
     Injectable so every part of this adapter is tested against frozen response bodies with
-    no network and no credential, and so the execution client, the data client and the
-    tradability overlay share one rate-limited connection instead of opening three.
+    no network and no credential, and so a caller that already holds this account's
+    connection can hand it to the data client and the tradability overlay rather than have
+    each build one.
 
     `body` is optional because most of this adapter reads: a clock, a bar, an asset and a
     report are all query strings. An order is not — it is a POST whose fields travel in a
-    JSON body — so the one connection every part of this adapter shares has to be able to
+    JSON body — so the connection the execution client sends through has to be able to
     carry one. A transport without it can read every report and then fail on the single
     request that moves money, which is why the execution client checks for the argument
     when it is built rather than discovering its absence mid-session.

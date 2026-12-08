@@ -406,7 +406,9 @@ def test_the_strategy_module_hands_a_strategy_no_zone() -> None:
     """A `strategy.py` may import any name `kanso.nautilus.strategy` binds, and may not import
     `zoneinfo`; the module itself binds the clock's functions of plain values and never the
     zone, its class, the zone database or the clock module. What a module it binds reaches in
-    turn — the zone's class through `splits` — is `docs/backlog.md` row 253."""
+    turn is not held here: it binds `splits`, which binds `ZoneInfo`, so `splits.ZoneInfo`
+    hands a strategy the zone's class past the integrity scan, which does not follow a dotted
+    read off a module an allowed leaf holds."""
     bound = list(vars(strategy).values())
 
     assert not [value for value in bound if isinstance(value, tzinfo)]

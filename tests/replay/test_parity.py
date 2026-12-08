@@ -683,13 +683,16 @@ def test_parity_is_identical_on_points_published_after_a_later_one() -> None:
     assert node.run.fills
 
 
-# --- where the two paths part: `docs/backlog.md` row 154 ---------------------------
+# --- where the two paths part -----------------------------------------------------
 
-PARTING = """Pinned for `docs/backlog.md` row 154. A fix that has the two venues match alike
-once a command lands turns the fill assertions of every test below. The `compare` assertions
-hold parity's own comparison, of intents: a fix that has parity compare fills as well leaves
-them as they are — a session records no fills, so `replay.parity` has none to compare — and
-brings its own failing test through `replay.parity`."""
+PARTING = """Once a command lands, the research engine matches every resting order again
+against its book as it stands and the node's venue only at the instrument's next point, so
+under `touch` or `through` a quote or a print can fill an order on the research path alone,
+and parity, which compares intents, calls the two identical. A fix that has the two venues
+match alike once a command lands turns the fill assertions of every test below. The
+`compare` assertions hold parity's own comparison, of intents: a fix that has parity compare
+fills as well leaves them as they are — a session records no fills, so `replay.parity` has
+none to compare — and brings its own failing test through `replay.parity`."""
 
 
 def two_paths(
@@ -957,7 +960,7 @@ def test_parity_misses_the_paths_parting_on_a_stale_print_an_order_lands_on(
     maker, where the node waits for the next print. The venue used to skip that print,
     stamped before its last update, and the two paths then agreed; it now applies it, so the
     parting reaches it. Parity compares intents, which agree, so it calls the two identical
-    either way. Pinned for `docs/backlog.md` row 154 as `PARTING` says."""
+    either way. Pinned as `PARTING` says."""
 
     node, engine = posted(320, 9.9, STALE_PRINTS, latency_ms=20)
 

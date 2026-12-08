@@ -22,20 +22,17 @@ interpret.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
 import typer
 
-from kanso.cli.context import global_json, open_workspace, store
+from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field
 from kanso.research import align, records
 from kanso.research.lanes import DEFAULT_LANE
 from kanso.workspace import Workspace
 
 app = typer.Typer(help="Whether a run still tests its hypothesis.", no_args_is_help=True)
-
-JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON object.")]
-IdArgument = Annotated[str, typer.Argument(metavar="ID", help="The hypothesis id.")]
 
 
 @app.command("check")

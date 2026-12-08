@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -54,6 +54,7 @@ from kanso.schemas.screen import (
     span_ns,
 )
 from kanso.screen import records
+from kanso.workspace import utc_today
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.state import StateStore
@@ -142,7 +143,7 @@ def draft(
         encoding="utf-8",
     )
     (directory / PROGRAM_FILE).write_text(
-        render(PROGRAM_FILE, hyp_id=identity, today=_today()) + _measured(result, cell),
+        render(PROGRAM_FILE, hyp_id=identity, today=utc_today()) + _measured(result, cell),
         encoding="utf-8",
     )
     (directory / STRATEGY_FILE).write_text(_seed(identity, screen, measure, cell), encoding="utf-8")
@@ -379,9 +380,3 @@ def _caught(identity: str, screen: Screen, measure: CatchUp, cell: Cell) -> str:
 def _leader(measure: Response | CatchUp) -> str:
     """The leg whose move opens a position: a response's trigger, a catch-up's leader."""
     return measure.leader if isinstance(measure, CatchUp) else measure.trigger.leg
-
-
-def _today() -> str:
-    """Today in UTC as eight digits, spelled field by field as `hyp new` spells it."""
-    day = datetime.now(tz=UTC).date()
-    return f"{day.year:04d}{day.month:02d}{day.day:02d}"

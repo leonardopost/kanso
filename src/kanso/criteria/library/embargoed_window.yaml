@@ -1,6 +1,7 @@
 id: embargoed_window
 kind: gate
 stage: cert
+books: true
 required: true
 meaningful_when: "The one out-of-sample test: the objective must stay positive past the embargo and keep a stated fraction of what research measured."
 params: {min_fraction: float}

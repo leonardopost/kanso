@@ -40,10 +40,8 @@ def sync(ws: Workspace) -> list[tuple[Path, Path]]:
     for target in ws.config.skills_targets:
         directory = _target_dir(ws, target)
         directory.mkdir(parents=True, exist_ok=True)
-        for skill in skills:
-            pairs.append((_link(directory / _link_name(skill.name), skill), skill))
-        ignore = _ignore_glob(ws, target, directory)
-        if ignore is not None:
+        pairs.extend((_link(directory / _link_name(skill.name), skill), skill) for skill in skills)
+        if (ignore := _ignore_glob(ws, target, directory)) is not None:
             ignores.append(ignore)
     append_gitignore(ws.root, ignores)
     return pairs

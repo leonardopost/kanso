@@ -1,0 +1,10 @@
+id: sleeve_book
+description: >-
+  A fixed-weight book of other hypotheses' research bests — the registered sleeves its
+  members key names — measured on one capital and certified as one subject. Weighted by
+  inverse_vol (each member by the inverse of its research volatility) or equal.
+needs_host: none
+objective_mode: absolute
+params: {weighting: [inverse_vol, equal]}
+runnable: true
+impl: kanso.classify.constructs.sleeve_book

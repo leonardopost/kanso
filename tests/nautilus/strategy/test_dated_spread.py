@@ -113,7 +113,7 @@ def test_the_reserve_covers_a_fill_priced_where_it_sized_and_reads_no_date(
     """What `cost_rate_at` reserves for a name at the part of the session the point being
     handled is in covers what a fill priced in that part is charged, in any year; and it is
     the same at that part of the session in every year. A fill priced in a later part of the
-    session than it was sized in can pay more (`docs/backlog.md` row 261)."""
+    session than it was sized in can pay more."""
     sleeve = _sleeve()
     sleeve._data_time = at
     reserved = sleeve.cost_rate_at(price, instrument=NAME)

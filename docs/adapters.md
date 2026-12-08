@@ -234,7 +234,7 @@ tick made before midnight and published within those hours is kept by the day it
 and over 32 tape days measured on 2026-10-15 none was published later. One session of XLE
 quotes (2026-10-06, 587,623 points) walks 12 pages and loaded in 32–40 s on 2026-10-15;
 asked a day either side, as it was until then, it walked 43 pages and three sessions of
-tape and loaded in 97–105 s (`docs/backlog.md` row 142).
+tape and loaded in 97–105 s.
 
 The bulk path is worth reaching for over long history where the store carries the class:
 whether it does is a fact about the store's *layout*, never about a plan, and whether your
@@ -252,7 +252,10 @@ nothing about a session left for you to declare, and a daily bar's `ts_event` fa
 UTC day after the one its window opened in. `start` and `end` are UTC days of `ts_event`
 here as everywhere, so one range means the same days whichever transport serves it — which
 is what lets a `backfill` over the bulk path and a `sync` over the request path extend one
-series rather than interleave two conventions in it.
+series rather than interleave two conventions in it. The day's anchor has been measured for US
+stocks alone: the `us_stocks_sip` day opens at midnight New York, 05:00Z in winter and 04:00Z
+in summer. A daily bar of any other class is stamped by the same rule, one resolution after
+whatever instant the vendor wrote, and that class's anchor has not been measured.
 
 Two things do *not* follow from that, and both are yours to keep straight.
 
@@ -308,9 +311,13 @@ price_precision: 2                 # ES trades in 0.25
   load of two sessions of one contract cost four — three to establish the plan and its floor,
   and one page of up to 50,000 bars — over 61 s, and resolving a contract two or three more;
   none of the 13 futures requests that run made, resolution and the survey's included, was
-  throttled. Resolving one asks for the day's row, the week's where the day holds none, its
-  product, and, where the row states no tick, the rows of its life from the day asked to its
-  last trade — one request for each page of up to 1,000 of them. Measured on 2026-10-29,
+  throttled. A contract whose recent fortnight holds no minute is asked the whole-history
+  question twice — once with no window and once from 1970, each up to 50,000 rows — because
+  the futures aggregates endpoint keeps its window in its parameters: one futures request
+  more per such contract, twenty seconds at the default rate. Resolving a contract asks for
+  the day's row, the week's where the day holds none, its product, and, where the row states
+  no tick, the rows of its life from the day asked to its last trade — one request for each
+  page of up to 1,000 of them. Measured on 2026-10-29,
   `ESZ5` as of Saturday 2021-06-12 asked five: the day (no row), the week (six), its life to
   2025-12-19 in two pages, of 1,000 rows and of 455, and its product.
 - **The history floor is the contract's, inside the plan's.** A range from 1970 came back
@@ -366,7 +373,12 @@ opening-gap measure or a market-on-open fill, and kanso's trade points are no be
 `massive_trades` keeps neither a print's exchange nor its conditions, because a
 `TradeTick` has no field for either, so the official open cannot be picked out of the
 catalog. It is in the vendor's `/v3/trades` rows, as the listing exchange's condition-16
-print. The close needs nothing of the kind.
+print. The close needs nothing of the kind. Nor does `massive_trades` drop a print by its
+conditions: one reported late or out of sequence is kept at the instant the tape published
+it, and moves the venue, the sleeve and the marks like any other. Measured on 2026-10-09 over
+unfiltered tapes, all hours: 0.94 % of QQQ's prints, 0.43 % of SPY's and 0.65 % of SMH's
+were published more than a second after their participant time, at a median 11, 4.7 and
+17 bp from the live level.
 
 ### Reference resolution
 
@@ -429,7 +441,10 @@ and that has three visible consequences here.
   was made. Such a hypothesis cannot yet be *pinned* over a real universe: a dataset is
   covered from its first declaration to its last, and an issuer that declared none over
   the range is refused as empty — measured, AAPL asked for 2006-07-03..2026-09-05 is
-  covered 2012-10-25..2026-07-30, and AMZN is refused. `docs/backlog.md` row 92.
+  covered 2012-10-25..2026-07-30, and AMZN is refused after AAPL's dataset was written.
+  That dataset stays: a spec of several issuers is written one issuer at a time, so an
+  issuer refused as empty stops the load with every issuer before it written, and the
+  refusal names only the issuer it stopped at.
 - **Financials** are `delayed` under the `fundamental` publication rule, which derives no
   lag of its own and requires the source to state the instant. They come from the three
   statements listings that replaced `/vX/reference/financials` when the source retired it
@@ -480,8 +495,8 @@ and that has three visible consequences here.
     and a row naming one is dropped where its instant is missing, as a domestic report's is.
 
   Being refused or dropped is the point: the alternative is a statement that appears to
-  have been public before it was filed. `docs/backlog.md` row 228 has what fuller coverage
-  would need.
+  have been public before it was filed. Fuller coverage needs every version of a figure with
+  the instant of the filing that stated it, which this source does not serve.
 
 ### Configuration
 
@@ -596,8 +611,8 @@ So `feed` has no default. Set it in `[adapters.alpaca]`, matching the tape the s
 researched on, and the data client refuses to open without it (exit 2, naming both). The tape
 is part of the engine client id, so every log line and every response says which one is being
 read. Nothing in this version records the tape a stage ran on, so nothing compares one run's
-declaration with the last: that check belongs to the long-running stage node that
-`docs/backlog.md` tracks.
+declaration with the last: that check belongs to the long-running stage node, which this
+version does not have (*What is not wired yet*, below).
 
 ### Configuration
 
@@ -626,11 +641,12 @@ third of a minute bar's life and nothing at all on a daily one.
 
 **One connection is meant to carry all of it.** The rate limit belongs to the account, not to
 any one caller, so the execution client, the live data client and the tradability overlay
-each take a transport rather than building one, and are meant to be handed the same object:
-three connections would be three times the limit. Nothing in this version builds more than
-one of the three in a process — the stage node that would is the piece that is not wired —
-so the sharing is a contract the components honour and not yet a thing the code enforces.
-It is entry 24 in `docs/backlog.md`, to be closed with that node.
+each take a transport, and are meant to be handed the same object: three connections would
+be three times the limit. Nothing in this version builds more than one of the three in a
+process — the stage node that would is the piece that is not wired — so the sharing is a
+contract the components honour and not a thing the code enforces. `AlpacaBroker.transport`
+builds a new connection each time it is called: the execution client factory calls it for
+every client it builds, and the data client and the overlay whenever they are handed none.
 
 ### What it will and will not do
 
@@ -659,8 +675,10 @@ The adapter, its declarations, its refusals and the promotion path are all live 
 stage node that could actually run one of these clients is not: a node here is a bounded
 replay of the catalog into kanso's own simulated venue, so `deploy` refuses a `clock: wall`
 execution client (exit 2) rather than fill its orders in simulation and record them as the
-broker's. `docs/backlog.md` tracks the long-running node, and the fills reach the engine by
-polling rather than by an order stream, which is recorded there too.
+broker's. Nor is there an order stream: the execution client reads fills by polling the
+broker's REST endpoints, because the stream's endpoint and frames were never measured, and a
+parser written from the published documentation would encode what was expected rather than
+what is served.
 
 ## The OKX adapter
 
@@ -711,8 +729,8 @@ The live data client id is `okx`: the exchange's market data is public, so one f
 both accounts. Both execution clients are refused at deploy for the same reason as every
 wall-clock client in this version — a stage node is a bounded replay of the catalog into
 kanso's own simulated venue — and `kanso portfolio clients` and `kanso doctor` report the
-refusal before an operator runs into it. They await the long-running stage node, entry 15
-in `docs/backlog.md`.
+refusal before an operator runs into it. They await the same long-running stage node as
+the Alpaca clients, which this version does not have.
 
 ### The region is declared, never defaulted
 
@@ -731,7 +749,7 @@ revoked key. The engine's regions and the hosts it maps them to:
 So **an Australian account states `region = "us"`**. Because the engine's default is the
 global host, kanso gives `region` no default: the client will refuse to open until the
 table states one. No engine region maps to `my.okx.com` or `app.okx.com`; an account served
-only by one of those has no region to state (`docs/backlog.md` entry 101).
+only by one of those has no region to state.
 
 ### Configuration
 
@@ -1219,7 +1237,8 @@ the check sends nothing and lists the declaration, what `portfolio.yaml` states 
 is charged, and which names did not resolve; with the keys set and no `region`, it sends
 nothing and warns, because a key is accepted only by its own entity's host. The fee
 answer's `feeGroup`, the per-group rates the exchange documents beside the account-wide
-ones, is not read (`docs/backlog.md` entry 124).
+ones, is not read, so for a swap the exchange prices in a fee group of its own the check
+reads the account-wide rate rather than the swap's own.
 
 ## Writing your own
 

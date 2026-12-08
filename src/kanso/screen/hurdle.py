@@ -248,7 +248,7 @@ def hurdles(
                 f"{venue}: {where} state spread: dated, and a screen's hurdle charges no dated "
                 "spread: it strikes no fill, so there is no instant to read a row at",
                 remedy=f"screen under a flat width: state `spread: fixed_bps` and `fixed_bps` "
-                f"under costs.{venue} in the screen and leave it unbound (docs/backlog.md row 259)",
+                f"under costs.{venue} in the screen and leave it unbound",
             )
         try:
             models[venue] = resolve_venue_model(

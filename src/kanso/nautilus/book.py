@@ -60,14 +60,14 @@ So an order the member builds itself and sends from a handler the engine runs in
 submission of kanso's own — `on_order_submitted` — is refused like any other: its
 `OrderInitialized` comes after the one let through. What no layer refuses is a route only
 the scan refuses, taken by a strategy it did not pass — measured in a book of one at no
-latency and at 20 ms, each went out (`docs/backlog.md` row 210) — or reached by a spelling
-the scan does not follow (row 211): the bus, reached by a name held in a string through
-`pickle` or the engine's `resolve_path`, which allowed modules hand out, passed the scan
-sized or not and sent a buy of a million in a book of one at no latency and at 20 ms; and
-the engine's class held under the name `self`, which passes the scan unsized, reaches the
-engine's own methods — the bus check refuses the orders and modifies they send, but not a
-cancel, and `cancel_order` reached that way cancelled the member's resting exit. Resting
-orders the venue fills at the instant are open before the entries are placed.
+latency and at 20 ms, each went out — or reached by a spelling the scan does not follow: the
+bus, reached by a name held in a string through `pickle` or the engine's `resolve_path`,
+which allowed modules hand out, passed the scan sized or not and sent a buy of a million in a
+book of one at no latency and at 20 ms; and the engine's class held under the name `self`,
+which passes the scan unsized, reaches the engine's own methods — the bus check refuses the
+orders and modifies they send, but not a cancel, and `cancel_order` reached that way
+cancelled the member's resting exit. Resting orders the venue fills at the instant are open
+before the entries are placed.
 
 **Each entry is placed in that order, then cut.** It is sized by its member's own rule at
 that moment — its own room under its own limits, as a sleeve alone is — and then cut to the
@@ -772,10 +772,9 @@ def _refuse_members(book: SharedBook, members: Sequence[BookMember]) -> None:
     the order its bus carried the fills and the splits in, for its extraction, with no point
     and no fill's priced instant (`Struck.points`), and hands neither a record nor the table to
     a member's sleeve (`kanso.nautilus.struck`), so a member charged one is refused rather than
-    charged nothing (`docs/backlog.md` row 260). A
-    member's entries are the ledger's to place, under the book's own hours and leverage, and a
-    period target's stop and flatten would be a second halt beside them that no run composes, so
-    a member that declares one is refused rather than run unstopped (row 267)."""
+    charged nothing. A member's entries are the ledger's to place, under the book's own hours
+    and leverage, and a period target's stop and flatten would be a second halt beside them that
+    no run composes, so a member that declares one is refused rather than run unstopped."""
     from kanso.nautilus.costs import dated_rows
     from kanso.nautilus.cross_section import BOOK
 
@@ -961,13 +960,7 @@ def execute_book(
                 backtest.schedules_of(engine.cache.instruments()),
             ),
         )
-        intents = tuple(
-            tuple(
-                (i.ts_event, i.instrument_id, i.side, i.qty, i.order_type, i.price)
-                for i in strategy.intents
-            )
-            for strategy in strategies
-        )
+        intents = tuple(backtest._intents(strategy) for strategy in strategies)
     finally:
         engine.dispose()
     return BookRun(

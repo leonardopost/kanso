@@ -34,6 +34,7 @@ was, and a run stored before runs kept them decodes with none.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import asdict
 from datetime import date
 from typing import Any
 
@@ -69,7 +70,7 @@ def encode_run(run: CardRun) -> dict[str, Any]:
         "cushion": list(run.cushion),
         "carry": list(run.carry),
         "worst_ratio": list(run.worst_ratio),
-        "funding": [_encode_funding(payment) for payment in run.funding],
+        "funding": [asdict(payment) for payment in run.funding],
         "capital": run.capital,
         "currency": run.currency,
         "venue_model": dict(run.venue_model),
@@ -132,15 +133,10 @@ def _decode_sized(payload: Mapping[str, Any]) -> Sized:
 
 
 def _encode_adjustment(item: Adjustment) -> dict[str, Any]:
-    ordered = {"fills_before": item.fills_before} if item.fills_before else {}
-    return {
-        "ts_ns": item.ts_ns,
-        "instrument_id": item.instrument_id,
-        "qty": item.qty,
-        "paid": item.paid,
-        "ratio": item.ratio,
-        **ordered,
-    }
+    stored = asdict(item)
+    if not item.fills_before:
+        del stored["fills_before"]
+    return stored
 
 
 def _decode_adjustment(payload: Mapping[str, Any]) -> Adjustment:
@@ -178,16 +174,6 @@ def _decode_held(payload: Mapping[str, Any]) -> Held:
         notional=float(payload["notional"]),
         below_zero=bool(payload.get("below_zero", False)),
     )
-
-
-def _encode_funding(payment: FundingPayment) -> dict[str, Any]:
-    return {
-        "ts_ns": payment.ts_ns,
-        "instrument_id": payment.instrument_id,
-        "qty": payment.qty,
-        "rate": payment.rate,
-        "paid": payment.paid,
-    }
 
 
 def _decode_funding(payload: Mapping[str, Any]) -> FundingPayment:

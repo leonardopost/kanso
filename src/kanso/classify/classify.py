@@ -87,7 +87,9 @@ from kanso.hyp import (
 from kanso.hyp.registry import CLASSIFIED, DRAFT
 from kanso.models import CallInputs, route
 from kanso.models.tasks import classify_schema
-from kanso.research.lanes import DEFAULT_LANE
+from kanso.research import records
+from kanso.research.book import BOOK, PERIOD_OBJECTIVES, judges_books
+from kanso.research.lanes import DEFAULT_LANE, write_atomic
 from kanso.schemas import (
     ConstraintRef,
     ConstructRef,
@@ -180,6 +182,7 @@ def classify(
     hyp = validate(ws, path, _without(text, CLASSIFICATION).encode("utf-8"))
 
     computed = features(ws, store, hyp)
+    book = _book_facts(store, hyp)
     accepted: list[Classification] = []
     constructs = catalogue(ws)
     folds = ws.config.research.folds
@@ -193,6 +196,7 @@ def classify(
             objectives=computed["objectives"],
             folds=folds,
             stated=stated,
+            book=book,
         )
         if answered is not None and not complaints:
             accepted.append(answered)
@@ -203,7 +207,7 @@ def classify(
 
     document = _written(text, chosen)
     updated = validate(ws, path, document.encode("utf-8"))
-    _replace(path, document)
+    write_atomic(path, document.encode("utf-8"))
     pin(store, updated, document.encode("utf-8"))
     set_status(store, hyp_id, CLASSIFIED)
     if chosen.stated is not None and not chosen.stated.kept:
@@ -292,6 +296,7 @@ def _read(
     objectives: Mapping[str, Any],
     folds: int,
     stated: _Stated | None = None,
+    book: _BookFacts | None = None,
 ) -> tuple[Classification | None, list[str]]:
     """One answer, read as a classification, and everything wrong with it.
 
@@ -344,6 +349,7 @@ def _read(
         *_host_complaints(entry.item.needs_host, construct, attachable),
         *_construct_param_complaints(entry.item.params or {}, construct),
         *_constraint_complaints(constraints, hyp, folds),
+        *_book_complaints(hyp, construct, str(data.get("objective") or ""), constraints, book),
     ]
     mode = entry.item.objective_mode
     admitted = applicable_ids(dict(objectives), mode)
@@ -458,6 +464,72 @@ def _required_complaints(
         for gate in required_card_gates(objective)
         if gate not in named
     ]
+
+
+@dataclass(frozen=True)
+class _BookFacts:
+    """What a sleeve book's classification is held to: the objective its members are scored
+    on, where they agree on one."""
+
+    objective: str | None
+
+
+def _book_facts(store: StateStore, hyp: Hypothesis) -> _BookFacts | None:
+    """The members' facts a book's answer is checked against, or `None` for no book."""
+    if hyp.members is None:
+        return None
+    found = {
+        records.objective_of(store, str(row[0]))
+        for row in store.connection.execute(
+            f"SELECT hypothesis_sha FROM hypotheses WHERE hyp_id IN "
+            f"({', '.join('?' for _ in hyp.members)})",
+            tuple(hyp.members),
+        )
+    }
+    return _BookFacts(next(iter(found)) if len(found) == 1 else None)
+
+
+def _book_complaints(
+    hyp: Hypothesis,
+    construct: ConstructRef,
+    objective: str,
+    constraints: Sequence[ConstraintRef],
+    book: _BookFacts | None,
+) -> list[str]:
+    """A file that names members is a sleeve book, weighted by a rule, scored on its members'
+    period-return objective and constrained by gates that judge a book; no other file is one.
+    """
+    if book is None:
+        if construct.id == BOOK:
+            return [
+                f"construct.id: a {BOOK} holds the sleeves its file's members key names, and "
+                "this file names none; classify onto a construct that stands on its own"
+            ]
+        return []
+    if construct.id != BOOK:
+        return [
+            f"construct.id: this file names members, so it is a {BOOK}, whatever else it "
+            "resembles; a book of sleeves is the only construct that holds them"
+        ]
+    complaints: list[str] = []
+    if (construct.params or {}).get("weighting") is None:
+        complaints.append(
+            f"construct.params.weighting: a {BOOK} is weighted by a rule chosen before it is "
+            "measured; choose inverse_vol or equal"
+        )
+    if objective not in PERIOD_OBJECTIVES or (book.objective not in (None, objective)):
+        theirs = book.objective or " or ".join(PERIOD_OBJECTIVES)
+        complaints.append(
+            f"objective: a {BOOK} is scored on its members' objective, {theirs}, a per-period "
+            "objective its selection null is struck in"
+        )
+    complaints.extend(
+        f"constraints.{ref.id}: its library file does not declare that it judges a {BOOK}, so "
+        "no card of one is held to it"
+        for ref in constraints
+        if not judges_books(ref.id)
+    )
+    return complaints
 
 
 def _host_complaints(
@@ -625,13 +697,6 @@ def _written(text: str, chosen: Classification) -> str:
     return _without(text, CLASSIFICATION) + block
 
 
-def _replace(path: Path, text: str) -> None:
-    """Write the file in one step, so a reader never sees half a hypothesis."""
-    temporary = path.with_name(f".{path.name}.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    temporary.replace(path)
-
-
 def _render_stub(
     ws: Workspace,
     hyp: Hypothesis,
@@ -642,10 +707,10 @@ def _render_stub(
 
     Reports whether it wrote. A construct this version cannot run gets no stub: the two
     templates kanso ships are a strategy and a modifier, and a construct that is neither
-    would be misdescribed by both.
+    would be misdescribed by both. Nor does a sleeve book, which runs no strategy of its own.
     """
     construct = catalogue(ws).entries[chosen.construct.id]
-    if not construct.item.runnable:
+    if not construct.item.runnable or chosen.construct.id == BOOK:
         return False
     path = hypothesis_dir(ws, hyp.id) / STRATEGY_FILE
     wanted = stub(hyp.id, chosen.construct.id, chosen.construct.host)
@@ -653,7 +718,7 @@ def _render_stub(
         current = _address(path.read_text(encoding="utf-8"))
         if current == _address(wanted) or current not in _renderable(ws, hyp.id, certified):
             return False
-    _replace(path, wanted)
+    write_atomic(path, wanted.encode("utf-8"))
     return True
 
 

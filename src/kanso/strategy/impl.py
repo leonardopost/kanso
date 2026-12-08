@@ -382,16 +382,16 @@ def _sleeve_config(
     The fields the runner injects when it builds a card, so a version deployed to a stage is
     configured as the card that earned it was — but for `data_by_instrument` and
     `session_scope`, which are not written here, so a stage sleeve subscribes every required
-    type of every name (`docs/backlog.md` row 239) — with the version's own `config`
-    layered on top for the fields an operator or a later construct set. `sizing_budget` is
-    the sleeve hypothesis's rule, with `sizing_room` written only where the rule states
-    `cap: room`, so a version sized without the cap is configured as it was before the key
-    existed; `extra_resolutions` the grains its attached overlays
-    keep their own clock on, so a stage node runs both as a card did; `bar_resolution` is
-    written only where the hypothesis states one, so a version on bars alone, or on ticks
-    alone, is configured with exactly the fields it was before the key existed. The venue model
-    is the pinned one without a dated spread's table (`kanso.nautilus.costs.undated`), which the
-    stage hands the harness apart, as a card's runner does.
+    type of every name — with the version's own `config` layered on top for the fields an
+    operator or a later construct set. `sizing_budget` is the sleeve hypothesis's rule, with
+    `sizing_room` written only where the rule states `cap: room`, so a version sized without
+    the cap is configured as it was before the key existed; `extra_resolutions` the grains
+    its attached overlays keep their own clock on, so a stage node runs both as a card did;
+    `bar_resolution` is written only where the hypothesis states one, so a version on bars
+    alone, or on ticks alone, is configured with exactly the fields it was before the key
+    existed. The venue model is the pinned one without a dated spread's table
+    (`kanso.nautilus.costs.undated`), which the stage hands the harness apart, as a card's
+    runner does.
     """
     from kanso.nautilus.costs import undated
     from kanso.nautilus.sizing import config_fields
