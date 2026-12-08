@@ -89,7 +89,7 @@ def test_the_scaffold_says_a_bar_only_hypothesis_needs_a_fixed_spread() -> None:
 
 def test_the_scaffold_says_a_full_book_budget_is_held_to_the_ceilings_once() -> None:
     """The comment named the check `hyp validate` makes and not that it is the only one: at
-    run time a sized entry is the whole budget whatever the account has lost."""
+    run time a sized entry without `cap` is the whole budget whatever the account has lost."""
     text = template("hypothesis.yaml")
     sizing = " ".join(
         line.lstrip("# ").strip()
@@ -97,6 +97,7 @@ def test_the_scaffold_says_a_full_book_budget_is_held_to_the_ceilings_once() -> 
     )
     assert "capital x max_leverage >= budget, on the capital, once" in sizing
     assert "every entry is the whole budget whatever the account has lost" in sizing
+    assert "once: without cap, at run time every entry is the whole budget" in sizing
     assert "at a leverage of budget / balance, past max_leverage once the balance" in sizing
     assert "still bought below a balance of zero" in sizing
     assert "cap: room" in sizing and "opt-in: each entry the smaller of the budget" in sizing

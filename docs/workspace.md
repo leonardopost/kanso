@@ -1050,8 +1050,8 @@ benchmark:                         # scope: adding or changing it clears `best`
 
 The hold is not arithmetic on prices. It is a sleeve kanso ships
 (`src/kanso/templates/strategy_hold.py`) run by the same runner as the strategy — the same
-window, snapshot, venue model, costs, splits, capital, sizing budget, warmup and `book`
-policy, with every order in the warmup dropped like the strategy's — and never gated by `max_hold`, because it
+window, snapshot, venue model, costs, splits, capital, sizing budget and its cap, warmup and
+`book` policy, with every order in the warmup dropped like the strategy's — and never gated by `max_hold`, because it
 is a benchmark rather than a card. Classification is then offered `wf_sharpe_vs_hold` instead
 of `wf_sharpe_net` (`docs/constructs.md`): the strategy's fold-wise Sharpe minus the hold's,
 fold by fold, with the paired error of a difference of Sharpes on the same periods. The hold is run on every
@@ -1108,7 +1108,8 @@ window when the sleeve's do, and a composed version whenever the floor is declar
 compose` refuses (exit 2) a version whose own run over the certification window falls
 through it. `kanso hyp validate` refuses (exit 3) a floor above
 `100 / max_leverage`, which a book levered to the ceiling breaches at entry — under
-`sizing: full_book` a check of the first entry alone (below); a reset or a
+`sizing: full_book` without `cap` a check of the first entry alone, and under `cap: room`
+of every entry (below); a reset or a
 carry on a venue whose account is `cash`, which can neither fund a restore nor hold a
 borrowed notional; and an attached construct whose `book` is not its host's, because its
 cards run the host under its own file's policy and its version is deployed under the

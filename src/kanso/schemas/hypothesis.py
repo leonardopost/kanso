@@ -677,10 +677,12 @@ class Hypothesis(Versioned):
 
         A book fully levered to `max_leverage` holds equity of `100 / max_leverage` percent
         of its gross before any price moves, so a floor above that would be breached by the
-        first entry the limits admit. Under `sizing: full_book` that is a check of the first
-        entry alone: every entry is the whole budget, so a long book that has lost money holds
-        equity of about its balance over the budget at entry, and breaches the floor at entry
-        once the balance is below `maintenance_pct` of the budget.
+        first entry the limits admit. Under `sizing: full_book` without `cap` that is a check
+        of the first entry alone: every entry is the whole budget, so a long book that has
+        lost money holds equity of about its balance over the budget at entry, and breaches
+        the floor at entry once the balance is below `maintenance_pct` of the budget. Under
+        `cap: room` it holds at every entry, since each entry is at most `max_leverage` x the
+        smaller of the capital and the balance.
         """
         if self.book is None or self.book.maintenance_pct is None:
             return

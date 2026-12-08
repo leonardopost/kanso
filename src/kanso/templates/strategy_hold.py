@@ -8,8 +8,9 @@ outside the last quote — is sent again on the next point, so the hold waits fo
 than holding nothing; under `touch` and `through` a refused entry is not sent again, so a hold
 whose first entry the venue refused holds nothing, as it always has. The entry
 names no size, so it takes the whole room the risk limits leave — the whole budget under a
-`sizing` rule — and every cost, split, book rule and warmup is the runner's own, applied exactly
-as it is to the strategy measured against it. It is not a card: no gate judges it, and
+`sizing` rule, or under `cap: room` the smaller of it and that room — and every cost, split,
+book rule and warmup is the runner's own, applied exactly as it is to the strategy measured
+against it. It is not a card: no gate judges it, and
 `max_hold` does not bound it.
 """
 

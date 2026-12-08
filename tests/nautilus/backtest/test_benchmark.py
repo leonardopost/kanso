@@ -95,6 +95,26 @@ def test_the_hold_buys_the_first_leg_once_and_never_sells(tmp_path: Path, reques
     assert entry.qty * entry.px > CAPITAL * 0.19
 
 
+def test_a_capped_hold_buys_the_room_its_share_leaves_rather_than_the_budget(
+    tmp_path: Path, request_for
+) -> None:
+    """The hold names no size, so under `cap: room` its one entry is the smaller of the budget
+    and the room, as the version's is: on a share whose `max_position_pct` is below the budget
+    — a stage's, which deployment asks only to cover the budget — it buys that room, where the
+    same budget without the cap buys the whole of it."""
+    store = catalog(tmp_path / "share", [*bars(RESEARCH), *bars(CERTIFICATION)], [instrument()])
+    budget = CAPITAL * 0.30
+
+    def bought(room: bool) -> float:
+        fills = run(benchmark(request_for(sleeve_budget=budget, sleeve_room=room)), store).run.fills
+        assert {fill.side for fill in fills} == {"BUY"}
+        return sum(fill.qty * fill.px for fill in fills)
+
+    capped = bought(True)
+    assert CAPITAL * 0.19 < capped <= CAPITAL * 0.20, "max_position_pct of the share"
+    assert bought(False) > CAPITAL * 0.29, "the whole budget, past the room"
+
+
 def test_a_warmed_hold_buys_on_the_window_s_first_print(tmp_path: Path, request_for) -> None:
     """The prefix drops the hold's order as it drops the strategy's, so both start at the open."""
     hyp = hypothesis().model_copy(update={"warmup": Warmup(sessions=5)})

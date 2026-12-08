@@ -30,12 +30,13 @@ from kanso.hyp.validate import _check_sizing
 from kanso.models.wire import REQUEST_TIMEOUT_S
 from kanso.nautilus import clock, facts, venue
 from kanso.nautilus.adapters.okx.reference import PAUSE_S, RETRIES
+from kanso.nautilus.backtest import HOLD
 from kanso.nautilus.clock import NEW_YORK, segment_of, session_of
 from kanso.nautilus.costs import maintenance_ratio
 from kanso.nautilus.strategy import KansoConfig, KansoStrategy, refuse_own_bar_resolution
 from kanso.research import driver
 from kanso.research.explore import Seed
-from kanso.schemas import CostsOverride
+from kanso.schemas import CostsOverride, Hypothesis
 from tests.cli.test_doctor import CHECKS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1950,6 +1951,35 @@ def test_the_pages_say_what_cap_room_sizes_and_what_a_file_without_it_keeps() ->
     assert "Under `cap: room` the run reads both again at every entry" in prose(
         _check_sizing.__doc__ or ""
     )
+
+
+def test_the_floor_check_and_the_hold_say_what_cap_room_changes_of_them() -> None:
+    """The floor check was said to be of the first entry alone under any `full_book` rule, and
+    the hold to buy the whole budget under any `sizing` rule; under `cap: room` each entry is
+    at most the room, so the check holds at every entry and the hold buys the smaller of the
+    budget and that room."""
+    workspace = prose(page("workspace.md"))
+    assert (
+        "under `sizing: full_book` without `cap` a check of the first entry alone, and under "
+        "`cap: room` of every entry (below)"
+    ) in workspace
+    assert "under `sizing: full_book` a check of the first entry alone" not in workspace
+    assert "capital, sizing budget and its cap, warmup and `book` policy" in workspace
+    book = prose(Hypothesis._check_book.__doc__ or "")
+    assert "Under `sizing: full_book` without `cap` that is a check of the first entry" in book
+    assert "Under `sizing: full_book` that is a check" not in book
+    assert (
+        "Under `cap: room` it holds at every entry, since each entry is at most `max_leverage` "
+        "x the smaller of the capital and the balance"
+    ) in book
+    hold = prose(ast.get_docstring(ast.parse(HOLD.read_text())) or "")
+    assert (
+        "the whole budget under a `sizing` rule, or under `cap: room` the smaller of it and "
+        "that room"
+    ) in hold
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    assert "at run time every sized entry of a rule without `cap` is the whole budget" in changelog
+    assert "at run time every sized entry is the whole budget" not in changelog
 
 
 # -- docs/constructs.md ---------------------------------------------------------------
