@@ -230,6 +230,19 @@ def test_a_tenure_without_a_session_clock_ends_at_its_last_window() -> None:
     assert held.clock_ns == midnight_ns(SECOND_DAY) + NS_PER_DAY - 1
 
 
+def test_a_tenure_of_two_windows_is_measured_from_the_first() -> None:
+    """A redeploy adds a window and moves no join: the join is the first window's start, so
+    the clock a paper gate reads runs over both."""
+    third = date(2024, 3, 3)
+
+    held = tenure("paper", [result((10.0, 20.0)), result((10.0,), start=third)], None)
+
+    assert held is not None
+    assert held.joined_ns == midnight_ns(START)
+    assert held.clock_ns == midnight_ns(third) + NS_PER_DAY - 1
+    assert held.windows == 2
+
+
 def test_the_book_is_the_last_windows_and_not_every_windows() -> None:
     """Each window's positions were recorded before its flatten; only the last still stands."""
     first = result((10.0,), positions=(("AAA.XNAS", 100.0, 10.0, 1.0),))

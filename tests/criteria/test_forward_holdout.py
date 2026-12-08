@@ -142,6 +142,18 @@ def test_the_planner_is_told_the_fewest_periods_it_judges_on() -> None:
     assert "one period a fold, a Sharpe's four" in told
 
 
+def test_the_planner_is_told_who_may_not_read_the_forward_window() -> None:
+    """Research and certification runs are refused the forward window
+    (`kanso.nautilus.backtest.stage_of`); a replay of a card reads it before any version
+    reaches paper and is counted among the planner's `forward_looks`. The text once said the
+    window was unread before paper, which the same prompt's looks contradicted."""
+    told = catalogue()["forward_holdout"].meaningful_when
+
+    assert told is not None
+    assert told.startswith("The forward window, unread by research or cert: ")
+    assert "before paper" not in told
+
+
 # --- once it resolves ---------------------------------------------------------------------
 
 

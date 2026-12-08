@@ -122,7 +122,7 @@ PLAN: dict[str, Any] = {
         },
         {"id": "live_drift", "stage": "live", "params": {}, "rationale": "expectation holds"},
     ],
-    "excluded": [{"id": "book_correlation", "reason": "nothing deployed"}],
+    "excluded": [{"id": "book_correlation", "reason": "it judges nothing in this version"}],
 }
 
 
@@ -592,12 +592,23 @@ def test_a_cost_scenario_on_a_dated_hypothesis_states_its_width() -> None:
     free = plan(gates=[*PLAN["gates"], {**scenario, "params": {"fixed_bps": 0.0}}])
     priced = plan(gates=[*PLAN["gates"], {**scenario, "params": {"fixed_bps": 10.0}}])
 
-    with pytest.raises(ValidationError, match=r"gates.cost_scenario.fixed_bps: is not set"):
+    with pytest.raises(
+        ValidationError, match=r"gates.cost_scenario.fixed_bps: is not set"
+    ) as refused:
         validate_plan(unpriced, hyp, FOLDS)
+    assert "yours" not in refused.value.message, "the width is the planner's, not the reader's"
     with pytest.raises(ValidationError, match=r"gates.cost_scenario.fixed_bps: is 0.0"):
         validate_plan(free, hyp, FOLDS)
     validate_plan(priced, hyp, FOLDS)
     validate_plan(unpriced, make_hyp(), FOLDS)
+    for scenario_plan in (unpriced, free):
+        model = CertificationPlan.model_validate(scenario_plan)
+        (said,) = lib.plan_complaints(model.gates, model.excluded, hyp, FOLDS, 40)
+        assert said.endswith("; the width is yours, above zero and inside its range"), (
+            "the planner chose it"
+        )
+        assert "yours" not in lib.as_pinned(said), "a pinned plan's reader did not"
+        assert "fixed_bps above zero re-prices every fill" in lib.as_pinned(said)
 
 
 def test_a_card_stage_gate_is_not_required_of_a_plan() -> None:
@@ -848,8 +859,9 @@ def test_a_plan_for_an_absolute_objective_without_entry_timing_is_refused() -> N
         ValidationError,
         match="gates: entry_timing is required for wf_sharpe_net, its objective, and every plan "
         "for it includes the gate with every parameter set",
-    ):
+    ) as refused:
         validate_plan(bare, hyp, FOLDS)
+    assert "yours" not in refused.value.message, "the values are the planner's, not the reader's"
     first = {**bare, "inputs": {**PLAN["inputs"], "n_trials": 1}}
     with pytest.raises(ValidationError, match="entry_timing is required for wf_sharpe_net"):
         validate_plan(first, hyp, FOLDS)
@@ -1007,16 +1019,23 @@ def test_a_plan_behind_one_card_and_a_declared_grid_without_its_correction_is_re
 
 def test_a_search_correction_without_its_threshold_is_refused() -> None:
     """A deflation gate with no threshold skips, and a skip passes: naming it bare would
-    satisfy the rule and price nothing. The value is still the planner's to choose."""
+    satisfy the rule and price nothing. The value is still the planner's to choose, and
+    `validate_plan`'s reader is not told it is theirs."""
     bare = replacing("deflated_edge", params={})
     with pytest.raises(
         ValidationError,
         match="gates.deflated_edge.min_probability: is not set, and the search correction "
         "judges nothing without its threshold",
-    ):
+    ) as refused:
         validate_plan(bare, make_hyp(), FOLDS)
+    assert "yours" not in refused.value.message, "the value is the planner's, not the reader's"
     first = {**bare, "inputs": {**PLAN["inputs"], "n_trials": 1}}
     validate_plan(first, make_hyp(), FOLDS)
+    model = CertificationPlan.model_validate(bare)
+    (said,) = lib.plan_complaints(model.gates, model.excluded, make_hyp(), FOLDS, 2)
+    assert said.endswith("; the value is yours, inside its range"), "the planner chose it"
+    assert "yours" not in lib.as_pinned(said), "a pinned plan's reader did not"
+    assert lib.as_pinned(said).endswith("judges nothing without its threshold")
 
 
 def test_a_plan_behind_two_cards_may_not_exclude_its_search_correction() -> None:
@@ -1065,7 +1084,7 @@ def test_a_sleeve_book_is_offered_and_held_to_the_gates_that_judge_one() -> None
                 *PLAN["gates"],
                 {"id": "overfit_probability", "stage": "cert", "params": {}, "rationale": "x"},
             ],
-            excluded=[{"id": "book_correlation", "reason": "nothing deployed"}],
+            excluded=[{"id": "book_correlation", "reason": "it judges nothing in this version"}],
         )
     )
     problems = lib.plan_complaints(named.gates, named.excluded, book, FOLDS, 40)
@@ -1075,5 +1094,8 @@ def test_a_sleeve_book_is_offered_and_held_to_the_gates_that_judge_one() -> None
     ) in problems
     assert (
         "excluded.book_correlation: its library file does not declare that it judges a sleeve "
-        "book, so it was never yours to exclude"
+        "book, so a plan neither names nor excludes it"
     ) in problems
+    assert all("yours" not in lib.as_pinned(problem) for problem in problems), (
+        "a pinned plan's reader made no exclusion"
+    )

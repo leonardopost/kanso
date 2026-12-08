@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from kanso.criteria import Adjustment, CardRun, Fill, Trade, gates
+from kanso.criteria import Adjustment, CardRun, Fill, Trade, catalogue, gates
 from kanso.criteria.gates import entry_timing
 from kanso.criteria.gates.entry_timing import (
     ATTACHED,
@@ -412,6 +412,26 @@ def test_the_offsets_are_every_shift_that_moves_each_trade_off_itself() -> None:
     assert floor == 4, "the longest hold, three sessions, plus one"
     assert list(shifts) == list(range(4, 17))
     assert len(shifts) == 20 - 2 * floor + 1
+
+
+@pytest.mark.parametrize(("sessions", "spans"), [(20, 1), (20, 4), (126, 21)])
+def test_the_planner_is_told_the_draws_a_hold_leaves(sessions: int, spans: int) -> None:
+    """`meaningful_when` is the only thing that tells the planner the floor on `p` while it
+    chooses `max_p`, and a trade held across sessions takes draws from both ends of the
+    window: it once said `D` was about the sessions, which on 126 sessions and a trade held
+    across 21 is 85 draws, not 125, and a `max_p` of 0.01 no window of them can reach."""
+    told = catalogue()["entry_timing"].meaningful_when
+    days = weekdays(sessions)
+    closes = [10.0] * sessions
+    prices = folded(closes, days)
+    trade = place(round_trip(days, closes, 0, spans - 1), prices)
+
+    _, shifts = offsets([trade], len(prices.sessions))
+
+    assert told is not None
+    assert "p >= 1/(1+D), D = S - 2h + 1, S sessions, h the most one trade spans" in told
+    assert "D about the sessions" not in told
+    assert len(shifts) == sessions - 2 * spans + 1
 
 
 def test_offset_zero_reprices_the_subject_s_own_fills_as_the_runner_charged_them() -> None:

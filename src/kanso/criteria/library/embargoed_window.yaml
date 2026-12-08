@@ -3,7 +3,7 @@ kind: gate
 stage: cert
 books: true
 required: true
-meaningful_when: "The one out-of-sample test: the objective must stay positive past the embargo and keep a stated fraction of what research measured."
+meaningful_when: "The certification window, past the embargo: the objective must stay above zero and keep min_fraction of what research measured. forward_holdout asks the same of the forward window."
 params: {min_fraction: float}
 ranges: {min_fraction: [0.0, 1.0]}
 impl: kanso.criteria.gates.embargoed_window

@@ -61,8 +61,11 @@ retired or funded at a share its book holds.
 **A node flattens before every stop, so a stage always restarts flat.** Simulated execution
 keeps no position across a restart, and the alternative — a record claiming a book the new
 node does not hold — loses positions silently. Each redeploy therefore closes a window and
-realises its result into the record the paper and live gates read, which is also why a
-redeploy shortens the window those gates have to work with.
+realises its result into the record the paper and live gates read. The monitor joins every
+window a version has closed on a stage into one run (`kanso.monitor.realised`), and the next
+window resumes at the stage clock, so a redeploy shortens nothing those gates read: what it
+costs is the flatten at the seam and, for a version that declares no `warmup`, the sessions
+after it that its indicators spend filling.
 
 **Every window is a read of each version's forward window.** Every stage window reaches each
 version's forward window — deploy refuses one that does not — so every window is a read of it,

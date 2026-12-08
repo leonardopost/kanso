@@ -3333,7 +3333,7 @@ def _equity(
     ratio, on the cash the carry left and the end's holdings valued at the period's
     adverse extreme — a long at the lowest low, a short at the highest high, printed at or
     after the open since the previous end, whether or not the position was held at that
-    instant, so it is a floor like `max_hold`'s, and read in the shares held at the end
+    instant, so it is a floor, and read in the shares held at the end
     whatever split fell inside the period; a name that did not print is valued at its mark.
     Then the reset, at the first end of a new calendar month: the return is
     struck on the equity before the transfer, the transfer moves cash between the book
