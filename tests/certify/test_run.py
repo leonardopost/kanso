@@ -1558,6 +1558,35 @@ def test_under_touch_and_through_prints_are_a_signal_and_no_volume() -> None:
     assert evidence.lags == {("OTHER.XNAS", "trade"): 0.0}
 
 
+def test_a_print_its_terms_mark_not_lit_is_a_print_of_its_name_s_trade_series() -> None:
+    """A window read with its prints' terms hands the fold an `Unlit` for each print they mark
+    not lit, which no type is registered under: its delay and its notional are the trade
+    series' own, as the print it was."""
+    from nautilus_trader.model.enums import AggressorSide
+    from nautilus_trader.model.identifiers import TradeId
+
+    from kanso.nautilus.tape import Unlit
+
+    share = a_manual("OTHER.XNAS", {"currency": "USD", "price_increment": "0.01", "lot_size": "1"})
+    lit = a_print_of(share, 300, "10.00", 10)
+    late = int(lit.ts_init) + 3_600 * 1_000_000_000
+    unlit = Unlit(
+        lit.instrument_id,
+        Price.from_str("12.00"),
+        Quantity.from_int(100),
+        AggressorSide.SELLER,
+        TradeId("U-1"),
+        ts_event=late,
+        ts_init=late + 2_000_000_000,
+    )
+    evidence = run._Evidence(0, (share,), prints=True)
+
+    evidence.take([(unlit,), (lit,)])
+
+    assert evidence.lags == {("OTHER.XNAS", "trade"): 0.0}
+    assert evidence.daily_volume == {"OTHER.XNAS": [100 * 12.0 + 300 * 10.0]}
+
+
 def test_a_name_with_bars_beside_its_prints_is_read_from_the_bars_alone() -> None:
     """A day's bars already hold its prints' volume, so where both are carried the bars are
     the volume and the prints are not counted a second time."""

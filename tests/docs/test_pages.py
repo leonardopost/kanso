@@ -2267,10 +2267,11 @@ def test_the_pages_say_a_daily_close_under_charges_a_row_whose_rth_is_wider_than
 def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> None:
     costs = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
     assert (
-        "**`print_through` fills a resting limit only on a print through it, and a taker only"
+        "**`print_through` fills a resting limit on the prints that reach it once the size ahead"
         in (costs)
     )
-    assert "and by that print's own size, shared across the orders it reaches" in costs
+    assert "fills it by that print's own size, shared across the orders it reaches" in costs
+    assert "A print at its price fills it only once the size ahead of it there has traded" in costs
     assert "`print_through_whole` is the same rule with the other reading" in costs
     assert "so a buy limit never pays above its limit" in costs
     assert (
@@ -2281,7 +2282,7 @@ def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> No
         costs
     )
     delivery = prose(page("concepts.md"))
-    assert "**Under `print_through` only a print through a resting order fills it, and a taker" in (
+    assert "**Under `print_through` a resting order fills on the lit prints that reach it" in (
         delivery
     )
     assert "Where a sleeve sends no cancel the venue's rule is built not to part the two" in (
@@ -2294,6 +2295,61 @@ def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> No
     assert "133 of 4,456 market orders, 26 of them priced otherwise" in costs
     assert "a marketable limit's rest past the displayed size is not sized down" in costs
     assert "The quote in force is the last one the venue applied, until a print trades" in costs
+    assert (
+        "under the print rules at the seventh, eighth and ninth, as on the book, past the 500 the "
+        "quote showed ahead of it"
+    ) in delivery
+
+
+def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
+    """A print's terms move which prints fill a resting order and nothing else, and the pages say
+    what that leaves: a late print still moves the sleeve and the marks
+    (`tests/data/adapters/massive/test_conditions.py`), a record that amends a print is still
+    read as one, a print outside the quote ends it whatever its terms
+    (`tests/nautilus/test_tape.py::test_an_unlit_print_fills_nothing_and_moves_no_queue_and_
+    still_ends_the_quote`), so a card that rests no order reads a tape with terms as one without
+    (`tests/nautilus/backtest/test_print_terms.py`), and a stage reads a print as lit unless it
+    replays the catalog under a snapshot that pins the print's terms: the runner's `termed`,
+    which reads the catalog, is the one place a print is handed on unlit, so a broker's live
+    feed hands on none."""
+    adapters = prose(page("adapters.md"))
+    assert "Nor does `massive_trades` drop a print by its conditions" in adapters
+    assert "moves the sleeve and the marks like any other" in adapters
+    assert "a print outside the quote in force still ends it, whatever its terms" in adapters
+    assert "13,842 cancel and 1,804 correction records" in adapters
+    assert "Whether the request path serves such records was not measured" in adapters
+    costs = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
+    assert (
+        "a card that rests no order and takes no more than a quote shows reads a tape with terms "
+        "exactly as it reads one without"
+    ) in costs
+    assert "A live feed hands a stage plain prints, which it reads as lit" in costs
+    assert "only where the version's snapshot pins them over the stage's days" in costs
+    assert "fills more often on its stage than in its certificate" in costs
+    assert (
+        "so `research begin` refuses (exit 2) a name whose terms its snapshot pins over one of "
+        "the two and not the other"
+    ) in costs
+    assert (
+        "it is fed one series of a name's prints: read with their terms only where every version "
+        "reading the name's prints reads them so"
+    ) in costs
+    assert (
+        "a market order's rest past the displayed size — what the quote shows less what the "
+        "sleeve's earlier takers took from it — walks one increment"
+    ) in costs
+    concepts = prose(page("concepts.md"))
+    assert "`massive_print_terms` keeps both beside each print as `print_terms`" in concepts
+    assert "so no halt or reopening is told from the tape" in concepts
+    assert "a cross trade, which the reference lets set the last price, is not among them" in (
+        adapters
+    )
+    built = {
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "src" / "kanso").rglob("*.py")
+        if re.search(r"(?<!class )\bUnlit\(", path.read_text(encoding="utf-8"))
+    }
+    assert built == {"src/kanso/nautilus/backtest.py"}
 
 
 def test_no_page_says_nothing_kanso_loads_reaches_the_level_one_fill() -> None:
