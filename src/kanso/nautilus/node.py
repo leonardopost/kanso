@@ -697,12 +697,19 @@ def _window_data(
     On a restart that view holds the points after the clock and not the re-fed prefix,
     so the extraction marks a name that last printed in the prefix at nothing until it
     prints again; the first deploy's view holds the prefix and marks it at that print.
+
+    A name's prints are one series to the venue whichever versions read them, so they are read
+    with their terms only where every version reading them is — its snapshot pinning them over
+    its own days — and fed plain, each read as lit, for all of them where one is not
+    (`backtest.read_plain`).
     """
     instruments: dict[str, Any] = {}
     seen: dict[tuple[str, str], tuple[Any, ...]] = {}
     per_version: list[tuple[tuple[Any, ...], ...]] = []
+    bare = backtest.read_plain(requests, catalog)
     for request in requests:
-        found, groups = backtest.window_data(request, catalog)
+        found, read = backtest.window_data(request, catalog)
+        groups = backtest.plain(read, bare)
         for instrument in found:
             instruments.setdefault(str(getattr(instrument, "id", instrument)), instrument)
         kept = tuple(_since(group, after) for group in groups)

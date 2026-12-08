@@ -1785,16 +1785,24 @@ sessions of twenty names on 139 days of the vendor's flat files, 18.4 % of the 9
 prints were lit — 34.4 % of the shares — and 41.4 % traded off any exchange, prints no displayed
 order there could have been part of. A run reads a name's prints with their terms only when its
 snapshot pins them — a `print_terms` dataset serving every day each print dataset of the name it
-pins serves over the days a card is fed — so terms loaded after the snapshot move no card pinned
-to it. Every print of any other name is read as lit, and `research begin` names each such name
-(`docs/cli.md`). A print's terms reach the venue only from the catalog. A live feed hands a stage
-plain prints, which it reads as lit, since a broker's live trades carry no terms; and a stage that
-replays the catalog reads a name's prints with their terms only where the version's snapshot pins
-them over the stage's days, by the rule above, which a snapshot taken before those days were
-loaded does not. So on paper a resting order fills on off-exchange, odd-lot and late prints that a
-card whose snapshot pinned their terms never filled it on, and a version certified on a tape with
-terms fills more often on its stage than in its certificate. One certified on a snapshot that pins
-no terms read every print as lit in its cards too, and fills alike on both.
+pins serves over the days it is fed — so terms loaded after the snapshot move no card pinned to
+it. Every print of any other name is read as lit, and `research begin` names each such name
+(`docs/cli.md`). A card is fed the research window and its warmup, and the certificate that
+judges the run's best the certification window and its warmup, each read by that rule over its
+own days, so `research begin` refuses (exit 2) a name whose terms its snapshot pins over one of
+the two and not the other, naming the window short of them, before anything is pinned: its cards
+and its certificate would fill resting orders on different prints. Load the terms over both
+windows, each with its warmup. A print's terms reach the venue only from the catalog. A live feed
+hands a stage plain prints, which it reads as lit, since a broker's live trades carry no terms;
+and a stage that replays the catalog reads a name's prints with their terms only where the
+version's snapshot pins them over the stage's days, by the rule above, which a snapshot taken
+before those days were loaded does not. A stage's versions share one venue, as a book's members
+do, and it is fed one series of a name's prints: read with their terms only where every version
+reading the name's prints reads them so, and every print of the name read as lit, for all of
+them, where one does not. So on paper a resting order fills on off-exchange, odd-lot and late
+prints that a card whose snapshot pinned their terms never filled it on, and a version certified
+on a tape with terms fills more often on its stage than in its certificate. One certified on a
+snapshot that pins no terms read every print as lit in its cards too, and fills alike on both.
 
 Four parts of a taker rule that waits for the first quote at or after its delay and sizes a
 clip down to the displayed size are approximated: a

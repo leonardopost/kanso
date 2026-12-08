@@ -2634,7 +2634,8 @@ and a market order sent during a halt fills against the quote in force under `to
 `through`; the print rules refuse it once a print trades outside the quote. `massive_trades`
 keeps neither a print's exchange nor its conditions; `massive_print_terms` keeps both beside each
 print as `print_terms` (`docs/adapters.md`), which the venue reads for which prints may fill a
-resting order and for nothing else, so a reopening print is not told from any other, and a
+resting order and for nothing else, so no halt or reopening is told from the tape: a reopening
+print, unlit where its terms are held, fills no resting order and ends nothing a halt would. A
 sleeve that must not short into the restriction withholds shorts under a rule of its own from
 the prior close.
 
@@ -2661,9 +2662,9 @@ runner and on both code paths: 500 shown on the bid, an order of 300 joining it,
 sellers' prints of 100 a second apart fill the order at the seventh, eighth and ninth prints;
 the top-of-book venue a hypothesis without `book` gets fills the same order at the second,
 third and fourth under `touch`, credited with what stood ahead of it, and under the print rules
-at the sixth, seventh and eighth, past the 500 the quote showed ahead of it — though under
-`touch` a print or a quote beyond the order fills all of it, when it is the best-priced order
-the point reaches. `kanso doctor` checks both engine facts.
+at the seventh, eighth and ninth, as on the book, past the 500 the quote showed ahead of it —
+though under `touch` a print or a quote beyond the order fills all of it, when it is the
+best-priced order the point reaches. `kanso doctor` checks both engine facts.
 
 **Under `depth` the strategy sees the book its account would, and the venue every change.**
 Without the key a sleeve is handed each change to the book as the venue is. With it

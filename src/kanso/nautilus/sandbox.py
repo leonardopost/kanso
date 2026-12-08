@@ -98,8 +98,9 @@ it past the size ahead of it or through it (`kanso.nautilus.venue`, `kanso.nauti
 data can still differ: a broker's live feed hands every print on as a plain one, which the venue
 reads as lit, and a replay of the catalog reads terms only where the version's snapshot pins
 them over the stage's days, which a snapshot taken before those days were loaded never does,
-where a card reads the terms its snapshot pins; so a version certified on a tape with terms
-fills more often here than in its certificate.
+and, where versions on the stage share a name, only where every one of them reads them
+(`kanso.nautilus.backtest.read_plain`), where a card reads the terms its snapshot pins; so a
+version certified on a tape with terms fills more often here than in its certificate.
 
 Engine facts this module relies on (nautilus_trader 1.231.0):
 

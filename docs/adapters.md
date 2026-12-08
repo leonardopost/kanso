@@ -403,12 +403,13 @@ have been part of. Under the print rules only a lit print fills a resting order 
 queue ahead of one (`docs/workspace.md`, `limit_fill`). A print is lit when it was not
 reported to a FINRA trade reporting facility (exchange 4, or a `trf_id`); when each of its
 conditions is one the vendor's reference lets set the consolidated last price, or an
-indicator it gives no update rule, and none marks an auction, official open or close, cross,
-cash, next-day, prior-reference, sold-last, out-of-sequence, average-price, contingent or
-stock-option print; when it is not one of the vendor's correction records; when it is priced
-in whole cents; and when the tape carried it within a second of the participant's own
-instant. The reference is `/v3/reference/conditions?asset_class=stocks&data_type=trade` as it
-answered on 2026-10-28, which the suite holds. Measured on the vendor's flat files of 139
+indicator it gives no update rule, and none marks an auction, official open or close, cash,
+next-day, prior-reference, sold-last, out-of-sequence, average-price, contingent or
+stock-option print (a cross trade, which the reference lets set the last price, is not among
+them); when it is not one of the vendor's correction records; when it is priced in whole
+cents; and when the tape carried it within a second of the participant's own instant. The
+reference is `/v3/reference/conditions?asset_class=stocks&data_type=trade` as it answered on
+2026-10-28, which the suite holds. Measured on the vendor's flat files of 139
 sessions of twenty names by an independent derivation of these rules, which also keeps a print
 to the regular session, 18.4 % of the 992.5 million prints in the session were lit, 34.4 % of
 the shares; 41.4 % of them traded off any exchange and 67.6 % were odd lots, and 16,991 prints

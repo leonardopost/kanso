@@ -243,6 +243,7 @@ LIT_ROW: dict[str, Any] = {
     [
         ({}, True),
         ({"conditions": [57]}, True),
+        ({"conditions": [9]}, True),
         ({"correction": 8}, True),
         ({"exchange": conditions.TRF_EXCHANGE}, False),
         ({"trf_id": 202}, False),
@@ -259,10 +260,10 @@ LIT_ROW: dict[str, Any] = {
 )
 def test_each_rule_alone_keeps_a_print_off_the_lit_tape(change: dict[str, Any], lit: bool) -> None:
     """An exchange's regular-way print in whole cents carried within the second is lit; an
-    indicator and a later mark leave it so; a facility's print, an odd lot, an extended-hours
-    or closing print, a code the reference does not list, a correction record, a sub-penny
-    price, a price that is no number and a print carried more than a second late each make it
-    not lit."""
+    indicator, a cross trade and a later mark leave it so; a facility's print, an odd lot, an
+    extended-hours or closing print, a code the reference does not list, a correction record, a
+    sub-penny price, a price that is no number and a print carried more than a second late each
+    make it not lit."""
     row = {**LIT_ROW, **change}
     assert conditions.lit(row, row["participant_timestamp"], row["sip_timestamp"]) is lit
 

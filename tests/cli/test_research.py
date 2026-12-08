@@ -29,6 +29,7 @@ from tests.own_bar_size import card_remedy
 
 from .conftest import (
     BETTER,
+    CERTIFICATION,
     FIRST,
     FLAT,
     HYP_ID,
@@ -36,6 +37,7 @@ from .conftest import (
     INSTRUMENT,
     RAISING,
     READING,
+    RESEARCH,
     REVERTING,
     WEAK,
     at,
@@ -127,6 +129,85 @@ def test_begin_names_each_name_whose_prints_carry_no_terms_under_a_print_rule(
     assert f"no print terms held for {INSTRUMENT}" in shown.stdout
     assert document["prints_without_terms"] == [INSTRUMENT]
     assert begun["prints_without_terms"] == [INSTRUMENT]
+
+
+def load_terms(root: Path, span: tuple[date, date]) -> None:
+    """A `print_terms` dataset of the instrument serving every day of `span`, one point a day."""
+    from nautilus_trader.model.identifiers import InstrumentId
+
+    from kanso.data import catalog
+    from kanso.data.loader import DatasetRef
+    from kanso.data.types import PrintTerms
+
+    name = InstrumentId.from_str(INSTRUMENT)
+    days = [date.fromordinal(n) for n in range(span[0].toordinal(), span[1].toordinal() + 1)]
+    points = [
+        PrintTerms(
+            instrument_id=name,
+            trade_id=f"T{day:%Y%m%d}",
+            exchange="11",
+            conditions="",
+            lit=True,
+            ts_event=day_start_ns(day) + 16 * 3_600 * 1_000_000_000,
+            ts_init=day_start_ns(day) + 16 * 3_600 * 1_000_000_000,
+        )
+        for day in days
+    ]
+    ref = DatasetRef(
+        dataset_id="",
+        instrument=INSTRUMENT,
+        type="print_terms",
+        resolution=None,
+        span=span,
+        adjusted=False,
+        publication="realtime",
+    )
+    catalog.write(find(root), points, ref=ref, source="synthetic")
+
+
+@pytest.mark.parametrize(
+    ("spans", "short"),
+    [
+        ((RESEARCH,), "certification"),
+        ((CERTIFICATION,), "research"),
+        ((RESEARCH, CERTIFICATION), None),
+    ],
+)
+def test_begin_refuses_a_name_whose_terms_the_snapshot_pins_over_one_window_alone(
+    runner: CliRunner, loaded: Path, spans: tuple[tuple[date, date], ...], short: str | None
+) -> None:
+    """A card reads the research window and a certificate the certification window, each with
+    the terms its snapshot pins over its own days: terms over one window alone would card the
+    run under one fill rule and certify it under another, so the begin is refused before
+    anything is pinned, naming the window short of them. Over both, the name reads its terms
+    everywhere and is not named."""
+    spec = write_spec(loaded, "tape.yaml", types=["quote", "trade"])
+    assert (
+        at(runner, loaded, "data", "load", "--loader", "synthetic", "--spec", spec).exit_code == 0
+    )
+    for span in spans:
+        load_terms(loaded, span)
+    assert at(runner, loaded, "data", "snapshot").exit_code == 0
+    costs = {**HYPOTHESIS_COSTS, "spread": "quotes", "latency_ms": 5}
+    path = write_hypothesis(
+        loaded, TICK_FLAT, resolution="tick", data_requirements=["quote", "trade"], costs=costs
+    )
+    assert at(runner, loaded, "hyp", "add", path).exit_code == 0
+    classify(loaded)
+
+    result = at(runner, loaded, "research", "begin", HYP_ID, "--json")
+
+    if short is None:
+        assert result.exit_code == Exit.OK, result.stdout
+        assert payload(result)["prints_without_terms"] == []
+        return
+    assert result.exit_code == Exit.PRECONDITION, result.stdout
+    refused = payload(result)
+    assert f"{INSTRUMENT} (none over the {short} window or its warmup)" in refused["error"]
+    assert "kanso data snapshot" in refused["remedy"]
+    assert not lane(loaded).exists()
+    with StateStore(find(loaded).path("state.db")) as store:
+        assert not store.events(kind="run_begun", subject=HYP_ID)
 
 
 def test_a_run_on_bars_says_nothing_of_print_terms(runner: CliRunner, registered: Path) -> None:

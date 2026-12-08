@@ -2295,6 +2295,10 @@ def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> No
     assert "133 of 4,456 market orders, 26 of them priced otherwise" in costs
     assert "a marketable limit's rest past the displayed size is not sized down" in costs
     assert "The quote in force is the last one the venue applied, until a print trades" in costs
+    assert (
+        "under the print rules at the seventh, eighth and ninth, as on the book, past the 500 the "
+        "quote showed ahead of it"
+    ) in delivery
 
 
 def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
@@ -2323,11 +2327,23 @@ def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
     assert "only where the version's snapshot pins them over the stage's days" in costs
     assert "fills more often on its stage than in its certificate" in costs
     assert (
+        "so `research begin` refuses (exit 2) a name whose terms its snapshot pins over one of "
+        "the two and not the other"
+    ) in costs
+    assert (
+        "it is fed one series of a name's prints: read with their terms only where every version "
+        "reading the name's prints reads them so"
+    ) in costs
+    assert (
         "a market order's rest past the displayed size — what the quote shows less what the "
         "sleeve's earlier takers took from it — walks one increment"
     ) in costs
     concepts = prose(page("concepts.md"))
     assert "`massive_print_terms` keeps both beside each print as `print_terms`" in concepts
+    assert "so no halt or reopening is told from the tape" in concepts
+    assert "a cross trade, which the reference lets set the last price, is not among them" in (
+        adapters
+    )
     built = {
         path.relative_to(ROOT).as_posix()
         for path in (ROOT / "src" / "kanso").rglob("*.py")

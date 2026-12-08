@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import pytest
 from nautilus_trader.model.data import QuoteTick, TradeTick
@@ -365,3 +366,43 @@ def test_a_print_series_is_one_series_to_a_shared_feed_whether_it_begins_lit_or_
 
     assert [type(group[0]).__name__ for group in (whole, cut)] == ["TradeTick", "Unlit"]
     assert _group_key(whole) == _group_key(cut) == ("TradeTick", INSTRUMENT)
+
+
+def test_a_shared_venue_is_fed_a_name_s_prints_plain_where_one_sharer_reads_no_terms(
+    tmp_path: Path, request_for, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stage's versions and a book's members share one venue, which is fed one series of a
+    name's prints. One on a snapshot that pins their terms and one on a snapshot that does not
+    are both fed every print as lit, whichever comes first; two that both read the terms are
+    fed them."""
+    from datetime import UTC, datetime
+
+    from kanso.nautilus import book
+    from kanso.nautilus.node import _window_data
+    from kanso.schemas import SharedBook
+
+    root = catalog(tmp_path / "catalog", [*tape(), *terms(READINGS)], [instrument()])
+    rule = taped("print_through")
+    read = pinned(root, request_for(RESEARCH, source=POSTING, hypothesis_=rule), TAPED)
+    bare = request_for(RESEARCH, source=POSTING, hypothesis_=rule)
+    handed: list[Any] = []
+    monkeypatch.setattr(book, "execute_book", lambda _b, _m, _i, groups: handed.extend(groups))
+    shared = SharedBook.model_validate(
+        {"capital": 100_000.0, "leverage": {"rth": 4}, "rank_key": "net_per_trade_bp", "k_min": 1}
+    )
+
+    def fed(requests: list[RunRequest]) -> tuple[list[str], list[str]]:
+        joined = datetime(2024, 1, 1, tzinfo=UTC)
+        members = [
+            book.BookMember(id=f"m{n}", version=1, joined_at=joined, request=each)
+            for n, each in enumerate(requests)
+        ]
+        handed.clear()
+        book.run_book(shared, members, root)
+        stage = kinds((_window_data(requests, root).points,))
+        return stage, kinds(tuple(group for held in handed for group in held))
+
+    assert fed([read, bare]) == fed([bare, read]) == (["TradeTick"] * 4, ["TradeTick"] * 8)
+    stage, members = fed([read, read])
+    assert stage == ["TradeTick", "Unlit", "TradeTick", "TradeTick"]
+    assert members == stage * 2

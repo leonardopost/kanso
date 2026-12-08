@@ -18,8 +18,9 @@ A print is lit when every one of these holds, each measured on the vendor's own 
   price (`updates_open_close`), or an indicator the reference gives no update rule — an odd lot,
   an average-price, a derivatively priced, a prior-reference, an extended-hours or an
   out-of-sequence print does not — and none is a print kanso does not count as regular-way
-  (`IRREGULAR`), the auction, official open and close, cross, cash and next-day prints among
-  them; a code the reference does not list is not lit;
+  (`IRREGULAR`), the auction, official open and close, cash and next-day prints among them (a
+  cross trade, which the reference lets set the last price, is not); a code the reference does
+  not list is not lit;
 * it is a print and not the vendor's later record of one: its correction code is not one of
   `RECORDS`;
 * it is priced in whole cents, as a displayed order is;

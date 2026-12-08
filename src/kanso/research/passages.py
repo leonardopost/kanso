@@ -52,8 +52,9 @@ and `recover` — a decision written only where the stall was decided does not."
 
 WITHOUT_TERMS: Final = "prints_without_terms"
 """The key a `run_begun` passage carries under a print rule: each name the run asks for prints
-whose terms its snapshot does not hold on every day of the research window, so that its
-resting orders fill on every print the tape holds, each read as lit."""
+whose terms its snapshot does not hold on every day of the research window and its warmup, nor
+so of the certification window and its warmup, which `research begin` holds to read alike, so
+that its resting orders fill on every print the tape holds, each read as lit."""
 
 Passage = tuple[str, dict[str, object]]
 """One passage as read back: its kind and its detail."""

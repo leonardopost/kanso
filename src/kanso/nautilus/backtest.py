@@ -215,6 +215,8 @@ __all__ = [
     "execute",
     "handed_down",
     "main",
+    "plain",
+    "read_plain",
     "run",
     "run_subprocess",
     "run_subprocesses",
@@ -1227,6 +1229,49 @@ def termed(
             print_.ts_init,  # type: ignore[attr-defined]
         )
     return tuple(out)
+
+
+def read_plain(requests: Sequence[RunRequest], catalog_path: Path) -> frozenset[str]:
+    """The names whose prints a venue `requests` share is fed plain: each that one of them asks
+    for `trade` and reads without terms (`_with_terms`, over its own span). A shared venue is
+    fed one series of a name's prints, so it reads their terms only where every request that
+    reads the name's prints reads them with terms; where one does not, each reads every print
+    of the name as lit (`plain`)."""
+    bare: set[str] = set()
+    for request in requests:
+        read = _with_terms(request, catalog_path)
+        bare.update(
+            name
+            for name in request.hyp.universe
+            if "trade" in request.hyp.required_of(name) and name not in read
+        )
+    return frozenset(bare)
+
+
+def plain(
+    groups: Sequence[Sequence[object]], names: frozenset[str]
+) -> tuple[tuple[object, ...], ...]:
+    """`groups` with each `Unlit` print of `names` handed on as the plain print it was."""
+
+    def lit(point: Any) -> object:
+        if type(point) is not Unlit:
+            return point
+        return TradeTick(
+            point.instrument_id,
+            point.price,
+            point.size,
+            point.aggressor_side,
+            point.trade_id,
+            point.ts_event,
+            point.ts_init,
+        )
+
+    return tuple(
+        tuple(map(lit, group))
+        if group and isinstance(group[0], TradeTick) and str(group[0].instrument_id) in names
+        else tuple(group)
+        for group in groups
+    )
 
 
 def _columns(
