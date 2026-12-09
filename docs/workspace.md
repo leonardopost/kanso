@@ -2348,6 +2348,36 @@ close read a US regular session as `span: "09:31-16:01"`, the 09:31 bar its firs
 bar its last, where `"09:30-16:00"` would read the pre-market 09:30 bar and drop the closing
 one. A condition's open and close are those two bars.
 
+**A split name is read in the shares held at the window's end.** The catalog keeps each price
+as it was published, in the share count of the instant it was printed at, so a leg whose
+instrument's definition schedules a split (`override.info.splits`, the split schedule under
+`instruments.yaml` below) holds two counts either side of its ex-date. A screen divides every
+price, bid and ask of such a leg printed before a split that takes effect by the window's end by
+that split's ratio — the product of them where several — so every leg is the series a vendor
+calls split-adjusted, and a price printed after the last of them is read as printed. A split is
+dated by the instant its point was printed at, its `ts_event`, so an eve's bar stamped at the
+midnight that opens the ex-date is the old count's however late it was published. In each
+measure:
+
+- `condition`: a period across the ex-date — `close → close`, `open → open`, `close → open` —
+  returns what a holder made through it and never the split, and so does the hold
+  `benchmark: hold` sets the positions against.
+- `lead_lag`, `response` and `catch_up` take their returns inside one session, and a session
+  can hold an ex-date only when its hours cross the listing's own midnight — under `overlap`, a
+  US listing's post-market falls in the next UTC day — and is read in one count there too. A
+  spread's hedge fitted on log levels across sessions and a catch-up's beta are fitted on the
+  restated series, so a split moves neither; a basket, a spread and a gap are levels of the
+  restated legs.
+- The hurdle strikes each fill at the price as printed: a per-share commission or fee and a tick
+  of slippage are fractions of the price a fill actually pays, so a fill before the split pays
+  them on the share it would have bought then. A charge in basis points, and half a spread read
+  off the leg's own quotes, are the same in either count.
+
+A split the definition does not declare is read as a move, as it is by a card. Results recorded
+before kanso read splits so are wrong for any instrument that split inside their window; the
+measure library's version a result is keyed by digests the code that measures, so running the
+screen again records a new result beside the old one.
+
 ## `models.yaml`
 
 The LLM register and the routing table, and yours entirely. It holds **model ids, providers,
@@ -2735,6 +2765,10 @@ SOXS's one-for-five of 2011-02-24: a week whose low was a pre-split print of 10.
 638 shares bought after the split at 53.51, valued them at 10.19 and read a ratio of -55.39%;
 in one count the low is 50.95 and the ratio 68.92%. `corporate_actions` plays no part in it,
 and in nothing else at run time.
+
+A screen reads a split name the same way across its window: every price in the shares held at
+the window's end, so a return or a fit is never taken between two counts, and every fill's
+charges struck at the price it was printed at (`screens/<id>/` above).
 
 The schedule is applied by the simulated venue rather than by a strategy, and no researched
 `strategy.py` can read it: it names every split of the instrument's life, including ones
