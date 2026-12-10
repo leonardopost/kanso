@@ -31,9 +31,10 @@ drift it gave up.
    trip; where the cell's sessions do have one — a state undefined, a session another cell of a
    circular family lacks — the hold pays at the gap as the positions do, so a cell held long
    close to close throughout is the hold, fill for fill.
-3. **Sharpe, as the toolbox defines it.** Of fixed-notional equity changes — a card's hold
-   keeps its quantity instead — annualised at a zero risk-free rate, `mean / sd × √A` with one
-   degree of freedom, `A` the held sessions per year of the window
+3. **Sharpe, as the toolbox defines it.** Of equity changes per unit of notional — the
+   footing `wf_sharpe_vs_hold` reads a card on, its strategy per unit of the room it is sized
+   off and its hold per unit of its equity — annualised at a zero risk-free rate,
+   `mean / sd × √A` with one degree of freedom, `A` the held sessions per year of the window
    (`kanso.criteria.quantities`); zero for a series that does not vary.
    `difference` is the positions' less the hold's, and its error is the paired one by Memmel's
    correction of Jobson–Korkie, widened for serial correlation, as `wf_sharpe_vs_hold`'s is.

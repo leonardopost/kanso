@@ -6,7 +6,38 @@ period scores zero and every fold weighs the same however much it holds. A relat
 objective is the same statistic differenced fold by fold against the host's run, and a
 benchmark objective is the same pairing against a benchmark the hypothesis declares — a
 hold of its first leg, produced by the runner over the same window, data, costs and book —
-so a strategy that only rode the market it trades scores nothing.
+so a strategy long all its room in the market it trades, and nothing else, scores nothing.
+
+**A benchmark objective reads the hold sized as the strategy is sized.** An entry is sized off
+the room — the lesser of the capital and the balance — so once a strategy's balance passes its
+capital its positions stop growing, while the hold keeps the quantity it bought and its book
+compounds. Their changes in the account currency are therefore not comparable: the hold's late
+periods, on a book several times the capital, carry most of its variance, and its Sharpe falls
+for that alone. Measured in December 2026 on a card timing a leveraged ETF over fourteen years
+of weeks, the strategy read 0.79 in the currency to the hold's 0.46, ahead in nine folds of
+twelve — the timing it was rewarded for was the hold's compounding. So the strategy is read on
+its room and the hold on its equity (`quantities.on_room`, `on_equity`): per unit of room, a
+book long all its room every period earns what the hold earns on its equity, whatever its room
+has become, and the two Sharpes differ by what the strategy did with the room and nothing
+else. On that card the strategy read 0.79 on its room to the hold's 0.89 on its equity, 0.10
+under it and ahead in five folds. Each run is read so once, by `basis` for a run the objective
+scores and by `against_basis` for the hold, wherever the objective is read: its folds, its
+metric and error, the benchmark's level a bootstrap band is moved by, the keep rule's
+difference of two cards and the reality check's atoms. Every other objective reads the
+currency changes as the runner struck them.
+
+Reading both on their equity was the other way, and leaves a book that is only ever long its
+room above the hold: once its balance passes the capital it holds less of its equity after
+every gain, and over a fold that cut its size after the fold's early gains and kept it through
+what followed reads the higher Sharpe — 0.10 over the hold on that card's own path, re-sized
+every week, where on its room it reads exactly nothing. What reading on the room gives up is a
+strategy that buys once and keeps what it bought, as the hold does: its position grows past
+the room it was sized off and is read as that much more at work, 0.35 under the hold on the
+same card. That is the known limitation; a position held well past its room for long is read
+as carrying more risk per unit of room than one re-sized at each entry, which it does. Its
+other face is size: a share of the room rescaled reads the same Sharpe, but a fixed quantity or
+notional rescaled is read on its own equity wherever that falls below the capital, and the
+keep rule tells the two books apart there.
 
 **The standard error is the error of that mean, read off the series it is a mean of.** It
 used to be the spread of the fold values themselves — four numbers, three degrees of
@@ -76,6 +107,8 @@ from kanso.criteria.quantities import (
     long_run_factor,
     mean,
     moments,
+    on_equity,
+    on_room,
     sharpe,
     sharpe_difference_variance,
     sharpe_variance,
@@ -110,6 +143,18 @@ class Objective(Protocol):
     id: ClassVar[str]
     mode: ClassVar[str]
     statistic: ClassVar[str]
+
+    def basis(self, run: CardRun) -> CardRun:
+        """A run this objective scores — a card's, a trial's, either side of a difference of
+        two cards — as it reads it: the run itself, or for an objective measured against a
+        benchmark its returns on its room (`quantities.on_room`)."""
+        ...
+
+    def against_basis(self, run: CardRun) -> CardRun:
+        """The run this objective is differenced against, as it reads it: a host's run itself,
+        and a benchmark's hold its returns on its equity (`quantities.on_equity`). Every
+        reading of the objective reads each run through one of the two, once."""
+        ...
 
     def fold_values(
         self,
@@ -157,6 +202,12 @@ class _FoldObjective:
     mode: ClassVar[str]
     statistic: ClassVar[str]
 
+    def basis(self, run: CardRun) -> CardRun:
+        return on_room(run) if self.mode == BENCHMARK else run
+
+    def against_basis(self, run: CardRun) -> CardRun:
+        return on_equity(run) if self.mode == BENCHMARK else run
+
     def fold_values(
         self,
         run: CardRun,
@@ -164,7 +215,7 @@ class _FoldObjective:
         host: CardRun | None = None,
         benchmark: CardRun | None = None,
     ) -> tuple[float, ...]:
-        against = None if self.mode == ABSOLUTE else _against(self, host, benchmark)
+        run, against = self._read(run, host, benchmark)
         return self._values(run.folds(folds), () if against is None else against.folds(folds))
 
     def compute(
@@ -174,11 +225,18 @@ class _FoldObjective:
         host: CardRun | None = None,
         benchmark: CardRun | None = None,
     ) -> tuple[float, float]:
-        against = None if self.mode == ABSOLUTE else _against(self, host, benchmark)
+        run, against = self._read(run, host, benchmark)
         own = run.folds(folds)
         other = () if against is None else against.folds(folds)
         each = VARIANCES[self.statistic](run, own, against, other)
         return mean(self._values(own, other)), sqrt(fsum(each)) / folds
+
+    def _read(
+        self, run: CardRun, host: CardRun | None, benchmark: CardRun | None
+    ) -> tuple[CardRun, CardRun | None]:
+        """The run and the run it is differenced against, each as this objective reads it."""
+        against = None if self.mode == ABSOLUTE else _against(self, host, benchmark)
+        return self.basis(run), None if against is None else self.against_basis(against)
 
     def _values(self, own: Folds, other: Folds) -> tuple[float, ...]:
         measure = STATISTICS[self.statistic]
@@ -383,12 +441,14 @@ def benchmark_level(objective: Objective, folds: int, benchmark: CardRun | None)
 
     Zero for an objective that measures no benchmark. A resampling of the strategy's own
     trades knows nothing of the benchmark, so this is the constant it is moved by to read
-    in the objective's units: the strategy's statistic less the hold's.
+    in the objective's units: the strategy's statistic less the hold's, the hold read as the
+    objective reads it (`against_basis`).
     """
     if objective.mode != BENCHMARK:
         return 0.0
     measure = STATISTICS[objective.statistic]
-    return mean(tuple(measure(fold) for fold in _against(objective, None, benchmark).folds(folds)))
+    held = objective.against_basis(_against(objective, None, benchmark))
+    return mean(tuple(measure(fold) for fold in held.folds(folds)))
 
 
 def measures_benchmark(hyp: Hypothesis) -> bool:
@@ -431,7 +491,8 @@ class _MarginalNetEdgeBps(_FoldObjective):
 
 
 class _WfSharpeVsHold(_FoldObjective):
-    """The run's fold-wise Sharpe minus the benchmark hold's, fold by fold."""
+    """The run's fold-wise Sharpe minus the benchmark hold's, fold by fold: the run's returns on
+    its room, the hold's on its equity."""
 
     id = "wf_sharpe_vs_hold"
     mode = BENCHMARK
@@ -497,12 +558,14 @@ def difference(
     same instants, and summed as two independent errors where they did not.
 
     Two runs scored against one host or one hold carry the same host's or hold's part in
-    each number, which cancels, so this is the difference of their metrics in every mode.
+    each number, which cancels, so this is the difference of their metrics in every mode:
+    each run read as the objective reads a run it scores (`basis`).
     A difference of two Sharpes is widened for the serial correlation of its own influence
     as well as each run's (`_sharpe_variances`), as a contribution's and an edge's are for
     their differences'.
     """
     marginal = _MARGINAL[objective.statistic]
+    run, other = objective.basis(run), objective.basis(other)
     if objective.statistic != "sharpe":
         return marginal.compute(run, folds, other)
     each = _sharpe_variances(run, run.folds(folds), other, other.folds(folds), influence=True)

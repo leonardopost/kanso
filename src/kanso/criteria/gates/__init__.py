@@ -1978,8 +1978,10 @@ class _Bootstrap:
     reach above zero — a band that lies at or below zero says the population carries no
     edge in whatever order it arrives, and a drawdown inside the limit does not make that a
     pass. For an objective measured against a benchmark the statistic is less what the
-    benchmark scored on the same statistic over the same folds: a hold has no trades of its
-    own to resample, and the band has to be one of differences.
+    benchmark scored on the same statistic over the same folds, read as the objective reads
+    it (`benchmark_level`): a hold has no trades of its own to resample, and the band has to be
+    one of differences. The strategy's trades are each sized off the room at their entry, so
+    their P&L is already what the objective reads the strategy on, its returns on its room.
 
     The band is composition's `ci90`. It is a confidence band of the certification
     window's statistic, not the band a paper window of another length is judged against:

@@ -5,7 +5,7 @@ applies:
   benchmark: true
   horizon: {min: 1d}
 priority: 15
-meaningful_when: "The hypothesis declares a benchmark: fold-wise Sharpe minus that of holding the first leg, run by the same runner (never exited, no max_hold)."
+meaningful_when: "The hypothesis declares a benchmark: fold-wise Sharpe on the room an entry is sized off, minus that of holding the first leg on its own equity, run by the same runner (never exited)."
 params: {min_delta: float, k_se: float}
 ranges: {min_delta: [0.0, .inf], k_se: [0.5, 3.0]}
 impl: kanso.criteria.objectives.wf_sharpe_vs_hold

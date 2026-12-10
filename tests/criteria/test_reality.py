@@ -80,13 +80,18 @@ def test_a_resample_reads_a_trial_as_the_objective_does(
 ) -> None:
     """On the identity resample, every row's estimate and error is `objective.compute`'s, fold
     arithmetic, Mertens and Memmel, the period-by-period influences and the long-run factor
-    included."""
+    included, each run's atoms read off the run as the objective reads it (`basis`,
+    `against_basis`), as `records.trial_series` reads them."""
     objective = REGISTRY[objective_id]
     run, host = a_run(periods, periods + folds, sparse=sparse), a_run(periods, 7 * periods)
     grid = layout(run, folds)
     assert grid is not None
-    own = atoms(objective.statistic, run, grid)
-    against = None if objective.mode == "absolute" else atoms(objective.statistic, host, grid)
+    own = atoms(objective.statistic, objective.basis(run), grid)
+    against = (
+        None
+        if objective.mode == "absolute"
+        else atoms(objective.statistic, objective.against_basis(host), grid)
+    )
     assert own is not None
 
     estimate, error = measure(objective.statistic, own[None], against, grid)

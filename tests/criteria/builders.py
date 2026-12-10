@@ -8,6 +8,7 @@ day.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -135,6 +136,18 @@ def build_run(
         worst_ratio=worst_ratio,
         held=holdings,
     )
+
+
+def sized_as(hold: CardRun) -> CardRun:
+    """A strategy long all its room every period in the market `hold` holds: each period it
+    earns the hold's return on its equity on the lesser of the capital and its own equity, as
+    kanso sizes an entry, over the same periods."""
+    room, made = hold.capital, []
+    for change, base in zip(hold.returns, (hold.capital, *hold.equity), strict=False):
+        made.append(min(hold.capital, room) * change / base)
+        room += made[-1]
+    equity = tuple(hold.capital + sum(made[: i + 1]) for i in range(len(made)))
+    return replace(hold, returns=tuple(made), equity=equity)
 
 
 def book(id_: str, run: CardRun, returns: tuple[float, ...]) -> DeployedBook:

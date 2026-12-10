@@ -465,8 +465,9 @@ the drift it gave up. A `condition` measure that declares `benchmark: hold` asks
 cell beside its contrast — of a test held a day or more, the question a lane scored on
 `wf_sharpe_vs_hold` is asked, whose hold never sells — and a verdict then judges the cell by it
 in place of the contrast's p and sign. The positions make, each held session, their period's simple
-return times their side — the change in equity of one unit of notional re-sized each session, a
-fixed-notional series where a card's hold keeps its quantity — less the
+return times their side — the change in equity of one unit of notional re-sized each session,
+the footing a card's `wf_sharpe_vs_hold` reads its strategy on, per unit of the room it is sized
+off, and its hold on, per unit of its equity — less the
 fills they made there: a position's entry on its first session
 and its exit on its last, the fills its round trip is, crossing the touch on a quoted follower.
 The hold makes the follower's close-to-close simple return each of the same sessions, whatever the
@@ -1996,8 +1997,13 @@ errors of the card — ten times as many for a tenth more. A contribution lane c
 climb in size to what the hypothesis lets a card hold — under a `sizing` rule its
 `max_position_pct` and `max_leverage` of the book, otherwise what its card gates admit — and
 the keep rule does not stop it, because the objective the hypothesis is scored on counts the
-larger book as the better one; a ceiling on size is the hypothesis's to state. A Sharpe, a
-Sharpe over a hold and a per-trade edge do not move with size.
+larger book as the better one; a ceiling on size is the hypothesis's to state. A Sharpe and a
+per-trade edge do not move with size, and nor does a Sharpe over a hold with a size that is a
+share of the room, as an entry that asks for no quantity takes its whole room. A fixed quantity
+or notional rescaled is read on its own equity wherever that falls below the capital, the
+larger book's further down, and reads a Sharpe over a hold of its own there — the known
+limitation of reading a strategy on its room (`docs/constructs.md`), which
+`tests/research/test_keep.py` holds beside the tie.
 
 **Equal is not better, to the last bit.** A difference within a billionth of the larger of the
 two metrics and the card's own error is one number computed twice, and no keep at any bar,

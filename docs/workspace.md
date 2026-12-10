@@ -1019,7 +1019,10 @@ window, snapshot, venue model, costs, splits, capital, sizing budget, warmup and
 policy, with every order in the warmup dropped like the strategy's — and never gated by `max_hold`, because it
 is a benchmark rather than a card. Classification is then offered `wf_sharpe_vs_hold` instead
 of `wf_sharpe_net` (`docs/constructs.md`): the strategy's fold-wise Sharpe minus the hold's,
-fold by fold, with the paired error of a difference of Sharpes on the same periods. The hold is run on every
+fold by fold, with the paired error of a difference of Sharpes on the same periods — the
+strategy's of its returns on the room an entry is sized off, the lesser of the capital and its
+equity, and the hold's of its returns on its own equity, since it keeps what it bought and its
+book compounds where the strategy's positions stop growing at the capital. The hold is run on every
 path that measures the objective — each card of a run (once per run, in a child of the lane
 as a card is, then reused), both
 certification windows (a `param_plateau` perturbation moves the strategy and never the

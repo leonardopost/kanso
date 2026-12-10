@@ -231,7 +231,9 @@ class CardRun:
     `returns[i]` is the mark-to-market equity change over the period ending at
     `period_ends_ns[i]`, in the account currency, and `equity[i]` is the equity at that
     instant — cash plus positions marked at the period's last price. The three series are
-    parallel and ordered; `capital` is the equity the window opened at.
+    parallel and ordered; `capital` is the equity the window opened at, and a span `between`
+    cuts keeps it, since a contribution and a drawdown are read on the capital wherever they
+    are read.
 
     `held` is that last sum before it was taken: what each instrument was worth at each
     period end. It is what a size gate has to read, because the two notionals a run
@@ -272,6 +274,14 @@ class CardRun:
     harness's record nothing read, and for a run recorded before runs kept it. It is a record
     of the path and is in no return: the stops are already in the fills and the equity, and
     nothing an objective or a gate reads changes with it.
+
+    `opened` is the equity the first period's return was earned on where that is not the
+    capital: `None` for a run that opens its own window, which opened at its capital, and for
+    a run `between` cut out of a longer one the equity the longer run struck at the end before
+    the span — after any reset's transfer — so a return read on the equity it was earned on
+    (`kanso.criteria.quantities.on_equity`) is read on the same equity in a fold, a rolling
+    window or a forward span as in the whole run. It is derived, never stored: a stored run is
+    a whole window.
     """
 
     window: tuple[date, date]
@@ -291,6 +301,7 @@ class CardRun:
     funding: tuple[FundingPayment, ...] = ()
     period_stops: PeriodStops | None = None
     adjustments: tuple[Adjustment, ...] = ()
+    opened: float | None = None
 
     def __post_init__(self) -> None:
         start, end = self.window
@@ -361,11 +372,13 @@ class CardRun:
         opening, with its stop — a week that opened before the window, as one does where the
         window opens inside it, to the span that opens with the window — and the week open at
         the run's last point stays only in a span that runs to the window's end
-        (`PeriodStops.between`), so the folds of a run hold every week it traded in.
+        (`PeriodStops.between`), so the folds of a run hold every week it traded in. The span's
+        first period was earned on the equity this run struck at the end before it (`opened`).
         """
         kept = [i for i, ts in enumerate(self.period_ends_ns) if opens <= ts < closes]
         return replace(
             self,
+            opened=self.equity[kept[0] - 1] if kept and kept[0] > 0 else self.opened,
             window=(day_of(opens), day_of(closes - 1)),
             period_ends_ns=tuple(self.period_ends_ns[i] for i in kept),
             returns=tuple(self.returns[i] for i in kept),

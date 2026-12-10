@@ -39,7 +39,12 @@ from kanso.criteria.gates import (
     walk_forward_consistency,
 )
 from kanso.criteria.objectives import marginal_net_edge_bps, wf_sharpe_net, wf_sharpe_vs_hold
-from kanso.criteria.quantities import fill_path_drawdown_pct, periods_per_year, variance
+from kanso.criteria.quantities import (
+    fill_path_drawdown_pct,
+    on_equity,
+    periods_per_year,
+    variance,
+)
 from kanso.criteria.run import NS_PER_SECOND, Fill, midnight_ns
 from kanso.errors import PreconditionError
 from tests.criteria.builders import (
@@ -1059,21 +1064,24 @@ def test_embargoed_window_does_not_tell_the_planner_it_is_the_one_out_of_sample_
 
 
 def test_embargoed_window_reads_each_window_against_its_own_benchmark() -> None:
+    """A book below its capital throughout, whose room is its equity, is read against itself
+    on the certification window and against another hold on the research window."""
+    under = build_run(tuple(-change for change in RISING.returns))
     result = embargoed_window.evaluate(
         context(
-            RISING,
+            under,
             hyp=make_hyp(**HOLD_HYP),
             params={"min_fraction": 0.0},
             research_run=RISING,
-            benchmark_run=RISING,
+            benchmark_run=under,
             benchmark_research_run=HOLDING,
         )
     )
-    assert result.evidence["certification"] == pytest.approx(0.0)
+    assert result.evidence["certification"] == 0.0
     assert result.evidence["research"] == pytest.approx(
         wf_sharpe_vs_hold.compute(RISING, 4, benchmark=HOLDING)[0]
     )
-    assert not result.passed, "a strategy that only matched its hold beat nothing"
+    assert not result.passed, "a strategy that only rode its hold's market beat nothing"
 
 
 def test_a_benchmark_objective_without_its_benchmark_run_is_a_refusal_not_a_verdict() -> None:
@@ -1713,7 +1721,7 @@ def test_bootstrap_of_a_benchmark_objective_is_a_band_of_differences_from_the_ho
             benchmark_run=HOLDING,
         )
     )
-    level = wf_sharpe_net.compute(HOLDING, 4)[0]
+    level = wf_sharpe_net.compute(on_equity(HOLDING), 4)[0]
     assert over.evidence["objective_ci90"] == pytest.approx(
         [bound - level for bound in alone.evidence["objective_ci90"]]
     )

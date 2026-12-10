@@ -1213,8 +1213,9 @@ def trial_series(
 ) -> TrialSeries | None:
     """The search behind a card as per-period atoms on the card's own grid: every trial
     `trial_folds` would make a row of, read period by period for the statistic the grid's
-    objective is the fold mean of (`kanso.criteria.reality.atoms`), beside the run they are all
-    differenced against.
+    objective is the fold mean of (`kanso.criteria.reality.atoms`) on each run as the objective
+    reads it (`Objective.basis`), beside the run they are all differenced against, read as
+    the objective reads that run (`Objective.against_basis`).
 
     The grid is the newest card of `subject_sha` among the hypothesis's own cards, as for
     `trial_folds`, and its folds `folds` equal calendar spans of its window. `None` comes back
@@ -1250,9 +1251,11 @@ def trial_series(
             against_run is None or against_run.period_ends_ns != grid.run.period_ends_ns
         ):
             return None
-        own = reality.atoms(objective.statistic, grid.run, shape)
+        own = reality.atoms(objective.statistic, objective.basis(grid.run), shape)
         against = (
-            None if against_run is None else reality.atoms(objective.statistic, against_run, shape)
+            None
+            if against_run is None
+            else reality.atoms(objective.statistic, objective.against_basis(against_run), shape)
         )
         if own is None or (against_run is not None and against is None):
             return None
@@ -1265,7 +1268,7 @@ def trial_series(
         found = _paired_on_grid(store, sha, grid)
         if isinstance(found, str):
             return found
-        values = reality.atoms(statistic, found.run, shape)
+        values = reality.atoms(statistic, objective.basis(found.run), shape)
         return UNREADABLE if values is None else values
 
     trials, rows, excluded = _per_strategy(
