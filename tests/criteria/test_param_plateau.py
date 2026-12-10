@@ -216,7 +216,7 @@ def test_a_benchmark_stays_fixed_while_the_subject_is_moved() -> None:
     The subject beats its hold, since the gate refuses one that does not before it moves
     anything; the moved run beats it by less.
     """
-    hold = build_run((1.0, 2.0, 1.0, 3.0, 2.0, 1.0, 2.0, 2.0))
+    hold = build_run((1.0, 2.0, 1.0, 3.0, 2.0, 1.0, 2.0, 1.0))
     subject = build_run((3.0, 2.0, 4.0, 3.0, 5.0, 2.0, 6.0, 3.0))
     moved = build_run((2.0, 2.0, 4.0, 4.0, 5.0, 2.0, 6.0, 2.0))
     measured = judged(
@@ -245,7 +245,7 @@ def test_the_research_form_scores_the_research_window_and_holds_its_hold_fixed()
     """`research_plateau` is the same arithmetic on the research slots alone: the research run
     is the unperturbed score, every move is measured against the research hold, and nothing in
     the run, host or benchmark slots — where a certification run would sit — is read."""
-    hold = build_run((1.0, 2.0, 1.0, 3.0, 2.0, 1.0, 2.0, 2.0))
+    hold = build_run((1.0, 2.0, 1.0, 3.0, 2.0, 1.0, 2.0, 1.0))
     researched = build_run((3.0, 2.0, 4.0, 3.0, 5.0, 2.0, 6.0, 3.0))
     moved = build_run((2.0, 2.0, 4.0, 4.0, 5.0, 2.0, 6.0, 2.0))
     elsewhere = build_run((-9.0, -9.0, -9.0, -9.0))

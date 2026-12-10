@@ -9,6 +9,7 @@ import pytest
 
 from kanso.criteria import GateContext, gates
 from kanso.criteria.objectives import wf_contribution_bps, wf_sharpe_net, wf_sharpe_vs_hold
+from kanso.criteria.quantities import on_equity
 from kanso.data.manifest import catalog_path
 from kanso.errors import PreconditionError
 from kanso.nautilus import backtest
@@ -406,7 +407,7 @@ def test_a_sleeve_measured_against_a_hold_expects_a_difference_from_it(
             strategy_sha=certificate.strategy_sha,
         )
     )
-    level = wf_sharpe_net.compute(hold, folds)[0]
+    level = wf_sharpe_net.compute(on_equity(hold), folds)[0]
     assert list(version.expectation.ci90) == pytest.approx(
         [bound - level for bound in alone.evidence["objective_ci90"]]
     )
