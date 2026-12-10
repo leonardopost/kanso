@@ -23,6 +23,22 @@ mid is its price and the touch its bid and ask. A book is only right when it is 
 the changes that made it, so a book leg is read from the start of its session's day, not
 from the opening of its hours, and recorded only inside them.
 
+**A split name is read in the shares in force at the window's end.** The catalog keeps each
+price as it was published, in the share count of the instant it was printed at, so a name
+whose definition schedules a split (`kanso.nautilus.splits`) holds prices in two counts either
+side of its ex-date, and a return taken between them reads the split as a move: a four-for-one
+is a 75% loss. So every price, bid and ask of such a name is divided into the count in force at
+the window's end — by the product of the ratios of the splits that take effect after the
+instant it was printed at, its `ts_event`, and at or before the window's end
+(`splits.restating`) — which is the series a vendor calls split-adjusted. Every measure takes
+its returns, levels and fits off one count, inside a session and across sessions alike, and
+nothing else is changed: a name none of whose splits takes effect by the window's end is read
+as printed. What each price was divided by is
+kept beside it (`Series.restated`), because a fill pays its per-share charges and its ticks at
+the price as printed (`kanso.screen.hurdle`). A split is dated by `ts_event` and not by when
+the point was published, as the runner folds a period by era: an eve's daily bar stamped at the
+midnight that opens the ex-date is the old count's however late it was published.
+
 **Availability.** Every instant here is a `ts_init`: a point is where it became public.
 """
 
@@ -37,6 +53,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from kanso.errors import PreconditionError
+from kanso.nautilus import splits
 from kanso.nautilus.backtest import READ_TICK_NS, market_points
 from kanso.schemas.screen import Hours, Leg, Screen, hours_minutes
 
@@ -54,12 +71,17 @@ class Series:
     `price` is a bar's close or a print's price, and the mid of a quote or a book; `bid` and
     `ask` are present for a quote or a book leg. `ts` never decreases, and the points of one
     instant keep the order the catalog hands a card.
+
+    Every price is in the shares in force at the window's end; `restated`, where a split
+    changed any of them, is what each point's prices were divided by to be quoted so, and
+    `None` where every price is as printed.
     """
 
     ts: np.ndarray
     price: np.ndarray
     bid: np.ndarray | None = None
     ask: np.ndarray | None = None
+    restated: np.ndarray | None = None
 
     @property
     def empty(self) -> bool:
@@ -151,20 +173,55 @@ def read(
         leg = screen.legs[name]
         key = (leg.instrument, leg.type, leg.resolution)
         if key not in cache:
+            instrument = held[leg.instrument]
+            eras = _eras(instrument, bounds[1])
             if span[0] >= span[1]:
                 cache[key] = _empty(leg)
             elif leg.type == "book":
                 start = max(day_of(screen, day)[0], bounds[0])
-                cache[key] = _book(catalog, held[leg.instrument], start, span)
+                cache[key] = _book(catalog, instrument, start, span, eras)
             else:
-                cache[key] = _series(catalog, held[leg.instrument], leg, span)
+                cache[key] = _series(catalog, instrument, leg, span, eras)
         found[name] = cache[key]
     return found
 
 
-def _series(catalog: Any, instrument: Any, leg: Leg, span: tuple[int, int]) -> Series:
-    """A bar, trade or quote leg over `[span)`, read in steps and turned into arrays."""
+Eras = tuple[np.ndarray, np.ndarray]
+"""A split name's eras: the instant each of its splits takes effect, in order, and what a price
+printed in each era — before the first, after each — is divided by to be read in the shares in
+force at the window's end."""
+
+
+def _eras(instrument: Any, through: int) -> Eras | None:
+    """The eras of a name whose schedule has a split take effect by `through`, the window's end,
+    each era's divisor struck by `splits.restating` at an instant inside it; `None` for a name
+    none of whose splits does, which is read as printed."""
+    schedule = splits.schedule_of(instrument)
+    effective = sorted(split.effective_ns for split in schedule if split.effective_ns <= through)
+    if not effective:
+        return None
+    inside = [effective[0] - 1, *effective]
+    divisors = [splits.restating(schedule, instant, through) for instant in inside]
+    return np.asarray(effective, dtype=np.int64), np.asarray(divisors, dtype=np.float64)
+
+
+def _divisors(eras: Eras | None, printed: list[np.ndarray]) -> np.ndarray | None:
+    """What each point printed at these `ts_event`s is divided by, `None` where nothing is: a
+    point printed at a split's own instant is already in its new count."""
+    if eras is None:
+        return None
+    effective, divisors = eras
+    found = divisors[np.searchsorted(effective, np.concatenate(printed), side="right")]
+    return None if bool(np.all(found == 1.0)) else found
+
+
+def _series(
+    catalog: Any, instrument: Any, leg: Leg, span: tuple[int, int], eras: Eras | None = None
+) -> Series:
+    """A bar, trade or quote leg over `[span)`, read in steps and turned into arrays, in the
+    shares in force at the window's end."""
     stamps: list[np.ndarray] = []
+    printed: list[np.ndarray] = []
     prices: list[np.ndarray] = []
     bids: list[np.ndarray] = []
     asks: list[np.ndarray] = []
@@ -175,6 +232,8 @@ def _series(catalog: Any, instrument: Any, leg: Leg, span: tuple[int, int]) -> S
         if not points:
             continue
         stamps.append(np.fromiter((point.ts_init for point in points), np.int64, len(points)))
+        if eras is not None:
+            printed.append(np.fromiter((point.ts_event for point in points), np.int64, len(points)))
         if leg.type == "quote":
             bid = np.fromiter((float(point.bid_price) for point in points), np.float64)
             ask = np.fromiter((float(point.ask_price) for point in points), np.float64)
@@ -188,21 +247,32 @@ def _series(catalog: Any, instrument: Any, leg: Leg, span: tuple[int, int]) -> S
         del points
     if not stamps:
         return _empty(leg)
+    restated = _divisors(eras, printed)
     return Series(
         ts=np.concatenate(stamps),
-        price=np.concatenate(prices),
-        bid=np.concatenate(bids) if leg.type == "quote" else None,
-        ask=np.concatenate(asks) if leg.type == "quote" else None,
+        price=_restate(np.concatenate(prices), restated),
+        bid=_restate(np.concatenate(bids), restated) if leg.type == "quote" else None,
+        ask=_restate(np.concatenate(asks), restated) if leg.type == "quote" else None,
+        restated=restated,
     )
 
 
-def _book(catalog: Any, instrument: Any, start: int, span: tuple[int, int]) -> Series:
-    """A book leg: its changes applied one instant at a time, its touch kept inside `span`."""
+def _restate(prices: np.ndarray, restated: np.ndarray | None) -> np.ndarray:
+    """Prices as printed, divided into the shares in force at the window's end."""
+    return prices if restated is None else np.asarray(prices / restated)
+
+
+def _book(
+    catalog: Any, instrument: Any, start: int, span: tuple[int, int], eras: Eras | None = None
+) -> Series:
+    """A book leg: its changes applied one instant at a time, its touch kept inside `span`,
+    in the shares in force at the window's end — the instant's era is its last change's."""
     from nautilus_trader.model.book import OrderBook
     from nautilus_trader.model.enums import BookType
 
     book = OrderBook(instrument.id, BookType.L2_MBP)
     stamps: list[int] = []
+    printed: list[int] = []
     bids: list[float] = []
     asks: list[float] = []
     for read_start in range(start, span[1], READ_TICK_NS):
@@ -219,18 +289,21 @@ def _book(catalog: Any, instrument: Any, start: int, span: tuple[int, int]) -> S
             if bid is None or ask is None:
                 continue
             stamps.append(instant)
+            printed.append(int(changes[-1].ts_event))
             bids.append(float(bid))
             asks.append(float(ask))
         del points
     if not stamps:
         return _empty_touch()
-    bid_array = np.asarray(bids, dtype=np.float64)
-    ask_array = np.asarray(asks, dtype=np.float64)
+    restated = _divisors(eras, [np.asarray(printed, dtype=np.int64)])
+    bid_array = _restate(np.asarray(bids, dtype=np.float64), restated)
+    ask_array = _restate(np.asarray(asks, dtype=np.float64), restated)
     return Series(
         ts=np.asarray(stamps, dtype=np.int64),
         price=(bid_array + ask_array) / 2.0,
         bid=bid_array,
         ask=ask_array,
+        restated=restated,
     )
 
 

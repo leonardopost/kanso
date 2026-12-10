@@ -31,6 +31,14 @@ A condition's position is charged one round trip, struck at its entry and its ex
 many sessions apart the two are: a state held for days close to close pays once, as a card
 holding it pays two fills.
 
+**A fill is struck at the price as printed.** A split name's series is read in the shares in
+force at the window's end (`kanso.screen.sessions`), so its moves are taken in one count; its
+charges are not. A per-share commission or fee, and a tick of slippage, are a fraction of the
+price a fill actually pays, so each is struck at the printed price — the read price times what
+it was divided by (`grid.printed`) — as a card's fill before the split pays them on the shares
+it holds then. A charge in basis points, and half a spread read off the leg's own quotes, are
+the same in either count.
+
 A derived follower is traded leg by leg: a basket's legs in its weights, a spread's long leg and
 beta of its short one, both legs of a gap. Its hurdle is the sum of its legs' round trips, each
 weighted by its share, each leg charged its own half spread — measured from its quotes where it
@@ -112,7 +120,7 @@ class Hurdles:
     ) -> float:
         model = self.models[self.venue_of[leg]]
         at = np.asarray([entry_ns, exit_ns], dtype=np.int64)
-        prices = grid.asof(series[leg], at)
+        prices = grid.printed(series[leg], at)
         halves = (0.0, 0.0)
         quoted = crossed or (series[leg].bid is not None and series[leg].ask is not None)
         if not crossed:
@@ -127,7 +135,8 @@ class Hurdles:
         self, name: str, price: np.ndarray, bid: np.ndarray | None, ask: np.ndarray | None
     ) -> tuple[np.ndarray, np.ndarray]:
         """What one taker buy and one taker sell of the catalog leg `name` cost at each of these
-        marks, in basis points of the fill's notional, against its price there.
+        marks, in basis points of the fill's notional, against its price there — as printed,
+        which is what a fill pays its per-share charges and its ticks at.
 
         The venue model's charge is the one `round_trip` strikes — a round trip's is its entry's
         and its exit's, as there — and where the leg shows a touch the fill crosses it as well:

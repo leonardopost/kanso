@@ -8,13 +8,16 @@ from typing import Any
 
 import numpy as np
 import pytest
+from nautilus_trader.persistence.catalog.parquet import ParquetDataCatalog
 
+from kanso.data.loaders.points import bar_type, instrument_id, make_bar
 from kanso.errors import PreconditionError
 from kanso.nautilus.backtest import market_points
 from kanso.schemas.screen import Screen
 from kanso.screen import sessions
+from tests.nautilus.backtest.conftest import catalog, instrument
 
-from .conftest import bars, deltas, ns, quotes, store, trades
+from .conftest import VENUE, bars, deltas, ns, quotes, store, trades
 
 NEW_YORK = {"tz": "America/New_York", "span": "09:30-16:00"}
 
@@ -249,3 +252,109 @@ def test_a_book_with_one_side_has_no_touch_until_it_has_both(tmp_path: Path) -> 
     assert read.ts.tolist() == [noon]
     one_sided = store(tmp_path / "one", deltas("AAA", rows[:2]), ["AAA"])
     assert sessions.read(one_sided, held, spec, ["a"], date(2026, 3, 3), window)["a"].empty
+
+
+SPLITS = {
+    "timezone": "America/New_York",
+    "splits": [
+        {"ex_date": "2026-03-10", "ratio": 4.0},  # four-for-one
+        {"ex_date": "2026-03-20", "ratio": 0.5},  # one-for-two reverse
+    ],
+}
+"""Two splits inside the window: a price printed before both is quoted in two old shares to
+one held at the window's end, one between them in a half."""
+
+MARCH = (date(2026, 3, 2), date(2026, 3, 31))
+
+
+def split_store(root: Path, points: list[Any], info: dict[str, Any] = SPLITS) -> Any:
+    """A catalog holding these points and AAA, whose definition schedules `info`'s splits."""
+    return ParquetDataCatalog(str(catalog(root, points, [instrument("AAA", info=info)])))
+
+
+def test_a_split_name_is_read_in_the_shares_in_force_at_the_window_s_end(tmp_path: Path) -> None:
+    # Each split is printed as it happened: 100 before the four-for-one, 25.10 after it, and
+    # 50.30 after the one-for-two. Read as printed, the 9th to the 10th is a 75% loss.
+    rows = [
+        (ns("2026-03-09T15:59:00-04:00"), 10_000),
+        (ns("2026-03-10T09:31:00-04:00"), 2_510),
+        (ns("2026-03-20T09:31:00-04:00"), 5_030),
+    ]
+    quoted = [(ns("2026-03-09T15:59:00-04:00"), 9_998, 10_002)]
+    book = [
+        (ns("2026-03-09T10:00:00-04:00"), "add", "bid", 9_990, 10),
+        (ns("2026-03-09T10:00:00-04:00"), "add", "ask", 10_010, 10),
+    ]
+    held_points = [*bars("AAA", rows), *quotes("AAA", quoted), *deltas("AAA", book)]
+    points = split_store(tmp_path, held_points)
+    spec = screen(
+        NEW_YORK,
+        a={"instrument": "AAA.XNAS", "type": "bar", "resolution": "1m"},
+        q={"instrument": "AAA.XNAS", "type": "quote"},
+        k={"instrument": "AAA.XNAS", "type": "book"},
+    )
+    held = sessions.definitions(points, spec)
+
+    def read(day: date, window: tuple[date, date] = MARCH) -> dict[str, sessions.Series]:
+        return sessions.read(points, held, spec, ["a", "q", "k"], day, window)
+
+    before, between, after = (read(date(2026, 3, day)) for day in (9, 10, 20))
+
+    assert before["a"].price.tolist() == [50.0] and before["a"].restated is not None
+    assert before["a"].restated.tolist() == [2.0], "4 x 0.5: both splits are after it"
+    assert between["a"].price.tolist() == [pytest.approx(50.2)]
+    assert between["a"].restated is not None and between["a"].restated.tolist() == [0.5]
+    assert after["a"].price.tolist() == [50.3] and after["a"].restated is None
+    quote = before["q"]
+    assert quote.bid is not None and quote.ask is not None and quote.restated is not None
+    assert (quote.bid.tolist(), quote.ask.tolist()) == ([49.99], [50.01])
+    assert quote.price.tolist() == [50.0] and quote.restated.tolist() == [2.0]
+    touch = before["k"]
+    assert touch.bid is not None and touch.ask is not None
+    assert (touch.bid.tolist(), touch.ask.tolist()) == ([49.95], [50.05])
+    # A window that ends before a split is read in the shares held then, as printed.
+    early = read(date(2026, 3, 9), (date(2026, 3, 2), date(2026, 3, 9)))
+    assert early["a"].price.tolist() == [100.0] and early["a"].restated is None
+    assert early["k"].restated is None
+
+
+def test_a_point_s_era_is_the_instant_it_was_printed_at_not_the_one_it_was_published_at(
+    tmp_path: Path,
+) -> None:
+    # The eve's bar is stamped at the midnight that opens the ex-date and published six hours
+    # later: it is the old count's. The ex-date's first bar is the new count's.
+    midnight = ns("2026-03-10T00:00:00-04:00")
+    kind = bar_type(instrument_id("AAA", VENUE), "1m")
+    eve = make_bar(kind, (10_000,) * 4, 100, 2, 0, midnight, midnight + 6 * 3_600 * 10**9)
+    first = ns("2026-03-10T09:31:00-04:00")
+    opened = make_bar(kind, (2_510,) * 4, 100, 2, 0, first, first)
+    info = {**SPLITS, "splits": SPLITS["splits"][:1]}
+    points = split_store(tmp_path, [eve, opened], info)
+    spec = screen(
+        {"tz": "America/New_York", "span": "00:00-24:00"},
+        a={"instrument": "AAA.XNAS", "type": "bar", "resolution": "1m"},
+    )
+    held = sessions.definitions(points, spec)
+
+    read = sessions.read(points, held, spec, ["a"], date(2026, 3, 10), MARCH)["a"]
+
+    assert read.ts.tolist() == [midnight + 6 * 3_600 * 10**9, first]
+    assert read.price.tolist() == [25.0, 25.1], "no 75% move between the two"
+    assert read.restated is not None and read.restated.tolist() == [4.0, 1.0]
+
+
+def test_a_session_that_spans_the_listing_s_midnight_reads_its_split_in_one_count(
+    tmp_path: Path,
+) -> None:
+    # Under `overlap` a session is a UTC day: 00:30Z on the 24th of February is 19:30 the
+    # evening before in New York, the old count's post-market, and 15:00Z is the ex-date's.
+    info = {"timezone": "America/New_York", "splits": [{"ex_date": "2026-02-24", "ratio": 4.0}]}
+    rows = [(ns("2026-02-24T00:30:00+00:00"), 10_000), (ns("2026-02-24T15:00:00+00:00"), 2_500)]
+    points = split_store(tmp_path, bars("AAA", rows), info)
+    spec = screen(a={"instrument": "AAA.XNAS", "type": "bar", "resolution": "1m"})
+    held = sessions.definitions(points, spec)
+    window = (date(2026, 2, 2), date(2026, 2, 27))
+
+    read = sessions.read(points, held, spec, ["a"], date(2026, 2, 24), window)["a"]
+
+    assert read.price.tolist() == [25.0, 25.0]
