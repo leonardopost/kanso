@@ -152,14 +152,18 @@ DRAWS = 600
 PHI = NormalDist().cdf
 
 
-def run_of(bps: np.ndarray, trades: tuple[Trade, ...] = ()) -> CardRun:
-    """A run earning `bps` of the capital each of 250 weekday sessions."""
-    returns = tuple(float(x) * CAPITAL / 10_000.0 for x in bps)
+def run_of(bps: np.ndarray, trades: tuple[Trade, ...] = (), *, room: bool = False) -> CardRun:
+    """A run earning `bps` of the capital each of 250 weekday sessions, or with `room` of the
+    lesser of the capital and its equity, the room an entry kanso sizes is sized off."""
+    equity, returns = CAPITAL, []
+    for x in bps:
+        returns.append(float(x) * (min(CAPITAL, equity) if room else CAPITAL) / 10_000.0)
+        equity += returns[-1]
     return CardRun(
         window=(SESSIONS[0], SESSIONS[-1]),
         period="1d",
         period_ends_ns=ENDS,
-        returns=returns,
+        returns=tuple(returns),
         equity=tuple(CAPITAL + total for total in np.cumsum(returns)),
         trades=trades,
         fills=(),
@@ -169,9 +173,12 @@ def run_of(bps: np.ndarray, trades: tuple[Trade, ...] = ()) -> CardRun:
     )
 
 
-def planted(ref: ObjectiveRef, bps: np.ndarray, hold: CardRun | None = None) -> Measurement:
-    """A card earning `bps` a session, over four folds, beside `hold` where it has one."""
-    return Measurement(ref, 4, run_of(bps), None, hold, criteria_version="planted")
+def planted(
+    ref: ObjectiveRef, bps: np.ndarray, hold: CardRun | None = None, *, room: bool = False
+) -> Measurement:
+    """A card earning `bps` a session, of its room where `room`, over four folds, beside
+    `hold` where it has one."""
+    return Measurement(ref, 4, run_of(bps, room=room), None, hold, criteria_version="planted")
 
 
 def judge(best: Measurement, card: Measurement, *, floored: bool = False) -> Against:
@@ -322,12 +329,15 @@ def test_a_best_with_nothing_to_pair_is_compared_on_the_card_s_own_error() -> No
 
 def rescaled(ref: ObjectiveRef, rng: np.random.Generator) -> tuple[Measurement, Measurement]:
     """A best and the same strategy at 1.01 to 3 times its size: scored by `ref`, which a
-    scale does not move, the same number computed twice."""
+    scale does not move, the same number computed twice. Over a hold, the size is a fraction
+    of the room, as kanso sizes an entry; a fixed size is
+    `test_a_fixed_size_rescaled_below_its_capital_is_told_from_the_best_over_a_hold`."""
     scale = float(rng.uniform(1.01, 3.0))
     hold = run_of(4.0 + 100.0 * rng.standard_normal(250)) if ref is VS_HOLD else None
     if ref is not EDGE:
         bps = 15.0 + 120.0 * rng.standard_normal(250)
-        return planted(ref, bps, hold), planted(ref, bps * scale, hold)
+        room = ref is VS_HOLD
+        return planted(ref, bps, hold, room=room), planted(ref, bps * scale, hold, room=room)
     spec = [
         (end, float(rng.uniform(50, 150)), float(30 * rng.standard_normal()))
         for end in ENDS
@@ -371,6 +381,24 @@ def test_a_rescaled_best_is_a_tie_under_an_objective_a_scale_does_not_move() -> 
             against = judge(best, card)
             assert abs(against.difference) < 1e-12, ref.id
             assert not kept_at(against, 0.5), (ref.id, against)
+
+
+def test_a_fixed_size_rescaled_below_its_capital_is_told_from_the_best_over_a_hold() -> None:
+    """The known limitation of reading a strategy on its room. A strategy that asks for a
+    fixed quantity or notional and is rescaled earns the same multiple of its best's currency
+    changes; while its equity is at or above the capital its room is the capital and the two
+    read one Sharpe, but below it each is read on its own equity, the larger book's further
+    down, so it reads a Sharpe of its own. Scored without a hold, in the currency, the same
+    pair ties."""
+    rng = np.random.default_rng(3)
+    bps = 15.0 + 120.0 * rng.standard_normal(250)
+    bps[:20] = -abs(bps[:20])
+    hold = run_of(4.0 + 100.0 * rng.standard_normal(250))
+    over = judge(planted(VS_HOLD, bps, hold), planted(VS_HOLD, bps * 2.0, hold))
+    alone = judge(planted(SHARPE, bps), planted(SHARPE, bps * 2.0))
+    assert run_of(bps).equity[19] < CAPITAL
+    assert not over.tied and abs(over.difference) > 1e-6
+    assert alone.tied and abs(alone.difference) < 1e-12
 
 
 def test_a_zero_error_of_the_difference_is_judged_on_the_card_s_own() -> None:

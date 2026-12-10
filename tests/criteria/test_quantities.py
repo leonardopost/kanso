@@ -21,6 +21,8 @@ from kanso.criteria.quantities import (
     long_run_factor,
     mean,
     moments,
+    on_equity,
+    on_room,
     periods_per_year,
     sharpe,
     sharpe_difference_variance,
@@ -335,3 +337,50 @@ def test_a_student_t_quantile_is_symmetric_and_falls_to_the_normal_s() -> None:
     normal = NormalDist().inv_cdf(0.975)
     assert student_t_quantile(0.975, 5000) == pytest.approx(normal, abs=1e-3)
     assert student_t_quantile(0.975, 5000) > normal
+
+
+def test_a_return_on_equity_is_over_the_equity_the_period_opened_on() -> None:
+    run = build_run((1_000.0, -550.0, 2_090.0), capital=10_000.0)
+    assert on_equity(run).returns == pytest.approx((0.1, -0.05, 0.2))
+    assert on_equity(run).equity == run.equity
+
+
+def test_a_return_on_room_is_over_the_lesser_of_the_capital_and_that_equity() -> None:
+    run = build_run((1_000.0, 1_000.0, -3_000.0, 900.0), capital=10_000.0)
+    assert on_room(run).returns == pytest.approx((0.1, 0.1, -0.3, 0.1))
+    assert on_equity(run).returns == pytest.approx((0.1, 1 / 11, -0.25, 0.1))
+
+
+def test_a_reset_book_reads_each_return_over_the_book_after_the_transfer() -> None:
+    """Returns are struck before a reset's transfer and the equity recorded after it, so the
+    next period opened on the book the reset left: here the capital, its surplus moved out."""
+    run = build_run(
+        (2_000.0, 1_000.0),
+        capital=10_000.0,
+        equity=(10_000.0, 11_000.0),
+        cushion=(2_000.0, 2_000.0),
+    )
+    assert on_equity(run).returns == pytest.approx((0.2, 0.1))
+    assert on_room(run).returns == pytest.approx((0.2, 0.1))
+
+
+def test_a_period_opened_on_no_equity_reads_zero() -> None:
+    run = build_run((-10_500.0, 50.0, -100.0), capital=10_000.0)
+    assert on_equity(run).returns == (-1.05, 0.0, 0.0)
+    assert on_room(run).returns == (-1.05, 0.0, 0.0)
+
+
+@given(
+    st.lists(st.floats(-900.0, 900.0, allow_nan=False), min_size=1, max_size=30),
+    st.integers(1, 6),
+)
+def test_a_fold_reads_each_period_over_what_the_whole_run_does(
+    returns: list[float], folds: int
+) -> None:
+    """A fold, a rolling window and a forward span are `between` cuts, and each opens on the
+    equity the run struck before it, so restating a cut is cutting the restated run."""
+    run = build_run(tuple(returns), capital=1_000.0)
+    for restate in (on_equity, on_room):
+        whole = restate(run).folds(folds)
+        for cut, restated in zip(run.folds(folds), whole, strict=True):
+            assert restate(cut).returns == restated.returns

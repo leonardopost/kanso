@@ -8,6 +8,16 @@ workspace's research settings:
 * a **return** is the mark-to-market equity change over one return period containing at
   least one data event, in the account currency. The runner produces the series; this
   module never re-derives it;
+* a **return on equity** is that change over the equity the period opened on — the equity
+  struck at the end before it, after any reset's transfer, or the capital for a window's
+  first — and a **return on room** the change over the lesser of the capital and that
+  equity, the room an entry is sized off (`on_equity`, `on_room`). A Sharpe set against a hold
+  reads the strategy on its room and the hold on its equity: an entry is sized off the room,
+  so a strategy's positions stop growing once its balance passes the capital, while the hold
+  keeps the quantity it bought and its book compounds. In the currency the hold's periods
+  weigh as much as its book had grown to, and the strategy's as much as its room; per unit
+  of what each was sized off, a book long all its room every period earns what the hold earns
+  on its equity;
 * **annualisation** is observed, not assumed: the number of return periods the window
   actually held, per year. A round-the-clock series and a five-session week are therefore
   each scaled by their own calendar, and no constant is hard-coded. A workspace that pins
@@ -32,6 +42,7 @@ of periods per year comparable between a calendar with weekends in it and one wi
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import date
 from math import cos, floor, fsum, pi, sin, sqrt, tan
 
@@ -223,6 +234,52 @@ def periods_per_year(run: CardRun, annualisation: float | str = AUTO) -> float:
     if annualisation != AUTO:
         return float(annualisation)
     return len(run.returns) / years(run.window)
+
+
+def on_equity(run: CardRun) -> CardRun:
+    """`run` with each return read as a fraction of the equity the period opened on.
+
+    That equity is the equity struck at the end before the period, which on a monthly-reset
+    book is the book after that end's transfer, and for the first period the capital — or, for
+    a span cut out of a longer run, the equity that run struck before the span
+    (`CardRun.opened`) — so a fold, a rolling window and a forward span read each period
+    exactly as the whole run does. A period opened on no equity, at or below zero, has none to
+    earn a return on and reads zero; the period that took the book there read its whole loss.
+
+    Only the returns are restated, and a Sharpe reads nothing else: its value and its error
+    are read off the returns and the periods the window held. The equity, the capital and the
+    trades stay the run's own, so restating a restated run would divide its fractions again:
+    the objective that reads a run this way restates it once (`Objective.basis`).
+    """
+    return _over(run, _opened_on(run))
+
+
+def on_room(run: CardRun) -> CardRun:
+    """`run` with each return read as a fraction of the room the period opened with: the lesser
+    of the capital and the equity `on_equity` reads it over, what an entry is sized off.
+
+    Below the capital it is the return on equity; at or above it, the return on the capital,
+    which is the currency change scaled by a constant and reads the same Sharpe. A position
+    that grew past the room it was sized off is read as more than that room at work, which it
+    is. Restated once, as `on_equity` is.
+    """
+    return _over(run, tuple(min(run.capital, base) for base in _opened_on(run)))
+
+
+def _opened_on(run: CardRun) -> tuple[float, ...]:
+    """The equity each period opened on: the capital, or the equity before a span, then each
+    end's."""
+    return (run.capital if run.opened is None else run.opened, *run.equity)[: len(run.returns)]
+
+
+def _over(run: CardRun, bases: Sequence[float]) -> CardRun:
+    """`run` with each return over its base, and zero over a base at or below zero."""
+    return replace(
+        run,
+        returns=tuple(
+            made / base if base > 0 else 0.0 for made, base in zip(run.returns, bases, strict=True)
+        ),
+    )
 
 
 def sharpe(run: CardRun, annualisation: float | str = AUTO) -> float:

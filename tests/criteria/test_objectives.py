@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
 from datetime import date
 from itertools import product
@@ -37,6 +38,8 @@ from kanso.criteria.quantities import (
     contribution_series,
     long_run_factor,
     moments,
+    on_equity,
+    on_room,
     sharpe_variance,
     variance,
 )
@@ -44,7 +47,7 @@ from kanso.criteria.run import midnight_ns
 from kanso.errors import PreconditionError
 from kanso.schemas import Applies, Hypothesis
 from kanso.schemas.hypothesis import Mechanism
-from tests.criteria.builders import build_run, make_hyp, trade
+from tests.criteria.builders import CAPITAL, build_run, make_hyp, sized_as, trade
 
 MECHANISMS: tuple[Mechanism, ...] = (
     "mean_reversion",
@@ -162,11 +165,12 @@ def test_a_relative_objective_refuses_to_measure_without_a_host() -> None:
 
 
 def test_a_benchmark_objective_differences_the_folds_against_the_benchmark() -> None:
-    """The pairing is the relative one's, against the hold rather than a host."""
+    """The pairing is the relative one's, against the hold rather than a host: the candidate
+    read on its room and the hold on its equity."""
     candidate = build_run((1.0, 3.0, 2.0, 4.0, 1.0, 5.0, 2.0, 6.0))
     hold = build_run((1.0, 2.0, 1.0, 2.0, 3.0, 1.0, 3.0, 1.0))
-    own = wf_sharpe_net.fold_values(candidate, 4)
-    against = wf_sharpe_net.fold_values(hold, 4)
+    own = wf_sharpe_net.fold_values(on_room(candidate), 4)
+    against = wf_sharpe_net.fold_values(on_equity(hold), 4)
     values = wf_sharpe_vs_hold.fold_values(candidate, 4, benchmark=hold)
     assert values == pytest.approx(tuple(a - b for a, b in zip(own, against, strict=True)))
     metric, _ = wf_sharpe_vs_hold.compute(candidate, 4, benchmark=hold)
@@ -535,11 +539,96 @@ def test_a_benchmark_sharpe_is_paired_against_the_hold_as_a_marginal_one_is_agai
     )
 
 
+def sized_and_held(seed: int) -> tuple[Any, Any]:
+    """Two books on one market of 240 days, drawn from a seeded walk that drifts up: a strategy
+    long all its room every day, re-sized each day to the lesser of the capital and its
+    equity as kanso sizes an entry, and the hold, which keeps what it bought and compounds."""
+    rng = random.Random(seed)
+    held = []
+    book = CAPITAL
+    for _ in range(240):
+        held.append(book * rng.gauss(0.004, 0.03))
+        book += held[-1]
+    hold = build_run(tuple(held))
+    return sized_as(hold), hold
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_a_capped_book_that_only_rides_the_market_scores_nothing_against_its_hold(
+    seed: int,
+) -> None:
+    """Re-sized at every entry, its returns on its room are the market's, as the hold's on its
+    equity are, so the difference is nothing whatever either book has grown to. Read in the
+    currency, as the objective read it before, the hold's late days on a book that compounded
+    weigh most in its Sharpe and the same book scored above its hold — 0.21 to 0.43 on these
+    paths where the hold grew, 0.41 on a card's fourteen years of weeks."""
+    capped, hold = sized_and_held(seed)
+    assert wf_sharpe_vs_hold.compute(capped, 4, benchmark=hold)[0] == pytest.approx(0.0, abs=1e-12)
+    assert all(
+        v == pytest.approx(0.0, abs=1e-12)
+        for v in wf_sharpe_vs_hold.fold_values(capped, 4, benchmark=hold)
+    )
+    assert marginal_wf_sharpe.compute(capped, 4, host=hold)[0] > 0
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_a_book_that_keeps_what_it_bought_reads_below_its_hold_and_one_re_sized_above_it_on_equity(
+    seed: int,
+) -> None:
+    """The known limitation, and the reading it was chosen over. The hold run as a strategy is
+    read on the room it was sized off while its position grows past it, so it reads below the
+    hold it is; read both on their equity instead, and the book re-sized at every entry — which
+    holds less of its equity after every gain once its balance passes the capital — reads above
+    the hold, a strategy that only rides the market beating holding it."""
+    capped, hold = sized_and_held(seed)
+    assert wf_sharpe_vs_hold.compute(hold, 4, benchmark=hold)[0] < 0
+    assert marginal_wf_sharpe.compute(on_equity(capped), 4, host=on_equity(hold))[0] > 0
+
+
+def test_a_strategy_is_read_on_its_room_and_its_hold_on_its_equity() -> None:
+    """The strategy's room is the capital while its equity is at or above it and its equity
+    once it falls under; the hold's base is its equity throughout, up a tenth, a tenth, down
+    three tenths and up a tenth."""
+    strategy = build_run((10_000.0, -30_000.0, 8_000.0, 11_000.0))
+    hold = build_run((10_000.0, 11_000.0, -36_300.0, 8_470.0))
+    assert on_room(strategy).returns == pytest.approx((0.1, -0.3, 0.1, 0.125))
+    assert on_equity(hold).returns == pytest.approx((0.1, 0.1, -0.3, 0.1))
+    (value,) = wf_sharpe_vs_hold.fold_values(strategy, 1, benchmark=hold)
+    assert value == pytest.approx(
+        wf_sharpe_net.compute(on_room(strategy), 1)[0]
+        - wf_sharpe_net.compute(on_equity(hold), 1)[0]
+    )
+    assert benchmark_level(wf_sharpe_vs_hold, 1, hold) == pytest.approx(
+        wf_sharpe_net.compute(on_equity(hold), 1)[0]
+    )
+
+
+def test_every_reading_of_a_sharpe_against_a_hold_reads_the_same_returns() -> None:
+    """Its metric and error, the keep rule's difference of two cards and a fold of either are
+    the arithmetic of the relative Sharpe on the restated runs, so no reader of the objective
+    reads the currency changes."""
+    capped, hold = sized_and_held(0)
+    other, _ = sized_and_held(1)
+    other = replace(other, period_ends_ns=capped.period_ends_ns)
+    assert wf_sharpe_vs_hold.compute(other, 4, benchmark=hold) == pytest.approx(
+        marginal_wf_sharpe.compute(on_room(other), 4, host=on_equity(hold))
+    )
+    assert difference(wf_sharpe_vs_hold, other, capped, 4) == pytest.approx(
+        difference(marginal_wf_sharpe, on_room(other), on_room(capped), 4)
+    )
+    assert difference(wf_sharpe_vs_hold, other, capped, 4)[0] == pytest.approx(
+        wf_sharpe_vs_hold.compute(other, 4, benchmark=hold)[0]
+        - wf_sharpe_vs_hold.compute(capped, 4, benchmark=hold)[0]
+    )
+    assert wf_sharpe_net.basis(other) is other
+    assert marginal_wf_sharpe.against_basis(hold) is hold
+
+
 def test_one_card_less_another_is_scored_as_a_marginal_improvement_on_it() -> None:
     """The keep rule's difference: every objective's, in every mode, is its statistic's
-    relative objective with the other card in the host's place, its error paired period by
-    period — for an absolute objective, the difference of the two metrics — and a card less
-    itself is known exactly."""
+    relative objective with the other card in the host's place, each card read as the objective
+    reads a card it scores, its error paired period by period — for an absolute objective, the
+    difference of the two metrics — and a card less itself is known exactly."""
     days = [date(2024, 1, 1 + i) for i in range(8)]
     one = build_run(
         (1.0, 3.0, 2.0, 4.0, 1.0, 5.0, 2.0, 6.0),
@@ -560,7 +649,9 @@ def test_one_card_less_another_is_scored_as_a_marginal_improvement_on_it() -> No
             for found in REGISTRY.values()
             if found.mode == RELATIVE and found.statistic == objective.statistic
         )
-        assert difference(objective, one, two, 4) == relative.compute(one, 4, host=two)
+        assert difference(objective, one, two, 4) == relative.compute(
+            objective.basis(one), 4, host=objective.basis(two)
+        )
         assert difference(objective, one, one, 4) == pytest.approx((0.0, 0.0), abs=1e-9)
         if objective.mode == ABSOLUTE:
             gap = objective.compute(one, 4)[0] - objective.compute(two, 4)[0]

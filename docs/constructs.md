@@ -543,7 +543,7 @@ file instead. Each mode admits two on either side of a day, and the set is never
 | `wf_sharpe_net` | absolute, without a `benchmark` | 1d or more | fold-wise annualised Sharpe of net returns, zero risk-free rate |
 | `marginal_net_edge_bps` | relative | under 1d | what the construct adds to its host's edge per trade, differenced fold by fold |
 | `marginal_wf_sharpe` | relative | 1d or more | the same difference, on the walk-forward Sharpe |
-| `wf_sharpe_vs_hold` | absolute, with a `benchmark` | 1d or more | the fold-wise Sharpe minus that of holding the universe's first leg, differenced fold by fold |
+| `wf_sharpe_vs_hold` | absolute, with a `benchmark` | 1d or more | the fold-wise Sharpe of returns on the room an entry is sized off, minus that of holding the universe's first leg on its equity, differenced fold by fold |
 | `wf_contribution_bps` | absolute | any | fold-wise mean net return per return period, in basis points of the capital; carries `edge_per_trade` |
 | `marginal_wf_contribution_bps` | relative | any | what the construct adds to its host's return per period on the capital, differenced fold by fold; carries `edge_per_trade` |
 
@@ -632,16 +632,58 @@ record for it is the resampled Sharpe of the strategy's trades less the hold's f
 Sharpe, a band of differences; the paper and live gates compare a realised difference with
 the band they strike from the expectation's value — a difference — and its paired error.
 The band's width is the strategy's alone: the hold's fold-wise Sharpe is a constant under the
-resample, since a hold that never sells closes no trade to draw beside the strategy's. Without
-a monthly `book` reset the hold's book compounds across months as the strategy's does, so the
-difference is not one of fixed notionals; on a stage the hold is sized to the sleeve's budget,
-so a version carrying a sized overlay is set against a hold of the sleeve's share; and
-`first_leg` is the one hold, so a pair, a basket or an index cannot be named.
-A screen asks the same question of a daily state before a lane exists: a `condition` measure that declares
-`benchmark: hold` sets each cell's positions against holding its follower by the difference of
-the two Sharpes over the window, with the paired error this objective's is, the difference fold
-by fold beside it, and judges it against random timing by circular shifts of the positions and
-against the hold by the difference over that error (`docs/concepts.md`, Screen).
+resample, since a hold that never sells closes no trade to draw beside the strategy's. On a
+stage the hold is sized to the sleeve's budget, so a version carrying a sized overlay is set
+against a hold of the sleeve's share; and `first_leg` is the one hold, so a pair, a basket or
+an index cannot be named.
+
+**The hold is read sized as the strategy is sized.** An entry is sized off the room, the
+lesser of the capital and the balance (`docs/concepts.md`, What a card must satisfy), so once a
+strategy's balance passes its capital its positions stop growing; the hold keeps the quantity it
+bought, and its book compounds. Their changes in the account currency are not comparable: the
+hold's late periods, on a book several times the capital, carry most of its variance, and its
+Sharpe falls for that alone. So the strategy's Sharpe is of its returns on its room and the
+hold's of its returns on its equity: per unit of room, a book long all its room every period
+earns what the hold earns on its equity, so the two differ by what the strategy did with its
+room. On a card timing a leveraged ETF over fourteen years of weeks, measured in December 2026,
+the strategy read 0.79 in the currency to the hold's 0.46, 0.33 over it and ahead in nine folds
+of twelve; read so, it is 0.79 to the hold's 0.89, 0.10 under it and ahead in five. A period's
+room is the lesser of the capital and the equity struck at the end before it — the book after a
+monthly reset's transfer, on a book that resets — or the capital for the first, and the hold's
+base is that equity alone; a fold, a rolling paper or live window and the forward span read
+each period over what the whole run does, and a period opened at or below zero equity reads
+zero. Every reader of the objective reads it so: a card's metric and error, the deflation and
+its reality check of the trials' stored series, the keep rule's difference of two cards — which
+the hold's part cancels from — and the hold's level the bootstrap band is moved by. The band's
+own draws are of the strategy's trades, each sized off the room at its entry, and are unchanged:
+on that card a Sharpe of the trades' P&L over the room each opened with is 0.78, as it is in the
+currency. Every other objective reads the currency changes as the runner struck them. A card
+scored under the reading before this one is another criteria version, and is never compared
+with one scored under it.
+
+A known limitation: a strategy that buys once and keeps what it bought — the hold, run as a
+strategy — reads below the hold, because its position grows past the room it was sized off and
+is read as that much more at work: 0.35 under the hold on that card. A strategy long all its
+room every period and re-sized at each entry reads exactly nothing, and one that holds a
+position past its room for long is read as carrying more risk per unit of room than one that
+re-sizes, which it does. Reading both on their equity instead would score the buy-and-hold
+nothing and the re-sized book above the hold — 0.10 on that card's own path, re-sized every
+week — because once its balance passes the capital the re-sized book holds less of its equity
+after every gain, and a fold that cut its size after its early gains and kept it through what
+followed reads the higher Sharpe: a reading under which a strategy that only rides the market
+beats holding it. `tests/criteria/test_objectives.py` holds both. The same reading makes a
+strategy that asks for a fixed quantity or notional, rescaled, read a Sharpe of its own wherever
+its equity falls below the capital, since there each book is read on its own equity: the keep
+rule tells it from its best rather than tying it (`docs/concepts.md`, the keep rule;
+`tests/research/test_keep.py`).
+
+A screen asks the same question of a daily state before a lane exists, on the same footing: a
+`condition` measure that declares `benchmark: hold` books its positions per unit of notional
+re-sized each session and the hold's simple return each session, and sets each cell's
+positions against holding its follower by the difference of the two Sharpes over the window,
+with the paired error this objective's is, the difference fold by fold beside it, and judges it
+against random timing by circular shifts of the positions and against the hold by the
+difference over that error (`docs/concepts.md`, Screen).
 
 ## Adding one
 

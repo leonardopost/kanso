@@ -23,6 +23,7 @@ from kanso.criteria import SCOPED_FILES
 from kanso.criteria.gates import search_margin
 from kanso.criteria.integrity import clashes
 from kanso.criteria.objectives import wf_sharpe_net
+from kanso.criteria.quantities import on_equity
 from kanso.data import instruments, snapshot
 from kanso.data.instruments import current_definitions, definition_checksum, read_cache
 from kanso.errors import Exit, KansoError, PreconditionError, ValidationError
@@ -2258,7 +2259,7 @@ def test_a_card_is_measured_against_the_hold_the_runner_produced(
     request = loop._request(setup, FLAT, run.snapshot_id, budget_s=None, mem_cap_gb=None)
     hold = backtest.run(backtest.benchmark(request), setup.catalog).run
     assert len(hold.fills) == 1 and hold.trades == ()
-    held, spread = wf_sharpe_net.compute(hold, setup.folds)
+    held, spread = wf_sharpe_net.compute(on_equity(hold), setup.folds)
     baseline = records.cards_of(store, hyp_id)[0]
     assert (baseline.metric, baseline.metric_se) == pytest.approx((-held, spread))
     assert baseline.metric != 0.0
@@ -2284,9 +2285,9 @@ def test_every_card_of_a_run_is_differenced_against_one_hold(
 
     assert derived == [RESEARCH]
     trough = records.cards_of(store, hyp_id)[1]
-    assert (trough.metric, trough.metric_se) == pytest.approx((14.527, 2.777), abs=1e-3), (
-        "measured on the saw-tooth: the trough-buyer's 15.689 by wf_sharpe_net, less the hold's,"
-        " its error Memmel's on the two paired return series"
+    assert (trough.metric, trough.metric_se) == pytest.approx((14.443, 2.770), abs=1e-3), (
+        "measured on the saw-tooth: the trough-buyer's 15.689 by wf_sharpe_net on its room, less"
+        " the hold's 1.246 on its equity, its error Memmel's on the two paired return series"
     )
     # Each card keeps the hold it was differenced against beside its own run, and the
     # objective on the pair is the card's number exactly; one hold serves every card.

@@ -140,6 +140,17 @@ def test_a_trade_belongs_to_the_fold_it_closed_in() -> None:
     assert [f.ts_ns for f in second.fills] == [at(date(2024, 1, 4))]
 
 
+def test_a_span_opens_on_the_equity_struck_before_it() -> None:
+    """A run that opens its own window opened at its capital; a span cut out of it opened on
+    the equity the run struck at the end before the span, and a span of a span on its own."""
+    run = build_run((1.0, 2.0, 3.0, 4.0))
+    first, second = run.folds(2)
+    assert (run.opened, first.opened, second.opened) == (None, None, 100_003.0)
+    assert second.folds(2)[0].opened == 100_003.0
+    assert second.folds(2)[1].opened == 100_006.0
+    assert run.between(midnight_ns(date(2025, 1, 1)), midnight_ns(date(2025, 1, 2))).opened is None
+
+
 def test_a_fold_count_below_one_is_refused() -> None:
     with pytest.raises(ValidationError, match="positive number of folds"):
         build_run((1.0,)).folds(0)
