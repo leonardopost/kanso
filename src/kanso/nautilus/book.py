@@ -101,10 +101,16 @@ counted in the order the rules name them and stay zero here: the book has no dai
 this version, and a minimum of one lot leaves no cut at or above the minimum that floors to
 nothing. `unfilled` counts the resting entries the book placed that filled nothing.
 
-**The touch budget is the book's, not the venue's.** With `liquidity_consumption` off a
-simulated venue credits a point to each order it fills rather than sharing it, so two members
-taking one touch in one instant would each be filled the whole of it; the budget is what
-stops that for the book's takers. A resting order is still credited as the venue credits it.
+**The touch budget is the book's, not the venue's.** Under `touch` and `through`, with
+`liquidity_consumption` off, a simulated venue credits a point to each order it fills rather
+than sharing it, so two members taking one touch in one instant would each be filled the whole
+of it; the budget is what stops that for the book's takers. Under the print rules the venue
+shares too: its fill model (`kanso.nautilus.tape`) shares the quote in force among every taker
+on the venue, every member's. The two do not count alike — the budget is one per instant and
+drawn by entries alone, the venue's share one per quote and drawn by every taker — so an entry
+the budget places whole at a later instant on a quote earlier takers drew from, or any member's
+exit, takes only what they left at the touch, and a market order's rest walks one increment
+past it. A resting order is still credited as the venue credits it.
 
 Engine facts this module relies on (nautilus_trader 1.231.0, `kanso.nautilus.facts`): a
 topic's handlers at one priority run in subscription order, a higher priority first; an

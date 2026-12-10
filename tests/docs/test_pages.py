@@ -27,10 +27,11 @@ from kanso.env.envelope import MIN_DECLARED_MEM_PER_LANE_GB
 from kanso.errors import ValidationError
 from kanso.hyp.registry import SCOPE
 from kanso.models.wire import REQUEST_TIMEOUT_S
-from kanso.nautilus import clock
+from kanso.nautilus import clock, facts, venue
 from kanso.nautilus.adapters.okx.reference import PAUSE_S, RETRIES
 from kanso.nautilus.clock import NEW_YORK, segment_of, session_of
-from kanso.nautilus.strategy import KansoConfig, refuse_own_bar_resolution
+from kanso.nautilus.costs import maintenance_ratio
+from kanso.nautilus.strategy import KansoConfig, KansoStrategy, refuse_own_bar_resolution
 from kanso.research import driver
 from kanso.research.explore import Seed
 from kanso.schemas import CostsOverride
@@ -1823,6 +1824,69 @@ def test_the_catalog_section_names_the_words_pyyaml_reads_as_booleans() -> None:
     assert [yaml.safe_load(word) for word in ("Y", "N")] == ["Y", "N"]
 
 
+def test_the_pages_say_a_full_book_entry_reads_no_ceiling_and_no_balance_at_run_time() -> None:
+    """`venue` and `facts` said the sleeve's room bounded every sleeve, and `concepts.md` that
+    a strategy that had lost money could not keep its size; a `full_book` sleeve has no room,
+    and its ceilings are read once, on the capital, at `hyp validate`."""
+    workspace = prose(page("workspace.md"))
+    assert (
+        "**Under the key the budget is the same at every entry, however much the account has "
+        "lost.** `kanso hyp validate` refuses (exit 3) a budget above `max_position_pct` of the "
+        "capital or above `max_leverage` x the capital, and that is the only place either "
+        "ceiling is read"
+    ) in workspace
+    assert "at a balance of zero or below it still buys the whole budget" in workspace
+    assert "Only in a shared book is a sized entry cut" in workspace
+    assert "an unsized one that lost keeps trading on what is left" in workspace
+    assert "one that lost keeps trading on what is left, borrowing" not in workspace
+    concepts = prose(page("concepts.md"))
+    assert "An unsized strategy that has lost money therefore cannot keep entering" in concepts
+    assert "the budget is funded by definition" not in concepts
+    assert "what bounds a perpetual book is the sleeve's room" not in concepts
+    assert (
+        "what bounds an unsized perpetual book is the sleeve's room, `max_leverage` and the "
+        "`maintenance_margin` gate; what bounds a `sizing: full_book` one is its budget"
+    ) in concepts
+    assert "only a shared book's room cuts it" not in concepts
+    assert "A proposal that names a size is discarded by `strategy_integrity`" in concepts
+    assert "The budget is the same at every entry, however much the account has lost." in concepts
+    for module in (venue, facts):
+        doc = prose(module.__doc__ or "")
+        assert "A `sizing: full_book` sleeve has none" in doc or (
+            "nothing at run time holds it to either ceiling" in doc
+        ), module.__name__
+    assert "the sleeve's own room" not in prose(facts.__doc__ or "")
+    assert "only a shared book's cut makes it smaller: its room, its cap on the name" in prose(
+        facts.__doc__ or ""
+    )
+    entry = prose(KansoStrategy.submit_entry.__doc__ or "")
+    assert "**Under a sizing rule the room is not read.**" in entry
+    assert "The bucket and the filters are still asked" in entry
+
+
+def test_the_book_section_s_full_book_floor_is_the_ratio_the_gate_reads() -> None:
+    """The fall a full-book long may take before the floor, as the section states it, is what
+    `maintenance_ratio` reads on that book: equity over gross at the period's low."""
+    text = prose(page("workspace.md"))
+    start = text.index("**Under `sizing: full_book` the floor moves with the balance.**")
+    stated = text[start : text.index("a size that follows the book is an unsized one", start)]
+    budget, floor = 34_500.0, 0.75
+
+    def worst(balance: float) -> float:
+        """The low, as a fraction of the entry price, at which the ratio reaches the floor."""
+        return (1.0 - balance / budget) / (1.0 - floor)
+
+    for balance in (30_000.0, 29_000.0, 25_875.0):
+        cash = balance - budget
+        assert maintenance_ratio(cash, [budget * worst(balance)]) == pytest.approx(floor)
+    assert "budget of 34,500 on 30,000 of capital and a floor of 75" in stated
+    assert f"{(1.0 - worst(30_000.0)) * 100:.1f}% below its entry" in stated
+    assert f"about {(worst(29_000.0) - worst(30_000.0)) * 100:.1f} points" in stated
+    assert worst(25_875.0) == pytest.approx(1.0)
+    assert worst(25_875.0 - 1.0) > 1.0, "below 25,875 the ratio is under the floor at entry"
+    assert "at a balance of 25,875 it sits on the floor at entry, and below it breaches" in stated
+
+
 # -- docs/constructs.md ---------------------------------------------------------------
 
 ATTACHES = {"none": "nothing", "sleeve": "a sleeve", "portfolio": "the portfolio"}
@@ -2336,7 +2400,8 @@ def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
     ) in costs
     assert (
         "a market order's rest past the displayed size — what the quote shows less what the "
-        "sleeve's earlier takers took from it — walks one increment"
+        "venue's earlier takers took from it, any version's or member's that shares it — walks "
+        "one increment"
     ) in costs
     concepts = prose(page("concepts.md"))
     assert "`massive_print_terms` keeps both beside each print as `print_terms`" in concepts
@@ -2350,6 +2415,78 @@ def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
         if re.search(r"(?<!class )\bUnlit\(", path.read_text(encoding="utf-8"))
     }
     assert built == {"src/kanso/nautilus/backtest.py"}
+
+
+def test_the_pages_say_every_taker_on_a_print_rule_venue_shares_its_quote() -> None:
+    """Under the print rules one fill model serves a venue and every strategy on it, so a
+    stage's versions and a book's members share the quote in force and a price's queue
+    (`tests/replay/test_print_through.py`, two strategies on one venue). The pages said a
+    stage's versions were each filled against the whole touch as if they traded alone, that the
+    venue fills two takers of one touch from all of it, and that the takers sharing a quote
+    were one sleeve's own: true under `touch` and `through`, which the doctor's fact probes,
+    and false under the print rules."""
+    from kanso.nautilus import book, tape
+
+    concepts = prose(page("concepts.md"))
+    workspace = prose(section(page("workspace.md"), "`hypotheses/<id>/`"))
+    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    modelled = prose(tape.__doc__ or "")
+    booked = prose(book.__doc__ or "")
+    held = prose(
+        " ".join(
+            each.__doc__ or ""
+            for each in (tape.PrintThrough, tape._ahead, tape._less, tape._shares)
+        )
+    )
+    assert (
+        "Nor do they compete for the market: each is filled against the whole touch" not in concepts
+    )
+    assert (
+        "Under `touch` and `through` they do not compete for the touch either: each taker is "
+        "filled against the whole touch as if it traded alone (`kanso doctor` checks it). Under "
+        "the print rules they do: one fill model serves the venue (`kanso.nautilus.tape`), so "
+        "the quote in force is shared among every version's takers"
+    ) in concepts
+    assert "and a price's queue among every version's resting orders" in concepts
+    assert "is where versions share one capital, one room and, under every rule, one touch" in (
+        concepts
+    )
+    assert (
+        "instant: under `touch` and `through` the venue fills two takers of one touch from all of "
+        "it (`kanso doctor` checks it), and the book does not. Under the print rules the venue "
+        "shares the quote in force among every taker on it too, but by the quote and not the "
+        "instant, and among exits as well as entries"
+    ) in concepts
+    assert (
+        "A taker takes what the quote in force shows less what the venue's takers took from it — "
+        "the sleeve's own, and on a stage or in a book, which share one venue, every version's "
+        "or member's"
+    ) in concepts
+    assert (
+        "The venue's takers and its resting orders are every strategy's on it, not one sleeve's: "
+        "a stage's versions share one venue, as a book's members do"
+    ) in workspace
+    assert "less what the venue's takers have taken from it since" in workspace
+    assert "**One model serves a venue, and every strategy on it.**" in modelled
+    assert (
+        "the takers that share the quote in force and the orders that queue at a price are all "
+        "of theirs, not one sleeve's"
+    ) in modelled
+    assert (
+        "**The touch budget is the book's, not the venue's.** Under `touch` and `through`, with "
+        "`liquidity_consumption` off"
+    ) in booked
+    assert "Under the print rules the venue shares too" in booked
+    assert "the budget is one per instant and drawn by entries alone" in booked
+    assert "every taker on the venue has taken from it, whichever strategy sent it" in held
+    assert "less what the venue's earlier takers took from it — every version's on a stage" in (
+        changelog
+    )
+    for text in (concepts, workspace, modelled, held, changelog):
+        said = text.lower()
+        assert "sleeve's own takers" not in said
+        assert "sleeve's earlier takers" not in said
+        assert "sleeve's own orders at one price" not in said
 
 
 def test_no_page_says_nothing_kanso_loads_reaches_the_level_one_fill() -> None:

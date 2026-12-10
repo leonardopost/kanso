@@ -1668,8 +1668,10 @@ handed and pays the settlements the catalog holds for its window — loaded from
 fetched by the OKX package's `okx_funding` loader, which serves the exchange's settled rates
 for its last three months (`docs/adapters.md`) — and a held perpetual pays nothing past the
 last settlement loaded. And
-neither margin nor liquidation is simulated: what bounds a perpetual book is the sleeve's
-room, `max_leverage` and the `maintenance_margin` gate.
+neither margin nor liquidation is simulated: what bounds an unsized perpetual book is the
+sleeve's room, `max_leverage` and the `maintenance_margin` gate; what bounds a `sizing:
+full_book` one is its budget, which only a shared book's cut makes smaller, and that gate
+(below).
 
 Every held period is judged rather than an average of them, because a size instruction is
 broken by one period that breaks it. For a construct attached to a host, the host's quantity is
@@ -1678,9 +1680,10 @@ subtracted first and the remainder re-marked, so what is judged is what the modi
 **The ceilings are read on what the book can fund.** `max_position_pct` and `max_leverage`
 are shares of the smaller of the hypothesis's `capital` and the balance the sleeve has left:
 the capital, less what its fills paid and were charged, plus its positions marked at the last
-print — the equity curve's own number, computed as the run goes. A strategy that has lost money
-therefore cannot keep entering at its original size on borrowed money, and one that has made
-money does not grow past its capital. The room counts orders in flight as filled and holds back
+print — the equity curve's own number, computed as the run goes. An unsized strategy that has
+lost money therefore cannot keep entering at its original size on borrowed money, and one that
+has made money does not grow past its capital; a strategy under a `sizing` rule reads none of
+this (below). The room counts orders in flight as filled and holds back
 what a resting limit or stop entry would add. `submit_entry` is cut to it, and so is each hedge
 leg an overlay asks for, with the legs before it counted. An entry a strategy builds by hand is
 not rebuilt at another size, and only the funding question is asked of it: one that would take
@@ -1706,7 +1709,8 @@ capital and the balance, so after a loss a position that takes the whole room re
 capital at each month's first period end while the cushion lasts, which bounds that gap to the
 rest of a month. Under a `sizing` rule the room is not read: a full-book entry is the whole
 budget however much the book has lost, so a sized sleeve that has lost part of its book
-borrows the rest to enter, and under a `book` policy pays the carry on it and can breach
+borrows the rest to enter, one that has lost all of it still enters on borrowed money alone
+(below), and under a `book` policy it pays the carry on what it borrows and can breach
 `maintenance_pct`.
 `self.balance` reads the number, and a read costs what the sleeve's orders gained since the
 last one rather than what they hold: each event of each order — a fill, and the two a modify
@@ -1766,7 +1770,9 @@ so a stressed reset book carries its extra cost across months rather than having
 absorb it, and its drawdown is the more conservative for that. The engine enforces no margin
 and charges no financing here — kanso's instruments carry no margin rates — so none of this
 is delegated to the venue. A sized sleeve gets no special case: a full-book entry that
-borrows pays the carry and can breach the floor.
+borrows pays the carry and can breach the floor — at entry, once its balance is below
+`maintenance_pct` of the budget, since the ratio a long holds the instant it is bought is about
+its balance over the budget (`docs/workspace.md`, `book`).
 
 The policy has edges. A balance read at a period's last point is read before that end's carry
 and transfer, which the harness books when the next period's first point arrives.
@@ -1792,8 +1798,19 @@ method of the same name binds a name the base owns, which the same gate refuses,
 in `hypothesis.yaml` moves the size of every order from the strategy to the harness: an entry
 is the whole budget in one instrument at market — `budget / ((1 + 2 × cost) × (price + one
 increment))`, floored to whole lots — at most one instrument is held at a time, every exit is
-the whole position, and `submit_entry(id, side)` and `submit_exit(id)` take no size. A
-proposal that names one is discarded by `strategy_integrity` before any backtest, with the
+the whole position, and `submit_entry(id, side)` and `submit_exit(id)` take no size. The
+budget is the same at every entry, however much the account has lost. `kanso hyp validate`
+holds it to `max_position_pct` of the capital and to `max_leverage` × the capital, and nothing
+reads either ceiling, or the balance, at run time: a sized entry's leverage is the budget over
+the balance, past `max_leverage` once the balance is below `budget / max_leverage`, and at a
+balance of zero or below it still buys the whole budget — on a margin venue nothing stops it,
+and only a shared book's cut makes it smaller: its room, its cap on the name and the size at
+the touch. Measured on 2026-11-22
+over six SOXL and SOXS regime-holding hypotheses on 0.20.0, each with a budget of 34,500 on
+30,000 of capital at `max_leverage: 1.15`: entries at up to 39 times the equity they were
+bought on, and in one hypothesis 1,606 of its 1,967 entries bought at an equity of zero or
+below. A
+proposal that names a size is discarded by `strategy_integrity` before any backtest, with the
 line and the reason; a shape the scan cannot see — an entry into a second instrument while
 one is held with no exit in flight, the other side of a held name, a hand-built order — is
 refused inside the handler that asked for it, the run stops there, and the card is a
@@ -2595,8 +2612,9 @@ quote that shows less there, taking a size cancelled there from behind the order
 nothing once the price trades through; and a print the venue applied before the order landed,
 before a modify moved it to its price, or whose terms mark it not lit — off-exchange, an odd
 lot, late, out of sequence (`print_terms`, `docs/workspace.md`) — fills nothing and moves no
-queue. A taker takes what the quote in force shows less what the sleeve's own takers took from
-it, so clips sent into one quote share its size. A
+queue. A taker takes what the quote in force shows less what the venue's takers took from it —
+the sleeve's own, and on a stage or in a book, which share one venue, every version's or
+member's — so clips sent into one quote share its size. A
 taker fills at the touch of the last quote, up to the size it shows and never past its own limit, not at a print standing as the
 book — and a print that trades strictly outside that quote ends it: until the next quote a
 market order is refused for want of a market and a limit rests at its price, so a sleeve buying
@@ -4125,10 +4143,14 @@ account's net position, which adds both up. So each realises the fills it realis
 The node's flatten at the end of the window closes each version's own position too, though
 the simulated venue holds a close to the first open position in the name, whoever's: it
 closes a name's positions in that order, each by the version that holds it, so each close
-finds its own and both end the window flat. Nor do they compete for
-the market: each is filled against the whole touch as if it traded alone, and two that hold
-opposite sides of a name are each charged their own legs, where a broker would net them. A
-book (below) is where versions share one capital, one room and one touch.
+finds its own and both end the window flat. Under `touch` and `through` they do not compete
+for the touch either: each taker is filled against the whole touch as if it traded alone
+(`kanso doctor` checks it). Under the print rules they do: one fill model serves the venue
+(`kanso.nautilus.tape`), so the quote in force is shared among every version's takers — a
+version's market order past what the others left of it walks one increment past the touch —
+and a price's queue among every version's resting orders. Either way two that hold opposite
+sides of a name are each charged their own legs, where a broker would net them. A book (below)
+is where versions share one capital, one room and, under every rule, one touch.
 
 **A book runs several versions on one capital, and hands its room out in its own order.**
 The runner can run a book (`kanso.nautilus.book.execute_book`, and `run_book` over a
@@ -4153,8 +4175,13 @@ is sized by its own member's rule first and then cut to the smallest of the book
 their own cost, its resting entries at their limits and its market orders in flight at the
 price they were sized at, over the entry's own round trip — the name's cap, and, for a taker,
 what is left of the size the latest quote displays on its side, one budget per name, side and
-instant: the venue fills two takers of one touch from all of it (`kanso doctor` checks it),
-and the book does not. The balance is the capital plus every member's realised net profit.
+instant: under `touch` and `through` the venue fills two takers of one touch from all of it
+(`kanso doctor` checks it), and the book does not. Under the print rules the venue shares the
+quote in force among every taker on it too, but by the quote and not the instant, and among
+exits as well as entries, so an entry the budget places whole at a later instant on a quote
+earlier takers drew from, or any member's exit, takes only what they left at the touch, and a
+market order's rest walks one increment past it. The balance is the capital plus every
+member's realised net profit.
 An entry opposite to any member's position, working entry or entry in flight in the name is
 refused, as is one its own rule sized below a lot or one the cut left below a lot, counted
 by the cap that bound it; a smaller entry is placed and recorded with what was asked. Each

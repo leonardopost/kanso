@@ -561,7 +561,21 @@ is divided by are one contract's, `price x multiplier`, as is every notional the
 sizes, reserves or reads back on either path. `submit_entry` also takes `edge_bp`, the move
 the entry predicts less its round trip's cost in basis points, which only a book reads — it
 orders an instant's entries by it (`docs/concepts.md`, *Stages*) — and a sleeve run alone
-ignores. Without the key, `submit_entry(id, side,
+ignores.
+**Under the key the budget is the same at every entry, however much the account has lost.**
+`kanso hyp validate` refuses (exit 3) a budget above `max_position_pct` of the capital or
+above `max_leverage` x the capital, and that is the only place either ceiling is read: at run
+time an entry reads neither, nor the balance, and nothing asks whether the book can fund it.
+So once a sized sleeve has lost money its gross at entry is still the budget, its leverage the
+budget over its balance — above `max_leverage` once the balance is below `budget /
+max_leverage` — and at a balance of zero or below it still buys the whole budget. On a margin
+venue nothing stops it, since kanso's instruments carry no margin rates and the venue locks
+none and liquidates nothing; under a `book` it pays the `carry` on what it borrows, and
+`maintenance_margin` reads the floor it breaches (`book`, below). Only in a shared book is a
+sized entry cut, to what the book has left (`docs/concepts.md`, *Stages*). A size that should
+follow the book is an unsized one: leave the key out, and `submit_entry(id, side)` takes the
+whole room described next.
+Without the key, `submit_entry(id, side,
 notional=…)` or `qty=…` sizes to the smaller of what was asked and what the risk limits leave,
 floored onto the instrument's lot — a `qty` the limits leave whole is submitted whole, never
 its notional divided back by the price — read on the smaller
@@ -1043,8 +1057,9 @@ event naming both fields that moved, `objective` and `benchmark`, and `strat com
 refuses (exit 2) a certificate earned before it, naming the same two.
 
 **`book` is yours, and it is scope as a whole.** Without it the book is what the fills
-leave: a strategy that made money compounds on its gains, one that lost keeps trading on
-what is left, borrowing costs nothing and nothing floors the margin. With it the runner
+leave: a strategy that made money compounds on its gains, an unsized one that lost keeps
+trading on what is left — a sized one the whole budget (`sizing`, above) — borrowing costs
+nothing and nothing floors the margin. With it the runner
 applies a policy at every period end, once, in the extraction, and the harness mirrors it
 so `self.balance` reads the same book:
 
@@ -1073,12 +1088,24 @@ period is divided by the split's ratio — over their gross. A card is refused b
 window when the sleeve's do, and a composed version whenever the floor is declared: `strat
 compose` refuses (exit 2) a version whose own run over the certification window falls
 through it. `kanso hyp validate` refuses (exit 3) a floor above
-`100 / max_leverage`, which a book levered to the ceiling breaches at entry; a reset or a
+`100 / max_leverage`, which a book levered to the ceiling breaches at entry — under
+`sizing: full_book` a check of the first entry alone (below); a reset or a
 carry on a venue whose account is `cash`, which can neither fund a restore nor hold a
 borrowed notional; and an attached construct whose `book` is not its host's, because its
 cards run the host under its own file's policy and its version is deployed under the
 host's. Classification never writes the key, though the classifying model reads it with the
 rest of the file.
+
+**Under `sizing: full_book` the floor moves with the balance.** Every entry is the whole
+budget whatever the account has lost (`sizing`, above), so the ratio at the instant of entry
+is about the balance over the budget, not `100 / max_leverage`, and a book breaches the floor
+at entry, before any price moves, once its balance is below `maintenance_pct` of the budget.
+Above that the fall it allows shrinks with each dollar lost. With a budget of 34,500 on 30,000
+of capital and a floor of 75, a long bought on the capital breaches once the period's lowest
+low is 47.8% below its entry; each 1,000 lost before an entry takes about 11.6 points off
+that, and at a balance of 25,875 it sits on the floor at entry, and below it breaches. `kanso
+hyp validate` sees the first entry alone, so it refuses none of this; a size that follows the
+book is an unsized one.
 
 On a paper or live stage the node restarts flat at the version's capital every window, as
 it always has. What carries across a restart is the policy's own state, read from the
@@ -1670,8 +1697,8 @@ met by a print of 100 at 9.49 fills 100, and the next print under it another 100
 what of the print is left past that size: a buy of 150 joining a bid of 9.48 showing 200 is
 filled 100 by the third print of 100 there and 50 by the fourth. The size ahead is
 estimated from the quotes, since a top-of-book tape shows no queue. When the order takes its
-place it is what the quote in force shows at the order's price, less what the sleeve's own
-takers have taken there since that quote; nothing when the order's price is better than the
+place it is what the quote in force shows at the order's price, less what the venue's takers
+have taken there since that quote; nothing when the order's price is better than the
 quote's side, inside the spread; and unknown when it rests behind the touch or no quote is in
 force, and then, until a quote shows its price, only a print through it fills it. Each later
 quote cuts the estimate to what it shows at the order's price — a size cancelled there is taken from behind the order first, and the
@@ -1679,9 +1706,12 @@ estimate never exceeds what the price shows — a quote whose side has moved awa
 a bid under a resting buy, leaves nothing ahead, one whose side is better than the price leaves
 the estimate as it was, and one at a price whose estimate was unknown starts it at the size shown. A print at
 the price cuts it by what of the print is left once the orders it is through have taken their
-share, a taker of the sleeve's own filled at that price cuts it by what it took, and a print
-through the price leaves nothing ahead. The sleeve's own orders at one price queue by the time
-each took its place: a later one fills only past all that is left of an earlier one. An order
+share, a taker filled at that price cuts it by what it took, and a print through the price
+leaves nothing ahead. The orders resting at one price queue by the time each took its place: a
+later one fills only past all that is left of an earlier one. The venue's takers and its resting
+orders are every strategy's on it, not one sleeve's: a stage's versions share one venue, as a
+book's members do, so one version's taker takes only what the others' left of the quote in
+force, and its order at a price queues behind another's that took its place there first. An order
 takes its place when the venue accepts it, unless a later modify sent it to the back of its
 price, as a modify of either price or size does; a partial fill keeps its place, and a stop-limit
 or a limit-if-touched takes its place at its limit when it triggers, not when the venue accepted
@@ -1696,8 +1726,8 @@ print through a displayed limit fills — the size the tape shows traded there;
 is left of the order, as a market that traded through a displayed limit would have taken it
 first, and a print at its price filling what of it is left past the size ahead under either. A
 taker — a market order, or a limit marketable when it lands — fills against the quote in force,
-at its touch and up to the size it shows less what the sleeve's own takers have taken from it
-since, never against a print standing as the book: three market buys of 80 sent while one quote
+at its touch and up to the size it shows less what the venue's takers have taken from it since,
+never against a print standing as the book: three market buys of 80 sent while one quote
 shows 100 at the ask fill 80, then 20 and 60 one increment past the ask, then 80 there. A limit
 fills there and no further than its own price, so a buy limit never pays above its limit, and its
 rest stays on the book at its price under the rule above; a market order's rest walks one
@@ -1812,7 +1842,8 @@ clip down to the displayed size are approximated: a
 taker whose first point after its delay is a print fills on the quote before it (measured on
 2026-10-10 on five sessions at 20 ms, 133 of 4,456 market orders, 26 of them priced otherwise, −6 to +5
 ticks); a market order's rest past the displayed size — what the quote shows less what the
-sleeve's earlier takers took from it — walks one increment, all of it when they took everything,
+venue's earlier takers took from it, any version's or member's that shares it — walks one
+increment, all of it when they took everything,
 and pays `slippage_ticks` on top; a marketable limit's rest past the displayed size is not sized
 down but rests at its own limit, through the quotes that show the market under it, and a later print
 through it fills it there as a maker, at a price above the market for a buy, paying
