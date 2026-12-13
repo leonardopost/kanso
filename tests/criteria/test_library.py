@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -10,8 +11,8 @@ import pytest
 from kanso import criteria
 from kanso.criteria import catalogue, check_params, criteria_version, gates, validate_plan
 from kanso.criteria import library as lib
-from kanso.criteria.context import TrialFolds
-from kanso.criteria.gates import NO_OBJECTIVE, PENDING
+from kanso.criteria.context import DatasetFacts, TrialFolds
+from kanso.criteria.gates import PENDING
 from kanso.criteria.library import resolve_bound
 from kanso.errors import ValidationError
 from kanso.schemas import CertificationPlan, CriteriaItem
@@ -1280,10 +1281,11 @@ def test_the_objectives_a_forecast_waits_on_calibration_for_are_its_quantiles_an
     assert held["mean"] == {"skill_qlike", "skill_squared", "skill_poisson"}
 
 
-def a_forecast_context(params: dict[str, Any]) -> Any:
+def a_forecast_context(params: dict[str, Any], lane: Path) -> Any:
     """A forecast's certification context over one search of forecasters, every slot a gate
     claiming forecasts reads filled: its answers over both windows, the trials' skills and
-    stored atoms, and a re-run that answers again."""
+    stored atoms, a re-run that answers again, the pinned snapshot's one dataset, and the
+    lane directory the static rules read."""
     from tests.criteria.test_gates_forecast import a_search, deflating, reading, series_of
 
     search = a_search(edge=0.05)
@@ -1308,13 +1310,17 @@ def a_forecast_context(params: dict[str, Any]) -> Any:
         rerun=rerun,
         trial_folds=folds,
         trial_series=lambda _folds: series_of(search, 0),
+        datasets=(DatasetFacts("bars", "bar", "realtime", 0.0, 0.0),),
+        lane_dir=lane,
     )
 
 
-def test_no_gate_that_claims_forecasts_skips_one_for_want_of_an_objective() -> None:
+def test_no_gate_that_claims_forecasts_skips_one(tmp_path: Path) -> None:
     """Read from the files: every card and cert gate that says `forecasts: also` or `only`,
-    given a forecast scored on a skill objective with every slot filled and each parameter at
-    the low end of its range, reads that objective — none skips for want of one."""
+    given a forecast scored on a skill objective with every slot it reads filled and each
+    parameter at the low end of its range, judges it — none skips, for want of an objective or
+    of anything else, since a skip passes and a gate that claims a forecast and skips every one
+    would hold none to anything."""
     hyp = forecasting()
     claimed = [
         item for item in catalogue().values() if item.kind == "gate" and item.forecasts is not None
@@ -1335,8 +1341,8 @@ def test_no_gate_that_claims_forecasts_skips_one_for_want_of_an_objective() -> N
             name: (int if kind == "int" else float)(resolve_bound(item.ranges[name][0], hyp, FOLDS))
             for name, kind in item.params.items()
         }
-        result = gates()[item.id].evaluate(a_forecast_context(params))
-        assert result.skipped != NO_OBJECTIVE, item.id
+        result = gates()[item.id].evaluate(a_forecast_context(params, tmp_path))
+        assert result.skipped is None, (item.id, result.skipped)
 
 
 def test_the_criteria_version_digests_the_forecast_vocabulary(
