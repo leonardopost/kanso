@@ -35,20 +35,25 @@ from kanso.criteria.gates import (
     robust_variance,
 )
 from kanso.criteria.objectives import REGISTRY
+from kanso.criteria.quantities import variances_of_means
 from kanso.criteria.reality import (
     EFFECTIVE,
+    PLUGINS,
     TAIL,
     UNSTORED_ROWS,
     Layout,
     atoms,
     block_length,
     layout,
+    long_run_readings,
     measure,
+    persistence,
     reality_check,
     seed_of,
     stationary,
 )
 from kanso.criteria.run import CardRun, midnight_ns
+from kanso.forecast.losses import LOSSES
 from tests.criteria.builders import START, at, build_run, context, make_hyp, trade
 
 # --- the objective's arithmetic ------------------------------------------------------------
@@ -322,6 +327,252 @@ def test_a_check_draws_blocks_of_the_mean_length_it_is_given() -> None:
     assert 1.0 < long.widest < cube.widest
     assert long.effective == cube.effective, "the independent periods are the window's"
     assert long.bar != cube.bar
+
+
+# --- a forecast's skill ---------------------------------------------------------------------
+
+
+def ladder(periods: int, deepest: int) -> tuple[int, ...]:
+    """The lags a forecast's error is read at over `periods` scored origins whose deepest
+    horizon is `deepest` sessions: the larger of the customary lag and twice the deepest
+    horizon, the larger of that horizon and four more and the cube root of the origins, and the
+    root of the origins, each at most a quarter of them — 10, 15 and 58 over 3,265 origins at a
+    deepest horizon of five, 10, 9 and 14 over 189."""
+    customary = floor(4 * (periods / 100) ** (2 / 9))
+    return tuple(
+        min(periods // 4, lag)
+        for lag in (
+            max(customary, 2 * deepest),
+            max(deepest + 4, ceil(periods ** (1 / 3))),
+            ceil(sqrt(periods)),
+        )
+    )
+
+
+T4_FIVE_PERCENT = -2.131846786326649 / sqrt(2.0)
+"""The five per cent quantile of a Student's t of four degrees of freedom scaled to spread one."""
+
+
+@dataclass(frozen=True)
+class Forecast:
+    """One design of forecast search: the loss it is scored by, how its trials relate, the
+    persistence of every forecaster's errors (`phi`) and of the target's volatility (`vol`), its
+    origins, deepest horizon and folds — the second fold lacking `short` of its days — the
+    library its strongest naive is chosen from after the fact, how many trials it holds and how
+    many of them are stored."""
+
+    loss: str
+    design: str = "independent"
+    phi: float = 0.5
+    vol: float = 0.95
+    periods: int = 250
+    deepest: int = 5
+    folds: int = 4
+    short: float = 0.0
+    library: int = 1
+    trials: int = 20
+    stored: int = 0
+    skew: float = 0.0
+    resamples: int = 199
+
+
+def persisting(rng: np.random.Generator, phi: float, shape: tuple[int, ...], skew: float) -> Any:
+    """Noise of mean zero and spread one (`a_draw`), an AR(1) at `phi` along its last axis."""
+    x = a_draw(rng, skew, shape)
+    shock = x.copy()
+    for step in range(1, shape[-1]):
+        x[..., step] = phi * x[..., step - 1] + sqrt(1 - phi * phi) * shock[..., step]
+    return x
+
+
+def volatility(rng: np.random.Generator, sessions: int, vol: float) -> Any:
+    """A HAR-type log-variance: each session's is `vol` times a blend of the last session's,
+    the last week's and the last month's, plus a shock — after 300 sessions of burn-in, scaled
+    to a spread of a half."""
+    burn = 300
+    x = np.zeros(sessions + burn)
+    shocks = rng.standard_normal(sessions + burn)
+    for s in range(22, sessions + burn):
+        blend = 0.5 * x[s - 1] + 0.3 * x[s - 5 : s].mean() + 0.2 * x[s - 22 : s].mean()
+        x[s] = vol * blend + shocks[s]
+    x = x[burn:]
+    return 0.5 * x / x.std()
+
+
+def a_reading(rng: np.random.Generator, cell: Forecast) -> tuple[Any, Any, Any, float | None]:
+    """One reading of a search shaped as `cell`: the outcomes (origins by horizons), the
+    library's and the trials' forecasts of them (forecasters by origins by horizons) and the
+    quantile level a pinball loss reads.
+
+    Every forecaster — each library member and each trial — reports the target's functional
+    under an error of one law, `0.35 (ζ + ν/2)`: `ζ` its own error on each target session, an
+    AR(1) at `phi` across sessions shared by every origin that forecasts that session, so the
+    horizons overlap, and `ν` its error at each origin and horizon. A mean is scaled by its
+    `exp`, a quantile moved by the volatility times it, a probability's log-odds moved by it
+    (at 0.6 in place of 0.35). So no trial is better than a library member in expectation, and
+    the strongest member, chosen after the fact, is at least as good. The target is a lognormal
+    of mean one times the variance for a mean (for `squared`, a gap that is nothing on three
+    sessions in ten), a Student's t of four degrees times the volatility for a quantile, and an
+    event whose log-odds follow the log-variance for a probability."""
+    origins_n, deepest = cell.periods, cell.deepest
+    sessions = origins_n + deepest
+    target = np.arange(origins_n)[:, None] + np.arange(1, deepest + 1)[None, :]
+    log_variance = volatility(rng, sessions, cell.vol)
+    sigma = np.exp(log_variance / 2)
+    functional = LOSSES[cell.loss].functional
+    if functional == "mean":
+        shock = np.exp(0.9 * rng.standard_normal(sessions) - 0.405)
+        if cell.loss == "squared":
+            shock = np.where(rng.random(sessions) < 0.3, 0.0, shock / 0.7)
+        outcome, truth = sigma**2 * shock, sigma**2
+    elif functional == "quantile":
+        outcome = sigma * rng.standard_t(4, sessions) / sqrt(2.0)
+        truth = sigma * T4_FIVE_PERCENT
+    else:
+        truth = -2.2 + 1.5 * log_variance
+        outcome = (rng.random(sessions) < 1 / (1 + np.exp(-truth))).astype(np.float64)
+    spread = 0.6 if functional == "probability" else 0.35
+    shared = persisting(rng, cell.phi, (sessions,), cell.skew) if cell.design == "factor" else None
+
+    def errors(count: int, factor: Any = None) -> Any:
+        own = persisting(rng, cell.phi, (count, sessions), cell.skew)
+        if factor is not None:
+            own = sqrt(0.5) * own + sqrt(0.5) * factor
+        return spread * (own[:, target] + 0.5 * a_draw(rng, cell.skew, (count, *target.shape)))
+
+    def forecast(error: Any) -> Any:
+        if functional == "mean":
+            return truth[target] * np.exp(error)
+        if functional == "quantile":
+            return truth[target] + sigma[target] * error
+        return 1 / (1 + np.exp(-(truth[target] + error)))
+
+    naive = errors(cell.library, shared)
+    if cell.design == "correlated":
+        tried = errors(cell.trials, persisting(rng, cell.phi, (sessions,), cell.skew))
+        naive = np.concatenate(
+            [
+                errors(1, persisting(rng, cell.phi, (sessions,), cell.skew))
+                for _ in range(cell.library)
+            ]
+        )
+    else:
+        tried = errors(cell.trials, shared)
+    forecasts = forecast(tried)
+    if cell.design == "clones":
+        clones = int(0.45 * cell.trials)
+        forecasts[cell.trials - clones :] = forecasts[cell.trials - clones]
+    elif cell.design in ("sparse", "scales"):
+        share = (
+            np.full(cell.trials, 0.2)
+            if cell.design == "sparse"
+            else np.exp(rng.uniform(np.log(0.05), 0.0, cell.trials))
+        )
+        moved = rng.random((cell.trials, origins_n, 1)) < share[:, None, None]
+        forecasts = np.where(moved, forecasts, forecast(naive[0]))
+    elif cell.design == "far":
+        third = cell.trials // 3
+        forecasts[:third] = forecast(2.5 * naive[0] + 0.2 * tried[:third])
+        forecasts[third : 2 * third] = forecast(2.0 * tried[third : 2 * third])
+    tau = 0.05 if functional == "quantile" else None
+    return outcome[target], forecast(naive), forecasts, tau
+
+
+def skill_of(
+    y: Any, naive: Any, forecasts: Any, loss: str, tau: float | None, grid: Layout
+) -> tuple[Any, Any, Any]:
+    """Each forecaster's skill, its first-order influence and its linearised atom, written out.
+
+    Every origin weighs `1 / (F · n_k)` for the `n_k` origins of its fold. At each horizon the
+    baseline is the library member whose weighted loss is least on the window, ties to the
+    first, and `c_h` its weighted loss; `d` is the baseline's loss less the forecaster's, `S_h`
+    its weighted sum over `c_h`, and the skill the mean of `S_h` over the horizons. The
+    influence is `u_t = (1/m) Σ_h (d_th − S_h · L(y, b)_th) / c_h`, which the weights sum to
+    nought, and the atom is `a = skill + u`."""
+    scoring = LOSSES[loss]
+    counts = np.asarray(grid.counts, dtype=np.float64)
+    weights = 1.0 / (len(counts) * counts[np.asarray(grid.folds)])
+    theirs = scoring(y[None], naive, tau)
+    chosen = np.einsum("t,kth->kh", weights, theirs).argmin(axis=0)
+    baseline = theirs[chosen, :, np.arange(y.shape[1])].T
+    scale = weights @ baseline
+    d = baseline[None] - scoring(y[None], forecasts, tau)
+    each = np.einsum("t,jth->jh", weights, d) / scale
+    influence = ((d - each[:, None, :] * baseline[None]) / scale).mean(axis=-1)
+    skill = each.mean(axis=-1)
+    return skill, influence, skill[:, None] + influence
+
+
+def a_forecast_grid(cell: Forecast) -> Layout:
+    """`cell`'s grid of origins, read at its ladder of lags."""
+    grid = layout(origins(cell.periods, cell.folds, cell.short), cell.folds)
+    assert grid is not None
+    return replace(grid, lags=ladder(cell.periods, cell.deepest))
+
+
+@pytest.mark.parametrize("loss", ["qlike", "squared", "pinball", "brier", "log"])
+def test_a_resample_reads_a_forecast_s_skill_as_its_computation_does(loss: str) -> None:
+    """On the identity resample, the skill statistic on each trial's linearised atom is its
+    skill, the weighted mean of its per-horizon shares, and its error is the computation's —
+    the variance of the influence times its long-run factor at the worst of the ladder, over
+    each fold's count, `sqrt(Σ_k s² λ / n_k) / F` — on folds of 89, 36, 89 and 86 origins, the
+    baseline chosen after the fact from a library of four."""
+    cell = Forecast(loss, library=4, periods=300, short=0.6, trials=6)
+    grid = a_forecast_grid(cell)
+    assert grid.counts == (89, 36, 89, 86) and grid.lags == (10, 9, 18)
+    y, naive, forecasts, tau = a_reading(np.random.default_rng(11), cell)
+    skill, influence, atom = skill_of(y, naive, forecasts, loss, tau, grid)
+    counts = np.asarray(grid.counts, dtype=np.float64)
+    weights = 1.0 / (len(counts) * counts[np.asarray(grid.folds)])
+    assert np.abs(influence @ weights).max() < 1e-12, "the weights sum the influence to nought"
+
+    estimate, error = measure("skill", atom[:, None, :], None, grid)
+
+    assert estimate.tolist() == pytest.approx(skill.tolist(), rel=1e-12, abs=1e-12)
+    expected = [
+        sqrt(sum(variances_of_means(row.tolist(), grid.counts, grid.lags))) / len(counts)
+        for row in influence
+    ]
+    assert error.tolist() == pytest.approx(expected, rel=1e-12)
+
+
+def test_a_forecast_s_skill_is_a_contribution_s_arithmetic_on_its_one_channel() -> None:
+    """The skill statistic is a contribution's on its channel, the atom: its estimate and error
+    to the last bit, recentred at the window's mean, read for persistence off the channel
+    itself, and checked against the same null."""
+    grid = a_forecast_grid(Forecast("qlike", periods=120, short=0.6))
+    atom = np.random.default_rng(12).standard_normal((5, 1, 120))
+    skill = measure("skill", atom, None, grid)
+    contribution = measure("contribution_bps", atom, None, grid)
+    assert [part.tolist() for part in skill] == [part.tolist() for part in contribution]
+    assert PLUGINS["skill"](atom, None, grid).tolist() == atom[:, 0, :].mean(axis=-1).tolist()
+    by_skill, by_contribution = (
+        persistence(statistic, atom, None, 5) for statistic in ("skill", "contribution_bps")
+    )
+    assert by_skill.common.tolist() == by_contribution.common.tolist()
+    assert by_skill.own_widen.tolist() == by_contribution.own_widen.tolist()
+    checks = [
+        reality_check(statistic, atom, None, grid, 2.0, 3, 0.95, seed=4, resamples=99, block=8)
+        for statistic in ("skill", "contribution_bps")
+    ]
+    assert checks[0] == checks[1]
+
+
+def test_a_series_long_run_variance_is_read_the_two_ways_the_widening_reads_it() -> None:
+    """Four AR(1) series at 0.8 over 20,000 periods, whose long-run variance is nine times
+    their variance, read about nine both ways; white noise about one; a series whose
+    neighbours disagree reads under one by its flat-top window and one as an AR(1), whose
+    autocorrelation is held at nought or above; and a series that does not vary, one."""
+    rng = np.random.default_rng(13)
+    flat_top, model = long_run_readings(a_search(rng, "ar8", 0.0, 4, 20_000))
+    assert flat_top.tolist() == pytest.approx([9.0] * 4, rel=0.15)
+    assert model.tolist() == pytest.approx([9.0] * 4, rel=0.1)
+    flat_top, model = long_run_readings(rng.standard_normal((3, 20_000)))
+    assert flat_top.tolist() == pytest.approx([1.0] * 3, abs=0.1)
+    assert model.tolist() == pytest.approx([1.0] * 3, abs=0.1)
+    flat_top, model = long_run_readings(np.asarray([[1.0, -1.0] * 100, [2.0] * 200]))
+    assert flat_top[0] < 1.0 == model[0]
+    assert (flat_top[1], model[1]) == (1.0, 1.0)
 
 
 # --- the draws ------------------------------------------------------------------------------

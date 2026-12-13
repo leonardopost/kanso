@@ -126,6 +126,7 @@ __all__ = [
     "atoms",
     "block_length",
     "layout",
+    "long_run_readings",
     "measure",
     "reality_check",
     "seed_of",
@@ -504,13 +505,22 @@ PLUGINS: Final = {
     "contribution_bps": _plugin_contribution,
     "sharpe": _plugin_sharpe,
     "edge_bps": _plugin_edge,
+    "skill": _plugin_contribution,
 }
 """Each statistic's value in the resampling's own population, which a resample's estimate is
-recentred at."""
+recentred at: for a forecast's skill, the window mean of its linearised atom."""
 
 
-STATISTICS: Final = {"contribution_bps": _contribution, "sharpe": _sharpe, "edge_bps": _edge}
-"""Each per-fold statistic's arithmetic over a grid's rows, named as `objectives` names it."""
+STATISTICS: Final = {
+    "contribution_bps": _contribution,
+    "sharpe": _sharpe,
+    "edge_bps": _edge,
+    "skill": _contribution,
+}
+"""Each per-fold statistic's arithmetic over a grid's rows, named as `objectives` names it. A
+forecast's `skill` is a contribution's arithmetic on its one channel, the linearised atom
+(module docstring): the mean of its fold means, and the error of that mean read off the
+series at the grid's lags."""
 
 
 def measure(statistic: str, own: Array, against: Array | None, grid: Layout) -> tuple[Array, Array]:
@@ -667,6 +677,41 @@ def _kendall(z: Array, *, pooled: bool = False) -> Array:
     return np.asarray(np.where(varies, np.clip(first + (1 + 4 * first) / periods, 0.0, 0.99), 0.0))
 
 
+def long_run_readings(z: Array) -> tuple[Array, Array]:
+    """Each series' long-run variance in units of its variance, read the two ways `persistence`
+    reads a part of a search's rows: by the flat-top window over the lags Politis and White's
+    rule finds dependence at, and as an AR(1) at its own first autocorrelation less Kendall's
+    bias, `(1 + ρ)/(1 − ρ)` (`_kendall`); both one for a series that does not vary.
+
+    Each is read off the series' deviations from its own mean. The flat-top reading may fall
+    under one where the series' neighbours disagree, and the AR(1)'s never does: a caller that
+    widens an error by them takes the larger of each and its own factor, as the reality check
+    widens its resampled deviations and never narrows them."""
+    centred = z - z.mean(axis=-1, keepdims=True)
+    _, _, varies, flat_top, model = _readings(centred, _kendall(centred))
+    return np.where(varies, flat_top, 1.0), np.where(varies, model, 1.0)
+
+
+def _readings(
+    z: Array, rho: Array
+) -> tuple[Array, NDArray[np.intp], NDArray[np.bool_], Array, Array]:
+    """Each centred series' autocovariances, its lag window `M = 2m̂` (`_politis_white`),
+    whether it varies, and its two long-run readings in units of its variance: the flat-top
+    window's, `(γ(0) + 2 Σ λ(k/M) γ(k)) / γ(0)`, and an AR(1)'s at `rho`, `(1 + ρ)/(1 − ρ)`."""
+    periods = z.shape[-1]
+    gamma = _autocovariances(z)
+    window = 2 * _politis_white(gamma)
+    lags = np.arange(1, periods)
+    ratio = lags[None, :] / np.maximum(window, 1)[:, None]
+    flat = np.where(ratio <= 0.5, 1.0, np.where(ratio <= 1.0, 2 * (1 - ratio), 0.0))
+    flat = np.where(window[:, None] > 0, flat, 0.0)
+    base = gamma[:, 0]
+    varies = base > 1e-12 * max(float(base.max(initial=0.0)), 1e-300)
+    scale = np.where(varies, base, 1.0)
+    long_run = (base + 2 * np.sum(flat * gamma[:, 1:], axis=-1)) / scale
+    return gamma, window, varies, long_run, (1 + rho) / (1 - rho)
+
+
 def _widening(z: Array, block: int, rho: Array) -> tuple[Array, Array]:
     """Each centred series' widening and independent periods.
 
@@ -677,29 +722,23 @@ def _widening(z: Array, block: int, rho: Array) -> tuple[Array, Array]:
     and Romano's, `γ(0) + 2 Σ [(1 − k/n)(1 − q)^k + (k/n)(1 − q)^(n−k)] γ(k)` at `q = 1/block`.
     Over a short window the lag window is short and the flat-top variance low, so each series is
     read as an AR(1) too, at `rho` (`_kendall`): long-run `(1 + ρ)/(1 − ρ)`, resampled
-    `1 + 2 Σ w(k) ρ^k` at the same weights. The widening is the root of the larger ratio where
-    the bootstrap's falls short, one where it does not or no dependence is read; the independent
-    periods are the periods over the larger long-run variance, in units of the variance. A
-    series that does not vary has every one of its periods.
+    `1 + 2 Σ w(k) ρ^k` at the same weights (`_readings` holds the two long-run readings). The
+    widening is the root of the larger ratio where the bootstrap's falls short, one where it
+    does not or no dependence is read; the independent periods are the periods over the larger
+    long-run variance, in units of the variance. A series that does not vary has every one of
+    its periods.
     """
     periods = z.shape[-1]
-    gamma = _autocovariances(z)
-    window = 2 * _politis_white(gamma)
+    gamma, window, varies, long_run, model = _readings(z, rho)
     lags = np.arange(1, periods)
-    ratio = lags[None, :] / np.maximum(window, 1)[:, None]
-    flat = np.where(ratio <= 0.5, 1.0, np.where(ratio <= 1.0, 2 * (1 - ratio), 0.0))
-    flat = np.where(window[:, None] > 0, flat, 0.0)
     q = 1.0 / block
     held = (1 - lags / periods) * (1 - q) ** lags + (lags / periods) * (1 - q) ** (periods - lags)
     inside = lags[None, :] <= window[:, None]
     base = gamma[:, 0]
-    varies = base > 1e-12 * max(float(base.max(initial=0.0)), 1e-300)
     scale = np.where(varies, base, 1.0)
-    long_run = (base + 2 * np.sum(flat * gamma[:, 1:], axis=-1)) / scale
     resampled = (
         base + 2 * np.sum(np.where(inside, held[None, :], 0.0) * gamma[:, 1:], axis=-1)
     ) / scale
-    model = (1 + rho) / (1 - rho)
     drawn = 1 + 2 * np.sum(held[None, :] * rho[:, None] ** lags[None, :], axis=-1)
     ratio = np.maximum(
         np.where(resampled > 0, long_run / np.where(resampled > 0, resampled, 1.0), 1.0),
@@ -711,7 +750,8 @@ def _widening(z: Array, block: int, rho: Array) -> tuple[Array, Array]:
 
 
 def _first_order(statistic: str, own: Array, against: Array | None) -> Array:
-    """Each row's per-period series its statistic is a mean of, to first order."""
+    """Each row's per-period series its statistic is a mean of, to first order: a forecast's
+    skill is its one channel, the linearised atom, as a contribution is its returns."""
     if statistic == "edge_bps":
         return _edge_influence(own[:, 0, :], own[:, 1, :]) - (
             0.0 if against is None else _edge_influence(against[0:1], against[1:2])
