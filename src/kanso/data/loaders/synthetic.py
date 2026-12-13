@@ -58,9 +58,10 @@ the close `close_at` gives — 16:00 on a full day and 13:00 on an early close �
 market did not open holds no point and an early close's last bar closes at 13:00. The
 calendar's zone and hours fix the spec's `timezone`, `session_start` and `session_end`, as a
 continuous calendar fixes its own, and its dates hold only inside the span on file, so a
-spec reaching past either end is refused naming it, as is a resolution longer than an early
-close's session, under which no bar would close on one. The default calendar's points are
-the bytes they always were.
+spec reaching past either end is refused naming it. So is a resolution that does not divide
+both sessions, 6h30 and an early close's 3h30 — one dividing 30 minutes does — under which a
+session's last bar would close short of its close. The default calendar's points are the
+bytes they always were.
 
 A continuous spec may also generate `funding`, the settlements of a perpetual: one at
 00:00, 08:00 and 16:00 UTC, each the closing instant of an eight-hour period of a session,
@@ -224,7 +225,7 @@ class SyntheticSpec(KansoModel):
         if FUNDING in self.types and self.calendar != "continuous":
             raise ValueError(
                 "types: funding is settled round the clock and needs calendar 'continuous'; "
-                "a weekday calendar has no settlements to generate"
+                f"calendar {self.calendar!r} has no settlements to generate"
             )
         zone(self.timezone)
         if self.calendar == "weekdays" and self.session_span <= timedelta(0):
@@ -247,19 +248,23 @@ class SyntheticSpec(KansoModel):
         return self
 
     def _within_us_equity(self) -> None:
-        """A US equity spec's dates hold only inside the calendar's span, and every session
-        of it, an early close's too, closes a bar."""
+        """A US equity spec's dates hold only inside the calendar's span, and its step divides
+        every session of it, an early close's too, so each session's last bar closes at the
+        close `close_at` gives."""
         for field, day in (("start", self.start), ("end", self.end)):
             if not US_EQUITY.first <= day <= US_EQUITY.last:
                 raise ValueError(
                     f"{field}: {day} is outside {US_EQUITY.first}..{US_EQUITY.last}, the span "
                     "the US equity calendar holds closures and early closes for"
                 )
-        shortest = min(US_EQUITY.early_closes.values())
-        if self.step > _span(self.session_start, shortest.strftime("%H:%M")):
+        early = sorted({f"{at:%H:%M}" for at in US_EQUITY.early_closes.values()})
+        spans = [self.session_span, *(_span(self.session_start, at) for at in early)]
+        if any(span % self.step for span in spans):
+            shorter = " and ".join(f"{self.session_start}-{at}" for at in early)
             raise ValueError(
-                f"resolution: {self.resolution} is longer than the {self.session_start}-"
-                f"{shortest:%H:%M} session of an early close, so no bar closes on one"
+                f"resolution: {self.resolution} must divide both the {self.session_start}-"
+                f"{self.session_end} session and an early close's {shorter}, so that every "
+                "session's last bar closes at its close"
             )
 
     @property
@@ -318,8 +323,8 @@ class SyntheticLoader:
         stamps = _stamps(parsed)
         if not stamps:
             raise ValidationError(
-                f"start/end: no weekday session falls between {parsed.start} and {parsed.end}, "
-                "so there is nothing to generate"
+                f"start/end: no session of calendar {parsed.calendar!r} falls between "
+                f"{parsed.start} and {parsed.end}, so there is nothing to generate"
             )
         found: list[DatasetRef] = []
         for symbol in parsed.instruments:
@@ -396,8 +401,8 @@ def _request_params(spec: SyntheticSpec) -> dict[str, str]:
     reproducible snapshot claims. Lists are comma-joined and an absent value is empty,
     so the map round-trips through the model's own field types. The default calendar is
     left out, so a dataset generated before the field existed records the map it always
-    did and its manifest is byte-identical; a continuous spec records its calendar and the
-    zone and session it fixed, which decode to the same spec.
+    did and its manifest is byte-identical; a continuous or US equity spec records its
+    calendar and the zone and session it fixed, which decode to the same spec.
     """
     encoded: dict[str, str] = {}
     for key, value in spec.model_dump(mode="json").items():

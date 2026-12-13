@@ -15,7 +15,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from kanso.criteria.run import NS_PER_SECOND, midnight_ns
@@ -282,9 +282,24 @@ def test_a_bad_spec_is_refused_with_the_reason(
         LOADER.discover({**synthetic_spec, **override})
 
 
-def test_a_range_holding_no_session_is_refused(synthetic_spec: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match="no weekday session"):
-        LOADER.discover({**synthetic_spec, "start": "2024-03-02", "end": "2024-03-03"})
+@pytest.mark.parametrize(
+    ("calendar", "start", "end"),
+    [
+        ("weekdays", "2024-03-02", "2024-03-03"),
+        ("us_equity", "2024-03-02", "2024-03-03"),
+        ("us_equity", "2024-11-28", "2024-11-28"),
+    ],
+)
+def test_a_range_holding_no_session_is_refused_naming_its_calendar(
+    synthetic_spec: dict[str, Any], calendar: str, start: str, end: str
+) -> None:
+    """A weekend holds no session on either calendar, and Thanksgiving, a Thursday, none on
+    the US equity one: the refusal names the calendar rather than calling it a weekday."""
+    spec = {**synthetic_spec, "calendar": calendar, "start": start, "end": end}
+    with pytest.raises(
+        ValidationError, match=f"start/end: no session of calendar '{calendar}' falls between"
+    ):
+        LOADER.discover(spec)
 
 
 def test_a_flat_path_never_falls_through_the_tick_floor() -> None:
@@ -315,7 +330,9 @@ def test_a_flat_path_never_falls_through_the_tick_floor() -> None:
 def test_any_valid_spec_produces_ordered_available_points(
     seed: int, steps: str, model: str, calendar: str
 ) -> None:
-    """The property every loader owes the engine, over the spec space."""
+    """The property every loader owes the engine, over the spec space: on the US equity
+    calendar, every step that divides both its sessions."""
+    assume(calendar != "us_equity" or steps != "1h")
     spec = {
         "loader": "synthetic",
         "model": model,
@@ -563,9 +580,16 @@ def test_funding_reproduces_byte_for_byte_and_moves_no_other_series(
     assert checksums(spec) == {**GOLDEN_CONTINUOUS, **GOLDEN_FUNDING}
 
 
-def test_funding_on_a_weekday_calendar_is_refused(synthetic_spec: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match="funding is settled round the clock"):
-        LOADER.discover({**synthetic_spec, "types": ["bar", "funding"]})
+@pytest.mark.parametrize("calendar", ["weekdays", "us_equity"])
+def test_funding_off_a_continuous_calendar_is_refused_naming_the_calendar(
+    synthetic_spec: dict[str, Any], calendar: str
+) -> None:
+    spec = {**synthetic_spec, "calendar": calendar, "types": ["bar", "funding"]}
+    with pytest.raises(
+        ValidationError,
+        match=f"funding is settled round the clock .* calendar '{calendar}' has no settlements",
+    ):
+        LOADER.discover(spec)
 
 
 def closes(spec: dict[str, Any]) -> list[float]:
@@ -707,12 +731,33 @@ def test_a_us_equity_spec_past_the_calendar_s_span_is_refused(
         LOADER.discover(us_equity(synthetic_spec, **override))
 
 
-def test_a_resolution_longer_than_an_early_close_is_refused(
-    synthetic_spec: dict[str, Any],
+@pytest.mark.parametrize("resolution", ["4h", "2h", "1h", "45m", "20m", "7m"])
+def test_a_resolution_that_does_not_divide_both_sessions_is_refused(
+    synthetic_spec: dict[str, Any], resolution: str
 ) -> None:
-    """Four hours fit a full day once and an early close never."""
-    with pytest.raises(ValidationError, match="longer than the 09:30-13:00 session of an early"):
-        LOADER.discover(us_equity(synthetic_spec, resolution="4h"))
+    """Under a step that does not divide 6h30 and 3h30 alike a session's last bar closes short
+    of its close: at 1h an early close's at 12:30 and a full day's at 15:30, at 4h never on an
+    early close."""
+    with pytest.raises(
+        ValidationError,
+        match=f"resolution: {resolution} must divide both the 09:30-16:00 session and an early "
+        "close's 09:30-13:00",
+    ):
+        LOADER.discover(us_equity(synthetic_spec, resolution=resolution))
+
+
+@pytest.mark.parametrize("resolution", ["1s", "1m", "5m", "10m", "15m", "30m"])
+def test_every_session_s_last_bar_closes_at_its_close_at_a_resolution_dividing_30m(
+    synthetic_spec: dict[str, Any], resolution: str
+) -> None:
+    """Thirty minutes divides both sessions, so does anything dividing it, and under each the
+    last bar of every session lands on the close `kanso.data.closures` states."""
+    spec = SyntheticSpec.model_validate(
+        us_equity(synthetic_spec, resolution=resolution, end="2024-11-29")
+    )
+    for day in spec.sessions():
+        opening = datetime.combine(day, time(9, 30), NEW_YORK)
+        assert opening + spec.step * spec.steps_on(day) == US_EQUITY.close_at(day)
 
 
 def test_a_us_equity_spec_round_trips_through_its_manifest(

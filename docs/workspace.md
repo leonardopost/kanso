@@ -2807,8 +2807,9 @@ the weekdays `kanso.data.closures` holds open, 09:30 to 16:00 in `America/New_Yo
 at 13:00 (`docs/concepts.md`, Snapshot). It fixes its zone and session as a continuous
 calendar does, refusing (exit 3) a spec that states them otherwise, naming the field, and it
 refuses a `start` or an `end` outside 2003-09-10 to 2027-09-06, the span the calendar holds
-its closures and early closes for, and a resolution longer than an early close's 09:30 to
-13:00, under which no bar would close on one.
+its closures and early closes for, and a resolution that does not divide both its sessions,
+6h30 and an early close's 3h30 — one that divides 30 minutes does — under which a session's
+last bar would close short of its close.
 
 `calendar: weekdays` is the default and is recorded in no manifest, so a dataset generated
 before the field existed carries the request parameters it always did and its snapshot id
@@ -2819,11 +2820,12 @@ perpetual's `funding` too: a settlement at 00:00, 08:00 and 16:00 UTC — each s
 at 00:00Z of the next day, as its last daily bar — with a rate drawn from the instrument's
 own seed, a whole number of hundredths of a basis point from -1 up to +2, so a card holding
 a perpetual pays and is paid funding with no vendor in the loop. Adding `funding` to `types`
-changes no other series of the spec, and a weekday spec that asks for it is refused (exit 3):
+changes no other series of the spec, and a spec on any other calendar that asks for it is
+refused (exit 3), naming the calendar:
 
 ```
 $ kanso data load --loader synthetic --spec weekday_funding.yaml
-error: types: funding is settled round the clock and needs calendar 'continuous'; a weekday calendar has no settlements to generate
+error: types: funding is settled round the clock and needs calendar 'continuous'; calendar 'weekdays' has no settlements to generate
 ```
 
 A spec may plant a lead. `leader_seed` and `leader_index` name the shocks another spec draws
