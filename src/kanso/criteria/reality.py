@@ -94,6 +94,22 @@ A check draws blocks of mean length the cube root of the window unless its calle
 which the widening is then read at too, and which the seed carries. No trading objective names
 either, and each reads exactly what it read before either could be named.
 
+**A forecast's skill.** A forecaster's skill against its strongest naive is a smooth function of
+weighted mean losses, and its linearised atom — the skill plus each origin's first-order
+influence on it — is a series whose mean is the skill and whose influence the weights sum to
+nought. So `skill` is a contribution's arithmetic on that one channel: the mean of its fold
+means, its error read off the series at the grid's lags, recentred at the window's mean, and
+widened for persistence off the channel itself. Overlapping horizons and a persistent
+volatility make the series persist far past the customary lag, and a single check does not
+hold the level there: prototyped in December 2026 on searches of twenty null forecasters
+scored by QLIKE over 250 origins, the volatility persisting at 0.95, one check at the cube
+root's blocks and the customary lag passed noise 0.077 of 1,000 searches where the errors
+persisted at 0.9 over horizons one to five, and 0.081 at 0.95 over one to ten; read at a
+ladder of lags and judged by the smallest probability of checks at the cube root's blocks,
+twice and four times them, the same searches passed 0.045 and 0.040. So a caller deflating a
+skill names the ladder and each block, and `long_run_readings` gives a hold-out the two
+readings the widening takes, so that it widens its own error by the same rule.
+
 The draws are seeded from the subject and the rows (`seed_of`), so the lane's precheck, the
 certification child and the certificate read one null to the last bit, and the evidence
 reproduces.
