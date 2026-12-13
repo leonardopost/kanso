@@ -1,0 +1,9 @@
+id: ewma_94
+description: "0.94 times the exponentially weighted mean of the realised values known at the decision instant, run from the first at decay 0.94, plus 0.06 times today's partial proxy; that weighted mean alone for a quantity with no partial; for a through target that sums its day values, h times the day-level forecast."
+functionals: [mean]
+supports: [real, positive, nonnegative]
+reads: [history, partial]
+partial_optional: true
+params:
+  decay: 0.94
+impl: kanso.forecast.naive.ewma

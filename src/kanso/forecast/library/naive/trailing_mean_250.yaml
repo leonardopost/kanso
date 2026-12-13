@@ -1,0 +1,7 @@
+id: trailing_mean_250
+description: "The mean of the last 250 realised values known at the decision instant; for a probability, their event share smoothed as (events + 1/2) / (count + 1)."
+functionals: [mean, probability]
+supports: [real, positive, nonnegative, binary]
+reads: [history]
+window: 250
+impl: kanso.forecast.naive.trailing_mean

@@ -1,0 +1,7 @@
+id: partial_mean_22
+description: "The mean of the last 21 realised values known at the decision instant and today's partial proxy, the same information a forecaster holds; for a through target that sums its day values, h times that day-level mean."
+functionals: [mean]
+supports: [real, positive, nonnegative]
+reads: [history, partial]
+window: 22
+impl: kanso.forecast.naive.partial_mean

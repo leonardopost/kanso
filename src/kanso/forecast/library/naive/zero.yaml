@@ -1,0 +1,5 @@
+id: zero
+description: "0 at every origin and horizon: a real target's mean forecast as no drift."
+functionals: [mean]
+supports: [real]
+impl: kanso.forecast.naive.zero

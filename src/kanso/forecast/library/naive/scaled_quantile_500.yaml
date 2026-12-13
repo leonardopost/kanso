@@ -1,0 +1,7 @@
+id: scaled_quantile_500
+description: "Today's scale times the empirical tau-quantile of y(o, h) / scale(o) over the last 500 origins o whose outcome at h is known at the decision instant: each outcome over the scale of the origin that would have forecast it."
+functionals: [quantile]
+supports: [real, positive, nonnegative]
+reads: [history, scale]
+window: 500
+impl: kanso.forecast.naive.scaled_quantile
