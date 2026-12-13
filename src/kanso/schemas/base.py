@@ -44,6 +44,11 @@ CatalogueId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,63}$"
 
 NonEmpty = Annotated[str, StringConstraints(min_length=1)]
 
+ImplPath = Annotated[
+    str, StringConstraints(pattern=r"^[a-z_][a-z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)+$")
+]
+"""A dotted path to an implementation: a module and the attribute it holds."""
+
 ParamValue = bool | int | float | str
 """A gate or construct parameter: a YAML scalar chosen by an agent."""
 

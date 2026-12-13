@@ -1623,9 +1623,9 @@ def _sleeve(request: RunRequest) -> tuple[Any, Any]:
             else (scope.series, scope.flag, tuple(scope.always)),
             capital=request.capital,
             sizing_budget=request.sleeve_budget,
-            max_position_pct=hyp.risk_limits.max_position_pct,
-            max_drawdown_pct=hyp.risk_limits.max_drawdown_pct,
-            max_leverage=hyp.risk_limits.max_leverage,
+            max_position_pct=hyp.limits().max_position_pct,
+            max_drawdown_pct=hyp.limits().max_drawdown_pct,
+            max_leverage=hyp.limits().max_leverage,
             venue_model=undated(request.venue_model),
             # The venue a run fills against is simulated and settles no funding, so the
             # sleeve's balance books it as this extraction does.

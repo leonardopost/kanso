@@ -21,18 +21,25 @@ pair cannot be told about a leg the hypothesis does not trade. `hours` is a span
 times on one day, `HH:MM-HH:MM`, closing after it opens and at `24:00` at the latest, and
 `zone` an IANA time-zone name the host's zone database holds; a value that is neither is
 refused where an `instrument` is, so a session a gate cannot read never reaches a card.
+
+A forecast is a hypothesis of its own kind (`kanso.schemas.forecast`), and the catalogues say
+which of their items are its: a construct states what it `evaluates`, a backtest or a forecast;
+an objective that states the `functional` it scores applies to forecasts and to nothing else,
+and one that states none to no forecast; and a gate that judges forecasts says so
+(`forecasts`), `also` beside trading hypotheses or `only` for forecasts.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Annotated, Final, Literal
+from typing import Final, Literal
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, model_validator
 
 from kanso.errors import ValidationError
-from kanso.schemas.base import CatalogueId, FreeForm, KansoModel, NonEmpty
+from kanso.schemas.base import CatalogueId, FreeForm, ImplPath, KansoModel, NonEmpty
 from kanso.schemas.duration import Duration, is_duration, parse_duration
+from kanso.schemas.forecast import FunctionalKind, Support
 from kanso.schemas.hypothesis import Mechanism
 
 NeedsHost = Literal["none", "sleeve", "portfolio"]
@@ -40,16 +47,14 @@ ObjectiveMode = Literal["absolute", "relative"]
 Kind = Literal["objective", "gate"]
 GateStage = Literal["card", "cert", "paper", "live"]
 ParamType = Literal["int", "float", "bool", "str", "duration", "instrument", "hours", "zone"]
+Evaluates = Literal["backtest", "forecast"]
+Forecasts = Literal["also", "only"]
 
 GUARDING_STAGES: Final = ("card", "cert")
 """The stages a gate `required_for` an objective may run at."""
 
 RANGE_ATTRS: Final = ("horizon", "resolution", "history_days", "folds")
 NUMERIC_PARAM_TYPES: Final = ("int", "float", "duration")
-
-ImplPath = Annotated[
-    str, StringConstraints(pattern=r"^[a-z_][a-z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)+$")
-]
 
 _EXPRESSION: Final = re.compile(
     r"^(?P<n>[0-9]+(\.[0-9]+)?)\s*\*\s*(?P<attr>" + "|".join(RANGE_ATTRS) + r")$"
@@ -77,7 +82,13 @@ def parse_bound(bound: float | str, field: str = "ranges") -> tuple[float, str |
 
 
 class ConstructItem(KansoModel):
-    """One entry of the construct catalogue."""
+    """One entry of the construct catalogue.
+
+    `evaluates` is what a card of the construct is measured by: a `backtest`, the engine run
+    every trading construct is carded on, or a `forecast`, a forecaster's answers scored
+    against the strongest naive (`kanso.criteria.skill`). A forecast attaches to no host and
+    is scored absolutely, since what it is measured against is already inside its score.
+    """
 
     id: CatalogueId
     description: NonEmpty
@@ -85,6 +96,7 @@ class ConstructItem(KansoModel):
     objective_mode: ObjectiveMode
     params: FreeForm | None = None
     runnable: bool
+    evaluates: Evaluates = "backtest"
     impl: ImplPath
 
     @model_validator(mode="after")
@@ -92,6 +104,11 @@ class ConstructItem(KansoModel):
         if self.needs_host == "none" and self.objective_mode == "relative":
             raise ValueError(
                 "objective_mode: a construct with no host has nothing to be relative to"
+            )
+        if self.evaluates == "forecast" and self.needs_host != "none":
+            raise ValueError(
+                "evaluates: a forecast attaches to no host; the naive it is scored against is "
+                "already inside its score"
             )
         return self
 
@@ -134,6 +151,13 @@ class Applies(KansoModel):
     hypothesis that has to beat a benchmark, `false` only to one that does not, and an
     unstated clause to both. It is what keeps an objective measured against a hold and the
     absolute Sharpe it sits beside at the same horizon from both being admissible.
+
+    `functional` is what a forecast an objective scores reports of its target — a skill
+    objective's loss is consistent for it and for nothing else — and `support` the targets'
+    outcomes the loss can score. Stating `functional` is the claim to score forecasts, so an
+    objective that states it applies to a forecast hypothesis alone and one that does not to
+    no forecast (`kanso.criteria.objectives.applies_to`); `support` narrows a functional, so
+    it is never stated without one.
     """
 
     mechanism: list[Mechanism] | None = None
@@ -144,6 +168,17 @@ class Applies(KansoModel):
     data_requirements: list[CatalogueId] | None = None
     history_days: IntBounds | None = None
     benchmark: bool | None = None
+    functional: list[FunctionalKind] | None = Field(default=None, min_length=1)
+    support: list[Support] | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _support_narrows_a_functional(self) -> Applies:
+        if self.support is not None and self.functional is None:
+            raise ValueError(
+                "support: narrows the functional a skill objective scores, so it is stated "
+                "beside functional"
+            )
+        return self
 
 
 class CriteriaItem(KansoModel):
@@ -182,6 +217,14 @@ class CriteriaItem(KansoModel):
     member by member (`docs/constructs.md`, `sleeve_book`). A book's constraints and plan may
     name a card or cert gate only where its file makes the claim, and the planner is shown no
     other; a paper or live gate makes none, since a stage runs it and no stage runs a book.
+
+    `forecasts` is a card or cert gate's claim that it judges a forecast: `also` beside every
+    trading hypothesis, from the objective's fold values, the strategy's file or the snapshot,
+    which a forecast has too; `only` for forecasts, from what only a forecast has. A forecast's
+    constraints and plan may name a card or cert gate only where its file makes the claim, a
+    trading hypothesis's never one that claims `only`, and each planner is shown no other. A
+    gate that reads trades, fills, holdings or costs makes none, and a paper or live gate none,
+    since a stage runs it and no stage runs a forecast.
     """
 
     id: CatalogueId
@@ -193,6 +236,7 @@ class CriteriaItem(KansoModel):
     together: bool | None = None
     reads: Literal["research"] | None = None
     books: bool | None = None
+    forecasts: Forecasts | None = None
     applies: Applies | None = None
     priority: int | None = Field(default=None, ge=0)
     meaningful_when: str | None = Field(default=None, max_length=200)
@@ -238,6 +282,16 @@ class CriteriaItem(KansoModel):
                 "books: only a card or a cert gate judges a sleeve book; a paper or live gate "
                 "judges a stage, and no stage runs one"
             )
+        if self.forecasts is not None and self.stage not in GUARDING_STAGES:
+            raise ValueError(
+                "forecasts: only a card or a cert gate judges a forecast; a paper or live gate "
+                "judges a stage, and no stage runs one"
+            )
+        if self.forecasts == "only" and self.books:
+            raise ValueError(
+                "forecasts: a gate offered to forecasts alone judges no sleeve book, which is "
+                "carded on trades"
+            )
 
     def _check_objective(self) -> None:
         if self.stage is not None:
@@ -254,6 +308,11 @@ class CriteriaItem(KansoModel):
             raise ValueError("reads: only a gate judges a window; an objective is measured on one")
         if self.books is not None:
             raise ValueError("books: only a gate judges a sleeve book; an objective measures one")
+        if self.forecasts is not None:
+            raise ValueError(
+                "forecasts: only a gate is offered to forecasts; an objective that scores one "
+                "states applies.functional"
+            )
         if self.applies is None:
             raise ValueError("applies: an objective declares the hypotheses it applies to")
         if self.priority is None:

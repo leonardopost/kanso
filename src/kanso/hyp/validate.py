@@ -586,7 +586,7 @@ def _resolved(
             declaration=adapters.venue_declaration(broker, venue),
             override=overrides.get(venue),
             hypothesis_costs=hyp.costs,
-            max_leverage=hyp.risk_limits.max_leverage,
+            max_leverage=hyp.limits().max_leverage,
             quotes_available=quotes,
             default_limit_fill=rule,
         )
@@ -771,7 +771,7 @@ def _check_sizing(ws: Workspace, hyp: Hypothesis) -> None:
             remedy="remove `sizing`, or attach the rule to the host sleeve",
         )
     capital, source = _capital(ws, hyp)
-    limits = hyp.risk_limits
+    limits = hyp.limits()
     ceiling = capital * limits.max_position_pct / PERCENT
     if ceiling < sizing.budget:
         raise ValidationError(
@@ -1419,7 +1419,7 @@ def _check_host_pairing(
     if hyp.sizing is None or host_hyp.sizing is None:
         return
     capital, source = _capital(ws, hyp)
-    limits = hyp.risk_limits
+    limits = hyp.limits()
     together = host_hyp.sizing.budget + hyp.sizing.budget
     funded = capital * limits.max_leverage
     if funded < together:

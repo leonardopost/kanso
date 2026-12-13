@@ -622,7 +622,7 @@ class _MaxDrawdown:
     id: ClassVar[str] = "max_drawdown"
 
     def evaluate(self, ctx: GateContext) -> GateResult:
-        limit = ctx.hyp.risk_limits.max_drawdown_pct
+        limit = ctx.hyp.limits().max_drawdown_pct
         observed = drawdown_pct(ctx.run)
         return verdict(
             self.id,
@@ -654,7 +654,7 @@ class _IntradayDrawdown:
     id: ClassVar[str] = "intraday_drawdown"
 
     def evaluate(self, ctx: GateContext) -> GateResult:
-        limit = ctx.hyp.risk_limits.max_drawdown_pct
+        limit = ctx.hyp.limits().max_drawdown_pct
         observed, trough_at = fill_path_drawdown_pct(ctx.run)
         return verdict(
             self.id,
@@ -2007,7 +2007,7 @@ class _Bootstrap:
                 )
         elif len(ctx.run.trades) < 2:
             return skipped(self.id, "fewer than two closed trades, so there is nothing to resample")
-        limit = ctx.hyp.risk_limits.max_drawdown_pct
+        limit = ctx.hyp.limits().max_drawdown_pct
         low, high, worst, drawn = self._resample(ctx, objective, statistic, replications)
         return verdict(
             self.id,

@@ -28,8 +28,9 @@ The rules enforced here are the ones the block alone can answer:
 
 Whether the quantity exists, whether its parameters are typed and in range, whether a grid it
 samples on lies on the panel's slots, and whether the functional and the target's support admit
-a loss at all are checked where the catalogue lives (`kanso.forecast.targets.resolve`). In this
-version no command reads the block from a hypothesis file.
+a loss at all are checked where the catalogue lives (`kanso.forecast.targets.resolve`). A
+hypothesis reads the block as its `forecast` (`kanso.schemas.hypothesis`), which holds what it
+refuses beside it.
 
 `QuantityItem` is one file of the quantity catalogue. Like a criteria item it declares
 capabilities and ranges, never a decision: which supports its parameters can give it, whether it
@@ -52,13 +53,13 @@ from pydantic import Field, StringConstraints, model_validator
 from kanso.schemas.base import (
     CatalogueId,
     HypId,
+    ImplPath,
     KansoModel,
     NonEmpty,
     Params,
     ParamValue,
     RemedyError,
 )
-from kanso.schemas.catalogue import ImplPath
 from kanso.schemas.duration import Duration, is_duration, parse_duration
 
 MAX_HORIZON: Final = 10

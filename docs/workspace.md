@@ -146,6 +146,10 @@ that is wrong; exit 4 is an operator act that is missing rather than a fault.
 | declare `period_target` without one of its keys, in a zone other than `America/New_York`, with an `opens` that is not a weekday and `HH:MM` or that a change of clocks skips or repeats on a date of the windows, with a `target_bp` at or below zero, or beside `book.reset: monthly`, a `benchmark` or `book` in `data_requirements` | 3 · at `hyp validate` and wherever the file is read, naming the key and its remedy: every key is yours, the weeks are New York's, and the rest would move the balance the target reads, flatten a hold for good, or change a book the target is never read at |
 | declare `period_target` under a `[research] return_period` of whole weeks with a window that opens on another weekday, or on an attached construct that does not state its host's | 3 · at `hyp validate`, naming the window or the host: the objective's weeks would be cut across the target's, or a construct's cards would run its host under another rule than its version |
 | run a version that declares `period_target` as a member of a shared book | 2 · naming the member; leave it out of the book |
+| declare `forecast` beside `sizing`, `costs`, `capital`, `book`, `members`, `period_target`, `depth`, `benchmark`, `session_scope`, `risk_limits`, `bar_resolution` or `data_by_instrument`, or with a `data_requirements` entry other than `bar` and its panel's signals | 3 · at `hyp validate` and wherever the file is read, naming every such field and the remedy of dropping it: a forecaster places no order, and nothing but its answers reaches its score |
+| declare `forecast` with a `warmup` under 505 sessions plus its deepest horizon, or none | 3 · at `hyp validate` and wherever the file is read, naming the sessions to write: below them a naive is undefined at a scored origin |
+| declare a `{quantile: τ}` or `probability` forecast | 3 · at `hyp validate` and wherever the file is read: its objectives need `forecast_calibration`, which this version does not ship; forecast the mean |
+| leave out `risk_limits` on a hypothesis without `forecast` | 3 · at `hyp validate` and wherever the file is read, naming the three limits to state |
 | declare `depth` on a hypothesis whose `data_requirements` does not list `book`, or lists `quote` | 3 · at `hyp validate`: depth is a view of a book the hypothesis holds, and level one reaches `on_quote_tick` from it alone |
 | bind a name the strategy's base class owns in `strategy.py` — `self._close = 3`, `def _fund(...)`, `size = 10` in the class body | 3 · at `hyp validate`, naming the name and the line; a warning in `doctor`'s `base names`; the baseline refused at `research begin` (2), and any card that carries it a `discard` by `strategy_integrity` |
 | name a `leg_edge` leg the universe does not hold | 3 · at `hyp validate`, from `constraints` or `required_constraints`; an `instrument` parameter names one of the universe's own ids |
@@ -1302,6 +1306,44 @@ hypothesis whose `data_requirements` does not list `book`, and one that also lis
 because a quote series would be a second source of `on_quote_tick` that neither the strategy
 nor a replay could tell apart. Classification never writes the key, though the classifying
 model reads it with the rest of the file.
+
+**`forecast` is yours, and it makes the file a forecast.** A hypothesis that states it is
+scored on what a forecaster answers at each session's decision instant, against the strongest
+same-information naive chosen after the fact on the window being read, and never on a
+backtest: it places no order and has no book. It states *what* is forecast, never how:
+
+```yaml
+forecast:                          # scope: adding or changing it clears `best`
+  target:
+    instrument: SOXL.ARCX          # in the universe; its bars are what every target is computed from
+    quantity: realised_variance    # an id of the quantity catalogue, kanso/forecast/library/quantities/
+    params: {grid: 5m, gap: true, span: day}
+  functional: mean                 # mean; a {quantile: τ} or a probability waits on forecast_calibration
+  horizons: [1, 2, 3, 4, 5]        # strictly increasing whole sessions, 1 to 10
+  decision: {before_close: 10m}    # each origin's decision instant: the calendar's close less this
+  panel:
+    grid: 1m                       # the slot the forecaster reads its instruments on
+    instruments: [SOXL.ARCX]
+    daily: []                      # instruments read as daily bars, as of each decision instant
+    signals: []                    # declared custom types, read as of each decision instant
+  family: {id: soxl_week, size: 5} # optional
+warmup: {sessions: 510}            # at least 505 + the deepest horizon
+```
+
+A forecaster cannot use anything that trades, and nothing but its answers may reach its
+score, so beside the block `kanso hyp validate` and every command that reads the
+file refuse (exit 3) `sizing`, `costs`, `capital`, `book`, `members`, `period_target`, `depth`,
+`benchmark`, `session_scope`, `risk_limits`, `bar_resolution` and `data_by_instrument`, naming
+every one stated and the remedy of dropping them, and any `data_requirements` entry but `bar`
+and the custom types of the panel's signals, since the panel reads nothing else. `risk_limits`
+is required of every file without the block and refused beside it. The warmup holds at least
+505 sessions — the naive library's longest window, 500 known values and the five sessions its
+scale reads — before the deepest horizon, so every naive is defined at every scored origin:
+510 at horizons to five, refused below that with the number to write. A `{quantile: τ}` or a
+`probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, which
+`forecast_calibration` is to guard, and this version does not ship that gate, so either is
+refused with the remedy of forecasting the mean. No lane researches a forecast in this
+version.
 
 `costs` is optional, with one case the scaffold's comment names: a hypothesis whose
 `data_requirements` do not include `quote` has no quotes to take a spread from, so it must

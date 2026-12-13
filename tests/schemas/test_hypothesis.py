@@ -10,10 +10,11 @@ from typing import Any
 import pytest
 from hypothesis import given
 
-from kanso.errors import Exit, ValidationError
+from kanso.errors import Exit, KansoError, ValidationError
+from kanso.forecast.naive import NAIVE_HISTORY
 from kanso.schemas import Hypothesis, PeriodTarget, PriorTrials, embargo, embargo_days
 from kanso.schemas.hypothesis import WEEKDAYS
-from tests.schemas.strategies import hypotheses, period_targets, prior_trials
+from tests.schemas.strategies import forecast_hypotheses, hypotheses, period_targets, prior_trials
 
 BASE: dict[str, Any] = {
     "schema": 1,
@@ -850,3 +851,162 @@ def test_a_list_that_adds_or_leaves_a_type_is_refused(
 ) -> None:
     with pytest.raises(ValidationError, match=message):
         build(**MIXED, data_by_instrument=by_instrument)
+
+
+# --- a forecast ------------------------------------------------------------------------------
+
+FORECAST: dict[str, Any] = {
+    "schema": 1,
+    "id": "rv_forecast",
+    "title": "Tomorrow's realised variance",
+    "thesis": "Today's partial variance carries tomorrow's.",
+    "mechanism": "vol",
+    "universe": ["DEMO"],
+    "horizon": "1w",
+    "resolution": "1m",
+    "data_requirements": ["bar"],
+    "windows": {
+        "research": {"start": "2022-01-03", "end": "2024-12-31"},
+        "certification": {"start": "2025-03-03", "end": "2025-12-31"},
+        "forward": {"start": "2026-01-05"},
+    },
+    "warmup": {"sessions": 510},
+    "forecast": {
+        "target": {
+            "instrument": "DEMO",
+            "quantity": "realised_variance",
+            "params": {"grid": "5m", "gap": True, "span": "day"},
+        },
+        "functional": "mean",
+        "horizons": [1, 2, 3, 4, 5],
+        "decision": {"before_close": "10m"},
+        "panel": {"grid": "1m", "instruments": ["DEMO"], "signals": ["vix_close"]},
+    },
+}
+
+TRADING_ONLY: dict[str, Any] = {
+    "sizing": {"mode": "full_book", "budget": 1000},
+    "costs": {"commission_bps": 1},
+    "capital": 10_000,
+    "book": {"reset": "none"},
+    "members": ["sleeve_a", "sleeve_b"],
+    "period_target": {
+        "period": "week",
+        "opens": "Mon 04:00",
+        "tz": "America/New_York",
+        "target_bp": 50,
+        "of": "capital",
+    },
+    "depth": {"every_ms": 100, "levels": 5},
+    "benchmark": {"hold": "first_leg"},
+    "session_scope": {"series": "vix_close", "flag": "open"},
+    "risk_limits": BASE["risk_limits"],
+    "bar_resolution": "1m",
+    "data_by_instrument": {"DEMO": ["bar"]},
+}
+"""A value of every field a forecast refuses beside it, each valid on a hypothesis that
+trades."""
+
+
+def forecast(**changes: Any) -> Hypothesis:
+    return Hypothesis.model_validate({**FORECAST, **changes})
+
+
+def test_a_forecast_is_valid_and_states_no_risk_limits() -> None:
+    hyp = forecast()
+    assert hyp.forecast is not None and hyp.forecast.kind == "mean"
+    assert hyp.risk_limits is None
+    assert build().forecast is None
+
+
+def test_a_forecast_has_no_limits_to_read_and_a_hypothesis_that_trades_has_its_own() -> None:
+    """The accessor every trading call site reads through: the limits a trading hypothesis
+    states, and a refusal naming the forecast that should never have reached one."""
+    assert build().limits() == build().risk_limits
+    with pytest.raises(KansoError, match="'rv_forecast' is a forecast") as caught:
+        forecast().limits()
+    assert caught.value.code == Exit.PRECONDITION
+    assert caught.value.remedy == "kanso hyp show rv_forecast"
+
+
+def test_a_hypothesis_that_trades_states_its_risk_limits() -> None:
+    plain = {key: value for key, value in BASE.items() if key != "risk_limits"}
+    with pytest.raises(ValidationError, match="risk_limits: required of a hypothesis") as caught:
+        Hypothesis.model_validate(plain)
+    assert caught.value.remedy is not None and "max_leverage" in caught.value.remedy
+
+
+@pytest.mark.parametrize("field", sorted(TRADING_ONLY))
+def test_a_forecast_refuses_every_field_that_trades_with_the_remedy(field: str) -> None:
+    """Sizing, costs, capital, a book, members, a period target, depth, a benchmark, a session
+    scope, risk limits, a bar resolution and per-instrument data mean nothing to a forecaster,
+    and none may reach its score."""
+    with pytest.raises(ValidationError, match=f"forecast: declared beside {field}") as caught:
+        forecast(**{field: TRADING_ONLY[field]})
+    assert caught.value.remedy == f"drop {field} from the file"
+
+
+def test_a_forecast_names_every_field_it_refuses_at_once() -> None:
+    with pytest.raises(ValidationError, match="beside costs, capital, benchmark") as caught:
+        forecast(costs=TRADING_ONLY["costs"], capital=1, benchmark=TRADING_ONLY["benchmark"])
+    assert caught.value.remedy == "drop costs, capital, benchmark from the file"
+
+
+@pytest.mark.parametrize(
+    ("required", "unread"),
+    [
+        (["bar", "quote"], "quote"),
+        (["bar", "trade", "book"], "trade, book"),
+        (["bar", "gdp"], "gdp"),
+    ],
+)
+def test_a_forecast_requires_bars_and_its_signals_and_nothing_else(
+    required: list[str], unread: str
+) -> None:
+    assert forecast(data_requirements=["bar", "vix_close"]).data_requirements == [
+        "bar",
+        "vix_close",
+    ]
+    with pytest.raises(ValidationError, match=f"data_requirements: {unread} is not read") as caught:
+        forecast(data_requirements=required)
+    assert caught.value.remedy == f"drop {unread} from data_requirements"
+
+
+def test_a_forecast_warms_past_the_naive_library_s_longest_window() -> None:
+    """Every naive is defined at every scored origin once the warmup holds the library's
+    longest window before the deepest horizon: 505 and five sessions here."""
+    assert NAIVE_HISTORY == 505
+    assert forecast(warmup={"sessions": 510}).warmup is not None
+    with pytest.raises(ValidationError, match="warmup: 509 session") as caught:
+        forecast(warmup={"sessions": 509})
+    assert caught.value.remedy == "set warmup.sessions to 510 or more"
+    with pytest.raises(ValidationError, match="warmup: none") as caught:
+        forecast(warmup=None)
+    assert caught.value.remedy == "set warmup.sessions to 510 or more"
+    deep = {**FORECAST["forecast"], "horizons": [10]}
+    with pytest.raises(ValidationError, match="needs 515"):
+        forecast(forecast=deep)
+
+
+@pytest.mark.parametrize(
+    ("functional", "scored_by"),
+    [({"quantile": 0.05}, "skill_pinball"), ("probability", "skill_brier or skill_log")],
+)
+def test_a_forecast_whose_calibration_this_version_cannot_check_is_refused(
+    functional: Any, scored_by: str
+) -> None:
+    """A quantile and a probability are scored only by objectives `forecast_calibration` is
+    required for, and this version ships no such gate, so the file is refused, naming them."""
+    spec = {**FORECAST["forecast"], "functional": functional}
+    with pytest.raises(ValidationError, match=f"scored by {scored_by}") as caught:
+        forecast(forecast=spec)
+    assert caught.value.remedy == (
+        "forecast the mean (functional: mean) until a version ships forecast_calibration"
+    )
+
+
+@given(forecast_hypotheses())
+def test_a_forecast_survives_the_round_trip_and_trades_nothing(hyp: Hypothesis) -> None:
+    again = Hypothesis.model_validate(hyp.model_dump(mode="json", by_alias=True))
+    assert again == hyp and again.forecast == hyp.forecast
+    assert again.risk_limits is None and again.costs is None and again.capital is None
