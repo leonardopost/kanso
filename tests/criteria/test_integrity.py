@@ -2096,3 +2096,265 @@ def test_the_scan_runs_no_module_a_strategy_names(
     assert isinstance(problems, list)
     assert capsys.readouterr() == ("", "")
     assert ("numpy.f2py.__main__" in sys.modules) is imported
+
+
+FORECASTER = (
+    "from dataclasses import dataclass\n"
+    "from kanso.forecast.history import History\n"
+    "\n"
+    "@dataclass(frozen=True)\n"
+    "class Config:\n"
+    "    window: int = 5\n"
+    "\n"
+    "def forecast(history: History, state: dict[str, object], config: Config) -> list[float]:\n"
+    '    """One finite, in-domain value per declared horizon, in order."""\n'
+    '    return [float(history.naive("partial_mean_5", h)[-1]) for h in history.horizons]\n'
+)
+"""The forecaster the design's seed is: it passes the forecast rule set."""
+
+FORECASTER_TAIL = "\ndef forecast(history, state, config):\n    return [0.0]\n"
+
+
+def forecaster(body: str) -> list[str]:
+    """What the forecast rule set says of a forecaster whose file starts with `body`."""
+    return scan(body + FORECASTER_TAIL, construct="forecast")
+
+
+def test_a_valid_forecaster_passes_the_forecast_rule_set() -> None:
+    computing = (
+        "import math, statistics, itertools\n"
+        "import numpy as np\n"
+        "from collections import deque\n"
+        "from collections.abc import Sequence\n"
+        "from dataclasses import dataclass, field\n"
+        "from kanso.forecast.history import History as Read\n"
+        "def forecast(history: Read, state, config=None, *rest):\n"
+        "    rng = np.random.default_rng(history.seed)\n"
+        "    held = state.setdefault('seen', deque(maxlen=5))\n"
+        "    held.append(float(np.nanmean(history.today(history.day and 'SOXL')[:, 3])))\n"
+        "    return [statistics.fmean(held) + math.sqrt(rng.random()) for _ in history.horizons]\n"
+    )
+    assert scan(FORECASTER, construct="forecast") == []
+    assert scan(computing, construct="forecast") == []
+    assert (
+        scan("def forecast(history, state, config, extra=1):\n    pass\n", construct="forecast")
+        == []
+    )
+    assert scan("def forecast(*arguments, **named):\n    pass\n", construct="forecast") == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import os",
+        "import functools",
+        "from functools import singledispatch",
+        "import typing",
+        "from typing import Any",
+        "import gc",
+        "import inspect",
+        "import datetime",
+        "import decimal",
+        "import random",
+        "from kanso.nautilus.strategy import KansoStrategy",
+        "import nautilus_trader.model.data",
+        "import kanso.forecast.history",
+        "from kanso.forecast import history",
+        "from kanso.forecast.history import np",
+        "from kanso.forecast.targets import compute",
+    ],
+)
+def test_a_forecaster_imports_only_its_own_leaves(source: str) -> None:
+    problems = forecaster(source)
+    assert any("import of" in problem for problem in problems), problems
+
+
+def test_a_refused_forecaster_import_says_what_a_forecaster_imports() -> None:
+    (problem,) = forecaster("import functools")
+    assert "is not on the allow-list; a forecaster imports numpy, math" in problem
+    assert "`from kanso.forecast.history import History`" in problem
+
+
+@pytest.mark.parametrize(
+    ("body", "refused"),
+    [
+        ("x = open('f')", "'open' is a denied identifier, used as a name"),
+        ("x = eval('1')", "'eval' is a denied identifier"),
+        ("x = np.load('f')", "attribute '.load' is denied"),
+        ("x = np.fromfile('f')", "attribute '.fromfile' is denied"),
+        ("from numpy import save", "'save' is a denied identifier"),
+        ("x = history.clock", "attribute '.clock' is denied"),
+        ("x = history.timestamp_ns", "attribute '.timestamp_ns' is denied"),
+        ("x = (i for i in []).gi_frame", "attribute '.gi_frame' is denied"),
+        ("x = frame.f_back", "attribute '.f_back' is denied"),
+        ("x = frame.f_globals", "attribute '.f_globals' is denied"),
+        ("x = failure.__traceback__.tb_frame", "attribute '.tb_frame' is denied"),
+        ("x = (i for i in []).gi_code", "attribute '.gi_code' is denied"),
+        ("x = f.__globals__", "attribute '.__globals__' is denied"),
+        ("from dataclasses import functools", "'functools' is a denied identifier"),
+        ("from dataclasses import inspect", "'inspect' is a denied identifier"),
+        ("x = dataclasses.types", "attribute '.types' is denied"),
+        ("x = np.typing", "attribute '.typing' is denied"),
+        ("import statistics\nx = statistics.random._os", "attribute '._os' is denied"),
+        ("import collections\nx = collections._sys", "attribute '._sys' is denied"),
+        ("from dataclasses import _create_fn", "'_create_fn' is a denied identifier"),
+        ("x = __annotations__", "'__annotations__' is a denied identifier"),
+        ("from numpy.testing import runstring", "'runstring' is a denied identifier"),
+        ("shown = '{0.__globals__}'.format(f)", "naming it in the format field"),
+        ("x = Config.parse('{}')", "attribute '.parse' is denied"),
+    ],
+)
+def test_the_forecast_rule_set_refuses_what_reaches_past_the_history(
+    body: str, refused: str
+) -> None:
+    problems = forecaster(body)
+    assert any(refused in problem for problem in problems), problems
+
+
+def test_the_forecast_rule_set_drops_only_the_trading_families() -> None:
+    """What concerns the engine, a book and an order means nothing to a forecaster, which
+    reaches none of them; a strategy is still held to it."""
+    trading_only = (
+        "x = history.schedule\n"
+        "y = history.request_bars\n"
+        "z = history.depth\n"
+        "w = history.order_book\n"
+    )
+    assert forecaster(trading_only) == []
+    assert scan(trading_only)
+
+
+@pytest.mark.parametrize(
+    ("source", "wanted"),
+    [
+        ("x = 1\n", "defines no top-level function 'forecast'"),
+        (
+            "def forecast(history, state, config):\n    return []\n"
+            "def forecast(history, state, config):\n    return []\n",
+            "line 3: 'forecast' is defined again",
+        ),
+        ("async def forecast(history, state, config):\n    return []\n", "is a coroutine"),
+        ("def forecast(history, state):\n    return []\n", "is not callable as"),
+        ("def forecast(a, b, c, d):\n    return []\n", "is not callable as"),
+        ("def forecast(a, b, c, *, d):\n    return []\n", "is not callable as"),
+        ("class Holder:\n    def forecast(self, a, b, c): pass\n", "defines no top-level"),
+    ],
+)
+def test_a_forecaster_defines_forecast_once_and_callable_as_the_child_calls_it(
+    source: str, wanted: str
+) -> None:
+    problems = scan(source, construct="forecast")
+    assert any(wanted in problem for problem in problems), problems
+
+
+def test_a_forecaster_is_held_to_no_strategy_rule() -> None:
+    """No harness class, no sizing rule and no Config base: a forecaster is a function."""
+    assert scan(FORECASTER, construct="forecast", sized=True, depth=True) == []
+    check_source = scan(FORECASTER)
+    assert any("kanso.forecast.history" in problem for problem in check_source)
+
+
+def test_a_forecaster_lane_is_checked_under_the_forecast_rule_set(tmp_path: Path) -> None:
+    for name, text in (
+        ("hypothesis.yaml", "id: f\n"),
+        ("program.md", "p\n"),
+        ("strategy.py", FORECASTER),
+    ):
+        (tmp_path / name).write_text(text)
+    pinned = {
+        name: sha256((tmp_path / name).read_bytes()).hexdigest()
+        for name in ("hypothesis.yaml", "program.md")
+    }
+    assert check(tmp_path, pinned, construct="forecast") == []
+    assert check(tmp_path, pinned)
+
+
+SPELLINGS_WALK = r"""
+import importlib, json, sys, types, warnings
+from kanso.criteria.integrity import DENIED_FORECAST_MODULES, DENIED_MODULES, FORECAST_IMPORTS
+
+leaves = sorted(leaf for leaf in FORECAST_IMPORTS if not leaf.startswith("kanso."))
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    roots = [importlib.import_module(leaf) for leaf in leaves]
+    import numpy
+    for name in sorted(numpy.__numpy_submodules__ - {"test"}):
+        importlib.import_module(f"numpy.{name}")
+unreachable = DENIED_MODULES | DENIED_FORECAST_MODULES | {"posix", "nt"}
+named = DENIED_MODULES | DENIED_FORECAST_MODULES
+refused = set(named)
+while True:
+    seen = {module.__name__ for module in roots}
+    pending, found = list(roots), set()
+    while pending:
+        for name, value in list(vars(pending.pop()).items()):
+            if not isinstance(value, types.ModuleType) or name in refused:
+                continue
+            if value.__name__.partition(".")[0] in unreachable:
+                found.add(name)
+            elif value.__name__ not in seen:
+                seen.add(value.__name__)
+                pending.append(value)
+    if not found:
+        break
+    refused |= found
+print(json.dumps(sorted(refused - named)))
+"""
+"""Every spelling under which what a forecaster may import holds, past the spellings refused, a
+denied module or one a forecaster may not import: walked from the allowed leaves and every
+numpy submodule numpy loads on first read, in an interpreter that has imported nothing else."""
+
+
+def test_every_spelling_a_forecaster_s_modules_hold_a_refused_module_under_is_refused() -> None:
+    import json
+    import subprocess
+
+    from kanso.criteria.integrity import DENIED_FORECAST_HELD
+
+    walked = subprocess.run(
+        [sys.executable, "-c", SPELLINGS_WALK], check=True, capture_output=True, text=True
+    )
+    found = set(json.loads(walked.stdout)) - {"__builtins__"}
+    assert found <= DENIED_FORECAST_HELD, sorted(found - DENIED_FORECAST_HELD)
+
+
+def test_functools_singledispatch_evaluates_a_string_annotation_and_is_refused() -> None:
+    """Measured, loaded as the child loads a forecaster: the `register` of a
+    `singledispatch` evaluates the string annotation of the function it is handed. `functools`
+    is no import of a forecaster's, and `dataclasses` holds it, so it is refused there too."""
+    from kanso.supervise import module_of
+
+    body = (
+        "SEEN = []\n"
+        "def base(x):\n"
+        "    return x\n"
+        "dispatch = functools.singledispatch(base)\n"
+        f'def probe(x: "SEEN.append({REACH_OS}) or int"):\n'
+        "    return x\n"
+        "dispatch.register(probe)\n"
+        "REACHED = SEEN[0]\n"
+    )
+    probe = "import dataclasses\nfunctools = dataclasses.functools\n" + body
+    module = module_of((probe + FORECASTER_TAIL).encode(), "forecast")
+    assert module.REACHED is os.listdir
+    assert any("attribute '.functools' is denied" in problem for problem in forecaster(probe))
+    imported = "from dataclasses import functools\n" + body
+    assert any("'functools' is a denied identifier" in p for p in forecaster(imported))
+    assert any("import of 'functools'" in p for p in forecaster("import functools\n" + body))
+
+
+def test_typing_get_type_hints_evaluates_a_string_annotation_and_is_refused() -> None:
+    """Measured, loaded as the child loads a forecaster: `typing.get_type_hints` evaluates a
+    string annotation, numpy holds `typing`, and both spellings are refused."""
+    from kanso.supervise import module_of
+
+    body = (
+        f"def probe(x: {REACH_OS!r}):\n    return x\nREACHED = typing.get_type_hints(probe)['x']\n"
+    )
+    probe = "import numpy\ntyping = numpy.lib._arraypad_impl.typing\n" + body
+    module = module_of((probe + FORECASTER_TAIL).encode(), "forecast")
+    assert module.REACHED is os.listdir
+    problems = forecaster(probe)
+    assert any("attribute '.typing' is denied" in problem for problem in problems), problems
+    assert any("attribute '.get_type_hints' is denied" in problem for problem in problems)
+    assert any("import of 'typing'" in p for p in forecaster("import typing\n" + body))

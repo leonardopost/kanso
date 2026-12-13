@@ -219,6 +219,46 @@ what the rules above refuse when it is spelt directly:
   `Config` default of `bar_resolution` is refused where the runner builds the class, whatever
   its spelling.
 
+**A forecaster's file is held to a rule set of its own** (`construct` `forecast`). It defines
+`forecast(history, state, config)`, called at every decision instant with what had become
+public by it (`kanso.forecast.history`), and optionally a `Config`; it runs in a child that
+imports no engine (`kanso.forecast.child`), so nothing of the engine, of a book or of an order
+is in its reach, and the trading set's families about them — the schedule, the stale basis,
+the history requests, the book policy, `depth`, the dated spread, the period target, the bus
+and the events — and its sizing rules, its base's names and the harness's sends do not apply.
+Everything else does, as it does to a strategy: the builtins as names, the identifier families
+as names, attributes and aliases, the frames, the code objects and the clock as attributes,
+what runs a string as code, and the format fields and class patterns that read an attribute
+by its name. Its imports are `numpy`, `math`, `statistics`, `collections`, `dataclasses`,
+`itertools`, and from kanso exactly `from kanso.forecast.history import History`, the one
+name of kanso a forecaster reads — not the module, whose own imports would be in reach, and
+not `import kanso.forecast.history`, which binds the package `kanso`. Not `functools`, whose
+`singledispatch().register` evaluates the string annotation of the function it is handed, and
+not `typing`, whose evaluators the trading set refuses by name and whose every other route
+there is listed below. Without the frames a generator's `gi_frame.f_back.f_back.f_globals` is
+the child's own module, `os` among its globals; measured with the child that runs a
+forecaster, and kept as a test, as each route here is.
+
+The modules it does not import are refused where a module it does import holds them, so that
+`from dataclasses import functools`, which passes the path of an allowed leaf, is refused as
+`import functools` is (`DENIED_FORECAST_MODULES`): `functools`, `typing`, `inspect`, `types`,
+`gc` and `annotationlib` — `gc` hands over every object the child holds and `types` builds a
+function on code of its own — as attributes and as names a `from` import binds; and so is every
+other spelling under which a module the allow-list reaches by attribute holds a denied module or
+one of those (`DENIED_FORECAST_HELD`): `statistics.random._os` is `os` and `collections._sys`
+is `sys`, measured and re-measured by a test that walks the installed modules.
+
+What the forecast set does not see is what the trading set's list says of numpy, a dotted
+read and an alias, less what concerns the engine and kanso's strategy module; and besides:
+
+* a module the allow-list reaches by attribute past every spelling refused here, which a dotted
+  read off it reaches all the same: `pickle` and `io`, which numpy's own modules hold, run what
+  they unpickle and open a file, `codecs`, which `pickle` holds, opens one, `operator`, which
+  numpy holds, reads an attribute by a name held in a string with its `attrgetter`, and the
+  `tempfile` and `shutil` that `numpy.f2py.diagnose` holds write and delete files;
+* the wall clock read off a date: `history.day.today()`, whose `today` is `History`'s own method
+  and is not denied, and `numpy.datetime64("now")`, whose clock is named in a string.
+
 **Scope**: the lane directory holds exactly `hypothesis.yaml`, `program.md` and
 `strategy.py`, and the first two still equal the blobs the run pinned. Transient artefacts
 — dot-files and `__pycache__` — are ignored, because the interpreter writes them and the
@@ -787,6 +827,98 @@ DENIED_ATTRIBUTES: Final = (
     | DENIED_DECODING
 )
 
+FORECAST_CONSTRUCT: Final = "forecast"
+"""The construct whose file is a forecaster, held to the forecast rule set (`FORECAST_RULES`)."""
+
+HISTORY_IMPORT: Final = "kanso.forecast.history.History"
+"""What a forecaster takes of kanso, as the one leaf of its allow-list: `History`, by name, from
+its module. Not the module, whose own imports would be in a forecaster's reach, and not
+`import kanso.forecast.history`, which binds the package `kanso`."""
+
+FORECAST_IMPORTS: Final = frozenset(
+    {"numpy", "math", "statistics", "collections", "dataclasses", "itertools", HISTORY_IMPORT}
+)
+"""A forecaster's exact leaves: numpy, pure computation, and `History`. Not `functools`, whose
+`singledispatch().register` evaluates a string annotation, and not `typing`."""
+
+FORECAST_ENTRY: Final = "forecast"
+FORECAST_ARGUMENTS: Final = ("history", "state", "config")
+"""The function a forecaster's file defines at its top level, and what the child calls it with."""
+
+DENIED_FORECAST_MODULES: Final = frozenset(
+    {"functools", "typing", "inspect", "types", "gc", "annotationlib"}
+)
+"""Modules a forecaster may not import, refused too where a module it may import holds them:
+`functools`, whose `singledispatch().register` evaluates the string annotation of what it is
+handed; `typing`, `inspect` and `annotationlib`, which evaluate string annotations; `types`,
+which builds a function on code of its own; and `gc`, which hands over every object the child
+holds, its own module among them. Measured loaded as the child loads a forecaster, on Python
+3.12.13: `dataclasses.functools.singledispatch(f).register(probe)` evaluated `probe`'s string
+annotation to `os.listdir`, and `from dataclasses import functools` passes the path of an
+allowed leaf."""
+
+DENIED_FORECAST_HELD: Final = DENIED_FORECAST_MODULES | frozenset(
+    {"_os", "_sys", "_functools", "_types", "bltns", "posix"}
+)
+"""`DENIED_FORECAST_MODULES`, and every other spelling under which a module a forecaster may
+import, or one it reaches from such a module by attribute past the spellings refused, holds a
+denied module or one of `DENIED_FORECAST_MODULES`. Measured by walking every module attribute
+from the allowed leaves and from every numpy submodule numpy loads on first read, on Python
+3.12.13 and 3.13.12 with numpy 2.5.2 and with the standard library alone on 3.14.6:
+`statistics.random._os` is `os`, `collections._sys` is `sys`, numpy's `enum` holds `builtins`
+as `bltns` (and numpy's `random` as `__builtins__`, a denied dunder), and the `tempfile` that
+`numpy.f2py.diagnose` holds holds `functools`, `types` and, through its `shutil`, `posix`, as
+`_functools`, `_types` and `posix`. `tests/criteria/test_integrity.py` walks the installed
+modules again and fails on a spelling this set does not hold. Denied as attributes and as names
+a `from` import binds."""
+
+WHY_FORECAST_HELD: Final = (
+    "it is a module a forecaster may not import, which reaches os, reads every object the "
+    "child holds or evaluates a string as code; a forecaster computes with numpy, math, "
+    "statistics, collections, dataclasses and itertools, and reads History"
+)
+
+WHY_FORECAST_IMPORT: Final = (
+    "a forecaster imports numpy, math, statistics, collections, dataclasses and itertools, and "
+    "takes History by `from kanso.forecast.history import History`"
+)
+
+
+class Rules(NamedTuple):
+    """What one rule set denies beyond the identifiers every set refuses: the leaves it lets a
+    file import, the attributes it refuses, what an allowed module holds that it refuses as an
+    attribute and as a name a `from` import binds, why each denial with a reason exists, and
+    what a refused import is told to write instead."""
+
+    imports: frozenset[str]
+    attributes: frozenset[str]
+    held: frozenset[str]
+    why: Mapping[str, str]
+    instead: str | None = None
+
+
+TRADING_RULES: Final = Rules(ALLOWED_IMPORTS, DENIED_ATTRIBUTES, DENIED_HELD, WHY)
+"""A strategy's and an attached construct's rule set."""
+
+
+FORECAST_RULES: Final = Rules(
+    imports=FORECAST_IMPORTS,
+    attributes=DENIED_IDENTIFIERS
+    | DENIED_HELD
+    | DENIED_CODE
+    | DENIED_FRAMES
+    | DENIED_CLOCK
+    | DENIED_DECODING
+    | DENIED_FORECAST_HELD,
+    held=DENIED_HELD | DENIED_FORECAST_HELD,
+    why={**WHY, **dict.fromkeys(DENIED_FORECAST_HELD, WHY_FORECAST_HELD)},
+    instead=WHY_FORECAST_IMPORT,
+)
+"""A forecaster's rule set: `FORECAST_IMPORTS`; every attribute the trading set refuses but its
+families of the engine, a book and an order; and the modules it does not import, by every
+spelling its allowed modules hold them under (`DENIED_FORECAST_HELD`)."""
+
+
 SIZE_HELPERS: Final = frozenset({"submit_entry", "submit_exit"})
 """The two verbs a sized strategy places orders with, which take no size."""
 
@@ -907,42 +1039,47 @@ IGNORED_ENTRIES: Final = frozenset({"__pycache__"})
 STRATEGY = "strategy.py"
 
 
-def import_allowed(path: str) -> bool:
-    """Whether a full dotted import path lies at or under an allowed leaf."""
-    return any(path == leaf or path.startswith(f"{leaf}.") for leaf in ALLOWED_IMPORTS)
+def import_allowed(path: str, allowed: frozenset[str] = ALLOWED_IMPORTS) -> bool:
+    """Whether a full dotted import path lies at or under an allowed leaf, a strategy's unless
+    `allowed` names others."""
+    return any(path == leaf or path.startswith(f"{leaf}.") for leaf in allowed)
 
 
-def _import_problem(path: str, line: int) -> str | None:
-    if import_allowed(path):
+def _import_problem(path: str, line: int, rules: Rules) -> str | None:
+    if import_allowed(path, rules.imports):
         return None
     for denied, reason in NAMED_DENIALS.items():
         if path == denied or path.startswith(f"{denied}."):
             return f"line {line}: import of '{path}' is denied — {reason}"
-    return f"line {line}: import of '{path}' is not on the allow-list"
+    return f"line {line}: import of '{path}' is not on the allow-list" + (
+        "" if rules.instead is None else f"; {rules.instead}"
+    )
 
 
-def _identifier_problem(name: str, line: int, what: str, *, held: bool = False) -> str | None:
-    """A denied identifier, or with `held` a name a module holds that runs a string as code."""
-    if name in DENIED_IDENTIFIERS or name in DENIED_BUILTINS or (held and name in DENIED_HELD):
-        why = WHY.get(name)
+def _identifier_problem(
+    name: str, line: int, what: str, *, held: bool = False, rules: Rules = TRADING_RULES
+) -> str | None:
+    """A denied identifier, or with `held` a name a module holds that the rules refuse there."""
+    if name in DENIED_IDENTIFIERS or name in DENIED_BUILTINS or (held and name in rules.held):
+        why = rules.why.get(name)
         return f"line {line}: '{name}' is a denied identifier, used as {what}" + (
             "" if why is None else f", because {why}"
         )
     return None
 
 
-def _visit_import(node: ast.Import) -> Iterable[str]:
+def _visit_import(node: ast.Import, rules: Rules) -> Iterable[str]:
     for alias in node.names:
-        problem = _import_problem(alias.name, node.lineno)
+        problem = _import_problem(alias.name, node.lineno, rules)
         if problem is not None:
             yield problem
         if alias.asname is not None:
-            named = _identifier_problem(alias.asname, node.lineno, "an import alias")
+            named = _identifier_problem(alias.asname, node.lineno, "an import alias", rules=rules)
             if named is not None:
                 yield named
 
 
-def _visit_import_from(node: ast.ImportFrom) -> Iterable[str]:
+def _visit_import_from(node: ast.ImportFrom, rules: Rules) -> Iterable[str]:
     if node.level:
         yield f"line {node.lineno}: a relative import has no allow-listed path"
         return
@@ -951,7 +1088,7 @@ def _visit_import_from(node: ast.ImportFrom) -> Iterable[str]:
         if alias.name == "*":
             yield f"line {node.lineno}: 'from {module} import *' binds undeclared names"
             continue
-        problem = _import_problem(f"{module}.{alias.name}", node.lineno)
+        problem = _import_problem(f"{module}.{alias.name}", node.lineno, rules)
         if problem is not None:
             yield problem
         for used, what, held in (
@@ -959,7 +1096,7 @@ def _visit_import_from(node: ast.ImportFrom) -> Iterable[str]:
             (alias.asname, "an import alias", False),
         ):
             if used is not None:
-                named = _identifier_problem(used, node.lineno, what, held=held)
+                named = _identifier_problem(used, node.lineno, what, held=held, rules=rules)
                 if named is not None:
                     yield named
 
@@ -976,35 +1113,44 @@ def scan(
 
     `sized` says the hypothesis declares a sizing rule and `construct` which construct the
     source is, so the rules of the sizing rule apply to the right vocabulary; `depth` says
-    it declares `depth`, so what reaches the book around the harness's view is refused.
+    it declares `depth`, so what reaches the book around the harness's view is refused. A
+    `forecast` source is held to the forecast rule set (`FORECAST_RULES`,
+    `_forecaster_problems`), where neither a sizing rule nor `depth` means anything.
     """
     try:
         tree = ast.parse(source, filename=origin)
     except SyntaxError as exc:
         return [f"{origin}: does not parse: {exc.msg} at line {exc.lineno}"]
-    problems: list[str] = [
-        *_sizing_problems(tree, sized=sized, construct=construct),
-        *(clash.problem for clash in _clashes(tree)),
-        *_config_problems(tree),
-        *_receiver_problems(tree),
-    ]
+    if construct == FORECAST_CONSTRUCT:
+        rules, depth = FORECAST_RULES, False
+        problems = list(_forecaster_problems(tree, origin))
+    else:
+        rules = TRADING_RULES
+        problems = [
+            *_sizing_problems(tree, sized=sized, construct=construct),
+            *(clash.problem for clash in _clashes(tree)),
+            *_config_problems(tree),
+            *_receiver_problems(tree),
+        ]
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            problems.extend(_visit_import(node))
+            problems.extend(_visit_import(node, rules))
         elif isinstance(node, ast.ImportFrom):
-            problems.extend(_visit_import_from(node))
+            problems.extend(_visit_import_from(node, rules))
         elif isinstance(node, ast.Name):
-            problem = _identifier_problem(node.id, node.lineno, "a name")
+            problem = _identifier_problem(node.id, node.lineno, "a name", rules=rules)
             if problem is not None:
                 problems.append(problem)
         elif isinstance(node, ast.Attribute):
-            problems.extend(_attribute_problems(node.attr, node.lineno, depth=depth))
+            problems.extend(_attribute_problems(node.attr, node.lineno, depth=depth, rules=rules))
         elif isinstance(node, ast.MatchClass):
             # `case object(__class__=c)` reads the attribute a keyword names, as `.attr` does.
             for attribute in node.kwd_attrs:
-                problems.extend(_attribute_problems(attribute, node.lineno, depth=depth))
+                problems.extend(
+                    _attribute_problems(attribute, node.lineno, depth=depth, rules=rules)
+                )
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            problems.extend(_format_problems(node.value, node.lineno, depth=depth))
+            problems.extend(_format_problems(node.value, node.lineno, depth=depth, rules=rules))
         elif isinstance(node, BINDERS):
             problem = _binding_problem(node)
             if problem is not None:
@@ -1036,10 +1182,12 @@ def _binding_problem(node: ast.AST) -> str | None:
     return _identifier_problem(bound[1], bound[0], "a name a def, a class or a pattern binds")
 
 
-def _attribute_problems(attribute: str, lineno: int, *, depth: bool) -> Iterator[str]:
+def _attribute_problems(
+    attribute: str, lineno: int, *, depth: bool, rules: Rules = TRADING_RULES
+) -> Iterator[str]:
     """What reading `attribute` breaks: a denied attribute, or one denied under `depth`."""
-    if attribute in DENIED_ATTRIBUTES:
-        why = WHY.get(attribute)
+    if attribute in rules.attributes:
+        why = rules.why.get(attribute)
         yield f"line {lineno}: attribute '.{attribute}' is denied" + (
             "" if why is None else f", because {why}"
         )
@@ -1078,7 +1226,9 @@ def _field_attributes(field: str) -> list[str]:
     return names
 
 
-def _format_problems(text: str, line: int, *, depth: bool) -> Iterable[str]:
+def _format_problems(
+    text: str, line: int, *, depth: bool, rules: Rules = TRADING_RULES
+) -> Iterable[str]:
     """A denied attribute named in a format field, which `str.format` reaches by its name.
 
     `"{0.cache}".format(self)` is the attribute read the scan refuses when spelled as one,
@@ -1086,8 +1236,8 @@ def _format_problems(text: str, line: int, *, depth: bool) -> Iterable[str]:
     """
     for field in _format_fields(text):
         for name in _field_attributes(field):
-            if name in DENIED_ATTRIBUTES:
-                why = WHY.get(name)
+            if name in rules.attributes:
+                why = rules.why.get(name)
             elif depth and name in DENIED_UNDER_DEPTH:
                 why = WHY_DEPTH
             else:
@@ -1097,6 +1247,41 @@ def _format_problems(text: str, line: int, *, depth: bool) -> Iterable[str]:
                 f"field '{{{field}}}' reaches it all the same"
                 + ("" if why is None else f"; it is denied because {why}")
             )
+
+
+def _forecaster_problems(tree: ast.Module, origin: str) -> Iterator[str]:
+    """What a forecaster's file breaks of its shape: it defines `forecast` once, at its top level,
+    as a plain function the child can call with `history`, `state` and `config` by position."""
+    defined = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == FORECAST_ENTRY
+    ]
+    if not defined:
+        yield (
+            f"{origin}: defines no top-level function '{FORECAST_ENTRY}'; a forecaster defines "
+            f"`def {FORECAST_ENTRY}({', '.join(FORECAST_ARGUMENTS)})`, which the child calls at "
+            "every decision instant"
+        )
+        return
+    for node in defined[1:]:
+        yield f"line {node.lineno}: '{FORECAST_ENTRY}' is defined again; define it once"
+    entry = defined[0]
+    if isinstance(entry, ast.AsyncFunctionDef):
+        yield f"line {entry.lineno}: '{FORECAST_ENTRY}' is a coroutine; the child calls a function"
+    arguments = entry.args
+    positional = len(arguments.posonlyargs) + len(arguments.args)
+    calls = len(FORECAST_ARGUMENTS)
+    if (
+        positional - len(arguments.defaults) > calls
+        or (positional < calls and arguments.vararg is None)
+        or None in arguments.kw_defaults
+    ):
+        yield (
+            f"line {entry.lineno}: '{FORECAST_ENTRY}' is not callable as "
+            f"`{FORECAST_ENTRY}({', '.join(FORECAST_ARGUMENTS)})`, three arguments by position, "
+            "which is how the child calls it"
+        )
 
 
 def _sizing_problems(tree: ast.AST, *, sized: bool, construct: str | None) -> Iterable[str]:
