@@ -2358,3 +2358,31 @@ def test_typing_get_type_hints_evaluates_a_string_annotation_and_is_refused() ->
     assert any("attribute '.typing' is denied" in problem for problem in problems), problems
     assert any("attribute '.get_type_hints' is denied" in problem for problem in problems)
     assert any("import of 'typing'" in p for p in forecaster("import typing\n" + body))
+
+
+FRAME_WALK = (
+    "def forecast(history, state, config):\n"
+    "    def walk():\n"
+    "        yield running.gi_frame.f_back.f_back.f_globals\n"
+    "    running = walk()\n"
+    "    found = next(running)\n"
+    "    return [float('os' in found), float(found['__name__'] == 'kanso.forecast.child')]\n"
+)
+"""A forecaster that walks from its own generator's frame, through its own, to the frame that
+called it — the child's — and answers whether that frame's globals hold `os`."""
+
+
+def test_a_generator_s_frames_walk_to_the_child_s_globals_and_are_refused() -> None:
+    """Measured with the child that runs a forecaster: without the frames denied, a running
+    generator's `gi_frame.f_back.f_back.f_globals` is the child's own module, `os` among its
+    globals. The forecast rule set refuses every link of the walk."""
+    from kanso.forecast.wire import read_answer
+    from tests.forecast import feeds
+
+    head, sent = feeds.hand(2)
+    code, written, errors = feeds.run(feeds.stream(head, FRAME_WALK, sent))
+    assert (code, errors) == (0, "")
+    assert read_answer(written, 4).tolist() == [1.0, 1.0, 1.0, 1.0]
+    problems = scan(FRAME_WALK, construct="forecast")
+    for link in ("gi_frame", "f_back", "f_globals"):
+        assert any(f"attribute '.{link}' is denied" in problem for problem in problems), problems
