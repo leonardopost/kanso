@@ -37,6 +37,7 @@ included — reads back to the bit, and its scored flags as 0 and 1.
 from __future__ import annotations
 
 import base64
+import binascii
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import date
@@ -280,13 +281,24 @@ def encode_forecast(run: ForecastRun) -> dict[str, Any]:
 
 
 def decode_forecast(payload: Mapping[str, Any]) -> ForecastRun:
-    """A forecast's run back from its stored form; a card's run is refused, naming its reader."""
+    """A forecast's run back from its stored form; a card's run is refused, naming its reader,
+    and so are answers that are not base64 or do not hold one float32 for each origin at each
+    horizon the run states, naming how many bytes they hold against how many they should."""
     if payload.get("kind") != FORECAST:
         raise ValidationError("run: is a card's, not a forecast's; it is read by `decode_run`")
     opens, closes = payload["window"]
     origins = tuple(int(ts) for ts in payload["origins_ns"])
     horizons = tuple(int(h) for h in payload["horizons"])
-    raw = base64.b64decode(payload["forecasts"])
+    try:
+        raw = base64.b64decode(payload["forecasts"], validate=True)
+    except binascii.Error as exc:
+        raise ValidationError(f"forecasts: are not base64: {exc}") from None
+    expected = len(origins) * len(horizons) * ANSWERS.itemsize
+    if len(raw) != expected:
+        raise ValidationError(
+            f"forecasts: hold {len(raw)} bytes, and {len(origins)} origins at {len(horizons)} "
+            f"horizons are {expected} bytes of float32 answers"
+        )
     answers = np.frombuffer(raw, dtype=ANSWERS).reshape(len(origins), len(horizons))
     return ForecastRun(
         window=(date.fromisoformat(opens), date.fromisoformat(closes)),

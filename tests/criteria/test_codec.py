@@ -15,6 +15,7 @@ import json
 import numpy as np
 import pytest
 from hypothesis import given
+from hypothesis import strategies as st
 
 from kanso.criteria.codec import decode_forecast, decode_run, encode_forecast, encode_run
 from kanso.criteria.run import CardRun, ForecastRun
@@ -142,6 +143,34 @@ def test_a_forecast_is_stored_as_its_kind_and_its_answers_little_endian(run: For
     raw = base64.b64decode(stored["forecasts"])
     assert raw == run.forecasts.astype("<f4").tobytes()
     assert set(stored["scored"]) <= {0, 1}
+
+
+@given(gen.forecast_runs(), st.integers(min_value=1, max_value=12))
+def test_a_forecast_whose_answers_are_cut_short_is_refused_naming_the_bytes(
+    run: ForecastRun, cut: int
+) -> None:
+    """A stored run whose answers lost any bytes is refused as a validation failure that says
+    how many it holds and how many its origins and horizons need — never numpy's own error."""
+    stored = encode_forecast(run)
+    raw = base64.b64decode(stored["forecasts"])
+    damaged = {**stored, "forecasts": base64.b64encode(raw[:-cut]).decode("ascii")}
+    with pytest.raises(ValidationError, match=r"^forecasts: hold \d+ bytes, and ") as caught:
+        decode_forecast(damaged)
+    assert f"are {len(raw)} bytes of float32 answers" in caught.value.message
+
+
+def test_a_forecast_whose_answers_are_not_base64_is_refused() -> None:
+    stored = {
+        "kind": "forecast",
+        "window": ["2024-01-01", "2024-01-31"],
+        "origins_ns": [],
+        "scored": [],
+        "horizons": [1],
+        "forecasts": "not base64!",
+        "reference_sha": "a" * 64,
+    }
+    with pytest.raises(ValidationError, match="^forecasts: are not base64: "):
+        decode_forecast(stored)
 
 
 @given(gen.card_runs())
