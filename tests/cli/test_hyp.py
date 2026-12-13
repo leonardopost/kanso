@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 
 from kanso.errors import Exit
 
-from .conftest import HYP_ID, INSTRUMENT, SHADOWING, at, payload, write_hypothesis
+from .conftest import HYP_ID, HYPOTHESIS, INSTRUMENT, SHADOWING, at, payload, write_hypothesis
 
 
 def test_new_renders_the_three_scoped_files(runner: CliRunner, workspace: Path) -> None:
@@ -249,6 +249,54 @@ def test_validate_refuses_a_strategy_that_binds_a_name_its_base_owns(
     assert "line 14: '_close' belongs to KansoStrategy, and binding 'self._close'" in error
     assert f"kanso hyp validate hypotheses/{HYP_ID}/hypothesis.yaml" in payload(result)["remedy"]
     assert at(runner, loaded, "hyp", "add", path).exit_code == Exit.OK
+
+
+FORECAST_FILE = {
+    **{
+        key: value
+        for key, value in HYPOTHESIS.items()
+        if key not in ("costs", "risk_limits", "construct", "objective", "constraints")
+    },
+    "warmup": {"sessions": 510},
+    "forecast": {
+        "target": {
+            "instrument": INSTRUMENT,
+            "quantity": "realised_variance",
+            "params": {"grid": "5m", "gap": True, "span": "day"},
+        },
+        "functional": "mean",
+        "horizons": [1, 2, 3, 4, 5],
+        "decision": {"before_close": "10m"},
+        "panel": {"grid": "1m", "instruments": [INSTRUMENT]},
+    },
+}
+"""A forecast file the schema admits: a mean forecast of realised variance, warmed long
+enough, beside nothing that trades."""
+
+
+def test_validate_and_add_refuse_a_forecast_this_version_cannot_check(
+    runner: CliRunner, loaded: Path
+) -> None:
+    """The block parses, and this version checks no more of it than the file answers, so the
+    file is refused whole (exit 3) rather than registered half-checked — with no remedy, since
+    none in this version makes it admissible — and nothing is written."""
+    from kanso.state import StateStore
+
+    path = write_hypothesis(loaded, base=FORECAST_FILE)
+
+    for command in ("validate", "add"):
+        result = at(runner, loaded, "hyp", command, path, "--json")
+
+        assert result.exit_code == Exit.VALIDATION, (command, result.stdout)
+        refused = payload(result)
+        assert refused["error"] == (
+            "forecast: this version checks a forecast only as far as the file itself answers, "
+            "not its target, panel, signals or calendar against the workspace, so it "
+            "validates, registers and classifies no forecast hypothesis"
+        )
+        assert "remedy" not in refused
+    with StateStore(loaded / "state.db") as store:
+        assert store.connection.execute("SELECT count(*) FROM hypotheses").fetchone()[0] == 0
 
 
 def test_add_registers_the_file_under_the_sha_of_its_bytes(runner: CliRunner, loaded: Path) -> None:

@@ -1537,7 +1537,7 @@ already over. There are twelve.
 
 | gate | what it refuses |
 |---|---|
-| `strategy_integrity` | a file that reads what the embargo hides, imports outside the allow-list, calls the harness's own sends, reaches a method the base overrides past it, reaches the message bus, or applies an event to an order by hand; or one whose top-level class reaching a harness base binds in its body a name that base owns, or `bar_resolution` in a `Config`'s — a `Config` that gives `bar_resolution` a default of its own any other way is refused where the runner builds the class |
+| `strategy_integrity` | a file that reads what the embargo hides, imports outside the allow-list, calls the harness's own sends, reaches a method the base overrides past it, reaches the message bus, applies an event to an order by hand, or names what runs a string as code; or one whose top-level class reaching a harness base binds in its body a name that base owns, or `bar_resolution` in a `Config`'s — a `Config` that gives `bar_resolution` a default of its own any other way is refused where the runner builds the class |
 | `min_trades` | a metric earned on too few trades, or with a fold that closed no trade: where the metric was earned is `positive_folds`'s question |
 | `max_drawdown` | a run that fell further than the hypothesis permits, read at the period ends |
 | `intraday_drawdown` | a run that fell further than the hypothesis permits between the period ends: the same limit read on the path through every fill — cash after each fill, every open position at the price it last traded at, or at the runner's mark at the last period end when it has not traded since — re-anchored at each period end to the equity the runner struck there, so a book flat at its ends is judged on the fall it took inside them. The path holds what the runner holds: each split the venue applied to a held position is replayed where the runner booked it, the instant the venue applied it, after the fills of its name the venue matched before it there — an order landing behind the instant's first point, or a resting order an earlier point of it filled, is struck in the old shares — the quantity it changed, the last price divided by the ratio of the split it names, the cash it paid in lieu — and at each end every position is replaced by what the runner held there, at the runner's mark, under zero where that was, so a split's lost shares are never marked and a move to an end's mark is not counted again at the next fill. A run stored before runs kept their splits (`adjustments`) has none to replay, and its path holds a split's lost shares until the next end; one stored before holdings said their mark was under zero reads a position held there at the same price above zero, and the next fill of its name moves the path by twice that price on every unit held. Carries no parameter; its evidence carries the period-end reading beside it and the instant of the trough |
@@ -2329,6 +2329,73 @@ into the harness's own frames. A denied attribute named in a format field —
 keyword of a class pattern, `case object(__class__=c)`, which reads it as `.__class__`
 does.
 
+**What runs a string as code is denied.** The gate reads a string only for the format fields
+in it, so a string annotation — `def f(x: "…")`, or a string a generic is subscripted with,
+`List["…"]`, which `typing` keeps as a forward reference — is data to it, and so is any string
+handed to what would run it; what the gate denies is what runs it. What evaluates a string
+annotation: `typing`'s `get_type_hints` and `_eval_type`; `ForwardRef`, with a forward
+reference's `_evaluate` and its `__forward_code__`, the string compiled, which a function built
+on it runs; `evaluate_forward_ref`, which `typing` has from Python 3.14; and `get_annotations`,
+which `inspect` and `annotationlib` evaluate a string with. Each evaluates in globals whose
+builtins reach `__import__`, and so `os`: measured on Python 3.12, 3.13 and 3.14, a strategy
+whose string annotation `get_type_hints` read reached `os.listdir`, and the gate returned no
+problem for it. A string annotation alone, which nothing the gate admits evaluates, passes.
+
+What a module a strategy may import holds that runs a string is denied as an attribute and as a
+name a `from` import binds — the only ways it reaches a strategy, since none is a builtin — and
+never as a name of your own: `measure = np.mean(closes)`, a parameter called `ForwardRef` or a
+method `def _evaluate(self)` defined in your class passes, but `self._evaluate(ctx)` is read as
+the attribute and refused, with the reason and the remedy to give your name another spelling.
+
+Every annotation of a file a card loads is such a string — the loader compiles `strategy.py`
+under the postponed annotations of the module that loads it — and an engine config's own
+decoders evaluate them: `Config().validate()`, `Config.parse("{}")` and `Config.json_schema()`
+each reached `os.listdir` through a `Config` field's string annotation, and so did the engine's
+factories, which decode a config by its `parse` after importing a module by a dotted path.
+`parse`, `validate` and `json_schema` are denied as attributes; `StrategyFactory`,
+`ActorFactory`, `create_strategy_from_config` and `create_actor_from_config` as attributes and
+names imported, with the `msgspec` module `nautilus_trader.trading.config` holds, whose
+`convert`, `json.decode` and `structs.fields` reached `os.listdir` the same way. kanso builds
+the config from the hypothesis; a strategy reads it as `self.config`.
+
+pydantic evaluates the string annotations of a class that subclasses one of its models as it
+creates the class, and `kanso.nautilus.strategy` holds four, the records of what a period
+target stopped: `FlattenFill`, `OpenPeriod`, `PeriodStop` and `PeriodStops` are denied. Of the
+751 classes the allowed imports hold, measured the same way, they were the only four. numpy's
+test helpers that run a string as code, `numpy.testing.runstring` and `numpy.testing.measure`,
+each of which ran `import os` in a strategy the gate passed, are denied too.
+
+`dataclasses` writes Python source and runs it. Its own code generators write into it the
+strings and the fields they are handed — on Python 3.12 `_create_fn`, `_cmp_fn`, `_init_fn`,
+`_repr_fn`, `_frozen_get_del_attr`, `_hash_fn`, `_hash_add` and the `_hash_action` table that
+holds it, each of which reached `os.listdir` in a strategy the gate passed, and from 3.13 a
+`_FuncBuilder`, whose `add_fn` did — and each is denied; `@dataclass` itself is yours, since it
+writes only the names of a class's fields. A field's name a class statement declares is an
+identifier; one handed over by `__annotations__` is not, and `dataclass` writes it into the
+`__eq__` it generates: `__annotations__ = {"a,…": int}` in the body of a dataclass ran what
+followed the comma at its first `==`, on Python 3.12, 3.13 and 3.14, and on 3.14 so did a body's
+`def __annotate__(format)` returning that mapping. Both names are denied however they are
+written — read, assigned, imported, defined by a `def` or a `class`, or captured by a pattern.
+
+A code object read off a generator, a coroutine, an async generator or a frame — `gi_code`,
+`cr_code`, `ag_code`, `f_code` — is denied as an attribute: its `replace` rewrites the names it
+calls, so a generator calling a function of your own became a call of `eval`, which the
+function type, `type(lambda: 0)`, ran on a string to reach `os.listdir`.
+
+kanso does not evaluate one either. A stage restores the sequence fields of a version's
+configuration that its class declares as tuples, since the manifest holds lists, and it reads
+which those are off every annotation of the class as written — kanso's own, the engine's and
+the author's — and off a string as the expression it spells, never evaluated: `tuple[…]`
+subscripted, alone, in a `|` union or as an argument of a subscript such as `Optional[…]`. It
+resolved them with `get_type_hints` until this release, which evaluated a `Config` field's
+string annotation to `os.listdir` on every stage that loaded the version; and resolving only
+kanso's own `KansoConfig` would not have been enough, since its annotations are strings too and
+read names in modules a strategy the stage has imported can rebind — a forward reference put
+in the engine's `nautilus_trader.trading.config.PositiveInt` was evaluated that way. A field
+annotated as a tuple is restored as before, by an expression or by a string that spells one; a
+name bound to a tuple type elsewhere and written as a string is not followed, and the field
+stays the list the manifest stored.
+
 Two further denials are about corporate actions rather than about capability, both are
 listed in the same gate's output, and both name their reason there so a proposer can act on
 it. **`.cache`** is denied because it is the one route by which a `strategy.py` can hold an
@@ -2416,7 +2483,21 @@ held under the name `self` — the first parameter of a
 module-level function handed `Strategy` — reaches the engine's own `submit_order`. A module an
 allowed leaf holds passes on its path: `from typing import operator` is the `operator` module,
 `from dataclasses import inspect` the `inspect` module and `from nautilus_trader.model.data
-import pickle` the `pickle` module. A dotted read off an imported module is not followed:
+import pickle` the `pickle` module.
+Through those a string annotation is evaluated by what names nothing the gate denies:
+`inspect.signature(f, eval_str=True)` on a stage, which imports the file with its annotations
+as written, and the `register` of a `functools.singledispatch` reached as `typing.functools`.
+On Python 3.14 a forward reference's `evaluate` evaluates its
+string as `_evaluate` does, and is not denied, because a modifier's author writes a hook of
+that name; a forward reference a generic holds, `typing.List["…"].__args__[0]`, reaches it
+without naming `ForwardRef`. Nor does the gate see a model's class read off an instance:
+`type(record)` of a period target's record, which a helper `kanso.nautilus.strategy` holds
+builds, is `PeriodStop` under no name the gate denies. Nor a field's name that is no
+identifier when it reaches `dataclass` another way than `__annotations__` written out: as a
+key of the `__annotations__` mapping a `type()` call is handed in a string, or as the `name` of
+a field `dataclasses.fields` hands back, set by hand, which a dataclass deriving from its class
+reads; either ran what followed a comma in it at the first `==`.
+A dotted read off an imported module is not followed:
 `import nautilus_trader.model` binds the package `nautilus_trader`, through which
 `nautilus_trader.execution` reads a package the allow-list refuses, and
 `nautilus_trader.persistence.catalog` the engine's data catalog, which the engine has imported
@@ -2427,7 +2508,8 @@ not allowed passes with it: the engine's `resolve_path`, which `nautilus_trader.
 holds and which imports whatever path it is handed as a string, and the builtin `open`, which
 numpy holds as `numpy.lib._datasource._open`. And numpy, allowed whole, opens a path or a URL
 with `numpy.lib.npyio.DataSource`, maps a file with `numpy.lib.format.open_memmap` and loads a
-shared library with `numpy.ctypeslib.load_library`, past the file functions the gate names.
+shared library with `numpy.ctypeslib.load_library`, past the file functions the gate names,
+and `numpy.f2py.crackfortran` evaluates a string it is handed.
 numpy also opens a path with `numpy.fromregex`, `numpy.lib._datasource.open` and
 `numpy.ma.mrecords.fromtextfile`, starts a process with `numpy.f2py.run_main` and
 `numpy.test()`, and runs f2py's command line when `numpy.f2py.__main__` is imported, which in a
@@ -3071,7 +3153,7 @@ as one without its correction is.
 **A search is corrected for, from its second draw.** Every objective has exactly one
 deflation gate, the one whose library file `deflates` it — `deflated_sharpe` for the
 Sharpes, `deflated_contribution` for the contributions, `deflated_edge` for the per-trade
-edges — and once the hypothesis's `n_trials`, every card it has, and the `prior_trials` its
+edges, `deflated_skill` for a forecast's six `skill_*` objectives — and once the hypothesis's `n_trials`, every card it has, and the `prior_trials` its
 family declares tried outside kanso reach two together, a plan includes it with its
 threshold set: the subject a certificate judges is then the best of a
 search, and nothing else in a plan prices that. A deflation gate named without its threshold
@@ -3149,8 +3231,9 @@ The `cert run --sha` route is closed the same way. A card scored on `wf_contribu
 objective, so a plan made for the new one, which rightly leaves the gate out, is refused for it
 (exit 2), naming the gate, at any number of cards, with certifying the best as the remedy.
 
-**A stall certifies only a best whose research gates pass on research data.** Six cert gates
-say `reads: research` in their library files: the three corrections, `walk_forward_consistency`,
+**A stall certifies only a best whose research gates pass on research data.** Seven cert gates
+say `reads: research` in their library files: the four corrections — `deflated_skill`, which
+judges a forecast and no lane's best in this version, among them — `walk_forward_consistency`,
 `overfit_probability` and `research_plateau`. Each reads the research window's runs, the trials
 and the measurements their cards kept, and nothing of the certification window — `tests/criteria/test_library.py` judges every one of them on a context
 whose certification slots hold an unrelated run and holds it to the same verdict — and a
@@ -3854,13 +3937,14 @@ subject travels with the files even where `state.db` does not.
 
 The search correction is one gate per objective. `deflated_contribution` is the
 multiple-testing control for a run scored on a contribution, `deflated_edge` for one scored on
-a per-trade edge, and `deflated_sharpe` for one scored on a Sharpe, each skipping on the
-others: the
-research estimate — in basis points per period or per trade, or the annualised Sharpe — over
-the error its card carried, held against the best the search behind it throws up when none of
+a per-trade edge, `deflated_sharpe` for one scored on a Sharpe, and `deflated_skill` for a
+forecast scored on a skill — which no file reaches in this version, since validation refuses a
+`forecast` block (`docs/workspace.md`) — each skipping on the others: the
+research estimate — in basis points per period or per trade, the annualised Sharpe, or the
+share of the strongest naive's loss a forecast removes — over the error its card carried, held against the best the search behind it throws up when none of
 its trials has an edge, reported as a probability (`dsr` under `deflated_sharpe`) and held to
 the threshold the plan pins — at a stall, on research data before the certification window is
-read (above). Which of the three a plan carries is not the planner's to choose once the
+read (above). Which of the four a plan carries is not the planner's to choose once the
 hypothesis has two draws, cards and declared settings together (above).
 
 **Where the store kept the trials' series, the null is resampled from them: a reality

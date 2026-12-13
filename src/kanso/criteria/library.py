@@ -20,8 +20,9 @@ it is carried by every certification plan for such a hypothesis, in the same way
 
 A cert gate whose file says `reads: research` claims that what it judges is the research
 window's runs, the card measurements the store keeps and the trial counts, never the
-certification window (`research_gates`): the three deflation gates, `walk_forward_consistency`,
-`overfit_probability` and `research_plateau`. Certification judges those first, on research
+certification window (`research_gates`): the four deflation gates — `deflated_skill`, a
+forecast's, among them — `walk_forward_consistency`, `overfit_probability` and
+`research_plateau`. Certification judges those first, on research
 data, and a stall whose best one of them refuses reads no certification window
 (`kanso.certify.run`). The claim is the file's, and `tests/criteria/test_library.py` holds
 every such gate to it by judging each on a context whose certification slots hold an unrelated
@@ -31,6 +32,14 @@ A range bound may be written against the run's own scale rather than in absolute
 `1 * folds`, `100 * horizon` — so an item is written once and sized to each hypothesis.
 Resolving those expressions is what makes a plan checkable: `min_positive_folds` is
 between one and the fold count this workspace actually uses, whatever that is.
+
+Which gates judge which hypotheses is declared there too. A forecast hypothesis is judged by
+the card and cert gates whose file says `forecasts: also` or `forecasts: only`, and a hypothesis
+that trades by every card and cert gate but the `only` ones (`forecast_refusal`): a forecast
+places no order, so a gate that reads trades, fills, holdings or costs has nothing of it to
+read, and a gate written for a forecast's answers has nothing of a trading run to read. Paper
+and live gates stay offered to both, since a stage runs them and no stage runs a forecast in
+this version, as for a sleeve book.
 
 Plan validation enforces the structural invariants and nothing else. Every gate exists,
 runs at the stage the toolbox says it runs at, and carries values inside its ranges; every
@@ -61,7 +70,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from kanso import __version__
 from kanso.criteria.context import Gate
 from kanso.criteria.gates import PENDING
-from kanso.criteria.objectives import Objective, applicable, history_days, resolution_seconds
+from kanso.criteria.objectives import (
+    ForecastObjective,
+    Objective,
+    applicable,
+    history_days,
+    resolution_seconds,
+)
 from kanso.errors import ValidationError
 from kanso.schemas import (
     CertificationPlan,
@@ -85,6 +100,10 @@ COST_SCENARIO: Final = "cost_scenario"
 
 LIBRARY: Final = Path(__file__).resolve().parent / "library"
 """One YAML file per toolbox item, named by its id."""
+
+FORECAST_LIBRARY: Final = Path(__file__).resolve().parent.parent / "forecast" / "library"
+"""The forecast vocabulary — the quantities a target is read as and the naive library a skill
+is struck against — which judges a forecast as the toolbox does, so a run records it too."""
 
 SEARCH_TRIALS: Final = 2
 """From how many draws a plan must correct for the search — `n_trials`, the cards, and the
@@ -121,6 +140,9 @@ def criteria_version() -> str:
     for path in sorted(LIBRARY.glob("*.yaml")):
         digest.update(path.name.encode("utf-8"))
         digest.update(path.read_bytes())
+    for path in sorted(FORECAST_LIBRARY.glob("**/*.yaml")):
+        digest.update(path.relative_to(FORECAST_LIBRARY).as_posix().encode("utf-8"))
+        digest.update(path.read_bytes())
     return f"{__version__}+{digest.hexdigest()[:12]}"
 
 
@@ -139,7 +161,22 @@ def _resolve(item: CriteriaItem) -> Any:
 
 @cache
 def _objectives() -> Mapping[str, Objective]:
-    return {item.id: _resolve(item) for item in _catalogue().values() if item.kind == "objective"}
+    return {item.id: _resolve(item) for item in _catalogue().values() if _scores(item) == "trades"}
+
+
+@cache
+def _forecast_objectives() -> Mapping[str, ForecastObjective]:
+    return {
+        item.id: _resolve(item) for item in _catalogue().values() if _scores(item) == "forecasts"
+    }
+
+
+def _scores(item: CriteriaItem) -> str | None:
+    """What an objective scores — a forecast, where its predicate states a functional, and a
+    trading run where it states none — or `None` for a gate."""
+    if item.kind != "objective":
+        return None
+    return "trades" if item.applies is None or item.applies.functional is None else "forecasts"
 
 
 @cache
@@ -171,11 +208,17 @@ def plannable() -> dict[str, CriteriaItem]:
 
 
 def plannable_for(hyp: Hypothesis) -> dict[str, CriteriaItem]:
-    """`plannable`, narrowed for a sleeve book to the card and cert gates whose library file
-    declares that they judge one (`books`), beside every paper and live gate: a stage runs
-    those, and no stage runs a book in this version, so they are planned and pinned as for any
-    hypothesis. Every gate `plannable` offers, for any other hypothesis."""
-    offered = plannable()
+    """`plannable`, narrowed to the gates that judge this hypothesis: for a forecast the cert
+    gates whose library file claims forecasts, for a hypothesis that trades every cert gate
+    but those claiming forecasts alone (`forecast_refusal`), and for a sleeve book only those
+    whose file declares that they judge one (`books`) — each beside every paper and live gate:
+    a stage runs those, and no stage runs a forecast or a book in this version, so they are
+    planned and pinned as for any hypothesis."""
+    offered = {
+        gate_id: item
+        for gate_id, item in plannable().items()
+        if forecast_refusal(item, hyp) is None
+    }
     if hyp.members is None:
         return offered
     return {
@@ -187,6 +230,23 @@ def plannable_for(hyp: Hypothesis) -> dict[str, CriteriaItem]:
 
 NOT_A_BOOK: Final = "its library file does not declare that it judges a sleeve book"
 """Why a gate a book's plan names is refused, in the words the planner is retried with."""
+
+NOT_A_FORECAST: Final = "its library file does not declare that it judges a forecast"
+ONLY_FORECASTS: Final = "its library file declares that it judges a forecast alone"
+"""Why a card or cert gate does not judge a hypothesis, in the words a retry is given."""
+
+
+def forecast_refusal(item: CriteriaItem, hyp: Hypothesis) -> str | None:
+    """Why a card or cert gate does not judge this hypothesis, as its `forecasts` declares —
+    a forecast is judged only by a gate claiming forecasts, and a hypothesis that trades by no
+    gate claiming them alone — or `None` where it does. A paper or live gate judges both."""
+    if item.kind != "gate" or item.stage not in ("card", "cert"):
+        return None
+    if hyp.forecast is not None and item.forecasts is None:
+        return NOT_A_FORECAST
+    if hyp.forecast is None and item.forecasts == "only":
+        return ONLY_FORECASTS
+    return None
 
 
 def pending_required() -> frozenset[str]:
@@ -261,8 +321,13 @@ def required_deflation(hyp: Hypothesis, n_trials: int) -> str | None:
 
 
 def objectives() -> dict[str, Objective]:
-    """The implemented objectives, by id."""
+    """The implemented objectives a trading run is scored on, by id."""
     return dict(_objectives())
+
+
+def forecast_objectives() -> dict[str, ForecastObjective]:
+    """The implemented objectives a forecast is scored on, by id (`kanso.criteria.skill`)."""
+    return dict(_forecast_objectives())
 
 
 def gates() -> dict[str, Gate]:
@@ -529,7 +594,7 @@ def plan_complaints(
             complaints.append(f"gates.{gate.id}: is not a gate in the toolbox")
             continue
         if gate.id not in offered:
-            why = NOT_A_BOOK if gate.id in runnable else NO_IMPLEMENTATION
+            why = _unoffered(item, hyp, runnable)
             complaints.append(f"gates.{gate.id}: {why}, so a plan cannot name it")
             continue
         if item.stage != gate.stage:
@@ -586,7 +651,7 @@ def plan_complaints(
         if item is None or item.kind != "gate":
             complaints.append(f"excluded.{left.id}: is not a gate in the toolbox")
         elif left.id not in offered:
-            why = NOT_A_BOOK if left.id in runnable else NO_IMPLEMENTATION
+            why = _unoffered(item, hyp, runnable)
             complaints.append(f"excluded.{left.id}: {why}, so a plan neither names nor excludes it")
         elif item.required:
             complaints.append(f"excluded.{left.id}: is required and cannot be left out")
@@ -605,6 +670,13 @@ def plan_complaints(
             if gate.id == COST_SCENARIO and not _positive(gate.params.get("fixed_bps"))
         )
     return complaints
+
+
+def _unoffered(item: CriteriaItem, hyp: Hypothesis, runnable: Mapping[str, CriteriaItem]) -> str:
+    """Why a gate of the toolbox is not one this hypothesis's plan may name."""
+    if item.id not in runnable:
+        return NO_IMPLEMENTATION
+    return forecast_refusal(item, hyp) or NOT_A_BOOK
 
 
 def stage_shortfall(stage: str, included: Sequence[Any], hyp: Hypothesis, folds: int) -> list[str]:

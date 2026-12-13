@@ -38,6 +38,12 @@ ladder decides how many attempts that is worth. Nothing half-valid reaches the f
 classification is spliced into the hypothesis, the whole document is validated as a
 workspace file would be, and only then is anything written.
 
+**A forecast is a forecast and nothing else.** A file that states a `forecast` block is
+classified onto a construct evaluated on a forecast's answers, scored by a skill objective its
+functional and its target's support admit, and constrained by card gates that judge a
+forecast; a file that states none is classified onto anything but such a construct, and is
+never constrained by a gate that judges a forecast alone. Each crossing is a complaint.
+
 **The prompt states the idea and never its results.** No card metric, no certificate and
 no strategy source is assembled into it, here or anywhere the inputs come from, because a
 classification conditioned on results is a classification fitted to them.
@@ -68,9 +74,10 @@ from typing import TYPE_CHECKING, Any, Final, cast
 import yaml
 
 from kanso.classify.construct import PORTFOLIO, Catalogue, catalogue
-from kanso.classify.features import CARD_STAGE, MODES, NO_HOST, applicable_ids, features
+from kanso.classify.features import CARD_STAGE, FORECAST, MODES, NO_HOST, applicable_ids, features
 from kanso.criteria import catalogue as toolbox
 from kanso.criteria import check_params, required_card_gates
+from kanso.criteria.library import forecast_refusal
 from kanso.errors import PreconditionError, ValidationError
 from kanso.hyp import (
     STRATEGY_FILE,
@@ -350,6 +357,7 @@ def _read(
         *_construct_param_complaints(entry.item.params or {}, construct),
         *_constraint_complaints(constraints, hyp, folds),
         *_book_complaints(hyp, construct, str(data.get("objective") or ""), constraints, book),
+        *_forecast_complaints(hyp, construct, entry.item.evaluates),
     ]
     mode = entry.item.objective_mode
     admitted = applicable_ids(dict(objectives), mode)
@@ -532,6 +540,23 @@ def _book_complaints(
     return complaints
 
 
+def _forecast_complaints(hyp: Hypothesis, construct: ConstructRef, evaluates: str) -> list[str]:
+    """A file that states a forecast block is a construct evaluated on a forecast's answers,
+    and no other file is one."""
+    if hyp.forecast is not None and evaluates != FORECAST:
+        return [
+            f"construct.id: this file states a forecast block, so it is a forecast, whatever "
+            f"else it resembles; a {construct.id} is evaluated on a backtest of its orders, and "
+            "a forecast places none"
+        ]
+    if hyp.forecast is None and evaluates == FORECAST:
+        return [
+            f"construct.id: a {construct.id} is scored on the answers a forecast block "
+            "declares, and this file states none; classify onto a construct that trades"
+        ]
+    return []
+
+
 def _host_complaints(
     needs_host: str, construct: ConstructRef, attachable: Mapping[str, Sequence[str]]
 ) -> list[str]:
@@ -594,6 +619,10 @@ def _constraint_complaints(
             complaints.append(
                 f"constraints.{constraint.id}: runs at the {item.stage} stage, and a "
                 f"hypothesis constrains only the {CARD_STAGE} stage"
+            )
+        elif (why := forecast_refusal(item, hyp)) is not None:
+            complaints.append(
+                f"constraints.{constraint.id}: {why}, so no card of this hypothesis is held to it"
             )
         elif constraint.id in named:
             complaints.append(f"constraints.{constraint.id}: is named twice")

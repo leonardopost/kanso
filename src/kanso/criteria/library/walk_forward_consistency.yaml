@@ -1,6 +1,7 @@
 id: walk_forward_consistency
 kind: gate
 stage: cert
+forecasts: also
 books: true
 required: true
 together: true

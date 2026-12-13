@@ -322,9 +322,11 @@ def test_the_construct_catalogue_states_what_each_one_is_and_needs(ws: Workspace
         "description",
         "needs_host",
         "objective_mode",
+        "evaluates",
         "params",
         "runnable",
     }
+    assert entries["overlay"]["evaluates"] == "backtest"
     assert entries["sleeve"]["objective_mode"] == "absolute"
     assert entries["filter"]["objective_mode"] == "relative"
 

@@ -19,6 +19,7 @@ from kanso.hyp.registry import KEEP_RULE, OWN_FLOOR, PAIRED, RESCOPED, keep_rule
 from kanso.schemas import Hypothesis, parse_yaml
 from kanso.state import StateStore
 from kanso.workspace import Workspace
+from tests.criteria.forecasts import FORECAST_HYPOTHESIS
 from tests.hyp.conftest import (
     DOCUMENT,
     FILTER_CLASSIFICATION,
@@ -130,6 +131,7 @@ def test_registering_pins_the_scope_a_best_is_comparable_under(
         "depth": None,
         "period_target": None,
         "members": None,
+        "forecast": None,
     }
 
 
@@ -934,6 +936,77 @@ def test_a_row_pinned_before_session_scope_joined_whose_file_is_gone_keeps_the_b
     pin_document(store, document(**SCOPED, session_scope={**TAPE, "flag": "gapped"}))
 
     assert record(ws, store).best_sha == "c" * 64
+
+
+FORECASTING: dict[str, Any] = {**FORECAST_HYPOTHESIS, "id": HYP_ID}
+"""A forecast of the next five sessions' realised variance, under the id these tests read."""
+
+
+def forecasting(**changes: Any) -> dict[str, Any]:
+    """The forecast with these fields of its block replaced."""
+    return {**FORECASTING, "forecast": {**FORECASTING["forecast"], **changes}}
+
+
+@pytest.mark.parametrize(
+    ("change", "moved"),
+    [
+        (
+            {
+                "target": {
+                    "instrument": "DEMO",
+                    "quantity": "range",
+                    "params": {},
+                }
+            },
+            ("'quantity': 'realised_variance'", "'quantity': 'range'"),
+        ),
+        ({"horizons": [1, 2]}, ("'horizons': [1, 2, 3, 4, 5]", "'horizons': [1, 2]")),
+        ({"decision": {"before_close": "5m"}}, ("'before_close': '10m'", "'before_close': '5m'")),
+    ],
+    ids=["target", "horizons", "decision"],
+)
+def test_a_change_of_forecast_clears_the_best(
+    ws: Workspace, store: StateStore, change: dict[str, Any], moved: tuple[str, str]
+) -> None:
+    """A forecast's skill is a share of the strongest naive's loss at its target and horizons,
+    read at its decision instant: a skill at one is no number at another. A forecast file is
+    pinned directly, as the session scope's are, since `hyp add` validates none yet."""
+    pin_document(store, FORECASTING)
+    set_best(store)
+
+    pin_document(store, forecasting(**change))
+
+    assert record(ws, store).best_sha is None
+    (reason,) = cleared_reasons(store)
+    assert reason.startswith("forecast changed from ")
+    before, after = moved
+    assert reason.index(before) < reason.index(" to ") < reason.index(after)
+
+
+def test_an_unrelated_change_to_a_forecast_s_file_keeps_the_best(
+    ws: Workspace, store: StateStore
+) -> None:
+    pin_document(store, FORECASTING)
+    set_best(store)
+
+    pin_document(store, {**FORECASTING, "title": "A better title"})
+
+    assert record(ws, store).best_sha == "c" * 64
+    assert cleared_reasons(store) == []
+
+
+def test_a_row_pinned_before_forecast_joined_the_scope_keeps_the_best(
+    ws: Workspace, store: StateStore
+) -> None:
+    """No file could state the key before it existed, so a pin without it reads as none."""
+    register(ws, store)
+    set_best(store)
+    pin_before(store, "forecast")
+
+    register(ws, store, document(title="A better title"))
+
+    assert record(ws, store).best_sha == "c" * 64
+    assert cleared_reasons(store) == []
 
 
 def test_a_row_pinned_before_benchmark_joined_the_scope_keeps_the_best(

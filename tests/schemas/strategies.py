@@ -5,9 +5,20 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from math import floor, sqrt
 
+import numpy as np
 from hypothesis import strategies as st
 
-from kanso.criteria.run import Adjustment, CardRun, Fill, FundingPayment, Held, Trade
+from kanso.criteria.run import (
+    Adjustment,
+    CardRun,
+    Fill,
+    ForecastRun,
+    FundingPayment,
+    Held,
+    Trade,
+    midnight_ns,
+)
+from kanso.forecast.naive import NAIVE_HISTORY
 from kanso.replay.record import Session
 from kanso.research.records import Measurement
 from kanso.schemas import (
@@ -648,6 +659,36 @@ def card_runs(draw: st.DrawFn) -> CardRun:
 
 
 @st.composite
+def forecast_runs(draw: st.DrawFn) -> ForecastRun:
+    """A forecaster's answers at every origin of a panel that warms before its window: any
+    float32 at all, NaN and the infinities included, since an unscored origin keeps whatever
+    was answered there."""
+    start = draw(st.dates(min_value=date(2000, 1, 3), max_value=date(2030, 1, 1)))
+    sessions = draw(st.integers(1, 40))
+    warm = draw(st.integers(0, min(10, sessions - 1)))
+    window = (start + timedelta(days=warm), start + timedelta(days=sessions - 1))
+    lead = draw(st.integers(9 * 3600, 20 * 3600)) * 1_000_000_000
+    origins = tuple(midnight_ns(start + timedelta(days=i)) + lead for i in range(sessions))
+    scored = tuple(i >= warm and draw(st.booleans()) for i in range(sessions))
+    horizons = tuple(sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1, max_size=4))))
+    values = draw(
+        st.lists(
+            st.floats(width=32, allow_nan=True, allow_infinity=True),
+            min_size=sessions * len(horizons),
+            max_size=sessions * len(horizons),
+        )
+    )
+    return ForecastRun(
+        window=window,
+        origins_ns=origins,
+        scored=scored,
+        horizons=horizons,
+        forecasts=np.array(values, dtype=np.float32).reshape(sessions, len(horizons)),
+        reference_sha=draw(st.from_regex(r"\A[0-9a-f]{64}\Z")),
+    )
+
+
+@st.composite
 def measurements(draw: st.DrawFn) -> Measurement:
     """What a card was scored from: an objective, its folds, the run, a host and a benchmark
     run each present or not, and the criteria version that scored it."""
@@ -1027,6 +1068,7 @@ def construct_items(draw: st.DrawFn) -> ConstructItem:
         else draw(st.sampled_from(["absolute", "relative"])),
         params=draw(st.none() | FREE_FORM),
         runnable=draw(st.booleans()),
+        evaluates="backtest" if needs_host != "none" else draw(st.sampled_from(EVALUATES)),
         impl=draw(st.from_regex(r"\A[a-z_][a-z0-9_]{1,8}(\.[a-z_][a-z0-9_]{1,8}){1,3}\Z")),
     )
 
@@ -1057,6 +1099,10 @@ def criteria_items(draw: st.DrawFn) -> CriteriaItem:
             required=draw(st.booleans()),
             # Only a cert gate is judged before the certification window is read.
             reads=draw(st.none() | st.just("research")) if stage == "cert" else None,
+            # Only a card or a cert gate judges a forecast.
+            forecasts=draw(st.none() | st.sampled_from(["also", "only"]))
+            if stage in ("card", "cert")
+            else None,
             meaningful_when=draw(SAFE_TEXT),
             params=params,
             ranges=ranges,
@@ -1069,6 +1115,7 @@ def criteria_items(draw: st.DrawFn) -> CriteriaItem:
             objective_mode=draw(st.none() | st.sampled_from(["absolute", "relative"])),
             horizon=draw(st.none() | st.just({"min": "1d"})),
             benchmark=draw(st.none() | st.booleans()),
+            **draw(forecast_applies()),
         ),
         priority=draw(st.integers(0, 100)),
         meaningful_when=draw(st.none() | SAFE_TEXT),
@@ -1076,6 +1123,16 @@ def criteria_items(draw: st.DrawFn) -> CriteriaItem:
         ranges=ranges,
         impl=impl,
     )
+
+
+@st.composite
+def forecast_applies(draw: st.DrawFn) -> dict[str, list[str]]:
+    """An objective's forecast clauses: none, a functional, or a functional and its supports."""
+    if not draw(st.booleans()):
+        return {}
+    functional = draw(st.lists(st.sampled_from(FUNCTIONAL_NAMES), min_size=1, unique=True))
+    support = draw(st.none() | st.lists(st.sampled_from(SUPPORT_NAMES), min_size=1, unique=True))
+    return {"functional": functional} | ({} if support is None else {"support": support})
 
 
 @st.composite
@@ -1468,6 +1525,8 @@ def screen_results(draw: st.DrawFn) -> ScreenResult:
 
 INSTRUMENT_IDS = st.from_regex(r"\A[A-Z]{1,5}\.[A-Z]{4}\Z")
 SUPPORT_NAMES = ("real", "positive", "nonnegative", "binary")
+FUNCTIONAL_NAMES = ("mean", "quantile", "probability")
+EVALUATES = ("backtest", "forecast")
 
 
 @st.composite
@@ -1520,6 +1579,45 @@ def forecast_specs(draw: st.DrawFn) -> ForecastSpec:
         decision=Decision(before_close=render_duration(lead)),
         panel=panel,
         family=draw(st.none() | families()),
+    )
+
+
+@st.composite
+def forecast_hypotheses(draw: st.DrawFn, classified: bool | None = None) -> Hypothesis:
+    """A forecast hypothesis of any block the file alone admits: a mean forecast — a quantile
+    or a probability waits on `forecast_calibration` — warmed past the naive library's longest
+    window, beside nothing that trades, reading bars and some of its signals."""
+    spec = draw(forecast_specs())
+    spec = spec.model_copy(update={"functional": "mean"})
+    horizon = draw(durations())
+    if classified is None:
+        classified = draw(st.booleans())
+    signals = (
+        draw(st.lists(st.sampled_from(spec.panel.signals), unique=True))
+        if spec.panel.signals
+        else []
+    )
+    return Hypothesis(
+        id=draw(HYP_IDS),
+        title=draw(SAFE_TEXT),
+        thesis=draw(SAFE_TEXT),
+        mechanism="vol",
+        universe=list(dict.fromkeys([spec.target.instrument, *spec.panel.instruments])),
+        horizon=horizon,
+        resolution="1m",
+        data_requirements=["bar", *[name for name in signals if name != "bar"]],
+        windows=draw(windows(horizon)),
+        warmup=Warmup(sessions=NAIVE_HISTORY + max(spec.horizons) + draw(st.integers(0, 100))),
+        forecast=spec,
+        prior_trials=draw(st.none() | prior_trials()),
+        construct=ConstructRef(id="forecast") if classified else None,
+        objective=ObjectiveRef(
+            id="skill_squared",
+            params=ObjectiveParams(min_delta=draw(st.floats(0, 1)), k_se=draw(st.floats(0.5, 3))),
+        )
+        if classified
+        else None,
+        constraints=[ConstraintRef(id="strategy_integrity")] if classified else None,
     )
 
 

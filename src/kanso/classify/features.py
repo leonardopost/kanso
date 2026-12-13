@@ -11,7 +11,10 @@ being classified. A construct that attaches to a sleeve can be chosen only where
 certified sleeve exists and one that attaches to the book only where the book holds
 something, so which constructs can attach is computed rather than left to be inferred
 from the catalogue. A file that names `members` is a sleeve book and can be nothing else, and
-a file that names none can be anything but one.
+a file that names none can be anything but one. Likewise a file that states a `forecast` block
+is a construct evaluated on a forecast's answers and nothing else, and a file that states none
+is any construct but one of those; the card gates it is shown are those that judge what it is
+(`kanso.criteria.library.forecast_refusal`).
 
 **What can be measured.** Which objectives can measure this hypothesis follows from it and
 the construct's objective mode through the toolbox's own applicability predicate, and which
@@ -40,6 +43,7 @@ from typing import TYPE_CHECKING, Any, Final
 from kanso.classify.construct import PORTFOLIO, catalogue
 from kanso.criteria import applicable_objectives, resolved_ranges
 from kanso.criteria import catalogue as toolbox
+from kanso.criteria.library import forecast_refusal
 from kanso.schemas import (
     CriteriaItem,
     Hypothesis,
@@ -93,7 +97,7 @@ def features(ws: Workspace, store: StateStore, hyp: Hypothesis) -> dict[str, Any
         "resolution": hyp.resolution,
         "universe": list(hyp.universe),
         "certified": specs,
-        "attachable": _for_book(hyp, attachable(ws, specs)),
+        "attachable": _for_book(hyp, attachable(ws, specs), forecasting(ws)),
         "constructs": construct_catalogue(ws),
         "objectives": objectives(hyp, folds),
         "card_gates": card_gates(hyp, folds),
@@ -125,12 +129,28 @@ BOOK: Final = "sleeve_book"
 """The construct a file that names `members` is, and that no other file is."""
 
 
-def _for_book(hyp: Hypothesis, open_to: dict[str, list[str]]) -> dict[str, list[str]]:
-    """What a sleeve book's file can be: a `sleeve_book` alone, since it names members; and
-    what any other file can be: everything but that, since it names none."""
+FORECAST: Final = "forecast"
+"""What a construct evaluated on a forecast's answers declares as its `evaluates`."""
+
+
+def forecasting(ws: Workspace) -> frozenset[str]:
+    """The constructs evaluated on a forecast's answers rather than a backtest of orders."""
+    return frozenset(item.id for item in catalogue(ws).items if item.evaluates == FORECAST)
+
+
+def _for_book(
+    hyp: Hypothesis, open_to: dict[str, list[str]], forecasts: frozenset[str]
+) -> dict[str, list[str]]:
+    """What a sleeve book's file can be: a `sleeve_book` alone, since it names members; what a
+    forecast's file can be: a construct evaluated on a forecast's answers alone, since it
+    states a forecast block; and what any other file can be: everything but those."""
     if hyp.members is not None:
         return {BOOK: []} if BOOK in open_to else {}
-    return {name: hosts for name, hosts in open_to.items() if name != BOOK}
+    if hyp.forecast is not None:
+        return {name: hosts for name, hosts in open_to.items() if name in forecasts}
+    return {
+        name: hosts for name, hosts in open_to.items() if name != BOOK and name not in forecasts
+    }
 
 
 def construct_catalogue(ws: Workspace) -> list[dict[str, Any]]:
@@ -141,6 +161,7 @@ def construct_catalogue(ws: Workspace) -> list[dict[str, Any]]:
             "description": item.description,
             "needs_host": item.needs_host,
             "objective_mode": item.objective_mode,
+            "evaluates": item.evaluates,
             "params": item.params or {},
             "runnable": item.runnable,
         }
@@ -183,7 +204,7 @@ def card_gates(hyp: Hypothesis, folds: int) -> list[dict[str, Any]]:
             },
         )
         for item in toolbox().values()
-        if item.kind == "gate" and item.stage == CARD_STAGE
+        if item.kind == "gate" and item.stage == CARD_STAGE and forecast_refusal(item, hyp) is None
     ]
 
 

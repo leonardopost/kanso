@@ -78,6 +78,11 @@ family declares tried outside kanso were never measured here, so they are no row
 states them as `prior_trials` beside `searched`, the draws a deflation counts, and `excluded`
 says how many carded trials made no row and why.
 
+A forecast's search is priced the same way: its trials' rows are their skill objective's fold
+arithmetic at `S` blocks of the scored origins — each block's mean of the atom against the
+reference every card of the run shares — which the same reader serves, so a skill objective
+is an objective here as a trading one is.
+
 It judges nothing — and passes, saying why — without both its parameters, an objective, a
 reader, a grid, two rows, or a grid of at least `S` period ends.
 """
@@ -95,6 +100,7 @@ from numpy.typing import NDArray
 from kanso.criteria.context import Gate, GateContext, count, number, skipped, verdict
 from kanso.criteria.gates import BLOCK, NO_OBJECTIVE
 from kanso.criteria.objectives import REGISTRY
+from kanso.criteria.skill import REGISTRY as SKILLS
 from kanso.schemas import GateResult
 
 NO_CHOICE: Final = "no block count or ceiling was chosen, so no selection was priced"
@@ -178,7 +184,9 @@ class _OverfitProbability:
         ceiling = number(ctx, "max_pbo")
         if half is None or ceiling is None:
             return skipped(self.id, NO_CHOICE)
-        if ctx.hyp.objective is None or ctx.hyp.objective.id not in REGISTRY:
+        if ctx.hyp.objective is None or not (
+            ctx.hyp.objective.id in REGISTRY or ctx.hyp.objective.id in SKILLS
+        ):
             return skipped(self.id, NO_OBJECTIVE)
         if ctx.trial_folds is None:
             return skipped(self.id, NO_READER)

@@ -55,6 +55,14 @@ plan carries, judges such a strategy rather than refusing every certification of
 of the run that is not the strategy's refuses the certification there, and its re-run of the
 certification window refuses the certification whatever raised, as any run of that window
 that raises does, and leaves no certificate to count the look it took (`kanso.certify.run`).
+
+**A forecast moves the same way.** For a forecast hypothesis the objective is its skill
+(`kanso.criteria.skill`), read over the window's answers and the reference they are scored
+against (`GateContext.forecast`, `research_forecast`); the re-run answers the window again with
+a parameter moved, and the moved answers are scored against the same reference, which a move
+of the forecaster's own settings leaves where it was. A re-run whose answers are not of the
+hypothesis's kind — a card's run for a forecast, or a forecast for a hypothesis that trades —
+is refused rather than scored.
 """
 
 from __future__ import annotations
@@ -63,9 +71,19 @@ from collections.abc import Callable, Mapping
 from typing import ClassVar, Final
 
 from kanso.criteria.context import Gate, GateContext, MovedRunError, number, skipped, verdict
-from kanso.criteria.gates import NO_OBJECTIVE, PERCENT, _objective
-from kanso.criteria.objectives import Objective
-from kanso.criteria.run import CardRun
+from kanso.criteria.gates import (
+    NO_RESEARCH_RUN as UNREAD,
+)
+from kanso.criteria.gates import (
+    PERCENT,
+    RESEARCH,
+    RUN,
+    _objective,
+    _objective_values,
+)
+from kanso.criteria.run import CardRun, ForecastRun
+from kanso.criteria.skill import REGISTRY as SKILLS
+from kanso.errors import ValidationError
 from kanso.schemas import GateResult
 
 DIRECTIONS: Final = (("up", 1.0), ("down", -1.0))
@@ -84,8 +102,8 @@ NOT_POSITIVE: Final = (
 )
 
 
-_Runs = tuple[CardRun, CardRun | None, CardRun | None]
-"""The run a plateau scores, and the host's and the benchmark's run held fixed beside it."""
+Score = Callable[[CardRun | ForecastRun], float]
+"""How a plateau scores a moved run: by the objective, over the window, against what is held."""
 
 
 class _ParamPlateau:
@@ -93,21 +111,15 @@ class _ParamPlateau:
     window the context is judged on."""
 
     id: ClassVar[str] = "param_plateau"
-
-    def runs(self, ctx: GateContext) -> _Runs | None:
-        """The context's own window: its run, and its host and benchmark beside it."""
-        return ctx.run, ctx.host_run, ctx.benchmark_run
+    window: ClassVar[str] = RUN
 
     def evaluate(self, ctx: GateContext) -> GateResult:
         percent, fraction = number(ctx, "perturb_pct"), number(ctx, "keep_fraction")
         if percent is None or fraction is None:
             return skipped(self.id, NO_CHOICE)
-        objective = _objective(ctx)
-        if objective is None:
-            return skipped(self.id, NO_OBJECTIVE)
-        runs = self.runs(ctx)
-        if runs is None:
-            return skipped(self.id, NO_RESEARCH_RUN)
+        read = _objective_values(ctx, self.window)
+        if isinstance(read, str):
+            return skipped(self.id, NO_RESEARCH_RUN if read == UNREAD else read)
         if ctx.rerun is None:
             return skipped(self.id, NO_RERUN)
         if not ctx.tunable:
@@ -115,10 +127,9 @@ class _ParamPlateau:
         moves, dropped = _plan(ctx.tunable, percent)
         if not moves:
             return skipped(self.id, ALL_DROPPED)
-        run, host, benchmark = runs
-        unperturbed = objective.compute(run, ctx.research_folds, host, benchmark)[0]
+        unperturbed = read.value
         reading: dict[str, object] = {
-            "objective": objective.id,
+            "objective": read.objective,
             "unperturbed": unperturbed,
             "perturb_pct": percent,
             "keep_fraction": fraction,
@@ -132,7 +143,7 @@ class _ParamPlateau:
                 {**reading, "n_backtests": 0, "perturbations": [], "reason": NOT_POSITIVE},
             )
         floor = fraction * unperturbed
-        scored = _score(ctx.research_folds, objective, ctx.rerun, moves, host, benchmark)
+        scored = _score(_scorer(ctx, self.window), ctx.rerun, moves)
         return verdict(
             self.id,
             all(metric is not None and metric >= floor for _, _, _, metric, _ in scored),
@@ -189,12 +200,9 @@ and what raised."""
 
 
 def _score(
-    folds: int,
-    objective: Objective,
-    rerun: Callable[[Mapping[str, float]], CardRun],
+    score: Score,
+    rerun: Callable[[Mapping[str, float]], CardRun | ForecastRun],
     moves: tuple[tuple[str, str, float], ...],
-    host: CardRun | None,
-    benchmark: CardRun | None,
 ) -> tuple[_Scored, ...]:
     """Each move run and measured in turn, in the order `_plan` fixed, one at a time; a move
     whose re-run raised `MovedRunError` is scored as nothing, with what raised."""
@@ -205,9 +213,40 @@ def _score(
         except MovedRunError as fault:
             scored.append((name, way, value, None, fault.raised))
             continue
-        # The host and the benchmark stay fixed: a perturbation moves the subject alone.
-        scored.append((name, way, value, objective.compute(moved, folds, host, benchmark)[0], None))
+        scored.append((name, way, value, score(moved), None))
     return tuple(scored)
+
+
+def _scorer(ctx: GateContext, window: str) -> Score:
+    """How a moved run over `window` is scored: a forecast's answers by its skill against the
+    reference the window's answers are scored against, and a card's run by its objective with
+    the window's host and benchmark held fixed — a perturbation moves the subject alone. Called
+    only once `_objective_values` has read the window, so what it holds is there."""
+    ref = ctx.hyp.objective
+    forecast = None if ref is None else SKILLS.get(ref.id)
+    reading = ctx.forecast if window == RUN else ctx.research_forecast
+    objective = _objective(ctx)
+    host, benchmark = (
+        (ctx.host_run, ctx.benchmark_run)
+        if window == RUN
+        else (ctx.host_research_run, ctx.benchmark_research_run)
+    )
+
+    def score(moved: CardRun | ForecastRun) -> float:
+        if isinstance(moved, ForecastRun):
+            if forecast is None or reading is None:
+                raise ValidationError(
+                    "rerun: answered a forecast for a hypothesis that trades, so its moves "
+                    "cannot be scored"
+                )
+            return forecast.compute(moved, reading.reference)[0]
+        if objective is None:
+            raise ValidationError(
+                "rerun: returned a card's run for a forecast, so its moves cannot be scored"
+            )
+        return objective.compute(moved, ctx.research_folds, host, benchmark)[0]
+
+    return score
 
 
 class _ResearchPlateau(_ParamPlateau):
@@ -216,13 +255,7 @@ class _ResearchPlateau(_ParamPlateau):
     that window — nothing of the certification window is read."""
 
     id: ClassVar[str] = "research_plateau"
-
-    def runs(self, ctx: GateContext) -> _Runs | None:
-        """The research window: its run, and its host and benchmark beside it, or `None`
-        where no research run was supplied."""
-        if ctx.research_run is None:
-            return None
-        return ctx.research_run, ctx.host_research_run, ctx.benchmark_research_run
+    window: ClassVar[str] = RESEARCH
 
 
 gate: Final[Gate] = _ParamPlateau()

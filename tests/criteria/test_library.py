@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -10,14 +11,20 @@ import pytest
 from kanso import criteria
 from kanso.criteria import catalogue, check_params, criteria_version, gates, validate_plan
 from kanso.criteria import library as lib
-from kanso.criteria.context import TrialFolds
+from kanso.criteria.context import DatasetFacts, TrialFolds
 from kanso.criteria.gates import PENDING
 from kanso.criteria.library import resolve_bound
 from kanso.errors import ValidationError
 from kanso.schemas import CertificationPlan, CriteriaItem
 from tests.criteria.builders import build_run, context, make_hyp, trade
 
-CACHED = (lib._catalogue, lib.criteria_version, lib._objectives, lib._gates)
+CACHED = (
+    lib._catalogue,
+    lib.criteria_version,
+    lib._objectives,
+    lib._forecast_objectives,
+    lib._gates,
+)
 
 
 @pytest.fixture
@@ -146,9 +153,22 @@ def replacing(gate_id: str, **fields: Any) -> dict[str, Any]:
 
 def test_the_catalogue_is_the_shipped_yaml() -> None:
     items = catalogue()
-    assert len(items) == 41
+    assert len(items) == 48
     assert all(isinstance(item, CriteriaItem) for item in items.values())
-    assert sum(1 for item in items.values() if item.kind == "objective") == 7
+    assert sum(1 for item in items.values() if item.kind == "objective") == 13
+    assert sorted(criteria.objectives()) == sorted(
+        item.id
+        for item in items.values()
+        if item.kind == "objective" and item.applies and item.applies.functional is None
+    )
+    assert sorted(criteria.forecast_objectives()) == [
+        "skill_brier",
+        "skill_log",
+        "skill_pinball",
+        "skill_poisson",
+        "skill_qlike",
+        "skill_squared",
+    ]
 
 
 def test_every_item_tells_the_planner_when_it_is_informative() -> None:
@@ -251,6 +271,7 @@ def test_the_research_gates_are_the_ones_whose_files_say_they_read_research() ->
         "deflated_contribution",
         "deflated_edge",
         "deflated_sharpe",
+        "deflated_skill",
         "overfit_probability",
         "research_plateau",
         "walk_forward_consistency",
@@ -283,6 +304,7 @@ RESEARCH_PARAMS: dict[str, dict[str, Any]] = {
     "deflated_sharpe": {"min_dsr": 0.95},
     "deflated_contribution": {"min_probability": 0.95},
     "deflated_edge": {"min_probability": 0.95},
+    "deflated_skill": {"min_probability": 0.95},
     "walk_forward_consistency": {"min_positive_folds": 3},
     "overfit_probability": {"half_blocks": 2, "max_pbo": 0.25},
     "research_plateau": {"perturb_pct": 10.0, "keep_fraction": 0.5},
@@ -774,6 +796,12 @@ def test_every_objective_is_deflated_by_exactly_one_gate() -> None:
         "marginal_net_edge_bps": "deflated_edge",
         "wf_contribution_bps": "deflated_contribution",
         "marginal_wf_contribution_bps": "deflated_contribution",
+        "skill_qlike": "deflated_skill",
+        "skill_squared": "deflated_skill",
+        "skill_poisson": "deflated_skill",
+        "skill_pinball": "deflated_skill",
+        "skill_brier": "deflated_skill",
+        "skill_log": "deflated_skill",
     }
     assert lib.deflation_gate("no_such_objective") is None
 
@@ -982,6 +1010,7 @@ def test_a_gate_whose_parameters_mean_nothing_apart_is_given_all_of_them(
 def test_each_deflation_gate_deflates_the_family_its_implementation_judges() -> None:
     """The yaml's claim and the code's family are one list written twice; they agree."""
     from kanso.criteria import gates as implemented
+    from kanso.criteria import skill
     from kanso.criteria.gates import CONTRIBUTION_FAMILY, EDGE_FAMILY
     from kanso.criteria.objectives import SHARPE_FAMILY
 
@@ -989,6 +1018,7 @@ def test_each_deflation_gate_deflates_the_family_its_implementation_judges() -> 
         "deflated_sharpe": SHARPE_FAMILY,
         "deflated_contribution": CONTRIBUTION_FAMILY,
         "deflated_edge": EDGE_FAMILY,
+        "deflated_skill": frozenset(skill.REGISTRY),
     }
     for gate, family in families.items():
         assert set(catalogue()[gate].deflates or ()) == family
@@ -1077,7 +1107,9 @@ def test_a_sleeve_book_is_offered_and_held_to_the_gates_that_judge_one() -> None
     assert {item.id for item in lib.plannable().values() if item.stage in ("paper", "live")} <= set(
         offered
     )
-    assert lib.plannable_for(make_hyp()) == lib.plannable()
+    assert lib.plannable_for(make_hyp()) == {
+        gate_id: item for gate_id, item in lib.plannable().items() if item.forecasts != "only"
+    }
     named = CertificationPlan.model_validate(
         plan(
             gates=[
@@ -1099,3 +1131,234 @@ def test_a_sleeve_book_is_offered_and_held_to_the_gates_that_judge_one() -> None
     assert all("yours" not in lib.as_pinned(problem) for problem in problems), (
         "a pinned plan's reader made no exclusion"
     )
+
+
+# --- a forecast ------------------------------------------------------------------------------
+
+SKILL = {"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}}
+
+FORECAST_PLAN: dict[str, Any] = plan(
+    gates=[
+        *(
+            gate
+            for gate in PLAN["gates"]
+            if gate["id"] not in ("parity_replay", "deflated_edge", "bootstrap")
+        ),
+        {
+            "id": "deflated_skill",
+            "stage": "cert",
+            "params": {"min_probability": 0.95},
+            "rationale": "forty forecasters behind a skill",
+        },
+    ],
+    excluded=[{"id": "overfit_probability", "reason": "too few trials kept a measurement"}],
+)
+"""The demo plan for a forecast: no order to replay, no trade to resample, no edge to deflate;
+its skill's correction in their place."""
+
+
+def forecasting(**overrides: Any) -> Any:
+    from tests.criteria.forecasts import make_forecast_hyp
+
+    return make_forecast_hyp(objective=SKILL, **overrides)
+
+
+def test_a_forecast_is_offered_the_card_and_cert_gates_that_claim_one() -> None:
+    """Read off each file's `forecasts`, as a book's offer is read off `books`: every card and
+    cert gate a forecast is offered claims forecasts, every one that claims them is offered
+    where it can run, and every paper and live gate is offered as for any hypothesis."""
+    offered = lib.plannable_for(forecasting())
+    runnable = lib.plannable()
+
+    assert {gate_id for gate_id, item in runnable.items() if item.forecasts} == {
+        gate_id for gate_id, item in offered.items() if item.stage in ("card", "cert")
+    }
+    assert {
+        gate_id for gate_id, item in runnable.items() if item.stage in ("paper", "live")
+    } <= set(offered)
+    assert "deflated_skill" in offered and "parity_replay" not in offered
+    assert "deflated_skill" not in lib.plannable_for(make_hyp())
+
+
+def test_a_forecast_plan_carries_its_skill_s_correction_and_nothing_that_reads_trades() -> None:
+    validate_plan(FORECAST_PLAN, forecasting(), FOLDS)
+
+
+def test_a_forecast_plan_behind_two_draws_without_deflated_skill_is_refused() -> None:
+    """A skill's search is priced as any other: from the second draw, card or declared setting,
+    a plan carries the one gate that deflates the objective, with its threshold."""
+    bare = plan(
+        gates=[gate for gate in FORECAST_PLAN["gates"] if gate["id"] != "deflated_skill"],
+        excluded=FORECAST_PLAN["excluded"],
+    )
+    with pytest.raises(
+        ValidationError,
+        match=r"gates: deflated_skill is the search correction for skill_qlike, and a plan "
+        r"includes it once n_trials.* reach 2 together \(they are 40\)",
+    ):
+        validate_plan(bare, forecasting(), FOLDS)
+    validate_plan({**bare, "inputs": {**PLAN["inputs"], "n_trials": 1}}, forecasting(), FOLDS)
+    gridded = {**bare, "inputs": {**PLAN["inputs"], "n_trials": 1, "prior_trials": 1}}
+    with pytest.raises(ValidationError, match=r"deflated_skill is the search correction"):
+        validate_plan(gridded, forecasting(), FOLDS)
+    excluded = {**bare, "excluded": [{"id": "deflated_skill", "reason": "no"}]}
+    with pytest.raises(ValidationError, match="excluded.deflated_skill: is the search correction"):
+        validate_plan(excluded, forecasting(), FOLDS)
+    assert lib.required_deflation(forecasting(), 2) == "deflated_skill"
+
+
+def test_a_gate_that_reads_trades_is_never_a_forecast_s() -> None:
+    """Named or excluded, a gate whose file does not claim forecasts is refused a forecast's
+    plan with the reason, and a required one is not required of it."""
+    named = CertificationPlan.model_validate(
+        plan(
+            gates=[
+                *FORECAST_PLAN["gates"],
+                {"id": "bootstrap", "stage": "cert", "params": {"n": 1000}, "rationale": "x"},
+            ],
+            excluded=[{"id": "parity_replay", "reason": "nothing to replay"}],
+        )
+    )
+    problems = lib.plan_complaints(named.gates, named.excluded, forecasting(), FOLDS, 40)
+
+    assert problems == [
+        "gates.bootstrap: its library file does not declare that it judges a forecast, so a "
+        "plan cannot name it",
+        "excluded.parity_replay: its library file does not declare that it judges a forecast, "
+        "so a plan neither names nor excludes it",
+    ]
+
+
+def test_a_gate_that_judges_a_forecast_alone_is_never_a_trading_plan_s() -> None:
+    named = CertificationPlan.model_validate(
+        plan(
+            gates=[
+                *PLAN["gates"],
+                {"id": "deflated_skill", "stage": "cert", "params": {}, "rationale": "x"},
+            ]
+        )
+    )
+    excluded = CertificationPlan.model_validate(
+        plan(excluded=[*PLAN["excluded"], {"id": "deflated_skill", "reason": "x"}])
+    )
+
+    assert lib.plan_complaints(named.gates, named.excluded, make_hyp(), FOLDS, 40) == [
+        "gates.deflated_skill: its library file declares that it judges a forecast alone, so a "
+        "plan cannot name it"
+    ]
+    assert lib.plan_complaints(excluded.gates, excluded.excluded, make_hyp(), FOLDS, 40) == [
+        "excluded.deflated_skill: its library file declares that it judges a forecast alone, so "
+        "a plan neither names nor excludes it"
+    ]
+
+
+def test_why_a_gate_does_not_judge_a_hypothesis_is_read_off_its_file() -> None:
+    items = catalogue()
+    forecast, trading = forecasting(), make_hyp()
+
+    assert lib.forecast_refusal(items["bootstrap"], forecast) == lib.NOT_A_FORECAST
+    assert lib.forecast_refusal(items["deflated_skill"], trading) == lib.ONLY_FORECASTS
+    assert lib.forecast_refusal(items["paper_forward"], forecast) is None
+    assert lib.forecast_refusal(items["skill_qlike"], trading) is None
+    assert lib.forecast_refusal(items["positive_folds"], forecast) is None
+    assert lib.forecast_refusal(items["positive_folds"], trading) is None
+
+
+def test_the_objectives_a_forecast_waits_on_calibration_for_are_its_quantiles_and_its_odds() -> (
+    None
+):
+    """The schema refuses a quantile or probability forecast naming the objectives that would
+    score it; those are every objective of those functionals the toolbox holds."""
+    from kanso.schemas.hypothesis import CALIBRATION_PENDING
+
+    held: dict[str, set[str]] = {}
+    for item in catalogue().values():
+        for functional in (item.applies and item.applies.functional) or ():
+            held.setdefault(functional, set()).add(item.id)
+    assert {kind: set(ids) for kind, ids in CALIBRATION_PENDING.items()} == {
+        kind: held[kind] for kind in CALIBRATION_PENDING
+    }
+    assert held["mean"] == {"skill_qlike", "skill_squared", "skill_poisson"}
+
+
+def a_forecast_context(params: dict[str, Any], lane: Path) -> Any:
+    """A forecast's certification context over one search of forecasters, every slot a gate
+    claiming forecasts reads filled: its answers over both windows, the trials' skills and
+    stored atoms, a re-run that answers again, the pinned snapshot's one dataset, and the
+    lane directory the static rules read."""
+    from tests.criteria.test_gates_forecast import a_search, deflating, reading, series_of
+
+    search = a_search(edge=0.05)
+
+    def rerun(_overrides: dict[str, float]) -> Any:
+        return search.runs[0]
+
+    def folds(blocks: int) -> TrialFolds:
+        return TrialFolds(
+            values=tuple(tuple(row[:blocks]) for row in search.atoms[:, :blocks].tolist()),
+            subject=0,
+            excluded={},
+            periods=search.atoms.shape[-1],
+        )
+
+    return deflating(
+        search,
+        0,
+        params=params,
+        forecast=reading(search, 0),
+        tunable={"span": 20.0},
+        rerun=rerun,
+        trial_folds=folds,
+        trial_series=lambda _folds: series_of(search, 0),
+        datasets=(DatasetFacts("bars", "bar", "realtime", 0.0, 0.0),),
+        lane_dir=lane,
+    )
+
+
+def test_no_gate_that_claims_forecasts_skips_one(tmp_path: Path) -> None:
+    """Read from the files: every card and cert gate that says `forecasts: also` or `only`,
+    given a forecast scored on a skill objective with every slot it reads filled and each
+    parameter at the low end of its range, judges it — none skips, for want of an objective or
+    of anything else, since a skip passes and a gate that claims a forecast and skips every one
+    would hold none to anything."""
+    hyp = forecasting()
+    claimed = [
+        item for item in catalogue().values() if item.kind == "gate" and item.forecasts is not None
+    ]
+    assert {item.id for item in claimed} == {
+        "deflated_skill",
+        "embargoed_window",
+        "overfit_probability",
+        "param_plateau",
+        "positive_folds",
+        "publication_lag",
+        "research_plateau",
+        "strategy_integrity",
+        "walk_forward_consistency",
+    }
+    for item in claimed:
+        params = {
+            name: (int if kind == "int" else float)(resolve_bound(item.ranges[name][0], hyp, FOLDS))
+            for name, kind in item.params.items()
+        }
+        result = gates()[item.id].evaluate(a_forecast_context(params, tmp_path))
+        assert result.skipped is None, (item.id, result.skipped)
+
+
+def test_the_criteria_version_digests_the_forecast_vocabulary(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    """A quantity or a naive member is part of what judges a forecast, so moving one moves the
+    version a run records, wherever under the vocabulary it is filed."""
+    shipped = criteria_version()
+    monkeypatch.setattr(lib, "FORECAST_LIBRARY", tmp_path)
+    lib.criteria_version.cache_clear()
+    try:
+        empty = criteria_version()
+        (tmp_path / "naive").mkdir()
+        (tmp_path / "naive" / "member.yaml").write_text("id: member\n", encoding="utf-8")
+        lib.criteria_version.cache_clear()
+        filed = criteria_version()
+    finally:
+        lib.criteria_version.cache_clear()
+    assert len({shipped, empty, filed}) == 3
