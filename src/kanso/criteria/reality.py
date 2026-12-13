@@ -130,6 +130,7 @@ from numpy.typing import NDArray
 
 from kanso.criteria.quantities import years
 from kanso.criteria.run import BPS, CardRun, day_of
+from kanso.errors import ValidationError
 
 __all__ = [
     "EFFECTIVE",
@@ -242,7 +243,13 @@ def atoms(statistic: str, run: CardRun, grid: Layout) -> Array | None:
     A trade is held by the period of its own fold that `objectives._influence` gives it — the
     first ending at or after its close, or the fold's last — and its fold is the one its close
     falls in, as `CardRun.folds` cuts trades; one closing outside every fold leaves the run
-    with no atoms, since no position could hold it."""
+    with no atoms, since no position could hold it.
+
+    A card's run holds atoms for those three statistics alone: a forecast's skill atom is read
+    off its forecasts and the reference they are scored against, which a run does not carry,
+    so any other statistic is refused rather than read as a per-trade edge."""
+    if statistic not in ("contribution_bps", "sharpe", "edge_bps"):
+        raise ValidationError(f"{statistic}: a card's run holds no atoms for this statistic")
     if len(run.period_ends_ns) != len(grid.folds):
         return None
     if statistic == "contribution_bps":
@@ -533,10 +540,11 @@ STATISTICS: Final = {
     "edge_bps": _edge,
     "skill": _contribution,
 }
-"""Each per-fold statistic's arithmetic over a grid's rows, named as `objectives` names it. A
-forecast's `skill` is a contribution's arithmetic on its one channel, the linearised atom
-(module docstring): the mean of its fold means, and the error of that mean read off the
-series at the grid's lags."""
+"""Each per-fold statistic's arithmetic over a grid's rows: a trading objective's under the
+name `objectives` gives its statistic, and a forecast's `skill`, which no trading objective
+names, as a contribution's arithmetic on its one channel, the linearised atom (module
+docstring): the mean of its fold means, and the error of that mean read off the series at the
+grid's lags."""
 
 
 def measure(statistic: str, own: Array, against: Array | None, grid: Layout) -> tuple[Array, Array]:
@@ -583,8 +591,20 @@ def reality_check(
     of them — with `unstored` more trials priced as draws of the rows' null (module docstring),
     its resamples' blocks of mean length `block`, or the cube root of the periods
     (`block_length`) where none is named.
+
+    A named block is refused below one period or beyond a quarter of the periods: a mean block
+    of nought divides by nothing, one below it starts no block after the first, and a block
+    that spans much of the window leaves each resample a rotation or two of the window itself,
+    whose null collapses onto the subject's own reading and passes it — over sixty periods of
+    twenty rows of noise, a subject at t 2 that the cube root's blocks put at 0.80 read 0.99 at
+    a block of 59 and 1.0 at 500.
     """
     periods = own.shape[-1]
+    if block is not None and not 1 <= block <= periods // 4:
+        raise ValidationError(
+            f"block: {block} is not a mean block length from 1 to a quarter of the "
+            f"{periods} periods ({periods // 4})"
+        )
     block = block_length(periods) if block is None else block
     estimates, errors, drawn = _resampled(statistic, own, against, grid, block, seed, resamples)
     held = persistence(statistic, own, against, block)
@@ -699,13 +719,22 @@ def long_run_readings(z: Array) -> tuple[Array, Array]:
     rule finds dependence at, and as an AR(1) at its own first autocorrelation less Kendall's
     bias, `(1 + ρ)/(1 − ρ)` (`_kendall`); both one for a series that does not vary.
 
-    Each is read off the series' deviations from its own mean. The flat-top reading may fall
-    under one where the series' neighbours disagree, and the AR(1)'s never does: a caller that
-    widens an error by them takes the larger of each and its own factor, as the reality check
-    widens its resampled deviations and never narrows them."""
-    centred = z - z.mean(axis=-1, keepdims=True)
+    `z` is one series by its periods, for which each reading is a single value, or rows of
+    series by their periods, for which each is one value a row. Each is read off the series'
+    deviations from its own mean, and whether a row varies is judged as `persistence` judges a
+    search's rows, against the others passed with it: a row whose variance is under a
+    trillionth of the largest reads as one that does not vary, so a hold-out passes its series
+    alone. The flat-top reading may fall under one where the series' neighbours disagree, and
+    the AR(1)'s never does: a caller that widens an error by them takes the larger of each and
+    its own factor, as the reality check widens its resampled deviations and never narrows
+    them."""
+    rows = np.atleast_2d(z)
+    centred = rows - rows.mean(axis=-1, keepdims=True)
     _, _, varies, flat_top, model = _readings(centred, _kendall(centred))
-    return np.where(varies, flat_top, 1.0), np.where(varies, model, 1.0)
+    shape = np.shape(z)[:-1]
+    return np.where(varies, flat_top, 1.0).reshape(shape), np.where(varies, model, 1.0).reshape(
+        shape
+    )
 
 
 def _readings(

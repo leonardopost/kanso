@@ -54,6 +54,7 @@ from kanso.criteria.reality import (
     stationary,
 )
 from kanso.criteria.run import CardRun, midnight_ns
+from kanso.errors import ValidationError
 from kanso.forecast.losses import LOSSES
 from tests.criteria.builders import START, at, build_run, context, make_hyp, trade
 
@@ -140,6 +141,16 @@ def test_a_trade_is_held_by_its_own_fold_s_period() -> None:
     found = atoms("edge_bps", run, grid)
     assert found is not None
     assert found[1].tolist() == [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+
+def test_a_run_holds_no_atoms_for_a_forecast_s_skill() -> None:
+    """A forecast's skill atom is read off its forecasts and their reference, which a card's
+    run does not carry, so a run asked for one is refused, never read as a per-trade edge."""
+    run = build_run((1.0,) * 8, trades=(trade(START + timedelta(days=1), pnl=2.0),))
+    grid = layout(run, 4)
+    assert grid is not None
+    with pytest.raises(ValidationError, match="skill: a card's run holds no atoms"):
+        atoms("skill", run, grid)
 
 
 # --- the lags a grid is read at, the block a check draws, and what they leave alone ---------
@@ -328,6 +339,21 @@ def test_a_check_draws_blocks_of_the_mean_length_it_is_given() -> None:
     assert 1.0 < long.widest < cube.widest
     assert long.effective == cube.effective, "the independent periods are the window's"
     assert long.bar != cube.bar
+
+
+def test_a_check_refuses_a_block_it_could_not_draw_a_null_from() -> None:
+    """A mean block below one period starts no block after the first, of nought divides by
+    nothing, and beyond a quarter of the periods leaves each resample a rotation or two of the
+    window, whose null collapses onto the subject's reading: each is refused, naming the block
+    and the periods, and a quarter of them is drawn."""
+    grid = layout(build_run((0.0,) * 250), 4)
+    assert grid is not None
+    own = np.random.default_rng(4).standard_normal((20, 1, 250))
+    for block in (0, -1, 63, 500):
+        with pytest.raises(ValidationError, match=rf"block: {block} is not .* 250 periods \(62\)"):
+            reality_check("skill", own, None, grid, 2.0, 0, 0.95, seed=1, resamples=99, block=block)
+    edge = reality_check("skill", own, None, grid, 2.0, 0, 0.95, seed=1, resamples=99, block=62)
+    assert edge.block == 62
 
 
 # --- a forecast's skill ---------------------------------------------------------------------
@@ -579,6 +605,21 @@ def test_a_series_long_run_variance_is_read_the_two_ways_the_widening_reads_it()
     flat_top, model = long_run_readings(np.asarray([[1.0, -1.0] * 100, [2.0] * 200]))
     assert flat_top[0] < 1.0 == model[0]
     assert (flat_top[1], model[1]) == (1.0, 1.0)
+
+
+def test_a_hold_out_s_one_series_is_read_alone_and_rows_against_one_another() -> None:
+    """One series by its periods reads one value each way, the value it reads as the only row;
+    passed beside a series a billion times wider, it varies by under a trillionth of that
+    one's variance and reads as a series that does not vary."""
+    series = a_search(np.random.default_rng(14), "ar8", 0.0, 1, 2_000)[0]
+    alone = long_run_readings(series)
+    as_row = long_run_readings(series[None, :])
+    assert [part.shape for part in alone] == [(), ()]
+    assert [float(part) for part in alone] == [float(part[0]) for part in as_row]
+    assert float(alone[1]) > 4.0
+    beside = long_run_readings(np.stack([series * 1e9, series]))
+    assert [float(part[1]) for part in beside] == [1.0, 1.0]
+    assert [float(part[0]) for part in beside] == pytest.approx([float(p) for p in alone])
 
 
 # --- the draws ------------------------------------------------------------------------------
