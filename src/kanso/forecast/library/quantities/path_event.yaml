@@ -1,0 +1,17 @@
+id: path_event
+description: "Whether the price trades through a threshold by session t+h: down, 1{min L <= (1 - threshold) X_t}; up, 1{max H >= (1 + threshold) X_t}; over sessions t+1..t+h, X_t the origin's close, or with from: decision_price the decision price, when session t's slots after the decision are read too."
+params:
+  direction: str
+  threshold: float
+  from: str
+choices:
+  direction: [down, up]
+  from: [origin_close, decision_price]
+ranges:
+  threshold: [0.001, 0.999]
+defaults:
+  from: origin_close
+support: [binary]
+partial: false
+additive: false
+impl: kanso.forecast.targets.path_event

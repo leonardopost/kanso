@@ -52,6 +52,17 @@ them differently is refused naming the field. The default calendar is recorded i
 manifest, so every dataset generated before the field existed carries the request
 parameters it always did.
 
+A spec whose `calendar` is `us_equity` generates the US equity market's own sessions
+instead: the weekdays `kanso.data.closures.US_EQUITY` holds open, from its hours' open to
+the close `close_at` gives — 16:00 on a full day and 13:00 on an early close — so a day the
+market did not open holds no point and an early close's last bar closes at 13:00. The
+calendar's zone and hours fix the spec's `timezone`, `session_start` and `session_end`, as a
+continuous calendar fixes its own, and its dates hold only inside the span on file, so a
+spec reaching past either end is refused naming it. So is a resolution that does not divide
+both sessions, 6h30 and an early close's 3h30 — one dividing 30 minutes does — under which a
+session's last bar would close short of its close. The default calendar's points are the
+bytes they always were.
+
 A continuous spec may also generate `funding`, the settlements of a perpetual: one at
 00:00, 08:00 and 16:00 UTC, each the closing instant of an eight-hour period of a session,
 so a session's last settles at 00:00Z of the next day as its last daily bar closes. Each
@@ -77,6 +88,7 @@ import numpy as np
 from nautilus_trader.model.enums import AggressorSide
 from pydantic import Field, model_validator
 
+from kanso.data.closures import US_EQUITY, US_EQUITY_HOURS
 from kanso.data.loader import (
     DatasetRef,
     arrow_batches,
@@ -115,7 +127,7 @@ the scaling is a subtraction rather than a multiplication by an irrational const
 
 WEEKDAYS: Final = 5
 
-Calendar = Literal["weekdays", "continuous"]
+Calendar = Literal["weekdays", "continuous", "us_equity"]
 DEFAULT_CALENDAR: Final[Calendar] = "weekdays"
 CONTINUOUS_SESSION: Final[dict[str, str]] = {
     "timezone": "UTC",
@@ -124,6 +136,23 @@ CONTINUOUS_SESSION: Final[dict[str, str]] = {
 }
 """What a `continuous` calendar fixes: one session per calendar day, midnight to midnight
 UTC. `24:00` is not a clock time, so the session span is taken as a day rather than parsed."""
+
+US_EQUITY_SESSION: Final[dict[str, str]] = {
+    "timezone": US_EQUITY.zone,
+    "session_start": US_EQUITY_HOURS[0].strftime("%H:%M"),
+    "session_end": US_EQUITY_HOURS[1].strftime("%H:%M"),
+}
+"""What a `us_equity` calendar fixes: the zone and full-day hours of the US equity calendar."""
+
+FIXED_SESSIONS: Final[dict[str, tuple[dict[str, str], str]]] = {
+    "continuous": (CONTINUOUS_SESSION, "every session is a UTC calendar day, 00:00 to 24:00"),
+    "us_equity": (
+        US_EQUITY_SESSION,
+        "sessions are the US equity market's, 09:30 to 16:00 in America/New_York and to 13:00 "
+        "on its early closes",
+    ),
+}
+"""Each calendar that fixes its zone and session, with what it fixes and why, in words."""
 
 LEADER_FIELDS: Final = frozenset({"leader_seed", "leader_index", "lag_steps", "coupling"})
 """What a spec states only to follow a leader, recorded in no manifest of a spec that does not,
@@ -166,17 +195,19 @@ class SyntheticSpec(KansoModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _continuous_session(cls, data: Any) -> Any:
-        """A continuous calendar fixes the zone and the session; a spec that states one of
-        them differently contradicts itself and is refused naming the field."""
-        if not isinstance(data, Mapping) or data.get("calendar") != "continuous":
+    def _fixed_session(cls, data: Any) -> Any:
+        """A continuous or a US equity calendar fixes the zone and the session; a spec that
+        states one of them differently contradicts itself and is refused naming the field."""
+        if not isinstance(data, Mapping) or data.get("calendar") not in FIXED_SESSIONS:
             return data
+        calendar = data["calendar"]
+        session, why = FIXED_SESSIONS[calendar]
         stated = dict(data)
-        for field, fixed in CONTINUOUS_SESSION.items():
+        for field, fixed in session.items():
             if stated.get(field, fixed) != fixed:
                 raise ValueError(
-                    f"{field}: {stated[field]!r} conflicts with calendar 'continuous', whose "
-                    f"every session is a UTC calendar day, 00:00 to 24:00; drop the field"
+                    f"{field}: {stated[field]!r} conflicts with calendar {calendar!r}, whose "
+                    f"{why}; drop the field"
                 )
             stated[field] = fixed
         return stated
@@ -194,7 +225,7 @@ class SyntheticSpec(KansoModel):
         if FUNDING in self.types and self.calendar != "continuous":
             raise ValueError(
                 "types: funding is settled round the clock and needs calendar 'continuous'; "
-                "a weekday calendar has no settlements to generate"
+                f"calendar {self.calendar!r} has no settlements to generate"
             )
         zone(self.timezone)
         if self.calendar == "weekdays" and self.session_span <= timedelta(0):
@@ -212,7 +243,29 @@ class SyntheticSpec(KansoModel):
                 f"resolution: {self.resolution} is longer than the "
                 f"{self.session_start}-{self.session_end} session, so no bar ever closes"
             )
+        if self.calendar == "us_equity":
+            self._within_us_equity()
         return self
+
+    def _within_us_equity(self) -> None:
+        """A US equity spec's dates hold only inside the calendar's span, and its step divides
+        every session of it, an early close's too, so each session's last bar closes at the
+        close `close_at` gives."""
+        for field, day in (("start", self.start), ("end", self.end)):
+            if not US_EQUITY.first <= day <= US_EQUITY.last:
+                raise ValueError(
+                    f"{field}: {day} is outside {US_EQUITY.first}..{US_EQUITY.last}, the span "
+                    "the US equity calendar holds closures and early closes for"
+                )
+        early = sorted({f"{at:%H:%M}" for at in US_EQUITY.early_closes.values()})
+        spans = [self.session_span, *(_span(self.session_start, at) for at in early)]
+        if any(span % self.step for span in spans):
+            shorter = " and ".join(f"{self.session_start}-{at}" for at in early)
+            raise ValueError(
+                f"resolution: {self.resolution} must divide both the {self.session_start}-"
+                f"{self.session_end} session and an early close's {shorter}, so that every "
+                "session's last bar closes at its close"
+            )
 
     @property
     def step(self) -> timedelta:
@@ -224,16 +277,19 @@ class SyntheticSpec(KansoModel):
         """How long one session lasts: a whole day on a continuous calendar."""
         if self.calendar == "continuous":
             return timedelta(days=1)
-        opening = _clock(self.session_start, "session_start")
-        closing = _clock(self.session_end, "session_end")
-        return timedelta(hours=closing.hour, minutes=closing.minute) - timedelta(
-            hours=opening.hour, minutes=opening.minute
-        )
+        return _span(self.session_start, self.session_end)
 
     @property
     def steps_per_session(self) -> int:
         """Whole steps that close inside one session."""
         return int(self.session_span // self.step)
+
+    def steps_on(self, day: date) -> int:
+        """Whole steps that close inside `day`'s session: fewer on a US equity early close."""
+        closing = US_EQUITY.early_closes.get(day) if self.calendar == "us_equity" else None
+        if closing is None:
+            return self.steps_per_session
+        return int(_span(self.session_start, closing.strftime("%H:%M")) // self.step)
 
     @property
     def long_run(self) -> float:
@@ -241,12 +297,15 @@ class SyntheticSpec(KansoModel):
         return self.start_price if self.theta is None else self.theta
 
     def sessions(self) -> list[date]:
-        """The sessions between `start` and `end`, inclusive: the weekdays, or every
-        calendar day on a continuous calendar."""
+        """The sessions between `start` and `end`, inclusive: the weekdays, every calendar
+        day on a continuous calendar, or the days the US equity calendar holds open."""
         day = self.start
         found: list[date] = []
         while day <= self.end:
-            if self.calendar == "continuous" or day.weekday() < WEEKDAYS:
+            if self.calendar == "us_equity":
+                if not US_EQUITY.closed(day):
+                    found.append(day)
+            elif self.calendar == "continuous" or day.weekday() < WEEKDAYS:
                 found.append(day)
             day += timedelta(days=1)
         return found
@@ -264,8 +323,8 @@ class SyntheticLoader:
         stamps = _stamps(parsed)
         if not stamps:
             raise ValidationError(
-                f"start/end: no weekday session falls between {parsed.start} and {parsed.end}, "
-                "so there is nothing to generate"
+                f"start/end: no session of calendar {parsed.calendar!r} falls between "
+                f"{parsed.start} and {parsed.end}, so there is nothing to generate"
             )
         found: list[DatasetRef] = []
         for symbol in parsed.instruments:
@@ -342,8 +401,8 @@ def _request_params(spec: SyntheticSpec) -> dict[str, str]:
     reproducible snapshot claims. Lists are comma-joined and an absent value is empty,
     so the map round-trips through the model's own field types. The default calendar is
     left out, so a dataset generated before the field existed records the map it always
-    did and its manifest is byte-identical; a continuous spec records its calendar and the
-    zone and session it fixed, which decode to the same spec.
+    did and its manifest is byte-identical; a continuous or US equity spec records its
+    calendar and the zone and session it fixed, which decode to the same spec.
     """
     encoded: dict[str, str] = {}
     for key, value in spec.model_dump(mode="json").items():
@@ -377,7 +436,7 @@ def _stamps(spec: SyntheticSpec) -> list[int]:
     stamps: list[int] = []
     for session in spec.sessions():
         base = datetime.combine(session, opening, tzinfo=tz)
-        for index in range(spec.steps_per_session):
+        for index in range(spec.steps_on(session)):
             stamps.append(to_ns(base + step * (index + 1)))
     return stamps
 
@@ -594,6 +653,15 @@ def _instrument(spec: SyntheticSpec, index: int) -> Any:
 def _half_spread(mid_ticks: int, spread_bps: float) -> int:
     """Half the quoted spread in ticks, never below one tick."""
     return max(1, int(mid_ticks * spread_bps / 20_000.0))
+
+
+def _span(start: str, end: str) -> timedelta:
+    """How long a session from `start` to `end`, both `HH:MM`, lasts."""
+    opening = _clock(start, "session_start")
+    closing = _clock(end, "session_end")
+    return timedelta(hours=closing.hour, minutes=closing.minute) - timedelta(
+        hours=opening.hour, minutes=opening.minute
+    )
 
 
 def _clock(text: str, field: str) -> time:

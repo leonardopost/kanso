@@ -305,6 +305,22 @@ read, and which `data backfill` does not ask for twice. An instrument the store 
 define, a market with no calendar on file and a day outside the span on file are read with
 every day open, so what the calendar cannot state costs a refusal and never pins a hole.
 
+The calendar also holds the market's session. US equities trade 09:30 to 16:00 New York
+and closed at 13:00 on 51 early closes from 2003-09-10 to 2027-09-06 — the day after
+Thanksgiving, Christmas Eve and July 3 where each is a session, and 2003-12-26 — measured
+from 1m bars to 2026-12-11 and the exchanges' published early closes after it: SPY's bars
+wherever they were held, a liquid name's or IGW's where they were not, a session being an
+early close where its bars opening 13:15 to 15:59 carry under a tenth of its regular volume,
+the minutes from 13:00 to 13:14 left out (on IGW, which trades too thinly for a share, where
+it printed nothing from 13:15 to 15:59). Eleven sessions, from
+2010-10-15 to 2010-10-29, were measured by no 1m series held, and are read as full days; no
+published rule names one. `close_at` in `kanso.data.closures` answers a day's close, 16:00
+or 13:00 New York, and has no answer outside the span on file or on a day the market did not
+open, so whatever is timed off the close is refused there rather than guessed. In this
+version nothing in a card, a screen or a cost reads it: the runner's own session clock keeps
+16:00 on every day, and only the synthetic loader's `calendar: us_equity` generates the
+sessions it states.
+
 The US calendar is filed for the equity class on every venue, so an equity listed outside the
 US, and an equity option, is read on US closures: a day its own market opened while US venues
 were shut reads as closed, and a day its market shut while they opened reads as a hole. A day
@@ -1548,12 +1564,12 @@ open when the window closes is held to that close; it must open and close inside
 So a strategy flat by its last fill of the day passes, and one that buys at 15:59 and sells at
 09:31 the next morning fails with both of its fills inside. The run is judged whole, an
 attached construct's with its host's fills, because a venue that takes no order outside the
-session refuses either. The session is the same on every date: no calendar of early closes is
-on file, so on a day the market closed at 13:00 a fill at 14:00 is judged against the stated
-close. It is the gate to require when the strategy's own clock is
-two constants in `strategy.py` that the loop may edit, and when the data runs past the session
-— quotes from 04:00 to 20:00 in New York, a venue printing round the clock — so a card could
-close against an extended-hours quote that no market order would have been filled at.
+session refuses either. The session is the same on every date: the gate reads none of the
+early closes `kanso.data.closures` holds, so on a day the market closed at 13:00 a fill at
+14:00 is judged against the stated close. It is the gate to require when the strategy's own
+clock is two constants in `strategy.py` that the loop may edit, and when the data runs past
+the session — quotes from 04:00 to 20:00 in New York, a venue printing round the clock — so a
+card could close against an extended-hours quote that no market order would have been filled at.
 
 `edge_per_trade` is the one that judges a trade rather than the book. An objective struck on
 the book rewards trading less once every trade loses: a contribution moves towards zero as
