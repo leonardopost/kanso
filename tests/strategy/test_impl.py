@@ -5,15 +5,22 @@ from __future__ import annotations
 import sys
 from hashlib import sha256
 from types import ModuleType
+from typing import get_type_hints
 
 import pytest
 
 from kanso.certify.certificate import source_file
 from kanso.criteria import drawdown_pct
+from kanso.criteria.integrity import scan
 from kanso.data.manifest import catalog_path
 from kanso.errors import ValidationError
 from kanso.nautilus import backtest
-from kanso.nautilus.strategy import KansoModifier, KansoStrategy
+from kanso.nautilus.strategy import (
+    KansoConfig,
+    KansoModifier,
+    KansoModifierConfig,
+    KansoStrategy,
+)
 from kanso.schemas import Certificate, StrategyVersion, load_yaml
 from kanso.state import StateStore
 from kanso.strategy import files, impl
@@ -573,10 +580,9 @@ def test_a_stage_reads_an_author_s_annotations_as_written_and_evaluates_none(
 ) -> None:
     """Measured first: `_typed` resolved the author's `Config` with `get_type_hints`, which
     evaluated a field's string annotation and reached `os.listdir` on every stage that loaded
-    the version. It now resolves kanso's own classes alone, picked by identity and never by
-    the module a class claims, and reads an author's annotations as written: a tuple written
-    as an expression is still restored, a list stays one, and a string is evaluated by
-    nothing, so its field is handed on as it was stored."""
+    the version. It now resolves nothing, whatever module a class claims: a tuple written as an
+    expression is still restored, a list stays one, and a string is read as the expression it
+    spells, which here names no tuple, so its field is handed on as it was stored."""
     source = STAGE_SOURCE.replace("    windows:", f"    __module__ = {claimed!r}\n    windows:")
     module = _imported(source, "impl_stage_probe")
     monkeypatch.setitem(sys.modules, "impl_stage_probe", module)
@@ -591,9 +597,89 @@ def test_a_stage_reads_an_author_s_annotations_as_written_and_evaluates_none(
     assert typed == {"windows": (3, 9), "marks": [1, 2], "lookback": [4], "fixed_params": ()}
 
 
+REACH = (
+    "__import__('tests.strategy.test_impl', fromlist=['REACHED']).REACHED"
+    ".append(__import__('os').listdir)"
+)
+"""An expression that, evaluated anywhere, hands `os.listdir` to `REACHED`."""
+
+
+def test_a_stage_evaluates_no_annotation_of_a_class_that_claims_to_equal_kanso_s(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Measured first: `_typed` resolved the harness configuration it found in the class's
+    order with `in`, which asks `==`, so a metaclass whose `__eq__` says yes to `KansoConfig`
+    made the author's own `Config` the one resolved, and its string annotation reached
+    `os.listdir` on a stage, from a file the scan passes. Nothing is resolved now."""
+    source = (
+        "from kanso.nautilus.strategy import KansoConfig\n"
+        "class Claim(type(KansoConfig)):\n"
+        "    def __eq__(cls, other):\n"
+        "        return other is KansoConfig or cls is other\n"
+        "    def __hash__(cls):\n"
+        "        return id(cls)\n"
+        "class Config(KansoConfig, metaclass=Claim):\n"
+        f"    lookback: {REACH + ' or int'!r} = 1\n"
+    )
+    module = _imported(source, "impl_claim_probe")
+    monkeypatch.setitem(sys.modules, "impl_claim_probe", module)
+    REACHED.clear()
+
+    typed = impl._typed(module.Config, {"lookback": 2, "universe": ["AAA.XNAS"]})
+
+    assert scan(source) == []
+    assert REACHED == []
+    assert typed == {"lookback": 2, "universe": ("AAA.XNAS",)}
+
+
+def test_a_stage_evaluates_no_name_a_strategy_rebinds_in_the_engine_s_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Measured first: with `KansoConfig` alone resolved, found by identity, `get_type_hints`
+    evaluated the engine's string annotation `PositiveInt` in `nautilus_trader.trading.config`,
+    where a strategy the stage had imported had rebound the name to a generic holding a forward
+    reference, and evaluated the reference's string to `os.listdir`; the scan passes the file.
+    Every annotation is read as written now, kanso's and the engine's among them."""
+    from nautilus_trader.trading import config as engine_config
+
+    monkeypatch.setattr(engine_config, "PositiveInt", engine_config.PositiveInt)
+    source = (
+        "import typing\n"
+        "from nautilus_trader.trading import config as engine\n"
+        "from kanso.nautilus.strategy import KansoConfig\n"
+        f"engine.PositiveInt = typing.List[{REACH!r}]\n"
+        "class Config(KansoConfig):\n"
+        "    lookback: int = 1\n"
+    )
+    module = _imported(source, "impl_rebind_probe")
+    REACHED.clear()
+
+    typed = impl._typed(module.Config, {"universe": ["AAA.XNAS"], "market_exit_interval_ms": 9})
+
+    assert scan(source) == []
+    assert REACHED == []
+    assert typed == {"universe": ("AAA.XNAS",), "market_exit_interval_ms": 9}
+
+
+@pytest.mark.parametrize("config_cls", [KansoConfig, KansoModifierConfig])
+def test_kanso_s_tuple_fields_read_as_written_are_the_ones_its_annotations_resolve_to(
+    config_cls: type,
+) -> None:
+    """kanso's own annotations are strings, read as the expressions they spell; resolved here,
+    where nothing has rebound a name they read, they name the same tuple fields, so a field
+    kanso comes to spell through an alias fails here rather than staying a list on a stage."""
+    written = impl._hints(config_cls)
+    resolved = get_type_hints(config_cls)
+
+    assert {name for name, hint in written.items() if impl._a_tuple(hint)} == {
+        name for name, hint in resolved.items() if impl._a_tuple(hint)
+    }
+    assert config_cls is KansoModifierConfig or impl._a_tuple(written["universe"])
+
+
 def test_a_configuration_on_no_harness_base_is_read_as_written() -> None:
-    """A class deriving from neither harness configuration resolves nothing: its tuple written
-    as an expression is restored and its string is left a string."""
+    """A class deriving from neither harness configuration is read as any other: its tuple is
+    restored, written as an expression or as a string that spells one."""
     module = _imported(
         "class Plain:\n    windows: tuple[int, ...] = ()\n    marks: 'tuple[int, ...]' = ()\n",
         "impl_plain_probe",
@@ -601,5 +687,31 @@ def test_a_configuration_on_no_harness_base_is_read_as_written() -> None:
 
     assert impl._typed(module.Plain, {"windows": [1], "marks": [2]}) == {
         "windows": (1,),
-        "marks": [2],
+        "marks": (2,),
     }
+
+
+@pytest.mark.parametrize(
+    ("written", "a_tuple"),
+    [
+        ("tuple[int, ...]", True),
+        ("typing.Tuple[int]", True),
+        ("tuple[int, int] | None", True),
+        ("None | int | tuple[int]", True),
+        ("Optional[tuple[int]]", True),
+        ("tuple", False),
+        ("int", False),
+        ("int | None", False),
+        ("dict[str, int]", False),
+        ("make()[int]", False),
+        ("pairs or tuple[int]", False),
+        ("tuple[", False),
+        ("-" * 100_000 + "1", False),
+    ],
+)
+def test_a_string_annotation_is_read_as_the_expression_it_spells(
+    written: str, a_tuple: bool
+) -> None:
+    """As `get_args` would hand the type back: a subscripted tuple alone, a member of a union
+    or an argument of a subscript; nothing that does not parse, and nothing evaluated."""
+    assert impl._a_tuple(written) is a_tuple

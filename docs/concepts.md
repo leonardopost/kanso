@@ -2346,11 +2346,17 @@ strategy the gate passed, are denied by name, as numpy's file functions are.
 
 kanso does not evaluate one either. A stage restores the sequence fields of a version's
 configuration that its class declares as tuples, since the manifest holds lists, and it reads
-which those are off kanso's own configuration, resolved, and off the author's annotations as
-written: it resolved them with `get_type_hints` until this release, which evaluated a `Config`
-field's string annotation to `os.listdir` on every stage that loaded the version. A field
-annotated as a tuple by an expression is restored as before; one annotated by a string is
-handed on as the manifest stored it, a list.
+which those are off every annotation of the class as written — kanso's own, the engine's and
+the author's — and off a string as the expression it spells, never evaluated: `tuple[…]`
+subscripted, alone, in a `|` union or as an argument of a subscript such as `Optional[…]`. It
+resolved them with `get_type_hints` until this release, which evaluated a `Config` field's
+string annotation to `os.listdir` on every stage that loaded the version; and resolving only
+kanso's own `KansoConfig` would not have been enough, since its annotations are strings too and
+read names in modules a strategy the stage has imported can rebind — a forward reference put
+in the engine's `nautilus_trader.trading.config.PositiveInt` was evaluated that way. A field
+annotated as a tuple is restored as before, by an expression or by a string that spells one; a
+name bound to a tuple type elsewhere and written as a string is not followed, and the field
+stays the list the manifest stored.
 
 Two further denials are about corporate actions rather than about capability, both are
 listed in the same gate's output, and both name their reason there so a proposer can act on
