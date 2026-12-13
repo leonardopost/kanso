@@ -1,0 +1,14 @@
+id: realised_variance
+description: "The sum of squared log returns over session t+h on a grid of stamps from its open, each taking the last close at or before it and the first from the session's first open, plus the squared overnight gap ln(O / C_prev)^2 when gap is true; with span: through, summed over sessions t+1..t+h."
+params:
+  grid: duration
+  gap: bool
+  span: str
+choices:
+  span: [day, through]
+ranges:
+  grid: [1s, 1h]
+support: [positive]
+partial: true
+additive: true
+impl: kanso.forecast.targets.realised_variance

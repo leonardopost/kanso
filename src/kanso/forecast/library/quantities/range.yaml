@@ -1,0 +1,6 @@
+id: range
+description: "ln(H / L)^2 / (4 ln 2) of session t+h: the Parkinson variance of its highest high and lowest low."
+support: [positive]
+partial: true
+additive: false
+impl: kanso.forecast.targets.session_range
