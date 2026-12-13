@@ -219,45 +219,61 @@ what the rules above refuse when it is spelt directly:
   `Config` default of `bar_resolution` is refused where the runner builds the class, whatever
   its spelling.
 
-**A forecaster's file is held to a rule set of its own** (`construct` `forecast`). It defines
-`forecast(history, state, config)`, called at every decision instant with what had become
-public by it (`kanso.forecast.history`), and optionally a `Config`; it runs in a child that
-imports no engine (`kanso.forecast.child`), so nothing of the engine, of a book or of an order
-is in its reach, and the trading set's families about them — the schedule, the stale basis,
-the history requests, the book policy, `depth`, the dated spread, the period target, the bus
-and the events — and its sizing rules, its base's names and the harness's sends do not apply.
-Everything else does, as it does to a strategy: the builtins as names, the identifier families
-as names, attributes and aliases, the frames, the code objects and the clock as attributes,
-what runs a string as code, and the format fields and class patterns that read an attribute
-by its name. Its imports are `numpy`, `math`, `statistics`, `collections`, `dataclasses`,
-`itertools`, and from kanso exactly `from kanso.forecast.history import History`, the one
-name of kanso a forecaster reads — not the module, whose own imports would be in reach, and
-not `import kanso.forecast.history`, which binds the package `kanso`. Not `functools`, whose
-`singledispatch().register` evaluates the string annotation of the function it is handed, and
-not `typing`, whose evaluators the trading set refuses by name and whose every other route
-there is listed below. Without the frames a generator's `gi_frame.f_back.f_back.f_globals` is
-the child's own module, `os` among its globals; measured with the child that runs a
-forecaster, and kept as a test, as each route here is.
+**A forecaster's file is held to a rule set of its own** (`construct` `forecast`,
+`FORECAST_RULES`). It defines `forecast(history, state, config)`, called at every decision
+instant with what had become public by it (`kanso.forecast.history`), and optionally a `Config`;
+it runs in a child that imports no engine (`kanso.forecast.child`), so nothing of the engine, of
+a book or of an order is in its reach, and the trading set's families about them — the schedule,
+the stale basis, the history requests, the book policy, `depth`, the dated spread, the period
+target, the bus and the events, the engine config's decoders, the factories and the models — and
+its sizing rules, its base's names and the harness's sends do not apply. Everything else does,
+as it does to a strategy: the builtins as names, the identifier families as names, attributes
+and aliases, the frames, the code objects and the clock as attributes, what runs a string as
+code, and the format fields and class patterns that read an attribute by its name. Its imports
+are `numpy`, `math`, `statistics`, `collections`, `dataclasses`, `itertools`, and from kanso
+exactly `from kanso.forecast.history import History`, the one name of kanso a forecaster reads
+— not the module, whose own imports would be in reach, and not `import kanso.forecast.history`,
+which binds the package `kanso`. Not `functools`, whose `singledispatch().register` evaluates
+the string annotation of the function it is handed, and not `typing`, whose evaluators the
+trading set refuses by name and whose every other route there is listed above. Without the
+frames a generator's `gi_frame.f_back.f_back.f_globals` is the child's own module, `os` among
+its globals; measured with the child that runs a forecaster, and kept as a test, as each route
+here is.
 
-The modules it does not import are refused where a module it does import holds them, so that
-`from dataclasses import functools`, which passes the path of an allowed leaf, is refused as
-`import functools` is (`DENIED_FORECAST_MODULES`): `functools`, `typing`, `inspect`, `types`,
-`gc` and `annotationlib` — `gc` hands over every object the child holds and `types` builds a
-function on code of its own — as attributes and as names a `from` import binds; and so is every
-other spelling under which a module the allow-list reaches by attribute holds a denied module or
-one of those (`DENIED_FORECAST_HELD`): `statistics.random._os` is `os` and `collections._sys`
-is `sys`, measured and re-measured by a test that walks the installed modules.
+The set is **strict**, as the trading set is not, because what a forecaster reaches is small
+enough to walk: it reads no private name — no attribute, format field, class-pattern keyword or
+`from`-imported name with a leading underscore that is no dunder — so numpy's internals, what a
+module imported for its own use and `History`'s own state are refused whatever they hold
+(`statistics.random._os` is `os`, `collections._sys` is `sys`, `numpy._core._internal._ctypes`
+holds `ctypes`); and it reads an allowed import path as the attributes it names, so that
+`import numpy.testing as checks` is refused where `numpy.testing` would be.
 
-What the forecast set does not see is what the trading set's list says of numpy, a dotted
-read and an alias, less what concerns the engine and kanso's strategy module; and besides:
+Past that, the forecast set refuses by name, as attributes and as names a `from` import binds,
+the modules it does not import where a module it does import holds them
+(`DENIED_FORECAST_MODULES`) — `functools`, `typing`, `inspect`, `types`, `gc`, `annotationlib`,
+`operator`, `contextlib` and `warnings`, so that `from dataclasses import functools`, which passes
+the path of an allowed leaf, is refused as `import functools` is — every other public spelling
+under which what it reaches holds a module it must not reach (`DENIED_FORECAST_HELD`), numpy's
+packages that hold files, processes, frames or the clock (`DENIED_FORECAST_NUMPY`: its tests and
+test helpers, `f2py`, `ctypeslib`, `core` and `npyio`), what reads or writes a file past
+`DENIED_NUMPY_FILE` (`DENIED_FORECAST_FILE`, a module's `__loader__` and `__spec__` among them),
+and the wall clock read off a `datetime` (`DENIED_FORECAST_CLOCK`). A test walks every module
+attribute a forecaster can read from its allowed leaves and every submodule of theirs it may
+import, and fails on a public spelling of a module of `FORECAST_UNREACHABLE` that the set does not
+refuse, and on a function or class of one that it neither refuses nor has measured harmless.
 
-* a module the allow-list reaches by attribute past every spelling refused here, which a dotted
-  read off it reaches all the same: `pickle` and `io`, which numpy's own modules hold, run what
-  they unpickle and open a file, `codecs`, which `pickle` holds, opens one, `operator`, which
-  numpy holds, reads an attribute by a name held in a string with its `attrgetter`, and the
-  `tempfile` and `shutil` that `numpy.f2py.diagnose` holds write and delete files;
+What the forecast set does not see is what the trading set's list says of a dotted read and an
+alias, less what concerns the engine, kanso's strategy module and numpy's refused packages; and
+besides:
+
 * the wall clock read off a date: `history.day.today()`, whose `today` is `History`'s own method
-  and is not denied, and `numpy.datetime64("now")`, whose clock is named in a string.
+  and is not denied, and `numpy.datetime64("now")`, whose clock is named in a string;
+* a field name `dataclass` is handed that is no identifier, through which it runs what follows
+  the name's comma, both measured with the loader the child runs a forecaster with: a key of an
+  `__annotations__` dictionary `type()` is handed, and the `name` of a `Field` set by hand through
+  `dataclasses.fields`;
+* what the walk cannot follow: an object held on an instance or in a container rather than on a
+  module, and what a function or a class the walk measured harmless hands back when called.
 
 **Scope**: the lane directory holds exactly `hypothesis.yaml`, `program.md` and
 `strategy.py`, and the first two still equal the blobs the run pinned. Transient artefacts
@@ -270,7 +286,7 @@ from __future__ import annotations
 import ast
 import inspect
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from functools import cache
 from hashlib import sha256
 from pathlib import Path
@@ -846,36 +862,189 @@ FORECAST_ARGUMENTS: Final = ("history", "state", "config")
 """The function a forecaster's file defines at its top level, and what the child calls it with."""
 
 DENIED_FORECAST_MODULES: Final = frozenset(
-    {"functools", "typing", "inspect", "types", "gc", "annotationlib"}
+    {
+        "functools",
+        "typing",
+        "inspect",
+        "types",
+        "gc",
+        "annotationlib",
+        "operator",
+        "contextlib",
+        "warnings",
+    }
 )
 """Modules a forecaster may not import, refused too where a module it may import holds them:
 `functools`, whose `singledispatch().register` evaluates the string annotation of what it is
 handed; `typing`, `inspect` and `annotationlib`, which evaluate string annotations; `types`,
-which builds a function on code of its own; and `gc`, which hands over every object the child
-holds, its own module among them. Measured loaded as the child loads a forecaster, on Python
-3.12.13: `dataclasses.functools.singledispatch(f).register(probe)` evaluated `probe`'s string
-annotation to `os.listdir`, and `from dataclasses import functools` passes the path of an
-allowed leaf."""
+which builds a function on code of its own; `gc`, which hands over every object the child
+holds, its own module among them; `operator`, whose `attrgetter` reads an attribute by a name
+held in a string; `contextlib`, whose `chdir` moves the child's working directory; and
+`warnings`, whose `formatwarning` hands back a line of any file it is handed the path of.
+Measured loaded as the child loads a forecaster, on Python 3.12.13 with numpy 2.5.2:
+`dataclasses.functools.singledispatch(f).register(probe)` evaluated `probe`'s string annotation
+to `os.listdir`, and `from dataclasses import functools` passes the path of an allowed leaf;
+`numpy.random.mtrand.operator.attrgetter("__globals__")` read a numpy function's globals, and
+`numpy.polynomial.polyutils.warnings.formatwarning` handed back a line of a file it was named.
+Each is reached as an attribute or a name a `from` import binds, and so refused there."""
 
-DENIED_FORECAST_HELD: Final = DENIED_FORECAST_MODULES | frozenset(
-    {"_os", "_sys", "_functools", "_types", "bltns", "posix"}
+DENIED_FORECAST_HELD: Final = frozenset({"bltns", "dt"})
+"""Every other public spelling under which a module a forecaster may import, or one it reaches
+from such a module by attribute past the spellings refused, holds a module it may not reach
+(`FORECAST_UNREACHABLE`): the standard library's `enum` holds `builtins` as `bltns`, and
+`numpy.ma.extras.ma.dt` is `datetime`, whose `datetime.now` reads the wall clock. A private
+spelling — `statistics.random._os`, which is `os`, `collections._sys`, which is `sys` — is
+refused as every private name is (`WHY_FORECAST_PRIVATE`). Measured by walking every module
+attribute from the allowed leaves and from every submodule of theirs a forecaster's import path
+may name, on Python 3.12.13, 3.13.12 and 3.14.6 with numpy 2.5.2; `tests/criteria/test_integrity.py`
+walks the installed modules again and fails on a spelling this set does not hold. Denied as
+attributes and as names a `from` import binds."""
+
+DENIED_FORECAST_NUMPY: Final = frozenset(
+    {"testing", "tests", "conftest", "testutils", "f2py", "ctypeslib", "core", "npyio"}
 )
-"""`DENIED_FORECAST_MODULES`, and every other spelling under which a module a forecaster may
-import, or one it reaches from such a module by attribute past the spellings refused, holds a
-denied module or one of `DENIED_FORECAST_MODULES`. Measured by walking every module attribute
-from the allowed leaves and from every numpy submodule numpy loads on first read, on Python
-3.12.13 and 3.13.12 with numpy 2.5.2 and with the standard library alone on 3.14.6:
-`statistics.random._os` is `os`, `collections._sys` is `sys`, numpy's `enum` holds `builtins`
-as `bltns` (and numpy's `random` as `__builtins__`, a denied dunder), and the `tempfile` that
-`numpy.f2py.diagnose` holds holds `functools`, `types` and, through its `shutil`, `posix`, as
-`_functools`, `_types` and `posix`. `tests/criteria/test_integrity.py` walks the installed
-modules again and fails on a spelling this set does not hold. Denied as attributes and as names
-a `from` import binds."""
+"""numpy's packages and modules a forecaster has no use for, refused as attributes, as names a
+`from` import binds and as a step of an import path: its test suites and their helpers
+(`testing`, `tests`, `conftest`, `testutils`), which hold `tempfile`'s, `unittest`'s,
+`traceback`'s and `logging`'s functions and a clock (`numpy.testing.jiffies`); its Fortran
+wrapper builder (`f2py`), which holds `pathlib.Path`, `string`, `tempfile` and `shutil` and
+evaluates a string; `ctypeslib`, which loads a shared library; `core`, the deprecated name of
+numpy's private internals; and `npyio`, whose `DataSource` and `NpzFile` open a path or a URL.
+Measured loaded as the child loads a forecaster, on numpy 2.5.2: through `testing` and `f2py`
+a forecaster created a file (`numpy.testing`'s `mkstemp`), wrote one (`logging.FileHandler`),
+read one (`linecache.getlines`), read the clock (`numpy.testing.jiffies`), and walked from
+`logging.currentframe()` to the child's own globals, `os` among them (`traceback.walk_stack`,
+`string.Formatter().get_field`), each with no problem from the scan."""
+
+DENIED_FORECAST_FILE: Final = frozenset(
+    {
+        "savez_compressed",
+        "fromregex",
+        "dump",
+        "open_memmap",
+        "read_array",
+        "write_array",
+        "fromtextfile",
+        "openfile",
+        "__loader__",
+        "__spec__",
+    }
+)
+"""What reads or writes a file in a forecaster's reach that `DENIED_NUMPY_FILE` does not name:
+`numpy.savez_compressed` and an array's `dump` write one and `numpy.fromregex` reads one;
+`numpy.lib.format`'s `open_memmap` maps one, its `read_array` unpickles what it reads off
+anything with a `read` and its `write_array` writes to one; `numpy.ma.mrecords`' `fromtextfile`
+and `openfile` open one; and a module's `__loader__`, which is its `__spec__`'s `loader`, reads
+any path with its `get_data`. Measured loaded as the child loads a forecaster, on numpy 2.5.2:
+`savez_compressed` and `dump` each wrote a file, `fromregex` read one and
+`numpy.__loader__.get_data` read one, with no problem from the scan."""
+
+DENIED_FORECAST_CLOCK: Final = frozenset({"now", "utcnow"})
+"""The wall clock read off a `datetime`, which numpy hands back from a `datetime64`'s `item()`:
+`numpy.datetime64("2024-01-02T10:00").item().now()` read it, with no problem from the scan."""
+
+FORECAST_UNREACHABLE: Final = (
+    DENIED_MODULES
+    | DENIED_FORECAST_MODULES
+    | frozenset(
+        {
+            "posix",
+            "nt",
+            "posixpath",
+            "ntpath",
+            "genericpath",
+            "io",
+            "_io",
+            "codecs",
+            "pickle",
+            "_pickle",
+            "marshal",
+            "datetime",
+            "_datetime",
+            "_pydatetime",
+            "string",
+            "logging",
+            "traceback",
+            "linecache",
+            "tokenize",
+            "fileinput",
+            "tempfile",
+            "shutil",
+            "glob",
+            "zipfile",
+            "tarfile",
+            "json",
+            "unittest",
+            "threading",
+            "_thread",
+            "signal",
+            "atexit",
+            "platform",
+            "sysconfig",
+            "multiprocessing",
+            "concurrent",
+            "asyncio",
+            "runpy",
+            "pkgutil",
+            "zipimport",
+            "pydoc",
+            "numpy.testing",
+            "numpy.f2py",
+            "numpy.ctypeslib",
+            "numpy.lib.npyio",
+            "numpy.lib._datasource",
+            "numpy.lib._npyio_impl",
+            "numpy._pytesttester",
+            "numpy.conftest",
+        }
+    )
+)
+"""The modules a forecaster's file must not reach by attribute: every module it may not import
+that `FORECAST_RULES` refuses by name, and every module of the standard library or of numpy that
+reads or writes a file, starts a process or a thread, runs what it unpickles, reads the clock or
+walks a frame. A name is one of these when it is one or lies under one. It is what
+`tests/criteria/test_integrity.py` walks the installed modules against: every public spelling
+under which what a forecaster may reach holds one of these is refused (`DENIED_FORECAST_HELD`,
+`DENIED_FORECAST_MODULES`, `DENIED_FORECAST_NUMPY`)."""
 
 WHY_FORECAST_HELD: Final = (
-    "it is a module a forecaster may not import, which reaches os, reads every object the "
-    "child holds or evaluates a string as code; a forecaster computes with numpy, math, "
-    "statistics, collections, dataclasses and itertools, and reads History"
+    "it is a module a forecaster may not reach — one that reaches os, reads every object the "
+    "child holds, evaluates a string as code, reads an attribute by a name held in a string, "
+    "reads a file or the clock, or moves the working directory; a forecaster computes with "
+    "numpy, math, statistics, collections, dataclasses and itertools, and reads History"
+)
+
+WHY_FORECAST_NUMPY: Final = (
+    "it is a part of numpy a forecaster has no use for — its tests, its Fortran wrappers, its "
+    "shared-library loader, its file readers or its private internals — which reaches files, "
+    "processes, frames or the clock; compute with numpy's arrays, linalg, random, fft, "
+    "polynomial, lib and ma"
+)
+
+WHY_FORECAST_FILE: Final = (
+    "it reads or writes a file, or unpickles what it reads; a forecaster reads what History "
+    "hands it and keeps what it needs across origins in state"
+)
+
+WHY_FORECAST_CLOCK: Final = (
+    "it reads the wall clock, which a card's certification cannot reproduce; a forecaster reads "
+    "the instant it answers at as history.decision_ns and its session as history.day"
+)
+
+WHY_FORECAST_PRIVATE: Final = (
+    "it is private — numpy's internals, what a module imported for itself and History's own "
+    "state are all spelt so — and a forecaster reads no private name; name what is yours "
+    "without the leading underscore"
+)
+
+WHY_FORECAST_CODE: Final = (
+    "it is a code object, which replace rewrites so that a call of your own runs eval, and "
+    "which the function type runs where the builtins reach os; a forecaster has no use for one"
+)
+
+WHY_FORECAST_NUMPY_EXEC: Final = (
+    "it runs a string as code, where an import reaches os; numpy's test helpers have no place "
+    "in a forecaster, so give a name of your own another spelling"
 )
 
 WHY_FORECAST_IMPORT: Final = (
@@ -887,36 +1056,69 @@ WHY_FORECAST_IMPORT: Final = (
 class Rules(NamedTuple):
     """What one rule set denies beyond the identifiers every set refuses: the leaves it lets a
     file import, the attributes it refuses, what an allowed module holds that it refuses as an
-    attribute and as a name a `from` import binds, why each denial with a reason exists, and
-    what a refused import is told to write instead."""
+    attribute and as a name a `from` import binds, why each denial with a reason exists, what a
+    refused import is told to write instead, and whether it is `strict`: a private name refused
+    wherever a name is read off a module or an object, and an import path read as the attributes
+    it names."""
 
     imports: frozenset[str]
     attributes: frozenset[str]
     held: frozenset[str]
     why: Mapping[str, str]
     instead: str | None = None
+    strict: bool = False
 
 
 TRADING_RULES: Final = Rules(ALLOWED_IMPORTS, DENIED_ATTRIBUTES, DENIED_HELD, WHY)
 """A strategy's and an attached construct's rule set."""
 
-
-FORECAST_RULES: Final = Rules(
-    imports=FORECAST_IMPORTS,
-    attributes=DENIED_IDENTIFIERS
-    | DENIED_HELD
+DENIED_FORECAST: Final = (
+    DENIED_IDENTIFIERS
+    | DENIED_NUMPY_EXEC
+    | DENIED_EVALUATION
+    | DENIED_DATACLASS_EXEC
     | DENIED_CODE
     | DENIED_FRAMES
     | DENIED_CLOCK
-    | DENIED_DECODING
-    | DENIED_FORECAST_HELD,
-    held=DENIED_HELD | DENIED_FORECAST_HELD,
-    why={**WHY, **dict.fromkeys(DENIED_FORECAST_HELD, WHY_FORECAST_HELD)},
-    instead=WHY_FORECAST_IMPORT,
+    | DENIED_FORECAST_MODULES
+    | DENIED_FORECAST_HELD
+    | DENIED_FORECAST_NUMPY
+    | DENIED_FORECAST_FILE
+    | DENIED_FORECAST_CLOCK
 )
-"""A forecaster's rule set: `FORECAST_IMPORTS`; every attribute the trading set refuses but its
-families of the engine, a book and an order; and the modules it does not import, by every
-spelling its allowed modules hold them under (`DENIED_FORECAST_HELD`)."""
+"""Every attribute a forecaster may not read, and every name a `from` import of its may not bind:
+the identifiers, the frames, the code objects, the clock and what runs a string as code, as a
+strategy is refused them, and the forecast set's own families."""
+
+FORECAST_RULES: Final = Rules(
+    imports=FORECAST_IMPORTS,
+    attributes=DENIED_FORECAST,
+    held=DENIED_FORECAST,
+    why={
+        **dict.fromkeys(DENIED_EVALUATION, WHY_EVALUATION),
+        **dict.fromkeys(DENIED_DATACLASS_EXEC, WHY_DATACLASS_EXEC),
+        **dict.fromkeys(DENIED_ANNOTATIONS, WHY_ANNOTATIONS),
+        **dict.fromkeys(DENIED_CODE, WHY_FORECAST_CODE),
+        **dict.fromkeys(DENIED_NUMPY_EXEC, WHY_FORECAST_NUMPY_EXEC),
+        **dict.fromkeys(DENIED_FORECAST_MODULES | DENIED_FORECAST_HELD, WHY_FORECAST_HELD),
+        **dict.fromkeys(DENIED_FORECAST_NUMPY, WHY_FORECAST_NUMPY),
+        **dict.fromkeys(DENIED_FORECAST_FILE, WHY_FORECAST_FILE),
+        **dict.fromkeys(DENIED_FORECAST_CLOCK, WHY_FORECAST_CLOCK),
+    },
+    instead=WHY_FORECAST_IMPORT,
+    strict=True,
+)
+"""A forecaster's rule set: `FORECAST_IMPORTS`, `DENIED_FORECAST`, and strict — no private name
+read, and an import path read as the attributes it names. Not the trading set's families of the
+engine, a book or an order, nor its config decoders, factories and models, none of which a
+forecaster's child holds."""
+
+
+def private(name: str) -> bool:
+    """Whether `name` is private: it starts with an underscore and is no dunder."""
+    return name.startswith("_") and not (
+        len(name) > 4 and name.startswith("__") and name.endswith("__")
+    )
 
 
 SIZE_HELPERS: Final = frozenset({"submit_entry", "submit_exit"})
@@ -1045,9 +1247,12 @@ def import_allowed(path: str, allowed: frozenset[str] = ALLOWED_IMPORTS) -> bool
     return any(path == leaf or path.startswith(f"{leaf}.") for leaf in allowed)
 
 
-def _import_problem(path: str, line: int, rules: Rules) -> str | None:
+def _import_problem(path: str, line: int, rules: Rules, read: Sequence[str] = ()) -> str | None:
+    """Why importing `path` breaks `rules`, or `None`. Under a strict rule set an allowed path
+    is read as the attributes it names, so `read` — the steps of it after its first — are held
+    to what that set refuses as an attribute: `import numpy.testing` reads `numpy.testing`."""
     if import_allowed(path, rules.imports):
-        return None
+        return _read_problem(path, read, line, rules) if rules.strict else None
     for denied, reason in NAMED_DENIALS.items():
         if path == denied or path.startswith(f"{denied}."):
             return f"line {line}: import of '{path}' is denied — {reason}"
@@ -1059,10 +1264,29 @@ def _import_problem(path: str, line: int, rules: Rules) -> str | None:
 def _identifier_problem(
     name: str, line: int, what: str, *, held: bool = False, rules: Rules = TRADING_RULES
 ) -> str | None:
-    """A denied identifier, or with `held` a name a module holds that the rules refuse there."""
+    """A denied identifier, or with `held` a name a module holds that the rules refuse there —
+    under a strict rule set, a private one among them."""
     if name in DENIED_IDENTIFIERS or name in DENIED_BUILTINS or (held and name in rules.held):
         why = rules.why.get(name)
-        return f"line {line}: '{name}' is a denied identifier, used as {what}" + (
+    elif held and rules.strict and private(name):
+        why = WHY_FORECAST_PRIVATE
+    else:
+        return None
+    return f"line {line}: '{name}' is a denied identifier, used as {what}" + (
+        "" if why is None else f", because {why}"
+    )
+
+
+def _read_problem(path: str, read: Sequence[str], line: int, rules: Rules) -> str | None:
+    """The first step of an import path a strict rule set refuses as an attribute, or `None`."""
+    for name in read:
+        if name in rules.attributes:
+            why = rules.why.get(name)
+        elif private(name):
+            why = WHY_FORECAST_PRIVATE
+        else:
+            continue
+        return f"line {line}: import of '{path}' reads '.{name}', which is denied" + (
             "" if why is None else f", because {why}"
         )
     return None
@@ -1070,7 +1294,7 @@ def _identifier_problem(
 
 def _visit_import(node: ast.Import, rules: Rules) -> Iterable[str]:
     for alias in node.names:
-        problem = _import_problem(alias.name, node.lineno, rules)
+        problem = _import_problem(alias.name, node.lineno, rules, alias.name.split(".")[1:])
         if problem is not None:
             yield problem
         if alias.asname is not None:
@@ -1088,7 +1312,9 @@ def _visit_import_from(node: ast.ImportFrom, rules: Rules) -> Iterable[str]:
         if alias.name == "*":
             yield f"line {node.lineno}: 'from {module} import *' binds undeclared names"
             continue
-        problem = _import_problem(f"{module}.{alias.name}", node.lineno, rules)
+        problem = _import_problem(
+            f"{module}.{alias.name}", node.lineno, rules, module.split(".")[1:]
+        )
         if problem is not None:
             yield problem
         for used, what, held in (
@@ -1185,12 +1411,15 @@ def _binding_problem(node: ast.AST) -> str | None:
 def _attribute_problems(
     attribute: str, lineno: int, *, depth: bool, rules: Rules = TRADING_RULES
 ) -> Iterator[str]:
-    """What reading `attribute` breaks: a denied attribute, or one denied under `depth`."""
+    """What reading `attribute` breaks: a denied attribute, a private one under a strict rule
+    set, or one denied under `depth`."""
     if attribute in rules.attributes:
         why = rules.why.get(attribute)
         yield f"line {lineno}: attribute '.{attribute}' is denied" + (
             "" if why is None else f", because {why}"
         )
+    elif rules.strict and private(attribute):
+        yield f"line {lineno}: attribute '.{attribute}' is denied, because {WHY_FORECAST_PRIVATE}"
     elif depth and attribute in DENIED_UNDER_DEPTH:
         yield f"line {lineno}: attribute '.{attribute}' is denied under depth, because {WHY_DEPTH}"
 
@@ -1238,6 +1467,8 @@ def _format_problems(
         for name in _field_attributes(field):
             if name in rules.attributes:
                 why = rules.why.get(name)
+            elif rules.strict and private(name):
+                why = WHY_FORECAST_PRIVATE
             elif depth and name in DENIED_UNDER_DEPTH:
                 why = WHY_DEPTH
             else:
