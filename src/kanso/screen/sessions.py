@@ -13,6 +13,13 @@ grain, the points of one instant in the order a card gets them. Prints, quotes a
 changes are read an hour at a time and bars a session at a time, and each read is turned
 into arrays and let go, so a screen holds one session of its legs and never its window.
 
+**The reader knows no screen.** `span_series` reads one instrument's bars, prints or quotes
+over any span as arrays — a bar's open, high, low and volume beside its close, and any point's
+`ts_event`, where the caller asks for them — reading prints and quotes an hour at a time and
+bars in one read of the span it is asked for, so a caller that wants bars in steps asks for
+each step. A screen asks it for a leg's session; the decision panel of a forecast
+(`kanso.forecast.panel`) asks it for a calendar month at a time.
+
 **Every read is clamped to the window**, `[start 00:00Z, end + 1 00:00Z)`, the span a card of
 the same window may read. A session in a zone west of Greenwich ends after the UTC day
 that holds its last date; the part past the window's last midnight is never read.
@@ -29,7 +36,7 @@ from the opening of its hours, and recorded only inside them.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final
 from zoneinfo import ZoneInfo
@@ -38,10 +45,16 @@ import numpy as np
 
 from kanso.errors import PreconditionError
 from kanso.nautilus.backtest import READ_TICK_NS, market_points
-from kanso.schemas.screen import Hours, Leg, Screen, hours_minutes
+from kanso.schemas.screen import Hours, Screen, hours_minutes
 
 TICK_TYPES: Final = frozenset({"trade", "quote", "book"})
 """The unaggregated types, read an hour at a time."""
+
+BAR_FIELDS: Final = ("open", "high", "low", "volume")
+"""What a bar carries beside its close, which is its `price`."""
+
+FIELDS: Final = (*BAR_FIELDS, "ts_event")
+"""What `span_series` reads beside each point's `ts_init` and price where it is asked to."""
 
 UTC_ZONE: Final = ZoneInfo("UTC")
 NS_PER_MINUTE: Final = 60_000_000_000
@@ -53,13 +66,19 @@ class Series:
 
     `price` is a bar's close or a print's price, and the mid of a quote or a book; `bid` and
     `ask` are present for a quote or a book leg. `ts` never decreases, and the points of one
-    instant keep the order the catalog hands a card.
+    instant keep the order the catalog hands a card. `open`, `high`, `low` and `volume` are a
+    bar's, and `ts_event` each point's, present only where the reader was asked for them.
     """
 
     ts: np.ndarray
     price: np.ndarray
     bid: np.ndarray | None = None
     ask: np.ndarray | None = None
+    open: np.ndarray | None = None
+    high: np.ndarray | None = None
+    low: np.ndarray | None = None
+    volume: np.ndarray | None = None
+    ts_event: np.ndarray | None = None
 
     @property
     def empty(self) -> bool:
@@ -152,48 +171,74 @@ def read(
         key = (leg.instrument, leg.type, leg.resolution)
         if key not in cache:
             if span[0] >= span[1]:
-                cache[key] = _empty(leg)
+                cache[key] = _empty(leg.type)
             elif leg.type == "book":
                 start = max(day_of(screen, day)[0], bounds[0])
                 cache[key] = _book(catalog, held[leg.instrument], start, span)
             else:
-                cache[key] = _series(catalog, held[leg.instrument], leg, span)
+                cache[key] = span_series(
+                    catalog, held[leg.instrument], leg.type, leg.resolution or "", span
+                )
         found[name] = cache[key]
     return found
 
 
-def _series(catalog: Any, instrument: Any, leg: Leg, span: tuple[int, int]) -> Series:
-    """A bar, trade or quote leg over `[span)`, read in steps and turned into arrays."""
+def span_series(
+    catalog: Any,
+    instrument: Any,
+    kind: str,
+    resolution: str,
+    span: tuple[int, int],
+    fields: Sequence[str] = (),
+) -> Series:
+    """One instrument's bars, prints or quotes over `[span)`, read in steps and turned into
+    arrays: each point's `ts_init` and price, a quote's touch, and whichever of `FIELDS` the
+    caller names — a bar's open, high, low and volume, any point's `ts_event`."""
+    if kind not in ("bar", "trade", "quote"):
+        raise ValueError(f"kind: {kind!r} is read point by point only as a bar, a print or a quote")
+    if set(fields) - set(FIELDS) or (kind != "bar" and set(fields) & set(BAR_FIELDS)):
+        raise ValueError(f"fields: a {kind} carries {', '.join(fields)} only among {FIELDS}")
     stamps: list[np.ndarray] = []
     prices: list[np.ndarray] = []
     bids: list[np.ndarray] = []
     asks: list[np.ndarray] = []
-    for start, end in _steps(leg, span):
+    extras: dict[str, list[np.ndarray]] = {name: [] for name in fields}
+    for start, end in _steps(kind, span):
         points: tuple[Any, ...] = market_points(
-            catalog, leg.type, instrument, leg.resolution or "", start, end - 1
+            catalog, kind, instrument, resolution, start, end - 1
         )
         if not points:
             continue
         stamps.append(np.fromiter((point.ts_init for point in points), np.int64, len(points)))
-        if leg.type == "quote":
+        if kind == "quote":
             bid = np.fromiter((float(point.bid_price) for point in points), np.float64)
             ask = np.fromiter((float(point.ask_price) for point in points), np.float64)
             bids.append(bid)
             asks.append(ask)
             prices.append((bid + ask) / 2.0)
-        elif leg.type == "bar":
+        elif kind == "bar":
             prices.append(np.fromiter((float(point.close) for point in points), np.float64))
         else:
             prices.append(np.fromiter((float(point.price) for point in points), np.float64))
+        for name, read in extras.items():
+            read.append(_column(points, name))
         del points
     if not stamps:
-        return _empty(leg)
+        return _empty(kind, fields)
     return Series(
         ts=np.concatenate(stamps),
         price=np.concatenate(prices),
-        bid=np.concatenate(bids) if leg.type == "quote" else None,
-        ask=np.concatenate(asks) if leg.type == "quote" else None,
+        bid=np.concatenate(bids) if kind == "quote" else None,
+        ask=np.concatenate(asks) if kind == "quote" else None,
+        **{name: np.concatenate(read) for name, read in extras.items()},
     )
+
+
+def _column(points: Sequence[Any], name: str) -> np.ndarray:
+    """One of `FIELDS` of every point: a nanosecond instant, or a price or volume as a float."""
+    if name == "ts_event":
+        return np.fromiter((point.ts_event for point in points), np.int64, len(points))
+    return np.fromiter((float(getattr(point, name)) for point in points), np.float64, len(points))
 
 
 def _book(catalog: Any, instrument: Any, start: int, span: tuple[int, int]) -> Series:
@@ -250,17 +295,21 @@ def _instants(points: Sequence[Any]) -> Iterator[tuple[int, list[Any]]]:
         yield instant, group
 
 
-def _steps(leg: Leg, span: tuple[int, int]) -> Iterator[tuple[int, int]]:
-    """The reads one span is made in: an hour for an unaggregated leg, the span for bars."""
-    if leg.type not in TICK_TYPES:
+def _steps(kind: str, span: tuple[int, int]) -> Iterator[tuple[int, int]]:
+    """The reads one span is made in: an hour for an unaggregated type, the span for bars."""
+    if kind not in TICK_TYPES:
         yield span
         return
     for start in range(span[0], span[1], READ_TICK_NS):
         yield start, min(start + READ_TICK_NS, span[1])
 
 
-def _empty(leg: Leg) -> Series:
-    return _empty_touch() if leg.type in {"quote", "book"} else Series(_no_ts(), _no_price())
+def _empty(kind: str, fields: Sequence[str] = ()) -> Series:
+    """No point of `kind`: empty arrays, a touch for a quote or a book, and each field asked."""
+    found = _empty_touch() if kind in {"quote", "book"} else Series(_no_ts(), _no_price())
+    return replace(
+        found, **{name: _no_ts() if name == "ts_event" else _no_price() for name in fields}
+    )
 
 
 def _empty_touch() -> Series:

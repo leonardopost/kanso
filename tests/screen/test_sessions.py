@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from kanso.data.loaders.points import bar_type, instrument_id, make_bar
 from kanso.errors import PreconditionError
 from kanso.nautilus.backtest import market_points
 from kanso.schemas.screen import Screen
@@ -249,3 +250,129 @@ def test_a_book_with_one_side_has_no_touch_until_it_has_both(tmp_path: Path) -> 
     assert read.ts.tolist() == [noon]
     one_sided = store(tmp_path / "one", deltas("AAA", rows[:2]), ["AAA"])
     assert sessions.read(one_sided, held, spec, ["a"], date(2026, 3, 3), window)["a"].empty
+
+
+def _reader_before(catalog: Any, instrument: Any, leg: Any, span: tuple[int, int]) -> Any:
+    """The screen's leg reader as it stood before `span_series` was factored out of it (main
+    87422303), kept here as the reference a refactor is held to byte for byte."""
+    stamps: list[np.ndarray] = []
+    prices: list[np.ndarray] = []
+    bids: list[np.ndarray] = []
+    asks: list[np.ndarray] = []
+    steps = (
+        [span]
+        if leg.type not in sessions.TICK_TYPES
+        else [
+            (start, min(start + sessions.READ_TICK_NS, span[1]))
+            for start in range(span[0], span[1], sessions.READ_TICK_NS)
+        ]
+    )
+    for start, end in steps:
+        points: tuple[Any, ...] = market_points(
+            catalog, leg.type, instrument, leg.resolution or "", start, end - 1
+        )
+        if not points:
+            continue
+        stamps.append(np.fromiter((point.ts_init for point in points), np.int64, len(points)))
+        if leg.type == "quote":
+            bid = np.fromiter((float(point.bid_price) for point in points), np.float64)
+            ask = np.fromiter((float(point.ask_price) for point in points), np.float64)
+            bids.append(bid)
+            asks.append(ask)
+            prices.append((bid + ask) / 2.0)
+        elif leg.type == "bar":
+            prices.append(np.fromiter((float(point.close) for point in points), np.float64))
+        else:
+            prices.append(np.fromiter((float(point.price) for point in points), np.float64))
+    return (
+        np.concatenate(stamps),
+        np.concatenate(prices),
+        np.concatenate(bids) if leg.type == "quote" else None,
+        np.concatenate(asks) if leg.type == "quote" else None,
+    )
+
+
+def _bytes(array: np.ndarray | None) -> bytes | None:
+    return None if array is None else array.tobytes()
+
+
+def test_a_screen_reads_every_leg_byte_for_byte_as_it_did_before_the_reader_was_factored_out(
+    tmp_path: Path,
+) -> None:
+    # Prints and quotes across an hour's edge, sharing instants, and bars of a session, each
+    # at prices whose float conversion and mid a change of reader could move by a bit.
+    day = "2026-03-03T"
+    instants = [ns(f"{day}13:59:59+00:00"), ns(f"{day}14:00:00+00:00"), ns(f"{day}15:30:01+00:00")]
+    points = [
+        *trades("AAA", [(ts, cents) for ts in instants for cents in (10_001, 10_007)]),
+        *quotes("AAA", [(ts, 9_997 + n, 10_003 + 2 * n) for n, ts in enumerate(instants)]),
+        *bars("AAA", [(ns(f"{day}14:3{n}:00+00:00"), 10_001 + 3 * n) for n in range(5)]),
+    ]
+    catalog = store(tmp_path, points, ["AAA"])
+    spec = screen(
+        NEW_YORK,
+        t={"instrument": "AAA.XNAS", "type": "trade"},
+        q={"instrument": "AAA.XNAS", "type": "quote"},
+        b={"instrument": "AAA.XNAS", "type": "bar", "resolution": "1m"},
+    )
+    held = sessions.definitions(catalog, spec)
+    window = (date(2026, 3, 2), date(2026, 3, 31))
+    span = sessions.hours_of(spec, date(2026, 3, 3))
+
+    read = sessions.read(catalog, held, spec, ["t", "q", "b"], date(2026, 3, 3), window)
+
+    for name in ("t", "q", "b"):
+        before = _reader_before(catalog, held["AAA.XNAS"], spec.legs[name], span)
+        after = read[name]
+        assert [_bytes(after.ts), _bytes(after.price), _bytes(after.bid), _bytes(after.ask)] == [
+            _bytes(array) for array in before
+        ]
+        assert (after.open, after.high, after.low, after.volume, after.ts_event) == (None,) * 5
+
+
+def test_the_reader_hands_a_bar_s_open_high_low_and_volume_and_moves_nothing_else(
+    tmp_path: Path,
+) -> None:
+    kind = bar_type(instrument_id("AAA", "XNAS"), "1m")
+    stamp = ns("2026-03-03T14:31:00+00:00")
+    # Published a second late: its ts_event is the minute it closed, its ts_init the instant
+    # it became public.
+    points = [make_bar(kind, (10_000, 10_050, 9_990, 10_020), 1_234, 2, 0, stamp, stamp + 10**9)]
+    catalog = store(tmp_path, points, ["AAA"])
+    instrument = sessions.definitions(catalog, screen())
+    span = (ns("2026-03-03T00:00:00+00:00"), ns("2026-03-04T00:00:00+00:00"))
+
+    plain = sessions.span_series(catalog, instrument["AAA.XNAS"], "bar", "1m", span)
+    full = sessions.span_series(catalog, instrument["AAA.XNAS"], "bar", "1m", span, sessions.FIELDS)
+
+    assert (full.ts.tobytes(), full.price.tobytes()) == (plain.ts.tobytes(), plain.price.tobytes())
+    assert full.ts.tolist() == [stamp + 10**9] and full.price.tolist() == [100.20]
+    assert full.open is not None and full.high is not None and full.low is not None
+    assert (full.open.tolist(), full.high.tolist(), full.low.tolist()) == (
+        [100.0],
+        [100.5],
+        [99.9],
+    )
+    assert full.volume is not None and full.volume.tolist() == [1_234.0]
+    assert full.ts_event is not None and full.ts_event.tolist() == [stamp]
+    assert full.ts_event.dtype == np.int64 and full.open.dtype == np.float64
+    later = (span[1], span[1] + 86_400 * 10**9)
+    empty = sessions.span_series(catalog, instrument["AAA.XNAS"], "bar", "1m", later, ("volume",))
+    assert empty.empty and empty.volume is not None and empty.volume.size == 0
+    assert empty.open is None
+
+
+def test_the_reader_refuses_a_kind_it_does_not_read_and_a_field_the_kind_lacks(
+    tmp_path: Path,
+) -> None:
+    catalog = store(tmp_path, [], ["AAA"])
+    instrument = sessions.definitions(catalog, screen())["AAA.XNAS"]
+    span = (0, 1)
+    with pytest.raises(ValueError, match="kind: 'book'"):
+        sessions.span_series(catalog, instrument, "book", "", span)
+    with pytest.raises(ValueError, match="a trade carries open"):
+        sessions.span_series(catalog, instrument, "trade", "", span, ("open",))
+    with pytest.raises(ValueError, match="a bar carries vwap"):
+        sessions.span_series(catalog, instrument, "bar", "1m", span, ("vwap",))
+    events = sessions.span_series(catalog, instrument, "quote", "", span, ("ts_event",))
+    assert events.bid is not None and events.ts_event is not None and events.ts_event.size == 0
