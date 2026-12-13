@@ -9,8 +9,9 @@ be told, and when.
 (`kanso.data.closures`) holds open: the `warmup` such days before the window's first day,
 then every one inside the window. A day the calendar holds open but the catalog leaves with
 no regular bar of the target is a *missing* session: it keeps its row, empty, is listed in
-`Panel.missing`, and nothing is imputed into it; no minimum bar count filters any other. A
-window, or a warmup, reaching past the span the calendar holds its days and closes for is
+`Panel.missing`, and nothing is imputed into it. So is a full day whose stream ends where an
+early close's does (below), which keeps the bars it has. No minimum bar count filters any other.
+A window, or a warmup, reaching past the span the calendar holds its days and closes for is
 refused: outside it no close is known, and a close is never guessed.
 
 **Decision instants.** Session `t` opens at the calendar's hours on its date and closes at
@@ -39,12 +40,21 @@ every price of an instrument in the shares of the panel's first session: a bar's
 low and close are multiplied, and its volume divided, by `splits.restating(schedule,
 first_open, ts_event)` — the product of the ratios of the instrument's scheduled splits that
 take effect after the first session opens and at or before the instant the bar printed, as the
-runner restates a price by the instant it printed. So a split rescales only the points that
-printed at or after it, a panel read to a later window end holds the earlier rows byte for
-byte, and what a forecaster was handed at an origin never changes with the window's end. A
-split the window's corporate actions hold and no schedule does is refused
-(`splits.unscheduled`) wherever the panel reads them — among its signals, the only custom
-series it reads.
+runner restates a price by the instant it printed. A bar that printed before the first session
+opened — the daily bar of the session before it, which the reads hold — is divided instead by
+`splits.restating(schedule, ts_event, first_open)`, so a split taking effect on the first
+session's date states it in that session's shares too. So a split rescales only the points
+that printed at or after it, a panel read to a later window end holds the earlier rows byte for
+byte, and what a forecaster was handed at an origin never changes with the window's end.
+
+A split the store's corporate actions hold for an instrument the panel reads, taking effect
+from the first session's date to the window's end, and the instrument's schedule does not, is
+refused (`splits.unscheduled`) whether or not `corporate_action` is among the signals: every
+read takes the actions too. The runner reads them only where a hypothesis requires them, but a
+forecast can require the type only as a signal, which a panel of several instruments carrying
+actions cannot declare (a signal is one series, below), and a split no schedule holds is a jump
+in every price an outcome is computed from. A store that holds no corporate action has told
+kanso of none, and nothing is refused.
 
 **Daily bars and signals, as of each decision.** A `panel.daily` instrument's 1-DAY bars are
 kept with their `ts_init` and, for each session, how many of them were public by its decision
@@ -60,15 +70,16 @@ read as of an instant must name the point it came from.
 **The calendar is checked against the stream.** The panel times every session off the calendar
 and never off the data, so a calendar the target's bars contradict is refused rather than read.
 Each of three readings dates a bar by the minute it opened — its `ts_event` less the bar size,
-the instant a vendor's aggregate states — and each is the reading the US equity early-close
-record (`tests/data/catalog/fixtures/us_equity_early_closes.txt`) measured, from every 1m series
-it holds: IGW from 2003-09-10 to 2010-10-14, INTC from 2010-11-01, SPY from 2011-01-03 to
-2023-12-29 and from 2024-12-13 to 2026-12-11, SOXL through 2024.
+the instant a vendor's aggregate states — and each rests on a reading of every 1m series the US
+equity early-close record (`tests/data/catalog/fixtures/us_equity_early_closes.txt`) holds: IGW
+from 2003-09-10 to 2010-10-14, INTC from 2010-11-01 to 2023-12-29, SPY from 2011-01-03 to
+2023-12-29 and from 2024-12-13 to 2026-12-11, SOXL from 2022-11-01 to 2026-11-25.
 
 * A bar that opened in the regular hours, 09:30 to 16:00, of a day the calendar holds closed is
   refused, naming the day. The hours and not the whole day, because the aggregates carry
-  overnight trading: SPY printed 129 bars on Sunday 2026-12-06, from 21:00 to 23:59 New York.
-  No bar of any series measured opened inside a closed day's regular hours.
+  overnight trading: SPY printed 130 bars opening 21:00 to 23:59 New York on Sunday 2026-12-06,
+  the one closed day any series printed on, and no bar of any opened inside a closed day's
+  regular hours (`tests/forecast/fixtures/us_equity_closed_days.txt`).
 * On an early close, the session is refused when the bars opening 13:15 to 15:59 carry a tenth
   or more of their volume and that of the bars opening 09:30 to 12:59 together — the record's
   own rule for calling a session early. Not any bar after the close: the aggregates carry the
@@ -76,17 +87,22 @@ it holds: IGW from 2003-09-10 to 2010-10-14, INTC from 2010-11-01, SPY from 2011
   those opening from 13:15 holding 0.046 of that volume; IGW printed to 13:09 on 2006-11-24 and
   SPY to 13:03 on 2014-07-03. 0.046 is the largest share on any early close measured; the
   smallest on a full day of a liquid series is 0.1976, SOXL's on 2024-08-14.
-* On a full day, a session holding a regular bar is refused when no bar opened from 13:15 to
-  15:59, since its stream ended where an early close's does. Every full day of every series
-  measured held one, IGW's too, whose share after 13:15 fell to 0.0142 on 2008-02-26 — which is
-  why a full day is not read by the share. A calendar that holds no early close states no such
-  hour, and its full days are not read this way.
+* On a full day, a session holding a regular bar but none opening from 13:15 to 15:59 ended
+  where an early close's does, and is a missing session, not a refusal. Every full day of every
+  series measured held such a bar, IGW's too, whose share after 13:15 fell to 0.0142 on
+  2008-02-26 — which is why a full day is read by a bar's presence and not by the share — but a
+  stream can lack one with the calendar right: a halt not lifted that day, an afternoon a thin
+  name did not trade, a vendor's outage. Bars present where the calendar says the market was
+  shut contradict it and are refused; bars absent are listed, as a session with none is. A
+  calendar that holds no early close states no such hour, and its full days are not read so.
 
-**Reads.** Every read goes through `kanso.screen.sessions.span_series`, the reader screens and,
-through `market_points`, cards share, a calendar month at a time unless the caller cuts the span
-otherwise, each turned into arrays before the next, and every read is clamped to `[the first
-session's date 00:00Z, the window's end + 1 00:00Z)`: nothing before the warmup's first midnight
-and nothing past the window is ever read. A US session lies inside its own UTC date, so the clamp
+**Reads.** Every bar is read through `kanso.screen.sessions.span_series`, the reader screens
+and, through `market_points`, cards share, and every custom point — a signal's, a corporate
+action's — through `kanso.nautilus.backtest._custom_points`, the reader a card's custom series
+comes through; a calendar month at a time unless the caller cuts the span otherwise, each read
+turned into arrays before the next, and every read clamped to `[the first session's date
+00:00Z, the window's end + 1 00:00Z)`: nothing before the warmup's first midnight and nothing
+past the window is ever read. A US session lies inside its own UTC date, so the clamp
 holds every slot of every session, and the daily bar a session closes, stamped after its date's
 last midnight, is never needed by it. The panel is the same however the span is cut.
 
@@ -121,12 +137,13 @@ from numpy.typing import NDArray
 from kanso.criteria.run import NS_PER_SECOND, day_of, midnight_ns
 from kanso.data.closures import Calendar, calendar_of
 from kanso.data.loaders.csv_parquet import _custom_fields
-from kanso.data.types import BUILTIN_TYPES, resolve_type
+from kanso.data.types import BUILTIN_TYPES, CorporateAction, resolve_type
+from kanso.data.types.corporate_action import TYPE_ID
 from kanso.errors import PreconditionError, ValidationError
 from kanso.forecast.targets import NO_STAMP, Bars, Signal
 from kanso.nautilus import backtest, splits
 from kanso.schemas.duration import parse_duration
-from kanso.screen.sessions import Series, span_series
+from kanso.screen.sessions import FIELDS, Series, span_series
 from kanso.screen.signals import NUMBERS, Day, join
 
 if TYPE_CHECKING:
@@ -142,9 +159,6 @@ BUILDER: Final = 1
 
 DAILY: Final = "1d"
 """The bar size a `panel.daily` instrument is read at."""
-
-READ: Final = ("open", "high", "low", "volume", "ts_event")
-"""What every bar is read with beside its `ts_init` and close."""
 
 LATE_FROM: Final = timedelta(minutes=15)
 """How long after an early close the afternoon the stream is checked over begins: the record
@@ -175,8 +189,9 @@ class Panel:
     each `panel.instruments` member on the target's slot grid, in the order the block names
     them; `daily` each `panel.daily` instrument; `signals` each declared signal's numeric
     fields, keyed by type and field, as of each decision instant; `missing` the sessions the
-    target holds no regular bar in; `span` the `[start, end)` every read was clamped to; `sha`
-    the panel's content address.
+    target holds no regular bar in, and the full days its stream ends in as an early close's
+    does; `span` the `[start, end)` every read was clamped to; `sha` the panel's content
+    address.
     """
 
     target: str
@@ -247,21 +262,24 @@ def build(
     }
     daily = {name: _Dailies(_basis(held[name], first)) for name in spec.panel.daily}
     audit = _Audit(calendar, days[0], window[1], bar)
-    signals = _Signals(spec.panel.signals, names, [held[name] for name in names], days[0], window)
+    signals = _Signals(spec.panel.signals, names)
+    definitions = [held[name] for name in names]
     for start, end in _cut(reads, span):
+        actions = backtest._custom_points(catalog, CorporateAction, names, start, end - 1)
+        splits.unscheduled(definitions, actions, (days[0], window[1]))
         for name, placed in slots.items():
-            series = span_series(catalog, held[name], "bar", resolution, (start, end), READ)
+            series = span_series(catalog, held[name], "bar", resolution, (start, end), FIELDS)
             placed.take(series)
             if name == target:
                 audit.take(series)
         for name, kept in daily.items():
-            kept.take(span_series(catalog, held[name], "bar", DAILY, (start, end), READ))
+            kept.take(span_series(catalog, held[name], "bar", DAILY, (start, end), FIELDS))
         signals.take(catalog, start, end)
     bars = {
         name: placed.bars(opens, closes, decisions, span[1] - 1) for name, placed in slots.items()
     }
-    missing = ~np.any(bars[target].stamps != NO_STAMP, axis=1)
-    audit.check(target, days, missing)
+    empty = ~np.any(bars[target].stamps != NO_STAMP, axis=1)
+    missing = empty | audit.check(target, days, empty)
     found = {name: kept.daily(decisions) for name, kept in daily.items()}
     read = signals.read(decisions)
     return Panel(
@@ -393,27 +411,34 @@ def _minutes(span: int) -> str:
 
 def _cut(reads: Reads, span: Span) -> Sequence[Span]:
     """The reads, checked to run from the span's start to its end, each from where the last
-    ended: the panel is the same however a span is cut, never however much of it is read."""
+    ended and each ending after it starts, so that none reaches outside the span: the panel is
+    the same however a span is cut, never however much of it is read."""
     found = reads(span)
     edges = [span[0], *(end for _, end in found)]
-    if [start for start, _ in found] != edges[:-1] or edges[-1] != span[1]:
+    forward = all(start < end for start, end in found)
+    if not forward or [start for start, _ in found] != edges[:-1] or edges[-1] != span[1]:
         raise ValueError(f"reads: {found} does not cut {span} end to end, in order")
     return found
 
 
 def _basis(instrument: Any, first: int) -> Callable[[Ints], Array]:
     """What each price an instrument printed at a `ts_event` is multiplied by to be stated in
-    the shares of the panel's first session: `splits.restating` from the first session's open
-    to the print."""
+    the shares of the panel's first session, which opens at `first`: `splits.restating` from
+    `first` to a print at or after it, and one over `splits.restating` from a print before it
+    to `first`. Every print between two consecutive splits takes one factor, and a print at a
+    split's own effective instant is the new count's first."""
     schedule = splits.schedule_of(instrument)
-    effective = np.array(
-        [split.effective_ns for split in schedule if split.effective_ns > first], dtype=np.int64
-    )
-    levels = np.array(
-        [1.0, *(splits.restating(schedule, first, int(instant)) for instant in effective)],
-        dtype=np.float64,
-    )
+    effective = np.array([split.effective_ns for split in schedule], dtype=np.int64)
+    instants = [int(effective[0]) - 1 if effective.size else first, *effective.tolist()]
+    levels = np.array([_restating(schedule, first, at) for at in instants], dtype=np.float64)
     return lambda printed: levels[np.searchsorted(effective, printed, side="right")]
+
+
+def _restating(schedule: Sequence[splits.Split], first: int, printed: int) -> float:
+    """The factor a price printed at `printed` is stated in the shares held at `first` by."""
+    if printed >= first:
+        return splits.restating(schedule, first, printed)
+    return 1.0 / splits.restating(schedule, printed, first)
 
 
 def _ordered(series: Series) -> tuple[Ints, Ints, Array, Array, Array, Array, Array]:
@@ -571,9 +596,13 @@ class _Audit:
         np.add.at(self.late, day[late], volume[late])
         np.add.at(self.late_bars, day[late], 1)
 
-    def check(self, target: str, days: Sequence[date], missing: NDArray[np.bool_]) -> None:
-        """Refuse the earliest day the stream contradicts the calendar on."""
-        held = {day: not gone for day, gone in zip(days, missing, strict=True)}
+    def check(
+        self, target: str, days: Sequence[date], empty: NDArray[np.bool_]
+    ) -> NDArray[np.bool_]:
+        """Refuse the earliest day the stream's bars contradict the calendar on, and mark each
+        session whose stream ends where an early close's does on a full day: one holding a
+        regular bar, of a calendar that holds early closes, with no bar opening in its late
+        hours."""
         for index, day in enumerate(self.dates):
             if self.inside_closed[index]:
                 raise PreconditionError(
@@ -590,18 +619,9 @@ class _Audit:
                     f"(the cut is {LATE_SHARE})",
                     remedy=_REMEDY.format(target=target, day=day, which="early closes"),
                 )
-            if (
-                self.reads_full_days
-                and held.get(day, False)
-                and not self.early[index]
-                and not self.late_bars[index]
-            ):
-                raise PreconditionError(
-                    f"{target}: on {day}, a full day on the calendar, no bar opened from "
-                    f"{LATE_FROM.seconds // 60} minutes after an early close's hour to the "
-                    "close: the stream ended as an early close does",
-                    remedy=_REMEDY.format(target=target, day=day, which="early closes"),
-                )
+        at = np.array([(day - self.dates[0]).days for day in days], dtype=np.int64)
+        quiet = ~self.early[at] & (self.late_bars[at] == 0)
+        return quiet & ~empty if self.reads_full_days else np.zeros(len(days), dtype=bool)
 
 
 _REMEDY: Final = (
@@ -611,19 +631,18 @@ _REMEDY: Final = (
 )
 
 
+_ACTIONS_REMEDY: Final = (
+    f"drop {TYPE_ID} from forecast.panel.signals, or read a panel of one instrument: the panel "
+    "checks every split the store's corporate actions hold against the instruments' schedules "
+    "whether or not it is declared"
+)
+
+
 class _Signals:
     """Each declared signal's numeric fields, read read by read for the as-of join."""
 
-    def __init__(
-        self,
-        types: Sequence[str],
-        universe: Sequence[str],
-        instruments: Sequence[Any],
-        first: date,
-        window: tuple[date, date],
-    ) -> None:
-        self.universe, self.instruments = list(universe), list(instruments)
-        self.window = (first, window[1])
+    def __init__(self, types: Sequence[str], universe: Sequence[str]) -> None:
+        self.universe = list(universe)
         self.types: dict[str, tuple[type, list[str]]] = {}
         for type_id in types:
             if type_id in BUILTIN_TYPES:
@@ -643,7 +662,6 @@ class _Signals:
     def take(self, catalog: Any, start: int, end: int) -> None:
         for type_id, (data_cls, fields) in self.types.items():
             points = backtest._custom_points(catalog, data_cls, self.universe, start, end - 1)
-            splits.unscheduled(self.instruments, points, self.window)
             self.filed[type_id].update(backtest._instrument_of(point) for point in points)
             stamps = np.fromiter((point.ts_init for point in points), np.int64, len(points))  # type: ignore[attr-defined]
             events = np.fromiter((point.ts_event for point in points), np.int64, len(points))  # type: ignore[attr-defined]
@@ -662,7 +680,9 @@ class _Signals:
                 raise PreconditionError(
                     f"forecast.panel.signals: {type_id} is filed under {under}, and a signal is "
                     "one series",
-                    remedy=f"load each of {type_id}'s series as a custom type of its own, and "
+                    remedy=_ACTIONS_REMEDY
+                    if type_id == TYPE_ID
+                    else f"load each of {type_id}'s series as a custom type of its own, and "
                     "declare the one the forecaster reads",
                 )
         found: dict[tuple[str, str], Signal] = {}

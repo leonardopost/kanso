@@ -7,6 +7,8 @@ Bars are stamped at their close, `ts_event` and `ts_init` alike unless a test pu
 
 from __future__ import annotations
 
+import csv
+import io
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
@@ -21,6 +23,7 @@ from hypothesis import strategies as st
 from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.persistence.catalog.parquet import ParquetDataCatalog
 
+from kanso.data import types
 from kanso.data.closures import US_EQUITY
 from kanso.data.loaders.points import bar_type, instrument_id, make_bar
 from kanso.data.types import CorporateAction
@@ -28,7 +31,9 @@ from kanso.errors import PreconditionError, ValidationError
 from kanso.forecast import panel as panels
 from kanso.forecast.panel import Panel, build, months
 from kanso.forecast.targets import NO_STAMP, compute, resolve
+from kanso.nautilus import backtest
 from kanso.schemas.forecast import ForecastSpec
+from kanso.screen import sessions
 from tests.forecast.panels import cut
 from tests.nautilus.backtest.conftest import catalog as write_catalog
 from tests.nautilus.backtest.conftest import instrument, perpetual
@@ -36,6 +41,7 @@ from tests.screen.conftest import TAPE_ID, tape, tape_type
 
 NEW_YORK = ZoneInfo("America/New_York")
 MINUTE = 60 * 10**9
+DAY = 1440 * MINUTE
 WINDOW = (date(2024, 11, 25), date(2024, 12, 3))
 SESSIONS = [
     date(2024, 11, 21),
@@ -51,6 +57,11 @@ SESSIONS = [
 left out."""
 EARLY = date(2024, 11, 29)
 THANKSGIVING = date(2024, 11, 28)
+FIXTURES = Path(__file__).parent / "fixtures"
+CLOSED_DAYS = FIXTURES / "us_equity_closed_days.txt"
+EARLY_CLOSES = (
+    Path(__file__).parents[1] / "data" / "catalog" / "fixtures" / "us_equity_early_closes.txt"
+)
 
 
 def ny(day: date, clock: str) -> int:
@@ -191,6 +202,16 @@ def same(one: Panel, other: Panel) -> None:
     assert one.sha == other.sha
 
 
+def blocks(path: Path) -> dict[str, list[dict[str, str]]]:
+    """A record's blocks by name, each its CSV rows; a block opens on a line that is its name in
+    brackets, which no comment line is."""
+    found: dict[str, list[dict[str, str]]] = {}
+    for chunk in path.read_text(encoding="utf-8").split("\n[")[1:]:
+        name, body = chunk.split("]\n", 1)
+        found[name] = list(csv.DictReader(io.StringIO(body.strip() + "\n")))
+    return found
+
+
 @pytest.fixture(scope="module")
 def tape_cls(tmp_path_factory: pytest.TempPathFactory) -> type:
     return tape_type(tmp_path_factory.mktemp("tape") / "kanso_ext")
@@ -324,8 +345,8 @@ def test_a_bar_opening_inside_a_closed_day_s_hours_is_refused_naming_the_day(
 
 
 def test_overnight_trading_on_a_closed_day_is_read_and_placed_nowhere(tmp_path: Path) -> None:
-    # As SPY printed on Sunday 2026-12-06, from 21:00 to 23:59 New York; and before 09:30 on
-    # Thanksgiving, which opened inside no regular hours.
+    # As SPY printed on Sunday 2026-12-06, from 21:00 to 23:59 New York (the closed-day record);
+    # and before 09:30 on Thanksgiving, which opened inside no regular hours.
     sunday = date(2024, 12, 1)
     overnight = [bar("AAA", ny(sunday, f"{hour}:00"), 10_000) for hour in (21, 22, 23)]
     overnight.append(bar("AAA", ny(THANKSGIVING, "08:30"), 10_000))
@@ -370,14 +391,31 @@ def test_the_trading_after_an_early_close_below_the_cut_is_read_and_left_out_of_
     same(found, plain)
 
 
-def test_a_full_day_whose_stream_ends_as_an_early_close_does_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "until",
+    [
+        "13:30",  # its bars end at 13:00, the bar opening 13:00 in the quarter hour left out
+        "11:00",  # halted at 11:00 and not lifted that day, or an afternoon a thin name idled
+    ],
+)
+def test_a_full_day_whose_stream_ends_as_an_early_close_does_is_missing_and_keeps_its_bars(
+    tmp_path: Path, until: str
+) -> None:
     day = date(2024, 11, 26)
     days = [other for other in SESSIONS if other != day]
-    # Its bars end at 13:00, and the bar opening 13:00 falls in the quarter hour left out.
-    points = [*week(days=days), *day_bars("AAA", day, until="13:30")]
+    points = [*week(days=days), *day_bars("AAA", day, until=until)]
 
-    with pytest.raises(PreconditionError, match=f"on {day}, a full day on the calendar, no bar"):
-        made(store(tmp_path, points))
+    found = made(store(tmp_path, points))
+    bars = found.bars["AAA.XNAS"]
+    s = SESSIONS.index(day)
+
+    # Bars absent are no contradiction to refuse: the session is listed, as one with no bar is,
+    # and holds the bars it has, which the forecaster may read; nothing is imputed after them.
+    assert found.missing_days == (day,)
+    held = bars.stamps[s] != NO_STAMP
+    slots = (ny(day, until) - ny(day, "09:30")) // (30 * MINUTE)
+    assert held.tolist() == [k < slots for k in range(13)]
+    assert np.all(np.isnan(bars.ohlcv[s, slots:]))
 
 
 def test_a_full_day_with_one_bar_in_its_afternoon_is_read(tmp_path: Path) -> None:
@@ -406,6 +444,51 @@ def test_a_calendar_that_holds_no_early_close_reads_no_full_day_s_afternoon(
     s = SESSIONS.index(EARLY)
     assert found.bars["AAA.XNAS"].closes[s] == ny(EARLY, "16:00")
     assert (found.bars["AAA.XNAS"].stamps[s] != NO_STAMP).sum() == 7
+    assert not found.missing.any()
+
+
+def test_the_closed_day_record_holds_no_bar_inside_a_closed_day_s_regular_hours() -> None:
+    """The closed-day rule reads a closed day's regular hours and not its date, on a reading of
+    every 1m series the early-close record holds: the closed days of each span are the ones the
+    calendar holds, none carried a bar opening 09:30 to 15:59, and the bars outside those hours
+    are the overnight rows, each on a closed day."""
+    record = blocks(CLOSED_DAYS)
+    overnight = record["overnight"]
+    for row in record["series"]:
+        first, last = date.fromisoformat(row["first"]), date.fromisoformat(row["last"])
+        span = [first + timedelta(days=n) for n in range((last - first).days + 1)]
+        printed = [
+            other
+            for other in overnight
+            if other["series"] == row["series"]
+            and first <= date.fromisoformat(other["date"]) <= last
+        ]
+        assert int(row["closed_days"]) == sum(US_EQUITY.closed(day) for day in span)
+        assert int(row["bars_0930_1600"]) == 0
+        assert int(row["bars_other"]) == sum(int(other["bars"]) for other in printed)
+    for other in overnight:
+        assert US_EQUITY.closed(date.fromisoformat(other["date"]))
+        assert "16:00" <= other["first_bar"] <= other["last_bar"] <= "23:59"
+    assert len(record["series"]) == 5 and len(overnight) == 1
+
+
+def test_the_panel_reads_an_early_close_by_the_early_close_record_s_own_cut() -> None:
+    """The panel's afternoon starts where the record's does and its cut is the record's: every
+    span's early closes fall under it, every liquid series' full days at or above it, and every
+    full day of every span held a bar opening from 13:15, so none is read as missing."""
+    record = blocks(EARLY_CLOSES)
+    afternoon = (datetime.combine(EARLY, time(13)) + panels.LATE_FROM).strftime("%H:%M")
+
+    assert afternoon == "13:15" and "volume_1315_1600" in record["measured"][0]
+    for span in record["spans"]:
+        assert float(span["early_late_share_max"]) < panels.LATE_SHARE
+        assert span["full_last_bar_min"] > afternoon
+        if span["rule"] == "late_share":
+            assert float(span["full_late_share_min"]) >= panels.LATE_SHARE
+        else:
+            assert (
+                span["series"] == "IGW" and float(span["full_late_share_min"]) < panels.LATE_SHARE
+            )
 
 
 # --- missing sessions ------------------------------------------------------------------
@@ -441,20 +524,37 @@ SPLIT = date(2024, 12, 2)
 """A four-for-one split, effective from the first instant of 2024-12-02 in New York."""
 
 
-def split_definitions(ex: date = SPLIT) -> list[Any]:
+def split_definitions(ex: date = SPLIT, *, both: bool = False) -> list[Any]:
+    """AAA's definition scheduling a four-for-one split on `ex`, and BBB's, scheduling the same
+    split where `both` says so and none otherwise."""
     schedule = {"splits": [{"ex_date": ex.isoformat(), "ratio": 4.0}], "timezone": NEW_YORK.key}
-    return [instrument("AAA", info=schedule), instrument("BBB")]
+    return [instrument("AAA", info=schedule), instrument("BBB", info=schedule if both else None)]
 
 
-def split_points() -> list[Any]:
-    """AAA at a hundred dollars before the split and at a quarter of that after it, its daily
-    bars beside, each stamped at the New York midnight after its session."""
-    before = [day for day in SESSIONS if day < SPLIT]
-    after = [day for day in SESSIONS if day >= SPLIT]
+def split_points(ex: date = SPLIT) -> list[Any]:
+    """AAA at a hundred dollars before a split on `ex` and at a quarter of that after it, its
+    daily bars beside, each stamped at the New York midnight after its session."""
+    before = [day for day in SESSIONS if day < ex]
+    after = [day for day in SESSIONS if day >= ex]
     found = week(days=before, size_precision=0)
     found += [p for day in after for p in day_bars("AAA", day, cents=2_500, volume=400)]
-    found += [daily_bar("AAA", day, 10_000 if day < SPLIT else 2_500) for day in SESSIONS]
+    found += [daily_bar("AAA", day, 10_000 if day < ex else 2_500) for day in SESSIONS]
     return found
+
+
+def split_action(symbol: str, ex: date = SPLIT) -> CorporateAction:
+    """A four-for-one split of `symbol` on `ex`, announced a week before it."""
+    effective = ny(ex, "00:00")
+    return CorporateAction(
+        instrument_id=InstrumentId.from_str(f"{symbol}.XNAS"),
+        kind="split",
+        ratio=4.0,
+        cash=0.0,
+        currency="USD",
+        ex_date_ns=effective,
+        ts_event=effective - 7 * DAY,
+        ts_init=effective - 7 * DAY,
+    )
 
 
 def test_a_split_inside_a_later_window_leaves_every_earlier_row_byte_for_byte(
@@ -498,6 +598,45 @@ def test_every_price_is_stated_in_the_shares_of_the_panel_s_first_session(tmp_pa
     assert daily.ohlcv[friday, 3] == 100.02 and daily.ohlcv[friday + 1, 3] == 100.08
 
 
+def test_a_split_on_the_first_session_s_date_restates_the_daily_bar_printed_before_it(
+    tmp_path: Path,
+) -> None:
+    first = SESSIONS[0]
+    # The daily bar of the session before the first is stamped at the midnight that opens the
+    # first session's date, inside the reads and before the split: it printed in the old count.
+    points = [*split_points(first), daily_bar("AAA", first - timedelta(days=1), 10_000)]
+
+    found = made(store(tmp_path, points, split_definitions(first)), spec(daily=["AAA.XNAS"]))
+    daily = found.daily["AAA.XNAS"]
+
+    assert daily.stamps[0] == ny(first, "00:00") and int(daily.seen[0]) == 1
+    # Printed at 100.00 in a quarter of the shares, read at 25.00 in the first session's.
+    assert daily.ohlcv[0].tolist() == [25.0, 25.0125, 24.9875, 25.005, 400.0]
+    assert daily.ohlcv[1, 3] == 25.02
+    assert found.bars["AAA.XNAS"].ohlcv[0, 0].tolist() == [25.0, 25.05, 24.95, 25.02, 400.0]
+
+
+def test_a_daily_bar_stamped_at_the_midnight_a_split_takes_effect_after_is_the_old_count_s(
+    tmp_path: Path,
+) -> None:
+    tuesday = date(2024, 11, 26)
+
+    found = made(
+        store(tmp_path, split_points(tuesday), split_definitions(tuesday)),
+        spec(daily=["AAA.XNAS"]),
+    )
+    daily = found.daily["AAA.XNAS"]
+    monday = daily.stamps.tolist().index(ny(tuesday, "00:00"))
+
+    # Monday's daily bar is stamped at the ex-date's midnight, the instant before the split
+    # takes effect, so it printed in the first session's shares and is read as printed; Tuesday's
+    # printed in four times as many, and is restated.
+    assert daily.ohlcv[monday, 3] == 100.02
+    assert daily.stamps[monday + 1] == ny(date(2024, 11, 27), "00:00")
+    assert daily.ohlcv[monday + 1, 3] == 100.08
+    assert found.bars["AAA.XNAS"].ohlcv[SESSIONS.index(tuesday), 0, 0] == 100.0
+
+
 def test_a_split_before_the_panel_s_first_session_leaves_every_price_as_printed(
     tmp_path: Path,
 ) -> None:
@@ -508,29 +647,84 @@ def test_a_split_before_the_panel_s_first_session_leaves_every_price_as_printed(
     same(found, plain)
 
 
+@pytest.mark.parametrize("signals", [(), (types.TYPE_ID,)])
 def test_a_split_the_window_s_corporate_actions_hold_and_no_schedule_does_is_refused(
+    tmp_path: Path, signals: tuple[str, ...]
+) -> None:
+    catalog = store(tmp_path, [*week(), split_action("AAA")])
+
+    # Declared or not, the panel reads the actions and checks every split against the schedule.
+    with pytest.raises(PreconditionError, match="split effective 2024-12-02 .* schedules none"):
+        made(catalog, spec(signals=signals))
+
+    scheduled = store(tmp_path / "scheduled", [*week(), split_action("AAA")], split_definitions())
+    found = made(scheduled, spec(signals=signals))
+    assert {name for name, _ in found.signals} == set(signals)
+    if signals:
+        ratio = found.signals[(types.TYPE_ID, "ratio")]
+        assert np.nanmax(ratio.values) == 4.0 and ratio.stamps[-1] == split_action("AAA").ts_init
+
+
+def test_a_split_of_any_panel_instrument_is_checked_however_many_carry_actions(
     tmp_path: Path,
 ) -> None:
-    effective = ny(SPLIT, "00:00")
-    action = CorporateAction(
-        instrument_id=InstrumentId.from_str("AAA.XNAS"),
-        kind="split",
-        ratio=4.0,
-        cash=0.0,
-        currency="USD",
-        ex_date_ns=effective,
-        ts_event=effective - 7 * 1440 * MINUTE,
-        ts_init=effective - 7 * 1440 * MINUTE,
-    )
-    catalog = store(tmp_path, [*week(), action])
+    two = spec(instruments=["AAA.XNAS", "BBB.XNAS"])
+    points = [*week(), *week("BBB"), split_action("AAA"), split_action("BBB")]
 
-    with pytest.raises(PreconditionError, match="split effective 2024-12-02 .* schedules none"):
-        made(catalog, spec(signals=["corporate_action"]))
+    # BBB's schedule holds no split: refused, though no signal is declared.
+    with pytest.raises(PreconditionError, match="BBB.XNAS: the window holds a split effective"):
+        made(store(tmp_path / "one", points, split_definitions()), two)
 
-    scheduled = store(tmp_path / "scheduled", [*week(), action], split_definitions())
-    found = made(scheduled, spec(signals=["corporate_action"]))
-    ratio = found.signals[("corporate_action", "ratio")]
-    assert np.nanmax(ratio.values) == 4.0 and ratio.stamps[-1] == action.ts_init
+    both = store(tmp_path / "both", points, split_definitions(both=True))
+    assert list(made(both, two).bars) == ["AAA.XNAS", "BBB.XNAS"]
+    # Read as a signal, the actions of two instruments are two series, which one signal is not;
+    # the refusal says the split check needs no declaration.
+    with pytest.raises(PreconditionError, match="corporate_action is filed under AAA") as refused:
+        made(both, spec(instruments=["AAA.XNAS", "BBB.XNAS"], signals=[types.TYPE_ID]))
+    assert "whether or not it is declared" in (refused.value.remedy or "")
+
+
+SPLIT_DAYS = (date(2024, 11, 26), EARLY, SPLIT, date(2024, 12, 10))
+PREFIXED = spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["AAA.XNAS"], signals=[TAPE_ID])
+
+
+@pytest.fixture(scope="module")
+def split_stores(tmp_path_factory: pytest.TempPathFactory, tape_cls: type) -> dict[date, Any]:
+    """A store for each day AAA splits on: a Tuesday, the early close, the window's last Monday
+    and a day after the window; BBB beside it, AAA's daily bars and a signal."""
+    rows = [(ny(day, "11:07"), float(n) / 3, n) for n, day in enumerate(SESSIONS)]
+    found = {}
+    for ex in SPLIT_DAYS:
+        points = [*split_points(ex), *week("BBB"), *tape(tape_cls, "AAA.XNAS", rows)]
+        found[ex] = store(tmp_path_factory.mktemp("split"), points, split_definitions(ex))
+    return found
+
+
+@settings(max_examples=16, deadline=None)
+@given(st.sampled_from(SPLIT_DAYS), st.dates(min_value=WINDOW[0], max_value=WINDOW[1]))
+def test_the_rows_a_panel_holds_are_the_same_however_late_its_window_ends(
+    split_stores: dict[date, Any], ex: date, end: date
+) -> None:
+    catalog = split_stores[ex]
+    whole = made(catalog, PREFIXED)
+
+    part = made(catalog, PREFIXED, window=(WINDOW[0], end))
+
+    rows = len(part.days)
+    assert part.days == whole.days[:rows]
+    assert part.missing.tobytes() == whole.missing[:rows].tobytes()
+    for name, placed in part.bars.items():
+        other = whole.bars[name]
+        for field in ("opens", "closes", "decisions", "stamps", "ohlcv"):
+            assert getattr(placed, field).tobytes() == getattr(other, field)[:rows].tobytes()
+    daily, later = part.daily["AAA.XNAS"], whole.daily["AAA.XNAS"]
+    held = len(daily.stamps)
+    assert daily.seen.tobytes() == later.seen[:rows].tobytes()
+    assert daily.stamps.tobytes() == later.stamps[:held].tobytes()
+    assert daily.ohlcv.tobytes() == later.ohlcv[:held].tobytes()
+    for key, read in part.signals.items():
+        assert read.values.tobytes() == whole.signals[key].values[:rows].tobytes()
+        assert read.stamps.tobytes() == whole.signals[key].stamps[:rows].tobytes()
 
 
 # --- daily bars and signals ------------------------------------------------------------
@@ -668,6 +862,49 @@ def test_a_cut_through_a_slot_folds_its_bars_as_one_read_does(chunked: Any) -> N
     )
 
 
+def test_a_panel_reads_each_series_a_calendar_month_at_a_time_inside_its_span(
+    tmp_path: Path, tape_cls: type, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = [(ny(day, "11:07"), float(n), n) for n, day in enumerate(SESSIONS)]
+    dailies = [daily_bar("BBB", day, 5_000) for day in SESSIONS]
+    catalog = store(tmp_path, [*week(), *week("BBB"), *dailies, *tape(tape_cls, "AAA.XNAS", rows)])
+    reads: list[tuple[Any, ...]] = []
+    market, custom = sessions.market_points, backtest._custom_points
+
+    def bars(
+        catalog: Any, kind: str, instrument: Any, resolution: str, start: int, end: int
+    ) -> Any:
+        reads.append((str(instrument.id), resolution, start, end))
+        return market(catalog, kind, instrument, resolution, start, end)
+
+    def points(catalog: Any, data_cls: type, universe: Sequence[str], start: int, end: int) -> Any:
+        reads.append((data_cls.__name__, ",".join(universe), start, end))
+        return custom(catalog, data_cls, universe, start, end)
+
+    monkeypatch.setattr(sessions, "market_points", bars)
+    monkeypatch.setattr(backtest, "_custom_points", points)
+
+    found = made(
+        catalog, spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["BBB.XNAS"], signals=[TAPE_ID])
+    )
+
+    # Each series, read whole, in one read a calendar month (cut at UTC midnight), inclusive of
+    # its last nanosecond, from the first session's midnight to the window's end and no further.
+    december = int(datetime(2024, 12, 1, tzinfo=ZoneInfo("UTC")).timestamp()) * 10**9
+    month_by_month = [(found.span[0], december - 1), (december, found.span[1] - 1)]
+    universe = "AAA.XNAS,BBB.XNAS"
+    series = {
+        ("AAA.XNAS", "30m"),
+        ("BBB.XNAS", "30m"),
+        ("BBB.XNAS", "1d"),
+        ("CorporateAction", universe),
+        (tape_cls.__name__, universe),
+    }
+    assert {read[:2] for read in reads} == series
+    for key in series:
+        assert [read[2:] for read in reads if read[:2] == key] == month_by_month
+
+
 def test_reads_go_a_calendar_month_at_a_time_from_the_first_session_to_the_window_s_end() -> None:
     start = ny(date(2024, 11, 21), "00:00") - 5 * 60 * MINUTE
     end = ny(date(2025, 1, 4), "00:00") - 5 * 60 * MINUTE
@@ -689,6 +926,9 @@ def test_reads_go_a_calendar_month_at_a_time_from_the_first_session_to_the_windo
         lambda span: [(span[0], span[1] - 1)],
         lambda span: [(span[0] + 1, span[1])],
         lambda span: [(span[0], span[0] + 5), (span[0] + 6, span[1])],
+        # End to end, but its first read runs past the window and its second back to it.
+        lambda span: [(span[0], span[1] + 3 * DAY), (span[1] + 3 * DAY, span[1])],
+        lambda span: [(span[0], span[0]), (span[0], span[1])],
     ],
 )
 def test_reads_that_do_not_cut_the_span_end_to_end_are_refused(tmp_path: Path, reads: Any) -> None:
@@ -710,6 +950,52 @@ def test_the_sha_is_the_panel_s_content_and_its_builder(
     assert made(catalog, warmup=1).sha != first.sha
     monkeypatch.setattr(panels, "BUILDER", panels.BUILDER + 1)
     assert made(catalog).sha != first.sha
+
+
+def _struck(
+    points: list[Any], index: int, *, cents: int | None = None, volume: int | None = None
+) -> list[Any]:
+    """`points` with AAA's 30m bar at `index` struck again at the same instants, at `cents` or
+    `volume` where given and as it was otherwise."""
+    held = points[index]
+    found = list(points)
+    found[index] = bar(
+        "AAA",
+        held.ts_init - 30 * MINUTE,
+        int(round(float(held.open) * 100)) if cents is None else cents,
+        volume=int(float(held.volume)) if volume is None else volume,
+    )
+    return found
+
+
+@pytest.mark.parametrize("change", ["close", "volume", "daily", "signal"])
+def test_the_sha_moves_with_one_value_of_the_panel_s_content_and_nothing_else(
+    tmp_path: Path, tape_cls: type, change: str
+) -> None:
+    rows = [(ny(day, "11:07"), float(n), n) for n, day in enumerate(SESSIONS)]
+    dailies = [daily_bar("BBB", day, 5_000 + n) for n, day in enumerate(SESSIONS)]
+    bars, moved, levels = week(), list(dailies), list(rows)
+    if change == "close":
+        bars = _struck(bars, 20, cents=12_345)
+    elif change == "volume":
+        bars = _struck(bars, 20, volume=999)
+    elif change == "daily":
+        moved[3] = daily_bar("BBB", SESSIONS[3], 6_000)
+    else:
+        levels[3] = (rows[3][0], 99.0, rows[3][2])
+    forecast = spec(daily=["BBB.XNAS"], signals=[TAPE_ID])
+    plain = made(
+        store(tmp_path / "plain", [*week(), *dailies, *tape(tape_cls, "AAA.XNAS", rows)]), forecast
+    )
+
+    found = made(
+        store(tmp_path / "moved", [*bars, *moved, *tape(tape_cls, "AAA.XNAS", levels)]), forecast
+    )
+
+    # The same sessions, stamps and shapes, one value apart: the sha reads the arrays.
+    assert found.days == plain.days and found.span == plain.span
+    assert found.bars["AAA.XNAS"].stamps.tobytes() == plain.bars["AAA.XNAS"].stamps.tobytes()
+    assert found.sha != plain.sha
 
 
 # --- what the panel refuses before it reads --------------------------------------------
