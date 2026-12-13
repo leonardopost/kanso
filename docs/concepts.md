@@ -310,8 +310,9 @@ and closed at 13:00 on 51 early closes from 2003-09-10 to 2027-09-06 — the day
 Thanksgiving, Christmas Eve and July 3 where each is a session, and 2003-12-26 — measured
 from 1m bars to 2026-12-11 and the exchanges' published early closes after it: SPY's bars
 wherever they were held, a liquid name's or IGW's where they were not, a session being an
-early close where its bars after 13:15 carry under a tenth of its volume (on IGW, which
-trades too thinly for a share, where it printed nothing after 13:15). Eleven sessions, from
+early close where its bars opening 13:15 to 15:59 carry under a tenth of its regular volume,
+the minutes from 13:00 to 13:14 left out (on IGW, which trades too thinly for a share, where
+it printed nothing from 13:15 to 15:59). Eleven sessions, from
 2010-10-15 to 2010-10-29, were measured by no series held, and are read as full days; no
 published rule names one. `close_at` in `kanso.data.closures` answers a day's close, 16:00
 or 13:00 New York, and has no answer outside the span on file or on a day the market did not
