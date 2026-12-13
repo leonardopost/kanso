@@ -5,7 +5,9 @@ states none cannot be one (`kanso.classify.features`, `kanso.classify.classify`)
 to nothing and is measured absolutely, since the naive it is scored against is already inside
 its skill (`kanso.criteria.skill`). It places no order, so no strategy version is composed of it
 and no host run is read beside it: a forecast is certified, never composed, and both refuse
-whatever the version. Its seam, until the forecast runner lands, is that runner.
+whatever the version — `compose` sending the reader to the certificate, where a forecast ends,
+and a host run to the host the file should not name. Its seam, until the forecast runner lands,
+is that runner.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ class Forecast(Seam):
         expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
-        raise PreconditionError(f"{hyp_id}: {NEVER_COMPOSED}")
+        raise PreconditionError(f"{hyp_id}: {NEVER_COMPOSED}", remedy=f"kanso cert show {hyp_id}")
 
     def host_run(
         self,
@@ -56,7 +58,10 @@ class Forecast(Seam):
         compute: Callable[[HostRef], T],
         cache: MutableMapping[str, T] | None = None,
     ) -> T:
-        raise PreconditionError(f"{host.strategy_id}: {NEVER_COMPOSED}")
+        raise PreconditionError(
+            f"{host.strategy_id}: {NEVER_COMPOSED}",
+            remedy="drop construct.host from the hypothesis file: a forecast attaches to nothing",
+        )
 
 
 CONSTRUCT: Final[Construct] = Forecast()

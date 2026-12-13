@@ -447,9 +447,10 @@ with the complaint, as one naming a gate that does not exist is; a pinned one is
 ## The four that classify but do not run
 
 Each declares the seam that would make it runnable and refuses every entry point with it,
-so an operator reads what is missing rather than a stack trace. The one exception is a
-construct hosted on the portfolio, where an earlier refusal about the missing host arrives
-first — see `allocation` below.
+so an operator reads what is missing rather than a stack trace. There are two exceptions. A
+construct hosted on the portfolio meets an earlier refusal about the missing host first — see
+`allocation` below. And `forecast` refuses only a harness with its seam: composing it and a
+host run beside it refuse as never composed, whatever the version — see `forecast` below.
 
 ### `alpha`
 
@@ -523,6 +524,17 @@ It costs an operator one word out of `^[a-z0-9_]{3,40}$` and keeps `construct.ho
 unambiguous. `kanso hyp new portfolio` still scaffolds the directory — the word is reserved
 at validation, so it is `hyp add` that says no, once the scaffolded file has been filled in.
 
+Also a seam: an **`overlay` whose host is the portfolio** rather than one sleeve — allocating
+exposure across the book needs the same portfolio-level host run. An overlay is declared to
+attach to a sleeve, so writing `host: portfolio` on one is refused earlier still, at
+registration, with exit 3:
+
+```
+$ kanso hyp add hypotheses/demo_ov/hypothesis.yaml
+error: construct.host: 'portfolio' is not a certified strategy of this workspace; a overlay attaches to one
+remedy: certify and compose the host sleeve first, or name another host
+```
+
 ### `forecast`
 
 A forecast of a declared target — a session's realised variance, a log return, a quantile or
@@ -535,22 +547,14 @@ forecast runner, which answers the forecaster at each origin in lock step with t
 
 It places no order, so it is **certified, never composed**: no strategy version is made of it
 and no host run is read beside it, and both entry points refuse whatever the version with `a
-forecast is certified, never composed`. A forecast's plan is offered the card and cert gates
+forecast is certified, never composed` — composing with the remedy `kanso cert show ID`, where
+a forecast ends, and a host run with the remedy of dropping `construct.host`. No file reaches
+the construct in this version: one stating a `forecast` block is refused at validation, before
+classification (`docs/workspace.md`). A forecast's plan is offered the card and cert gates
 whose library file claims forecasts — `forecasts: also` or `forecasts: only` — beside every paper
 and live gate, as a sleeve book's is offered the ones that claim books; a trading hypothesis's
 plan is offered every card and cert gate but the `only` ones, and a plan naming a gate across
 that line is sent back with the complaint.
-
-Also a seam: an **`overlay` whose host is the portfolio** rather than one sleeve — allocating
-exposure across the book needs the same portfolio-level host run. An overlay is declared to
-attach to a sleeve, so writing `host: portfolio` on one is refused earlier still, at
-registration, with exit 3:
-
-```
-$ kanso hyp add hypotheses/demo_ov/hypothesis.yaml
-error: construct.host: 'portfolio' is not a certified strategy of this workspace; a overlay attaches to one
-remedy: certify and compose the host sleeve first, or name another host
-```
 
 ## Objectives
 

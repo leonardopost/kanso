@@ -74,14 +74,22 @@ def test_an_implementation_evaluating_otherwise_than_its_item_is_refused() -> No
 
 
 def test_a_forecast_is_certified_never_composed() -> None:
-    """Whatever the version, neither a strategy version nor a host run is made of one."""
+    """Whatever the version, neither a strategy version nor a host run is made of one: the
+    refusal to compose sends the reader to the certificate, where a forecast ends, and the
+    refusal of a host run to the host the file should not name."""
     construct = get("forecast")
     with pytest.raises(PreconditionError, match="never composed: it places no order") as composed:
         construct.compose(None, "rv_forecast", "a" * 64, pins=PINS, expectation=EXPECTATION)
     assert composed.value.message.startswith("rv_forecast: a forecast is certified, never composed")
+    assert composed.value.remedy == "kanso cert show rv_forecast"
     host = HostRef("demo_sleeve", 1, SleeveRef(hyp_id="demo_sleeve", strategy_sha="b" * 64))
-    with pytest.raises(PreconditionError, match="demo_sleeve: a forecast is certified, never"):
+    with pytest.raises(
+        PreconditionError, match="demo_sleeve: a forecast is certified, never"
+    ) as ran:
         construct.host_run(host, "snap1", lambda _host: 0)
+    assert ran.value.remedy == (
+        "drop construct.host from the hypothesis file: a forecast attaches to nothing"
+    )
 
 
 def test_running_a_forecast_is_refused_with_its_seam() -> None:
