@@ -38,9 +38,10 @@ processes no longer running, so a room a killed process left — one killed befo
 its own — goes at the next stream on the host. It inherits the
 answer pipe's write end (`backtest.handed_down`), the descriptors the process already hands
 down, and no other; it ends itself once this process is gone (`kanso.supervise.end_with`); and
-the watch kills its process group at the request's wall-time or memory bound. A stop, a drain or
-a `wanted` check that refuses is the engine runner's, handled as a card's: refused before the
-child starts, the child killed at the watch's next poll, and asked again once it has exited.
+the watch kills its process group at the request's wall-time or memory bound. A stop, a drain and
+a `wanted` check that refuses are the engine runner's, handled as a card's: each refuses a card
+before its child starts; a stop and a refusing check kill a running child at the watch's next
+poll and are asked again once it has exited, and a drain lets it answer to its end.
 
 **What comes back.** A `ForecastResult`: the `ForecastRun` — every streamed origin's decision
 instant, the reference's scored flags at them, the answers as the float32 the child wrote, and

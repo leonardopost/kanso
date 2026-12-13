@@ -299,13 +299,23 @@ SPY = textwrap.dedent(
             flags |= 8
         if any(name.startswith("KANSO_") for name in os.environ):
             flags |= 16
+        held = set()
+        for name in os.listdir("/dev/fd"):
+            try:
+                os.fstat(int(name))
+            except OSError:  # the listing's own descriptor, closed once it is read
+                continue
+            held.add(int(name))
+        if held - {0, 1, 2, int(sys.argv[1])}:
+            flags |= 32
         return [1.0 + flags, 1.0 + len(stamps)]
     """
 )
 """A forecaster that reports, as its first answer, a flag for each thing it should never see:
 a daily bar stamped after its origin, an outcome not known by it, the engine, a working
-directory inside the workspace or holding a file, and a kanso variable; and as its second, how
-many daily bars it saw."""
+directory inside the workspace or holding a file, a kanso variable, and an open descriptor but
+its standard streams and the answer pipe's write end, which the child is started with after
+its own; and as its second, how many daily bars it saw."""
 
 
 def test_a_spy_forecaster_sees_nothing_past_its_origin_no_engine_and_no_workspace(
@@ -334,6 +344,61 @@ def test_a_spy_forecaster_sees_nothing_past_its_origin_no_engine_and_no_workspac
     assert seen.tolist() == [1.0 + t for t in range(SESSIONS)]
     assert len(rooms) == 1 and not os.path.exists(rooms[0]), "the room is removed"
     assert not os.path.realpath(rooms[0]).startswith(os.path.realpath(workspace))
+
+
+def test_a_descriptor_this_process_hands_down_is_one_the_spy_sees(card: Card) -> None:
+    """The spy's descriptor check is no blind one: a descriptor handed down, as a lane hands
+    down its lock, is held open in the child, and flagged."""
+    reader, extra = os.pipe()
+    try:
+        with backtest.handed_down(extra):
+            result = runner.card(request(card, SPY.replace("WORKSPACE", repr("/nowhere/"))))
+    finally:
+        os.close(reader)
+        os.close(extra)
+
+    assert not result.crashed, result.traceback_tail
+    assert result.run.forecasts[:, 0].tolist() == [1.0 + 32] * SESSIONS
+
+
+def test_this_process_closes_its_copy_of_the_answer_pipe_once_the_child_has_started(
+    card: Card, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stream's first step closes the write end this process made, so the pipe ends the
+    moment the child does, however it ends; the step is taken once the child runs."""
+    seen: list[tuple[bool, bool, bool]] = []
+    feed = runner._feed
+
+    def stepped(*args: Any) -> Any:
+        held = args[-1]
+        writer = held[0]
+        steps = feed(*args)
+        first = next(steps)
+        try:
+            os.fstat(writer)
+        except OSError:
+            closed = True
+        else:
+            closed = False
+        seen.append((held == [], closed, bool(started)))
+        yield first
+        yield from steps
+
+    started: list[int] = []
+    popen = runner.backtest.subprocess.Popen
+
+    def recorded(*args: Any, **kwargs: Any) -> Any:
+        child = popen(*args, **kwargs)
+        started.append(child.pid)
+        return child
+
+    monkeypatch.setattr(runner, "_feed", stepped)
+    monkeypatch.setattr(runner.backtest.subprocess, "Popen", recorded)
+
+    result = runner.card(request(card, CONSTANT))
+
+    assert not result.crashed, result.traceback_tail
+    assert seen == [(True, True, True)]
 
 
 def test_a_room_left_by_a_process_no_longer_running_goes_at_the_next_stream(
@@ -731,6 +796,31 @@ def test_a_card_in_a_draining_process_starts_no_child(
             runner.card(request(card, CONSTANT))
     finally:
         backtest.resume()
+
+
+def test_a_drain_asked_while_a_card_streams_lets_it_finish(
+    card: Card, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A drain lets a running card end on its own, as the engine runner lets a card's: the
+    stream runs to its last answer and the card is no crash."""
+    watch = backtest._watch
+    asked: list[bool] = []
+
+    def draining(*args: Any, **kwargs: Any) -> Any:
+        if not asked:
+            backtest.drain()
+            asked.append(True)
+        return watch(*args, **kwargs)
+
+    monkeypatch.setattr(backtest, "_watch", draining)
+    try:
+        result = runner.card(request(card, CONSTANT))
+    finally:
+        backtest.resume()
+
+    assert asked == [True]
+    assert not result.crashed, result.traceback_tail
+    assert result.run.forecasts.tolist() == [[1.5, 2.5]] * SESSIONS
 
 
 def test_a_card_stopped_once_running_is_killed_and_not_a_crash(
