@@ -23,6 +23,7 @@ from kanso.forecast.panel import Panel
 from kanso.forecast.wire import FeedError, Header, Known, Prints, Row, Slots, frame, read_answer
 from kanso.supervise import ORPHANED
 from tests.forecast import feeds
+from tests.forecast.test_panel import made, store, week
 from tests.processes import ends
 from tests.screen.conftest import tape_type
 
@@ -233,7 +234,7 @@ def test_a_refusal_follows_the_child_s_own_count_of_origins() -> None:
     code, written, errors = feeds.run(feeds.stream(head, feeds.CONSTANT, [*sent[:2], sent[1]]))
     assert code == REFUSED
     assert read_answer(written, 4).tolist() == [1.5, 2.5] * 2
-    assert "is not the session the row of" in errors
+    assert "is no session the row of" in errors
 
 
 def broken(rows: list[Row], t: int, **changes: object) -> list[Row]:
@@ -278,6 +279,27 @@ def test_every_row_of_a_real_panel_passes_the_child_s_checks(week_panel: Panel) 
     checked(*feeds.card(week_panel))
 
 
+@pytest.mark.parametrize(
+    "days",
+    [
+        # 2018-12-05, closed by an order of 2018-12-01, named ahead by 12-03 and 12-04.
+        [date(2018, 11, 30), date(2018, 12, 3), date(2018, 12, 4), date(2018, 12, 6)],
+        # 2003-12-26, closed at 13:00 by the exchanges' own decision, named ahead at 16:00.
+        [date(2003, 12, 23), date(2003, 12, 24), date(2003, 12, 26), date(2003, 12, 29)],
+    ],
+)
+def test_a_row_after_a_session_closed_or_shortened_by_order_is_taken(
+    tmp_path: Path, days: list[date]
+) -> None:
+    """The row before names the session the order closed or shortened as published in advance,
+    and the row that follows, the session after it or the shortened one, is read and answered."""
+    panel = made(store(tmp_path, week(days=days)), window=(days[0], days[-1]), warmup=0)
+    head, sent = feeds.card(panel)
+
+    checked(head, sent)
+    assert answers(feeds.CONSTANT, head, sent) == [[1.5, 2.5]] * len(days)
+
+
 def refusals(head: Header, sent: list[Row]) -> list[tuple[Header, list[Row], str]]:
     """Rows each breaking one statement the child holds every row to, and what it says."""
     second, third = sent[1], sent[2]
@@ -293,10 +315,15 @@ def refusals(head: Header, sent: list[Row]) -> list[tuple[Header, list[Row], str
     schedule[1, 0] = schedule[0, 0]
     beyond = third.schedule.copy()
     beyond[-1, 0] = date.max.toordinal() + 1
+    later = second.schedule.copy()
+    later[:, 0] += 1
     unopened = Known(np.array([1]), np.array([1]), np.array([0.5]), np.array([third.decision - 1]))
     return [
         (replace(head, last=second.day), sent, "lies outside the span"),
-        (head, broken(sent, 2, day=second.day), "is not the session the row of"),
+        (head, broken(sent, 2, day=second.day), "is no session the row of"),
+        (head, broken(sent, 1, schedule=later), "is no session the row of"),
+        (head, broken(sent, 2, open=third.open - head.slot), "is no session the row of"),
+        (head, broken(sent, 2, close=third.close + head.slot), "is no session the row of"),
         (head, broken(sent, 2, decision=third.decision + 1), "no session on the slot grid"),
         (head, broken(sent, 0, close=sent[0].decision), "no session on the slot grid"),
         (replace(head, width=2), sent, "no session on the slot grid"),

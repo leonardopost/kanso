@@ -6,8 +6,9 @@ to nothing and is measured absolutely, since the naive it is scored against is a
 its skill (`kanso.criteria.skill`). It places no order, so no strategy version is composed of it
 and no host run is read beside it: a forecast is certified, never composed, and both refuse
 whatever the version — `compose` sending the reader to the certificate, where a forecast ends,
-and a host run to the host the file should not name. Its seam, until the forecast runner lands,
-is that runner.
+and a host run to the host the file should not name. Its seam is the forecast runner
+(`kanso.forecast.runner`), which answers a card; the construct runs nothing itself until the
+loop runs a forecast's cards through it.
 """
 
 from __future__ import annotations
