@@ -268,7 +268,7 @@ def venue_configs(
             venue,
             model,
             capital,
-            hyp.risk_limits.max_leverage,
+            hyp.limits().max_leverage,
             book=BOOK in hyp.data_requirements,
         )
         for venue in venues_of(hyp.universe)

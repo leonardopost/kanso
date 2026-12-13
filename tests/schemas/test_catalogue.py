@@ -253,3 +253,65 @@ def test_every_applicability_clause_is_accepted() -> None:
 def test_an_unknown_applicability_clause_is_refused() -> None:
     with pytest.raises(ValidationError, match="Extra inputs"):
         CriteriaItem.model_validate({**OBJECTIVE, "applies": {"sector": ["tech"]}})
+
+
+def test_a_construct_evaluates_a_backtest_unless_it_states_a_forecast() -> None:
+    """Every construct but the forecast is carded on a backtest, so that is what one states by
+    saying nothing; a forecast attaches to no host, since the naive it is scored against is
+    already inside its score."""
+    assert ConstructItem.model_validate(CONSTRUCT).evaluates == "backtest"
+    hostless = {**CONSTRUCT, "needs_host": "none", "objective_mode": "absolute"}
+    assert ConstructItem.model_validate({**hostless, "evaluates": "forecast"}).evaluates == (
+        "forecast"
+    )
+    with pytest.raises(ValidationError, match="a forecast attaches to no host"):
+        ConstructItem.model_validate({**CONSTRUCT, "evaluates": "forecast"})
+    with pytest.raises(ValidationError, match="evaluates"):
+        ConstructItem.model_validate({**hostless, "evaluates": "replay"})
+
+
+def test_only_a_card_or_cert_gate_claims_to_judge_a_forecast() -> None:
+    """`forecasts` is a claim about what a gate reads of the subject: a card or cert gate makes
+    it, beside trading hypotheses or alone; a paper or live gate judges a stage, which runs no
+    forecast; an objective that scores one states the functional instead; and a gate offered
+    to forecasts alone judges no sleeve book."""
+    for claim in ("also", "only"):
+        assert CriteriaItem.model_validate({**GATE, "forecasts": claim}).forecasts == claim
+        card = CriteriaItem.model_validate({**GATE, "stage": "card", "forecasts": claim})
+        assert card.forecasts == claim
+    assert CriteriaItem.model_validate(GATE).forecasts is None
+    for stage in ("paper", "live"):
+        with pytest.raises(ValidationError, match="only a card or a cert gate judges a forecast"):
+            CriteriaItem.model_validate({**GATE, "stage": stage, "forecasts": "also"})
+    with pytest.raises(ValidationError, match="only a gate is offered to forecasts"):
+        CriteriaItem.model_validate({**OBJECTIVE, "forecasts": "only"})
+    with pytest.raises(ValidationError, match="judges no sleeve book"):
+        CriteriaItem.model_validate({**GATE, "forecasts": "only", "books": True})
+    both = CriteriaItem.model_validate({**GATE, "forecasts": "also", "books": True})
+    assert both.forecasts == "also" and both.books is True
+    with pytest.raises(ValidationError, match="forecasts"):
+        CriteriaItem.model_validate({**GATE, "forecasts": "always"})
+
+
+def test_a_skill_objective_states_its_functional_and_the_supports_that_narrow_it() -> None:
+    """An objective that scores forecasts states the functionals it scores, and may narrow them
+    to the supports its loss scores; a support stated with no functional narrows nothing, and
+    an empty list states nothing."""
+    applies = {"objective_mode": "absolute", "functional": ["mean"], "support": ["positive"]}
+    item = CriteriaItem.model_validate({**OBJECTIVE, "applies": applies})
+    assert item.applies is not None
+    assert item.applies.functional == ["mean"] and item.applies.support == ["positive"]
+    alone = CriteriaItem.model_validate({**OBJECTIVE, "applies": {"functional": ["quantile"]}})
+    assert alone.applies is not None and alone.applies.support is None
+    assert CriteriaItem.model_validate(OBJECTIVE).applies.functional is None  # type: ignore[union-attr]
+    with pytest.raises(ValidationError, match="stated beside functional"):
+        CriteriaItem.model_validate({**OBJECTIVE, "applies": {"support": ["real"]}})
+    for empty in ({"functional": []}, {"functional": ["mean"], "support": []}):
+        with pytest.raises(ValidationError, match="at least 1"):
+            CriteriaItem.model_validate({**OBJECTIVE, "applies": empty})
+    with pytest.raises(ValidationError, match="functional"):
+        CriteriaItem.model_validate({**OBJECTIVE, "applies": {"functional": ["median"]}})
+    with pytest.raises(ValidationError, match="support"):
+        CriteriaItem.model_validate(
+            {**OBJECTIVE, "applies": {"functional": ["mean"], "support": ["imaginary"]}}
+        )

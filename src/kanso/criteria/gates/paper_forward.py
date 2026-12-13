@@ -100,7 +100,7 @@ class _PaperForward:
             0
         ]
         observed = drawdown_pct(ctx.run)
-        limit = ctx.hyp.risk_limits.max_drawdown_pct
+        limit = ctx.hyp.limits().max_drawdown_pct
         constraints, within_risk = _constraints(ctx, observed, limit)
         return verdict(
             self.id,

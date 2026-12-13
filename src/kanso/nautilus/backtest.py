@@ -190,6 +190,8 @@ from kanso.schemas import (
     parse_duration,
 )
 from kanso.schemas.venue import first_new_york_day
+from kanso.supervise import ORPHANED, PARENT_POLL_S, end_with
+from kanso.supervise import module_of as _module
 
 __all__ = [
     "ALLOWED_ENV",
@@ -202,6 +204,8 @@ __all__ = [
     "EXCEPTION",
     "INTERRUPTED",
     "MEMORY",
+    "ORPHANED",
+    "PARENT_POLL_S",
     "RunRequest",
     "RunResult",
     "authored",
@@ -339,9 +343,6 @@ FEED_BYTES: Final = 64 * 1024
 END: Final = {"end": True}
 """The record a card's stream ends with; a stream that stops before it is not a window."""
 
-PARENT_POLL_S: Final = 0.5
-"""How often a card asks whether the process that started it is still its parent."""
-
 COLLECTOR: Final = (20_000, 20, 20)
 """The cyclic collector's thresholds in a card child, from the default (700, 10, 10).
 
@@ -352,11 +353,6 @@ cards of three sessions of eight names' quotes and prints run side by side, the 
 took 5.8 % of the child's samples, and these thresholds took 6 % and 8 % off its CPU time
 with the same result and no more memory. The thresholds change when garbage is found, never
 what the card computes."""
-
-ORPHANED: Final = 3
-"""The status a card exits with when it ended itself because the lane that started it was
-gone; nothing reads it, since whatever would have read it is what went."""
-
 
 _DRAIN = threading.Event()
 """Set when the process supervising a card has been told to drain: every child it is
@@ -1571,21 +1567,6 @@ def authored(fault: BaseException) -> bool:
     return False
 
 
-def _module(source: bytes, kind: str) -> ModuleType:
-    """The bytes of a strategy file as a module, named after the digest of those bytes, and
-    compiled under `<kind>` (`AUTHOR_FILES`).
-
-    Naming by digest means the same file loaded twice is one entry rather than one per
-    run, and two different files never collide however they are spelled.
-    """
-    name = f"kanso_{kind}_{hashlib.sha256(source).hexdigest()[:12]}"
-    module = ModuleType(name)
-    module.__file__ = f"<{kind}>"
-    sys.modules[name] = module
-    exec(compile(source, module.__file__, "exec"), module.__dict__)
-    return module
-
-
 def _entry(module: ModuleType, entrypoint: str, base: Any, what: str) -> Any:
     """The one class a strategy file must define, checked before anything is built."""
     found = getattr(module, entrypoint, None)
@@ -1642,9 +1623,9 @@ def _sleeve(request: RunRequest) -> tuple[Any, Any]:
             else (scope.series, scope.flag, tuple(scope.always)),
             capital=request.capital,
             sizing_budget=request.sleeve_budget,
-            max_position_pct=hyp.risk_limits.max_position_pct,
-            max_drawdown_pct=hyp.risk_limits.max_drawdown_pct,
-            max_leverage=hyp.risk_limits.max_leverage,
+            max_position_pct=hyp.limits().max_position_pct,
+            max_drawdown_pct=hyp.limits().max_drawdown_pct,
+            max_leverage=hyp.limits().max_leverage,
             venue_model=undated(request.venue_model),
             # The venue a run fills against is simulated and settles no funding, so the
             # sleeve's balance books it as this extraction does.
@@ -4433,25 +4414,6 @@ def _kill(pid: int) -> None:
     """Kill the child's whole process group; it leads one of its own."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(pid, signal.SIGKILL)
-
-
-def end_with(parent: int) -> None:
-    """In a card, or a stall's certification: end the process the moment `parent` is no
-    longer the one it answers to.
-
-    A card leads its own session so that its watcher can kill it without killing the lane,
-    which also means the lane cannot take it down by dying: a lane killed outright — by the
-    daemon after its grace, by `research stop`'s last resort, by the kernel — leaves the
-    card running, unbudgeted, with its result going nowhere. The kernel hands an orphan to
-    another parent, so the card asks every `PARENT_POLL_S` whose child it is, and exits the
-    moment the answer is not the lane that started it — including at once, when the lane
-    was gone before the card began. It exits without cleaning up, because nothing is left
-    to read what it would have written. A certification child is watched by its lane the
-    same way and ends itself the same way (`kanso.certify.child`).
-    """
-    while os.getppid() == parent:
-        time.sleep(PARENT_POLL_S)
-    os._exit(ORPHANED)
 
 
 def _resident_gb(pid: int) -> float:

@@ -89,6 +89,15 @@ moving toward zero as losing trades are dropped, so `edge_per_trade` is declared
 A resolution that names an unaggregated grain rather than a bar size is treated as the
 finest grain there is — zero length — so a predicate written in durations orders it below
 every bar size.
+
+**A forecast is scored apart.** A hypothesis whose file states a `forecast` block places no
+order, so no objective here can read it: it is scored on its answers by a skill objective
+(`kanso.criteria.skill`), which states the functionals and the target supports it scores in
+its `applies` and is read through `ForecastObjective`. The rule is structural and is
+`applies_to`'s: an objective that states a functional applies to a forecast alone, and one that
+states none to a hypothesis without one, whatever else either predicate says. A forecast's
+difference of two cards is its objective's own, since only it holds the reference both are
+scored against (`difference`).
 """
 
 from __future__ import annotations
@@ -97,7 +106,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
 from math import fsum, sqrt
 from types import MappingProxyType
-from typing import ClassVar, Final, Protocol
+from typing import TYPE_CHECKING, ClassVar, Final, Protocol, cast
 
 from kanso.criteria.quantities import (
     contribution_bps,
@@ -115,8 +124,9 @@ from kanso.criteria.quantities import (
     stdev,
     variances_of_means,
 )
-from kanso.criteria.run import BPS, CardRun
-from kanso.errors import PreconditionError
+from kanso.criteria.run import BPS, CardRun, ForecastRun
+from kanso.errors import PreconditionError, ValidationError
+from kanso.forecast.targets import resolve
 from kanso.schemas import (
     Applies,
     CriteriaItem,
@@ -126,6 +136,9 @@ from kanso.schemas import (
     is_duration,
     parse_duration,
 )
+
+if TYPE_CHECKING:  # pragma: no cover - annotations only
+    from kanso.forecast.reference import Reference
 
 ABSOLUTE: Final = "absolute"
 RELATIVE: Final = "relative"
@@ -180,6 +193,39 @@ class Objective(Protocol):
     ) -> tuple[float, float]:
         """The metric and its standard error: the mean of the folds, and the error of that
         mean read off the window's per-period or per-trade series."""
+        ...
+
+
+class ForecastObjective(Protocol):
+    """One scalar a forecast is optimised against, measured fold-wise on its answers and the
+    reference they are scored against (`kanso.criteria.skill`)."""
+
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def loss(self) -> str:
+        """The loss its skill is struck in, and the one its reference is built for."""
+        ...
+
+    @property
+    def mode(self) -> str: ...
+
+    @property
+    def statistic(self) -> str: ...
+
+    def fold_values(self, run: ForecastRun, reference: Reference) -> tuple[float, ...]:
+        """The statistic on each of the reference's folds, in window order."""
+        ...
+
+    def compute(self, run: ForecastRun, reference: Reference) -> tuple[float, float]:
+        """The metric and its standard error."""
+        ...
+
+    def difference(
+        self, run: ForecastRun, other: ForecastRun, reference: Reference
+    ) -> tuple[float, float]:
+        """`run`'s metric less `other`'s, paired origin by origin, and its error."""
         ...
 
 
@@ -550,7 +596,11 @@ _MARGINAL: Final[Mapping[str, Objective]] = MappingProxyType(
 
 
 def difference(
-    objective: Objective, run: CardRun, other: CardRun, folds: int
+    objective: Objective | ForecastObjective,
+    run: CardRun | ForecastRun,
+    other: CardRun | ForecastRun,
+    folds: int,
+    reference: Reference | None = None,
 ) -> tuple[float, float]:
     """`run`'s statistic less `other`'s, fold by fold and averaged, and the error of that mean:
     `run` scored by the relative objective of `objective`'s statistic with `other` in the
@@ -563,7 +613,24 @@ def difference(
     A difference of two Sharpes is widened for the serial correlation of its own influence
     as well as each run's (`_sharpe_variances`), as a contribution's and an edge's are for
     their differences'.
+
+    Two forecasts' difference is their skill objective's own, against the `reference` both are
+    scored against, which only it can read; a forecast beside a card's run, or a forecast with
+    no reference, is refused.
     """
+    if isinstance(run, ForecastRun) or isinstance(other, ForecastRun):
+        if not (isinstance(run, ForecastRun) and isinstance(other, ForecastRun)):
+            raise ValidationError(
+                f"{objective.id}: a forecast's answers and a card's run are not two readings "
+                "of one objective, so they have no difference"
+            )
+        if reference is None or objective.statistic != "skill":
+            raise ValidationError(
+                f"{objective.id}: two forecasts differ by a skill objective's arithmetic, "
+                "against the reference both are scored against"
+            )
+        return cast("ForecastObjective", objective).difference(run, other, reference)
+    objective = cast("Objective", objective)
     marginal = _MARGINAL[objective.statistic]
     run, other = objective.basis(run), objective.basis(other)
     if objective.statistic != "sharpe":
@@ -600,7 +667,19 @@ def _within_int(bounds: IntBounds, value: int) -> bool:
 
 
 def applies_to(applies: Applies, hyp: Hypothesis, mode: str) -> bool:
-    """Whether every clause the predicate states holds for this hypothesis and mode."""
+    """Whether every clause the predicate states holds for this hypothesis and mode.
+
+    An objective that states `functional` applies to a forecast alone, and one that states
+    none to a hypothesis without a forecast block alone; a forecast's functional is held to
+    the predicate's `functional` and its target's support (`kanso.forecast.targets.resolve`,
+    which refuses a target the catalogue does not hold) to its `support`."""
+    if (applies.functional is None) != (hyp.forecast is None):
+        return False
+    if hyp.forecast is not None:
+        if hyp.forecast.kind not in (applies.functional or ()):
+            return False
+        if applies.support is not None and resolve(hyp.forecast).support not in applies.support:
+            return False
     if applies.mechanism is not None and hyp.mechanism not in applies.mechanism:
         return False
     if applies.objective_mode is not None and applies.objective_mode != mode:

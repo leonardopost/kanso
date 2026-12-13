@@ -1,6 +1,7 @@
 id: embargoed_window
 kind: gate
 stage: cert
+forecasts: also
 books: true
 required: true
 meaningful_when: "The certification window, past the embargo: the objective must stay above zero and keep min_fraction of what research measured. forward_holdout asks the same of the forward window."
