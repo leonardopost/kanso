@@ -14,11 +14,13 @@ import json
 import math
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 
+from kanso.criteria import reality
 from kanso.criteria.run import day_of, midnight_ns
 from kanso.data.closures import US_EQUITY
 from kanso.errors import PreconditionError, ValidationError
@@ -214,6 +216,18 @@ def test_each_fold_weighs_alike_however_many_origins_it_scores() -> None:
     assert weights.sum() == pytest.approx(1.0)
     equal = reference.fold_weights(bars.decisions, np.array([True] * 10 + [False] * 2), window, 2)
     np.testing.assert_allclose(equal[:10], 1 / 10)
+
+
+def test_an_origin_decided_on_a_fold_edge_falls_in_the_later_fold_as_the_reality_check_s() -> None:
+    window = (date(2024, 1, 1), date(2024, 1, 2))
+    edge, hour = midnight_ns(window[1]), 3600 * 10**9
+    decisions = np.array([edge - hour, edge, edge + hour], dtype=np.int64)
+    weights = reference.fold_weights(decisions, np.ones(3, dtype=bool), window, 2)
+    # The spans are [1 Jan, 2 Jan) and [2 Jan, 3 Jan): the instant on the edge opens the second.
+    np.testing.assert_allclose(weights, [1 / 2, 1 / 4, 1 / 4])
+    bounds = (midnight_ns(window[0]), midnight_ns(window[1] + timedelta(days=1)))
+    grid = reality.layout(SimpleNamespace(bounds=bounds, period_ends_ns=decisions), 2)  # type: ignore[arg-type]
+    assert grid is not None and grid.folds == (0, 1, 1)
 
 
 def test_a_fold_that_scores_no_origin_is_refused() -> None:
