@@ -18,9 +18,9 @@ from __future__ import annotations
 import random
 import warnings
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
-from math import sqrt
+from math import ceil, floor, sqrt
 from statistics import NormalDist, variance
 from typing import Any
 
@@ -48,7 +48,7 @@ from kanso.criteria.reality import (
     seed_of,
     stationary,
 )
-from kanso.criteria.run import CardRun
+from kanso.criteria.run import CardRun, midnight_ns
 from tests.criteria.builders import START, at, build_run, context, make_hyp, trade
 
 # --- the objective's arithmetic ------------------------------------------------------------
@@ -134,6 +134,194 @@ def test_a_trade_is_held_by_its_own_fold_s_period() -> None:
     found = atoms("edge_bps", run, grid)
     assert found is not None
     assert found[1].tolist() == [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+
+# --- the lags a grid is read at, the block a check draws, and what they leave alone ---------
+
+
+def fixed_searches() -> list[tuple[str, np.ndarray, np.ndarray | None, Layout]]:
+    """Six fixed searches, each statistic alone and against a run: a contribution of returns
+    that persist, a twelve-fold Sharpe and a per-trade edge of Poisson counts, seeded."""
+    rng = np.random.default_rng(20261213)
+    four = layout(build_run((0.0,) * 60), 4)
+    twelve = layout(build_run((0.0,) * 156), 12)
+    assert four is not None and twelve is not None
+    returns = rng.standard_normal((6, 60))
+    returns[:, 1:] += 0.6 * returns[:, :-1]
+    contribution = returns[:, None, :] * 10.0
+    host = rng.standard_normal((1, 60)) * 10.0
+    sharpe = (rng.standard_normal((5, 156)) * 0.01 + 0.001)[:, None, :]
+    hold = rng.standard_normal((1, 156)) * 0.01
+    count = rng.poisson(1.2, (5, 60)).astype(np.float64)
+    edge = np.stack([rng.standard_normal((5, 60)) * np.sqrt(count) * 10.0, count], axis=1)
+    their_count = rng.poisson(1.0, (1, 60)).astype(np.float64)
+    theirs = np.concatenate(
+        [rng.standard_normal((1, 60)) * np.sqrt(their_count) * 10.0, their_count]
+    )
+    return [
+        ("contribution_bps", contribution, None, four),
+        ("contribution_bps", contribution, host, four),
+        ("sharpe", sharpe, None, twelve),
+        ("sharpe", sharpe, hold, twelve),
+        ("edge_bps", edge, None, four),
+        ("edge_bps", edge, theirs, four),
+    ]
+
+
+FIXED_MEASURES = (
+    (
+        [4.596244158627448, 1.7941567860074599, 3.0860522771742076, -1.0003984745802788],
+        [1.4299277546260596, 2.1001168497373435, 2.262305945392051, 1.8968074533455188],
+    ),
+    (
+        [5.005324794348599, 2.2032374217286117, 3.495132912895359, -0.5913178388591271],
+        [1.6811576884729362, 2.2824089123411495, 2.5185962941560422, 2.272327268084105],
+    ),
+    (
+        [-0.013005165869493407, 0.9868069082947416, 1.366302593511602, 2.6269511908862557],
+        [1.7363912731052613, 1.619878760274613, 1.7817786062792556, 1.6895423209607336],
+    ),
+    (
+        [-2.2308297044026806, -1.2310176302384452, -0.8515219450215857, 0.4091266523530681],
+        [2.54250946655755, 2.459779459942255, 2.62313667061291, 2.347015803812299],
+    ),
+    (
+        [-2.5941977387396924, 1.2277732728932536, 0.5454038609862709, 0.01195045515215154],
+        [1.2501806136784934, 1.4842110147379195, 1.1925508929689854, 1.1140736461417224],
+    ),
+    (
+        [-1.4956782041287031, 2.326292807504243, 1.6439233955972608, 1.1104699897631412],
+        [1.9700424536531382, 2.0181337724273307, 1.740133778721972, 1.867933489313171],
+    ),
+)
+"""The first four rows' estimates and errors of each fixed search, read before a grid carried
+lags."""
+
+FIXED_CHECKS = (
+    (0.5276381909547738, 3.159288370369233, 4, 9, 21.666842685412217, 1.1598081922003316),
+    (0.011049291699283413, 3.8500181337709347, 4, 1, 21.666842685412217, 1.1598081922003316),
+    (0.6482412060301508, 2.475650400088821, 4, 9, 21.0802494670828, 1.1653793412649984),
+    (0.02352183824525294, 3.3159320411324855, 4, 1, 21.0802494670828, 1.1653793412649984),
+    (0.6030150753768844, 2.3951964410057505, 6, 10, 142.81652639999538, 1.0076302555213594),
+    (0.007286401549388052, 3.0729834552096307, 6, 1, 142.81652639999538, 1.0076302555213594),
+    (0.7688442211055276, 2.5016008261074707, 6, 12, 122.00415948765308, 1.0215300268536194),
+    (0.024645987617586004, 3.0529252813910985, 6, 1, 122.00415948765308, 1.0215300268536194),
+    (0.678391959798995, 2.407826026638637, 4, 9, 47.16744227944768, 1.0322921009623884),
+    (0.03362215169795059, 3.136157983482231, 4, 1, 47.16744227944768, 1.0322921009623884),
+    (0.7889447236180904, 2.4699702451835885, 4, 9, 48.237201010483126, 1.029206502598274),
+    (0.04964799639608002, 3.4150130204284657, 4, 1, 48.237201010483126, 1.029206502598274),
+)
+"""Each fixed search's check of a subject at t 1.5 with no unstored draw and with forty, at 0.95
+over 199 resamples: its probability, bar, block, tail, independent periods and widest widening,
+read before a check took a block."""
+
+
+@pytest.mark.parametrize("index", range(6))
+def test_no_lags_and_no_block_read_every_statistic_as_before_either_existed(index: int) -> None:
+    """Every estimate, error and check of the fixed searches is the value read before a grid
+    carried lags or a check took a block — to 1e-12, since two hosts' matrix products may
+    round a last bit apart, and counts exactly — and a check that names the cube root of its
+    periods is the check that names no block, to the last bit."""
+    statistic, own, against, grid = fixed_searches()[index]
+    estimates, errors = measure(statistic, own, against, grid)
+    assert estimates[:4].tolist() == pytest.approx(FIXED_MEASURES[index][0], rel=1e-12)
+    assert errors[:4].tolist() == pytest.approx(FIXED_MEASURES[index][1], rel=1e-12)
+    for offset, unstored in enumerate((0, 40)):
+        found = reality_check(
+            statistic, own, against, grid, 1.5, unstored, 0.95, seed=7 + index, resamples=199
+        )
+        probability, bar, block, tail, effective, widest = FIXED_CHECKS[2 * index + offset]
+        assert (found.block, found.tail, found.seed, found.resamples) == (
+            block,
+            tail,
+            7 + index,
+            199,
+        )
+        assert [found.probability, found.bar, found.effective, found.widest] == pytest.approx(
+            [probability, bar, effective, widest], rel=1e-12
+        )
+        named = reality_check(
+            statistic,
+            own,
+            against,
+            grid,
+            1.5,
+            unstored,
+            0.95,
+            seed=7 + index,
+            resamples=199,
+            block=block_length(own.shape[-1]),
+        )
+        assert named == found
+
+
+@pytest.mark.parametrize("index", range(6))
+def test_a_grid_s_lags_read_each_long_run_factor_at_the_worst_of_them(index: int) -> None:
+    """A ladder moves no estimate, and every error it reads is the largest its lags read one
+    at a time — each lag held to a row's periods less one, a per-trade edge's to the periods
+    that closed a trade — while a whole-window row read at its customary lag named is the row
+    read at none, to the last bit."""
+    statistic, own, against, grid = fixed_searches()[index]
+    periods = own.shape[-1]
+    customary = floor(4 * (periods / 100) ** (2 / 9))
+    estimates, errors = measure(statistic, own, against, grid)
+    ladder = (customary + 5, 2, periods // 4, 10 * periods)
+    each = [measure(statistic, own, against, replace(grid, lags=(lag,)))[1] for lag in ladder]
+    laddered, widest = measure(statistic, own, against, replace(grid, lags=ladder))
+    assert laddered.tolist() == estimates.tolist()
+    assert widest.tolist() == np.max(each, axis=0).tolist()
+    assert widest.tolist() != errors.tolist()
+    if statistic != "edge_bps":
+        named = measure(statistic, own, against, replace(grid, lags=(customary,)))
+        assert named[1].tolist() == errors.tolist()
+
+
+@dataclass(frozen=True)
+class Origins:
+    """A forecast's decision instants as a grid reads its periods: the window's bounds and the
+    instant of each origin, in order — no run, no returns."""
+
+    bounds: tuple[int, int]
+    period_ends_ns: tuple[int, ...]
+
+
+def origins(periods: int, folds: int, short: float = 0.0) -> Origins:
+    """`periods` decision instants a day apart at 20:00 UTC in a window of `folds` equal spans,
+    the second span lacking `short` of its days — sessions the calendar opened and the catalog
+    left empty — so its fold holds fewer origins than the others."""
+    per = ceil(periods / (folds - short))
+    span = per * folds
+    days = [day for day in range(span) if not per <= day < per + round(short * per)][:periods]
+    ends = tuple(at(START + timedelta(days=day), 20) for day in days)
+    return Origins((midnight_ns(START), midnight_ns(START + timedelta(days=span))), ends)
+
+
+def test_a_grid_is_laid_out_from_anything_with_bounds_and_period_ends() -> None:
+    """A run's grid and the grid of its bounds and period ends alone are one grid, and a window
+    whose second fold lost six of its ten days holds four origins there."""
+    run = build_run((0.0,) * 61)
+    assert layout(Origins(run.bounds, run.period_ends_ns), 4) == layout(run, 4)
+    grid = layout(origins(34, 4, short=0.6), 4)
+    assert grid is not None
+    assert grid.counts == (10, 4, 10, 10) and grid.lags == ()
+    assert replace(grid, lags=(10, 9)).counts == grid.counts
+
+
+def test_a_check_draws_blocks_of_the_mean_length_it_is_given() -> None:
+    """A named block is the one the draws and the widening are read at: over 250 periods of
+    returns that persist as an AR(1) at 0.8, blocks of 28 carry more of the dependence than
+    the cube root's 7, so the widening is smaller, and the draws are others."""
+    grid = layout(build_run((0.0,) * 250), 4)
+    assert grid is not None
+    own = a_search(np.random.default_rng(2), "ar8", 0.0, 30, 250)[:, None, :] * 10.0
+    cube = reality_check("contribution_bps", own, None, grid, 2.0, 0, 0.95, seed=3, resamples=199)
+    long = reality_check(
+        "contribution_bps", own, None, grid, 2.0, 0, 0.95, seed=3, resamples=199, block=28
+    )
+    assert (cube.block, long.block) == (7, 28)
+    assert 1.0 < long.widest < cube.widest
+    assert long.effective == cube.effective, "the independent periods are the window's"
+    assert long.bar != cube.bar
 
 
 # --- the draws ------------------------------------------------------------------------------

@@ -86,6 +86,14 @@ a hundredth. Where the windows hold fewer than
 widening carries the dependence, and the gate does not resample them (`effective`); nor a
 window of fewer periods than that.
 
+**The lags and the block are the caller's.** Every error is read at the customary Newey–West
+lag unless the grid names a ladder of lags (`Layout.lags`): then each long-run factor a
+statistic reads is the worst of the ladder's (`quantities.long_run_factor`), on the identity
+resample and on every resample alike, so the subject and its null are studentized by one rule.
+A check draws blocks of mean length the cube root of the window unless its caller names a block,
+which the widening is then read at too, and which the seed carries. No trading objective names
+either, and each reads exactly what it read before either could be named.
+
 The draws are seeded from the subject and the rows (`seed_of`), so the lane's precheck, the
 certification child and the certificate read one null to the last bit, and the evidence
 reproduces.
@@ -99,7 +107,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from math import ceil, log10, sqrt
 from statistics import NormalDist
-from typing import Final
+from typing import Final, Protocol
 
 import numpy as np
 from numpy.typing import NDArray
@@ -114,6 +122,7 @@ __all__ = [
     "UNSTORED_ROWS",
     "Checked",
     "Layout",
+    "Periods",
     "atoms",
     "block_length",
     "layout",
@@ -153,12 +162,16 @@ Array = NDArray[np.float64]
 @dataclass(frozen=True)
 class Layout:
     """How a grid's periods fall into its folds: the fold of each period, in the order the
-    periods closed; how many periods each fold holds; and each fold's periods per year, which
-    annualise a fold's Sharpe as `periods_per_year` does on the fold."""
+    periods closed; how many periods each fold holds; each fold's periods per year, which
+    annualise a fold's Sharpe as `periods_per_year` does on the fold; and the lags every
+    long-run factor on the grid is read at, the worst of them (`quantities.long_run_factor`) —
+    none, the default, for the customary lag, which is what every trading objective reads, and
+    a forecast's ladder for its skill, set by its caller from the horizons and the origins."""
 
     folds: tuple[int, ...]
     counts: tuple[int, ...]
     annualise: tuple[float, ...]
+    lags: tuple[int, ...] = ()
 
     @property
     def onehot(self) -> Array:
@@ -168,10 +181,23 @@ class Layout:
         return found
 
 
-def layout(run: CardRun, folds: int) -> Layout | None:
+class Periods(Protocol):
+    """What a grid is laid out from: a window's half-open instant span `[opens, closes)` and the
+    instant each of its periods ended, in order — a card's run (`CardRun`), or a forecast's
+    origins, each period ending at its decision instant."""
+
+    @property
+    def bounds(self) -> tuple[int, int]: ...
+
+    @property
+    def period_ends_ns(self) -> Sequence[int]: ...
+
+
+def layout(run: Periods, folds: int) -> Layout | None:
     """The layout of `run`'s periods in `folds` equal calendar spans of its window, cut as
     `CardRun.folds` cuts them, or `None` where a resample could not keep it: a period ending
-    outside every fold, or a fold holding no period, which no position could stand for."""
+    outside every fold, or a fold holding no period, which no position could stand for. The
+    layout reads the customary lag; a caller that reads a ladder sets `lags` on it."""
     opens, closes = run.bounds
     span = closes - opens
     edges = [opens + (span * i) // folds for i in range(folds + 1)]
@@ -263,26 +289,37 @@ def _variance(x: Array) -> Array:
     return np.asarray(np.einsum("...i,...i->...", d, d) / max(count - 1, 1))
 
 
-def _long_run(d: Array, lengths: NDArray[np.intp]) -> Array:
+def _long_run(d: Array, lengths: NDArray[np.intp], ladder: tuple[int, ...]) -> Array:
     """`quantities.long_run_factor` of each row, from its deviations `d` — zero past the row's
-    own length `lengths`, its periods packed first — at the row's own Newey–West lag."""
+    own length `lengths`, its periods packed first — at the row's own Newey–West lag, or, given
+    a `ladder`, at the worst of its lags, each held to at most the row's length less one.
+
+    Each lag's cross-products are taken once and weighted for every lag of the ladder that
+    reaches it, in the order the customary lag alone sums them, so an empty ladder is the
+    customary arithmetic to the last bit."""
     base = np.einsum("...i,...i->...", d, d)
-    lags = np.maximum(np.minimum(lengths - 1, np.floor(4 * (lengths / 100) ** (2 / 9))), 0).astype(
-        np.intp
-    )
-    weighted = np.zeros_like(base)
-    for lag in range(1, int(lags.max(initial=0)) + 1):
-        weight = np.where(lag <= lags, 1 - lag / (lags + 1), 0.0)
-        weighted += weight * np.einsum("...i,...i->...", d[..., lag:], d[..., :-lag])
-    factor = np.where(base > 0, 1 + 2 * weighted / np.where(base > 0, base, 1.0), 1.0)
+    chosen = ladder or (np.floor(4 * (lengths / 100) ** (2 / 9)),)
+    held = [np.maximum(np.minimum(lengths - 1, lag), 0).astype(np.intp) for lag in chosen]
+    deepest = max(int(lags.max(initial=0)) for lags in held)
+    products = [
+        np.einsum("...i,...i->...", d[..., lag:], d[..., :-lag]) for lag in range(1, deepest + 1)
+    ]
+    factor = np.full_like(base, -np.inf)
+    for lags in held:
+        weighted = np.zeros_like(base)
+        for lag in range(1, int(lags.max(initial=0)) + 1):
+            weight = np.where(lag <= lags, 1 - lag / (lags + 1), 0.0)
+            weighted += weight * products[lag - 1]
+        each = np.where(base > 0, 1 + 2 * weighted / np.where(base > 0, base, 1.0), 1.0)
+        factor = np.maximum(factor, each)
     return np.where(lengths < 3, 1.0, np.maximum(factor, 1.0))
 
 
-def _whole_long_run(x: Array) -> Array:
-    """`long_run_factor` of every row of `x` over all its periods."""
+def _whole_long_run(x: Array, ladder: tuple[int, ...]) -> Array:
+    """`long_run_factor` of every row of `x` over all its periods, at `ladder`'s lags."""
     count = x.shape[-1]
     d = x - x.mean(axis=-1, keepdims=True)
-    return _long_run(d, np.full(x.shape[:-1], count, dtype=np.intp))
+    return _long_run(d, np.full(x.shape[:-1], count, dtype=np.intp), ladder)
 
 
 def _contribution(own: Array, against: Array | None, grid: Layout) -> tuple[Array, Array]:
@@ -295,7 +332,7 @@ def _contribution(own: Array, against: Array | None, grid: Layout) -> tuple[Arra
     if against is not None:
         values = values - against[0] @ onehot / counts
         series = series - against[0]
-    spread = _variance(series) * _whole_long_run(series)
+    spread = _variance(series) * _whole_long_run(series, grid.lags)
     return values.mean(axis=-1), np.sqrt(spread * float(np.sum(1.0 / counts))) / len(counts)
 
 
@@ -332,7 +369,7 @@ def _sharpe_variances(x: Array, ratios: Array, spread: Array, grid: Layout) -> A
     annualise = np.asarray(grid.annualise)
     d = x - x.mean(axis=-1, keepdims=True)
     skewness, kurtosis, varies = _shape(d)
-    factor = _long_run(d, np.full(x.shape[:-1], x.shape[-1], dtype=np.intp))
+    factor = _long_run(d, np.full(x.shape[:-1], x.shape[-1], dtype=np.intp), grid.lags)
     normal = 1 + ratios**2 / 2
     shaped = 1 - skewness[..., None] * ratios + (kurtosis[..., None] - 1) / 4 * ratios**2
     chosen = np.where(varies[..., None] & (shaped > 0), shaped, normal)
@@ -364,7 +401,7 @@ def _sharpe(own: Array, against: Array | None, grid: Layout) -> tuple[Array, Arr
     rho = np.where(
         paired, (dx * dh).sum(axis=-1) / max(periods - 1, 1) / np.where(paired, sx * sh, 1.0), 0.0
     )
-    factor = np.maximum(_whole_long_run(x), _whole_long_run(h)[0])
+    factor = np.maximum(_whole_long_run(x, grid.lags), _whole_long_run(h, grid.lags)[0])
     counts = np.asarray(grid.counts, dtype=np.float64)
     a, b = ratios, theirs_ratios
     rho_k = rho[..., None]
@@ -397,9 +434,9 @@ def _influences(
     return values, influence, traded[..., folds]
 
 
-def _packed_spread(series: Array, kept: NDArray[np.bool_]) -> Array:
-    """`variances_of_means`' spread — the variance times the long-run factor — of each row's
-    series over its `kept` periods alone, taken in order as one series."""
+def _packed_spread(series: Array, kept: NDArray[np.bool_], ladder: tuple[int, ...]) -> Array:
+    """`variances_of_means`' spread — the variance times the long-run factor at `ladder`'s lags
+    — of each row's series over its `kept` periods alone, taken in order as one series."""
     lengths = kept.sum(axis=-1)
     safe = np.maximum(lengths, 1)
     centre = np.where(kept, series, 0.0).sum(axis=-1) / safe
@@ -408,7 +445,7 @@ def _packed_spread(series: Array, kept: NDArray[np.bool_]) -> Array:
         order = np.argsort(~kept, axis=-1, kind="stable")
         d = np.take_along_axis(d, order, axis=-1)
     variance = np.einsum("...i,...i->...", d, d) / np.maximum(lengths - 1, 1)
-    return np.where(lengths > 1, variance, 0.0) * _long_run(d, lengths)
+    return np.where(lengths > 1, variance, 0.0) * _long_run(d, lengths, ladder)
 
 
 def _edge(own: Array, against: Array | None, grid: Layout) -> tuple[Array, Array]:
@@ -423,7 +460,7 @@ def _edge(own: Array, against: Array | None, grid: Layout) -> tuple[Array, Array
         values = values - theirs
         influence = np.where(traded, influence, 0.0) - np.where(their_traded, their_influence, 0.0)
         traded = traded | their_traded
-    spread = _packed_spread(influence, traded)
+    spread = _packed_spread(influence, traded, grid.lags)
     weights = (traded @ grid.onehot > 0) / counts
     return values.mean(axis=-1), np.sqrt(spread * weights.sum(axis=-1)) / count
 
@@ -514,12 +551,15 @@ def reality_check(
     level: float,
     seed: int,
     resamples: int = RESAMPLES,
+    block: int | None = None,
 ) -> Checked:
     """The reality check of a subject whose t is `observed`, among the rows `own` — itself one
-    of them — with `unstored` more trials priced as draws of the rows' null (module docstring).
+    of them — with `unstored` more trials priced as draws of the rows' null (module docstring),
+    its resamples' blocks of mean length `block`, or the cube root of the periods
+    (`block_length`) where none is named.
     """
     periods = own.shape[-1]
-    block = block_length(periods)
+    block = block_length(periods) if block is None else block
     estimates, errors, drawn = _resampled(statistic, own, against, grid, block, seed, resamples)
     held = persistence(statistic, own, against, block)
     deviations = held.widened(estimates - PLUGINS[statistic](own, against, grid), drawn)
