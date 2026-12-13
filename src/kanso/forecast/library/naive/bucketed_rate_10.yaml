@@ -1,0 +1,8 @@
+id: bucketed_rate_10
+description: "The event share among the origins whose outcome is known at the decision instant and whose scale lies in today's decile of their scales, smoothed as (events + 1/2) / (count + 1)."
+functionals: [probability]
+supports: [binary]
+reads: [history, scale]
+params:
+  buckets: 10
+impl: kanso.forecast.naive.bucketed_rate

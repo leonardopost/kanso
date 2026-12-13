@@ -337,6 +337,124 @@ def test_a_path_event_from_the_decision_price_reads_the_origin_s_slots_after_the
     assert_values(up.y[:3, 0], [1, 0, 0])
 
 
+DAILY = [
+    ("realised_variance", {"grid": "10m", "gap": True, "span": "day"}),
+    ("realised_variance", {"grid": "10m", "gap": True, "span": "through"}),
+    ("realised_variance", {"grid": "10m", "gap": False, "span": "day"}),
+    ("log_return", {"span": "day"}),
+    ("log_return", {"span": "through"}),
+    ("gap", {"power": 1}),
+    ("gap", {"power": 2}),
+    ("range", {}),
+]
+
+
+def test_a_daily_target_s_day_values_are_each_session_s_own_value() -> None:
+    rv = [variance(prices) for prices in GRID_10M]
+    ranges = [
+        LN(h / low) ** 2 / PARKINSON for h, low in ((103, 85), (107, 100), (104, 92), (96, 88))
+    ]
+    expected = {
+        ("realised_variance", True): [r + g**2 for r, g in zip(rv, GAPS, strict=True)],
+        ("realised_variance", False): rv,
+        ("log_return", None): [NAN, LN(104 / 98.5), LN(93 / 104), LN(95 / 93)],
+        ("gap", 1): GAPS,
+        ("gap", 2): [g**2 for g in GAPS],
+        ("range", None): ranges,
+    }
+    for quantity, params in DAILY:
+        item = target(quantity, params)
+        values = targets.day_values(item, HAND)
+        key = params.get("gap", params.get("power"))
+        assert_values(values, expected[(quantity, key)])
+        outcomes = targets.compute(item, HAND).y
+        for column, h in enumerate(item.horizons):
+            ahead = [
+                sum(values[s + 1 : s + h + 1]) if params.get("span") == "through" else values[s + h]
+                for s in range(HAND.sessions - h)
+            ]
+            assert_values(outcomes[: HAND.sessions - h, column], ahead)
+
+
+@pytest.mark.parametrize(
+    ("quantity", "params", "functional"),
+    [
+        ("log_return", {"span": "day", "from": "decision_price"}, "mean"),
+        ("log_return", {"span": "through", "from": "decision_price"}, "mean"),
+        ("path_event", {"direction": "down", "threshold": 0.1}, "probability"),
+        ("signal", {"name": SIGNAL[0], "field": SIGNAL[1], "support": "real"}, "mean"),
+    ],
+)
+def test_an_outcome_that_reads_its_origin_or_a_decision_has_no_day_values(
+    quantity: str, params: dict[str, Any], functional: str
+) -> None:
+    item = target(quantity, params, functional=functional, signals=(SIGNAL[0],))
+    assert not targets.daily(item)
+    with pytest.raises(ValueError, match="no daily series"):
+        targets.day_values(item, HAND)
+    assert all(targets.daily(target(quantity, params)) for quantity, params in DAILY)
+
+
+def test_a_session_is_decided_where_it_holds_a_bar_by_its_decision_instant() -> None:
+    quote = (100.0, 100.0, 100.0, 100.0)
+    # Six five-minute slots decided ten minutes before the close: slots 0 to 3 end by then.
+    bars = panel(
+        [[quote] * 6, [None] * 4 + [quote] * 2, None, [quote] + [None] * 5, [quote] * 6],
+        lengths=[6] * 5,
+    )
+    assert targets.decided(bars).tolist() == [True, False, False, True, True]
+    held = cut(bars, int(bars.decisions[3]))
+    assert targets.decided(held).tolist() == [True, False, False, True, False]
+
+
+def test_a_path_event_s_excursion_is_the_log_of_its_extreme_over_its_base() -> None:
+    down = target(
+        "path_event",
+        {"direction": "down", "threshold": 0.1},
+        horizons=(1, 2, 3),
+        functional="probability",
+    )
+    found = targets.excursion(down, HAND)
+    assert_values(
+        found.y,
+        [
+            [LN(100 / 98.5), LN(92 / 98.5), LN(88 / 98.5)],
+            [LN(92 / 104), LN(88 / 104), NAN],
+            [LN(88 / 93), NAN, NAN],
+            [NAN] * 3,
+        ],
+    )
+    event = targets.compute(down, HAND)
+    np.testing.assert_array_equal(found.stamps, event.stamps)
+    shown = ~np.isnan(found.y)
+    assert ((found.y[shown] <= LN(0.9)) == (event.y[shown] == 1)).all()
+    up = target(
+        "path_event",
+        {"direction": "up", "threshold": 0.05, "from": "decision_price"},
+        horizons=(1,),
+        functional="probability",
+    )
+    assert_values(targets.excursion(up, HAND).y[:3, 0], [LN(107 / 99), LN(107 / 104), LN(99 / 96)])
+    decided = target(
+        "path_event",
+        {"direction": "down", "threshold": 0.1, "from": "decision_price"},
+        horizons=(1,),
+        functional="probability",
+    )
+    assert_values(targets.excursion(decided, HAND).y[0, 0], LN(85 / 99))
+    with pytest.raises(ValueError, match="range reads no path"):
+        targets.excursion(target("range", {}), HAND)
+
+
+def test_the_scale_s_variance_is_each_session_s_on_five_minutes_with_the_gap() -> None:
+    item = target("realised_variance", {"grid": "5m", "gap": True, "span": "day"})
+    value, partial = targets.scale_variance(HAND)
+    assert_values(value, targets.day_values(item, HAND))
+    outcomes = targets.compute(item, HAND)
+    assert outcomes.partial is not None
+    assert_values(partial, outcomes.partial)
+
+
 def test_a_signal_is_read_as_of_each_target_session_s_decision() -> None:
     read = Signal(
         values=np.array([1.5, NAN, -2.0, 4.0]),
@@ -908,6 +1026,8 @@ def cut_instant(bars: Bars, data: st.DataObject) -> int:
     return int(data.draw(st.sampled_from(instants))) + data.draw(st.sampled_from([-1, 0, 1]))
 
 
+FROMS = ["origin_close", "decision_price"]
+
 QUANTITIES = st.sampled_from(
     [
         ("realised_variance", {"grid": grid, "gap": with_gap, "span": span}, "mean")
@@ -972,3 +1092,37 @@ def test_the_scale_over_a_panel_cut_at_any_instant_agrees_with_the_whole_where_d
     decided = bars.decisions <= instant
     np.testing.assert_array_equal(held[decided], whole[decided])
     assert np.isnan(held[~decided]).all()
+
+
+@settings(max_examples=150)
+@given(random_bars(), st.sampled_from(DAILY), st.data())
+def test_a_day_value_over_a_panel_cut_after_its_session_closed_is_the_whole_s(
+    bars: Bars, quantity: tuple[str, dict[str, Any]], data: st.DataObject
+) -> None:
+    """A naive forecaster reads the day values of the sessions closed by its decision."""
+    item = target(*quantity, horizons=(1, 2, 3))
+    instant = cut_instant(bars, data)
+    whole, held = targets.day_values(item, bars), targets.day_values(item, cut(bars, instant))
+    closed = bars.closes <= instant
+    np.testing.assert_array_equal(held[closed], whole[closed])
+    shown = ~np.isnan(held)
+    np.testing.assert_array_equal(held[shown], whole[shown])
+
+
+@settings(max_examples=150)
+@given(random_bars(), st.sampled_from(["down", "up"]), st.data())
+def test_an_excursion_over_a_panel_cut_at_any_instant_agrees_with_the_whole_where_known(
+    bars: Bars, direction: str, data: st.DataObject
+) -> None:
+    item = target(
+        "path_event",
+        {"direction": direction, "threshold": 0.05, "from": data.draw(st.sampled_from(FROMS))},
+        horizons=(1, 2, 3),
+        functional="probability",
+    )
+    instant = cut_instant(bars, data)
+    whole, held = targets.excursion(item, bars), targets.excursion(item, cut(bars, instant))
+    shown = ~np.isnan(held.y)
+    np.testing.assert_array_equal(held.y[shown], whole.y[shown])
+    known = ~np.isnan(whole.y) & (whole.stamps <= instant)
+    assert not np.isnan(held.y[known]).any()

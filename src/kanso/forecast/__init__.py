@@ -13,7 +13,14 @@ extension's:
 * `panel` — the decision panel a forecaster reads: the sessions and their decision instants off
   the target's calendar, every instrument placed on the target's slots by `ts_init` in the share
   basis of the panel's first session, the daily bars and signals as of each decision instant, and
-  the target's stream checked against the calendar.
+  the target's stream checked against the calendar;
+* `naive` — the naive library (`library/naive/`): the same-information forecasters every forecast
+  is scored against, each member's arithmetic, which members a target admits and which a window
+  makes eligible, and the strongest-naive rule that picks the bar per horizon after the fact under
+  the objective's own weights;
+* `reference` — a run's reference: the outcomes, every offered member's forecasts, the scored set
+  and its fold weights, and the strongest member and its loss per horizon, read once from a panel
+  and turned into canonical bytes and back.
 
 What runs it is the package's too, apart from the engine:
 
