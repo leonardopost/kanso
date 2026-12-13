@@ -1,24 +1,27 @@
 # The US equity market's early closes, as 1m bars measured them and as the exchanges published them.
 #
-# Measured on 2026-12-13. A session closed early when its regular trading ended by 13:00 New
-# York, and the bars say so: the trading of the afternoon is missing. Each session from
-# 2003-09-10 to 2026-12-11 was read from one series of 1m aggregates from Massive's REST API,
+# Measured on 2026-12-13. A session closed early when its regular session ended at 13:00 New
+# York, and the bars say so: the volume of its afternoon falls to a small part of a full
+# day's. Each session from 2003-09-10 to 2026-12-11 was read from one series of 1m aggregates
+# from Massive's REST API,
 # GET /v2/aggs/ticker/T/range/1/minute/A/B?adjusted=false&sort=asc&limit=50000 with every
 # `next_url` followed as served. A row's `t` is the instant its minute opened, in milliseconds,
-# and is read on the New York clock. For each session:
+# and is read on the New York clock; its `v` is summed as served, and a sum is given to the
+# six decimals SPY's volumes carry from 2026-02-23 (below). For each session:
 #
 #   volume_0930_1300   the volume of the bars opening 09:30 to 12:59
 #   volume_1315_1600   the volume of the bars opening 13:15 to 15:59
 #   late_share         volume_1315_1600 / (volume_0930_1300 + volume_1315_1600)
 #
-# The 13:00 bar holds an early close's closing cross, and a print reported in the minutes
-# after it is no trading, so neither counts. A liquid series (SPY, INTC, SOXL) calls a session
-# early when its late_share is under 0.10. IGW, the only series held for 2003-2010, trades too
-# thinly for that: a full day's late_share fell to 0.0142 there, so IGW calls a session early
-# when no bar of it opened from 13:15 to 15:59. The [spans] block gives, for each span, the
-# rule, the sessions read, and how far apart the two kinds of session fell: the largest
-# late_share and the latest last bar of an early close beside the smallest and earliest of a
-# full day. last_bar_before_1300 is when the last bar opening before 13:00 ended, and
+# The 13:00 bar holds an early close's closing cross, and neither it nor the bars opening
+# 13:01 to 13:14 count: the window's start, 13:15, was set on 2026-11-27 (below). A liquid
+# series (SPY, INTC, SOXL) calls a session early when its late_share is under 0.10. IGW, the
+# only series held for 2003-2010, trades too thinly for that: a full day's late_share fell to
+# 0.0142 there, so IGW calls a session early when no bar of it opened from 13:15 to 15:59. The
+# [spans] block gives, for each span, the rule, the sessions read, and how far apart the two
+# kinds of session fell: the largest late_share and the latest last bar of an early close
+# beside the smallest and earliest of a full day, each of the two with the first session it
+# fell on. last_bar_before_1300 is when the last bar opening before 13:00 ended, and
 # last_bar_0930_1600 when the last bar opening from 09:30 to 15:59 ended.
 #
 # The series, the requests that served them and when they were answered:
@@ -47,12 +50,27 @@
 # INTC from 2010-11-01 to 2023-12-29 (one request a calendar month, 158 pages, answered
 # 2026-11-16) and SOXL from 2022-11-01 to 2026-11-25 (one request a calendar month, 49 pages,
 # answered 2026-11-30). Each calls exactly the sessions below early over the days it holds.
-# Read by IGW's rule instead, every liquid series calls the same sessions early but one:
-# 2026-11-27, on which SPY printed 1,457,961 shares in bars opening 13:15 to 15:59, 4.6% of the
-# session's, where no early close before it printed any. The exchanges' list recorded on
-# 2026-09-26 (us_equity_sessions.txt, [upcoming]) named 2026-11-27 an early close.
+# Read by IGW's rule instead, every liquid series calls the same sessions early over the days
+# it holds, but for SPY's 2026-11-27.
 #
-# No series was held for the sessions in [unmeasured]: IGW's minutes end on 2010-10-14 and
+# SPY's minutes changed on 2026-02-23: every session from then carries fractional volumes,
+# to six decimals at most, and no session before it carries one. Before it, an early close's
+# minutes after the 13:00 bar were empty to 16:00: on SPY's early closes of 2024-12-24,
+# 2025-07-03, 2025-11-28 and 2025-12-24 no bar opened from 13:01 to 15:59, and 28, 38, 49 and
+# 46 bars opened from 16:00 to 16:59. On 2026-11-27, the one early close measured since, 177
+# bars opened from 13:01 to 15:59, the trading after its close. Those opening 13:15 to 15:59
+# hold 1,457,961.537586 shares, 4.6% of the session's, and those opening 13:01 to 13:14
+# 3,330,233.274883 more: read from 13:01, its late_share is 0.1536, above the cut, and read
+# from 13:15 it is under it. The window's start was set at 13:15 on that one session. The
+# exchanges' list recorded on 2026-09-26 (us_equity_sessions.txt, [upcoming]) named
+# 2026-11-27 an early close.
+#
+# Before 2026-11-27, no early close in any series held printed a bar opening from 13:10 to
+# 15:59: IGW's 2006-11-24 printed three opening 13:01 to 13:09, SPY's 2014-07-03 three opening
+# 13:01 to 13:03 and INTC's that day one at 13:01; on every other, the last bar before 16:00
+# opened at 13:00, the closing cross, or before.
+#
+# No 1m series was held for the sessions in [unmeasured]: IGW's minutes end on 2010-10-14 and
 # INTC's begin on 2010-11-01. They are read as full days, and no published rule names one.
 #
 # [upcoming] is the vendor's list of the closures and early closes the exchanges have
@@ -63,12 +81,12 @@
 # [upcoming] the endpoint's.
 
 [spans]
-first,last,series,rule,sessions,early,early_late_share_max,early_last_bar_max,full_late_share_min,full_last_bar_min
-2003-09-10,2010-10-14,IGW,no_late_bar,1788,15,0.0000,13:10,0.0142,15:27
-2010-11-01,2010-12-31,INTC,late_share,43,1,0.0000,13:01,0.2808,16:00
-2011-01-03,2023-12-29,SPY,late_share,3270,27,0.0000,13:04,0.2752,16:00
-2024-01-02,2024-12-12,SOXL,late_share,240,2,0.0000,13:01,0.1976,16:00
-2024-12-13,2026-12-11,SPY,late_share,500,5,0.0460,16:00,0.2630,16:00
+first,last,series,rule,sessions,early,early_late_share_max,early_last_bar_max,full_late_share_min,full_late_share_min_on,full_last_bar_min,full_last_bar_min_on
+2003-09-10,2010-10-14,IGW,no_late_bar,1788,15,0.0000,13:10,0.0142,2008-02-26,15:27,2004-05-20
+2010-11-01,2010-12-31,INTC,late_share,43,1,0.0000,13:01,0.2808,2010-11-12,16:00,2010-11-01
+2011-01-03,2023-12-29,SPY,late_share,3270,27,0.0000,13:04,0.2752,2014-08-15,16:00,2011-01-03
+2024-01-02,2024-12-12,SOXL,late_share,240,2,0.0000,13:01,0.1976,2024-08-14,16:00,2024-01-02
+2024-12-13,2026-12-11,SPY,late_share,500,5,0.0460,16:00,0.2630,2025-07-16,16:00,2024-12-13
 
 [measured]
 date,series,last_bar_before_1300,last_bar_0930_1600,volume_0930_1300,volume_1315_1600,late_share
@@ -121,7 +139,7 @@ date,series,last_bar_before_1300,last_bar_0930_1600,volume_0930_1300,volume_1315
 2025-07-03,SPY,13:00,13:01,43261027,0,0.0000
 2025-11-28,SPY,13:00,13:01,36854327,0,0.0000
 2025-12-24,SPY,13:00,13:01,33994510,0,0.0000
-2026-11-27,SPY,13:00,16:00,30221797,1457961,0.0460
+2026-11-27,SPY,13:00,16:00,30221797.485295,1457961.537586,0.0460
 
 [unmeasured]
 date

@@ -51,7 +51,7 @@ From there to 2027-09-06 they are the early closes the exchanges have published.
 follows the exchanges' rule: the day after Thanksgiving, Christmas Eve and July 3, each where
 it is a session, and 2003-12-26, the Friday after Christmas that year.
 `tests/data/catalog/fixtures/us_equity_early_closes.txt` records each with the series and
-requests that measured it, the sessions no series was held for, and the published list.
+requests that measured it, the sessions no 1m series was held for, and the published list.
 `close_at` has no answer outside the span on file, on a day the market did not open, or for
 a calendar that holds no hours, so a decision timed off a close is refused there rather than
 guessed.
@@ -89,7 +89,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
-from types import MappingProxyType
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
@@ -115,6 +114,7 @@ class Calendar:
     in words, so whatever reports a closure can say where it came from. `hours` is the
     regular session's open and close on a full day, in the zone, and `early_closes` the
     days it closed sooner, each with its close; a calendar without hours times no close.
+    A calendar pickles and copies whole, so it crosses to a child process as it stands.
     """
 
     authority: str
@@ -124,9 +124,7 @@ class Calendar:
     weekend: frozenset[int]
     closures: frozenset[date]
     hours: tuple[time, time] | None = None
-    early_closes: Mapping[date, time] = field(
-        default_factory=lambda: MappingProxyType({}), hash=False
-    )
+    early_closes: Mapping[date, time] = field(default_factory=dict, hash=False)
 
     def closed(self, day: date) -> bool:
         """Whether the market was closed on `day`; never outside the span on file."""
@@ -225,13 +223,11 @@ US_EQUITY: Final = Calendar(
         for day in days.split()
     ),
     hours=US_EQUITY_HOURS,
-    early_closes=MappingProxyType(
-        {
-            date.fromisoformat(f"{year}-{day}"): time(13)
-            for year, days in US_EQUITY_EARLY_CLOSES.items()
-            for day in days.split()
-        }
-    ),
+    early_closes={
+        date.fromisoformat(f"{year}-{day}"): time(13)
+        for year, days in US_EQUITY_EARLY_CLOSES.items()
+        for day in days.split()
+    },
 )
 
 CALENDARS: Final[dict[tuple[str, str], Calendar]] = {("EQUITY", ANY): US_EQUITY}

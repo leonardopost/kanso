@@ -15,8 +15,10 @@ held to it day by day, and to the exchanges' published rule, in both directions.
 
 from __future__ import annotations
 
+import copy
 import csv
 import io
+import pickle
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -181,8 +183,9 @@ def measured_span(blocks: dict[str, list[dict[str, str]]]) -> tuple[date, date]:
 
 
 def test_the_early_close_record_is_the_one_its_header_describes() -> None:
-    """Five spans read every session the calendar opens but the eleven no series was held
-    for, each early close by its span's rule, with a gap between the two kinds of session."""
+    """Five spans read every session the calendar opens but the eleven no 1m series was held
+    for, each early close by its span's rule, with a gap between the two kinds of session:
+    an early close's side summarises its rows, and a full day's names a full day it fell on."""
     blocks = early_record()
     unmeasured = [date.fromisoformat(row["date"]) for row in blocks["unmeasured"]]
     first, last = measured_span(blocks)
@@ -192,17 +195,22 @@ def test_the_early_close_record_is_the_one_its_header_describes() -> None:
         rows = [
             row for row in blocks["measured"] if start <= date.fromisoformat(row["date"]) <= end
         ]
+        full = set(open_days(start, end)) - set(closures.US_EQUITY.early_closes)
         assert int(span["sessions"]) == len(open_days(start, end))
         assert int(span["early"]) == len(rows)
         assert {row["series"] for row in rows} == {span["series"]}
+        assert span["early_late_share_max"] == max(row["late_share"] for row in rows)
+        assert span["early_last_bar_max"] == max(row["last_bar_0930_1600"] for row in rows)
+        assert date.fromisoformat(span["full_late_share_min_on"]) in full
+        assert date.fromisoformat(span["full_last_bar_min_on"]) in full
         for row in rows:
-            am, late = int(row["volume_0930_1300"]), int(row["volume_1315_1600"])
+            am, late = float(row["volume_0930_1300"]), float(row["volume_1315_1600"])
             assert float(row["late_share"]) == round(late / (am + late), 4)
-            assert row["last_bar_before_1300"] <= "13:00"
             if span["rule"] == "late_share":
                 assert late / (am + late) < LATE_SHARE_CUT
             else:
                 assert span["rule"] == "no_late_bar" and late == 0
+                assert row["last_bar_0930_1600"] <= "13:15", "no bar opened from 13:15"
         if span["rule"] == "late_share":
             assert float(span["early_late_share_max"]) < LATE_SHARE_CUT
             assert float(span["full_late_share_min"]) > LATE_SHARE_CUT
@@ -312,3 +320,16 @@ def test_a_calendar_without_hours_times_no_close() -> None:
     assert saturdays.hours is None
     assert dict(saturdays.early_closes) == {}
     assert saturdays.close_at(date(2024, 3, 4)) is None
+
+
+def test_a_calendar_survives_a_pickle_and_a_deep_copy() -> None:
+    """What crosses to a child process crosses whole: the calendar, its early closes, and the
+    bound `closed` a caller is handed for it."""
+    closed = closures.closed_days("EQUITY", "XNAS")
+    revived = pickle.loads(pickle.dumps(closures.US_EQUITY))
+
+    assert revived == closures.US_EQUITY
+    assert hash(revived) == hash(closures.US_EQUITY)
+    assert revived.close_at(date(2024, 11, 29)) == closures.US_EQUITY.close_at(date(2024, 11, 29))
+    assert copy.deepcopy(closures.US_EQUITY) == closures.US_EQUITY
+    assert pickle.loads(pickle.dumps(closed))(date(2024, 11, 28))
