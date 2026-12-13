@@ -7,7 +7,7 @@ one, and that assignment decides what the hypothesis attaches to, what its objec
 measures, and what class the lane's `strategy.py` has to define. `docs/concepts.md` covers
 the surrounding vocabulary; this page is the catalogue.
 
-**The catalogue is the domain, not a menu of what this version implements.** Three of the
+**The catalogue is the domain, not a menu of what this version implements.** Four of the
 constructs below cannot be run in this version, and they are in the catalogue anyway. A
 taxonomy that names only what is built teaches an operator to misclassify their own idea —
 a forecast that does not trade by itself gets written up as a sleeve, and the thing that
@@ -37,8 +37,9 @@ not the refusal are elided as `…`.*
 | `execution` | How a host's orders are worked: order types, passive or aggressive tactics, slicing — implementation shortfall. | a sleeve | relative | classification only |
 | `allocation` | Capital or risk allocation across sleeves: risk parity, regime switching, a strategy of strategies. | the portfolio | relative | classification only |
 | `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; no stage runs one yet |
+| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | classification only; never composed |
 
-Three declarations carry all of that, and each one refuses something.
+Four declarations carry all of that, and each one refuses something.
 
 - **`needs_host`** — `none`, `sleeve` or `portfolio`. A hypothesis whose construct needs a
   host and names none is refused at validation, and so is one that names a host the
@@ -47,6 +48,11 @@ Three declarations carry all of that, and each one refuses something.
 - **`objective_mode`** — `absolute` or `relative`. This chooses the objective, together with
   the horizon; an objective that does not apply is refused by name, with the applicable ones
   listed.
+- **`evaluates`** — `backtest` or `forecast`: whether a card of it is a backtest of the
+  orders it places or a forecast's answers scored against a naive. A file that states a
+  `forecast` block (`docs/workspace.md`) is classified onto a construct that evaluates a
+  forecast, and a file that states none onto one that does not; `kanso classify` sends either
+  crossing back to the model with the complaint.
 - **`runnable`** — whether this build can execute it. `false` means classifiable and
   nothing more.
 
@@ -437,7 +443,7 @@ queue add` refuses it the same way. A plan that names a gate without `books: tru
 with the complaint, as one naming a gate that does not exist is; a pinned one is refused (exit
 3) with `--replan`.
 
-## The three that classify but do not run
+## The four that classify but do not run
 
 Each declares the seam that would make it runnable and refuses every entry point with it,
 so an operator reads what is missing rather than a stack trace. The one exception is a
@@ -515,6 +521,24 @@ remedy: choose another id, and rename hypotheses/portfolio/ to match
 It costs an operator one word out of `^[a-z0-9_]{3,40}$` and keeps `construct.host`
 unambiguous. `kanso hyp new portfolio` still scaffolds the directory — the word is reserved
 at validation, so it is `hyp add` that says no, once the scaffolded file has been filled in.
+
+### `forecast`
+
+A forecast of a declared target — a session's realised variance, a log return, a quantile or
+a probability of one — answered at each origin of its panel for the horizons the file declares,
+and scored by its skill against the strongest member of a library of naive forecasts (the
+`skill_*` objectives below). It is what a file stating a `forecast` block is, and nothing else
+is: the construct declares `evaluates: forecast`, attaches to nothing and is measured
+absolutely, since the naive it is set against is already inside its skill. Its seam is the
+forecast runner, which answers the forecaster at each origin in lock step with the panel.
+
+It places no order, so it is **certified, never composed**: no strategy version is made of it
+and no host run is read beside it, and both entry points refuse whatever the version with `a
+forecast is certified, never composed`. A forecast's plan is offered the card and cert gates
+whose library file claims forecasts — `forecasts: also` or `forecasts: only` — beside every paper
+and live gate, as a sleeve book's is offered the ones that claim books; a trading hypothesis's
+plan is offered every card and cert gate but the `only` ones, and a plan naming a gate across
+that line is sent back with the complaint.
 
 Also a seam: an **`overlay` whose host is the portfolio** rather than one sleeve — allocating
 exposure across the book needs the same portfolio-level host run. An overlay is declared to

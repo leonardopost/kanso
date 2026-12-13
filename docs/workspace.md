@@ -1342,8 +1342,11 @@ scale reads — before the deepest horizon, so every naive is defined at every s
 510 at horizons to five, refused below that with the number to write. A `{quantile: τ}` or a
 `probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, which
 `forecast_calibration` is to guard, and this version does not ship that gate, so either is
-refused with the remedy of forecasting the mean. No lane researches a forecast in this
-version.
+refused with the remedy of forecasting the mean. `kanso classify` puts a file with the block on
+the `forecast` construct and nothing else, scores it on a `skill_*` objective its `functional`
+and its target's support admit, and holds it only to card gates whose library file claims
+forecasts; a file without the block is put on any construct but that one, and never on a skill
+objective (`docs/constructs.md`). No lane researches a forecast in this version.
 
 `costs` is optional, with one case the scaffold's comment names: a hypothesis whose
 `data_requirements` do not include `quote` has no quotes to take a spread from, so it must
