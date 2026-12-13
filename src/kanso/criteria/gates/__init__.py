@@ -1530,8 +1530,9 @@ class _TradingHours:
     together, and a venue refuses the host's order outside the session as it refuses the
     candidate's.
 
-    The session is the same on every date: no calendar of early closes is on file, so a
-    fill at 14:00 on a day the market closed at 13:00 is judged against the stated close.
+    The session is the same on every date: the gate reads none of the early closes
+    `kanso.data.closures` holds, so a fill at 14:00 on a day the market closed at 13:00 is
+    judged against the stated close.
     """
 
     id: ClassVar[str] = "trading_hours"

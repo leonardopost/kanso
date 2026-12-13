@@ -1,0 +1,35 @@
+# The bars US equity 1m aggregates printed on the days the US equity calendar holds closed.
+#
+# Read on 2026-12-14 from every 1m series the early-close record
+# (tests/data/catalog/fixtures/us_equity_early_closes.txt) holds, its own series and its two
+# cross-checks, each as the answers that record keeps them: Massive's REST API,
+# GET /v2/aggs/ticker/T/range/1/minute/A/B?adjusted=false&sort=asc&limit=50000 with every
+# `next_url` followed as served, answered on the dates that record names (SPY 2024-12-13 to
+# 2026-12-11 on 2026-12-13; SPY 2011-2023 and IGW on 2026-11-24; SOXL on 2026-11-30; INTC on
+# 2026-11-16). A row's `t` is the instant its minute opened, read on the New York clock; no
+# series served a minute twice. A day is closed when kanso.data.closures.US_EQUITY holds it
+# closed: a Saturday, a Sunday, or a weekday closure on file. For each series:
+#
+#   bars             the minutes it served from first to last
+#   closed_days      the days the calendar holds closed from first to last
+#   bars_0930_1600   the bars opening 09:30 to 15:59 on a closed day
+#   bars_other       the bars opening at any other minute of a closed day
+#
+# No series printed a bar inside a closed day's regular hours. One printed outside them, on one
+# day, given in [overnight]: SPY's Sunday 2026-12-06, the trading of the evening before Monday,
+# which the request 2026-01-01/2026-12-11 served on 2026-12-13. That is why the decision panel
+# (kanso.forecast.panel) refuses a closed day's bars by its regular hours and not by its date.
+#
+# No row below is edited: both blocks are the reading's output.
+
+[series]
+series,first,last,bars,closed_days,bars_0930_1600,bars_other
+IGW,2003-09-10,2010-10-14,245592,804,0,0
+INTC,2010-11-01,2023-12-29,1664874,1494,0,0
+SPY,2011-01-03,2023-12-29,2537090,1474,0,0
+SOXL,2022-11-01,2026-11-25,963187,465,0,0
+SPY,2024-12-13,2026-12-11,437815,229,0,130
+
+[overnight]
+series,date,bars,first_bar,last_bar
+SPY,2026-12-06,130,21:00,23:59
