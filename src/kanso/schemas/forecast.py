@@ -35,6 +35,12 @@ version no command reads the block from a hypothesis file.
 capabilities and ranges, never a decision: which supports its parameters can give it, whether it
 has a same-information partial proxy at the decision instant, and whether a `through` value is
 the sum of its day values. Its arithmetic lives in `kanso.forecast.targets` and nowhere else.
+
+`NaiveItem` is one file of the naive library (`kanso/forecast/library/naive/`): the functionals
+and supports a member forecasts, what it reads, and the window and parameters it is fixed at.
+Every functional it lists must be scored on some support it lists, and every support under some
+functional, since a member no target can admit is a misfiled one. Its arithmetic lives in
+`kanso.forecast.naive` and nowhere else.
 """
 
 from __future__ import annotations
@@ -74,6 +80,14 @@ NUMERIC: Final = ("int", "float", "duration")
 TARGETS_MODULE: Final = "kanso.forecast.targets"
 """Where every quantity's arithmetic lives: a target is judging arithmetic, so it is the
 package's, never an extension's."""
+
+NAIVE_MODULE: Final = "kanso.forecast.naive"
+"""Where every naive forecaster's arithmetic lives: the baseline is judging arithmetic too."""
+
+NaiveInput = Literal["history", "partial", "scale"]
+"""What a naive forecaster may read at an origin: the target's realised values known at its
+decision instant, today's partial proxy of the target, and the scale `σ̂` with the realised
+variance it is built from."""
 
 ParamName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 RangeEnd = int | float | Duration
@@ -259,6 +273,67 @@ class QuantityItem(KansoModel):
                     f"defaults.{name}: {value!r} is outside its range "
                     f"[{self.ranges[name][0]}, {self.ranges[name][1]}]"
                 )
+
+
+class NaiveItem(KansoModel):
+    """One member of the naive library: what it forecasts, of which targets, and from what.
+
+    `functionals` and `supports` are what it forecasts and of which targets; `quantities`, where
+    stated, the only quantities it reads (a reflection reads a path). `reads` says what it reads
+    at an origin: `history`, the target's realised values known at the decision instant;
+    `partial`, today's same-information partial proxy; `scale`, `σ̂` and the realised variance it
+    is built from. A member that reads the partial serves a target with none only where
+    `partial_optional` says it then reads its history alone, and a `day_only` member only a
+    target whose every outcome is one session's value of a daily series. `window` is how many of
+    the latest known values it reads, where it reads a fixed number, and `params` its fixed
+    parameters. Like a quantity it declares capabilities and never a decision: which member is
+    the bar is the strongest-naive rule's, and its arithmetic lives in `kanso.forecast.naive`
+    and nowhere else.
+    """
+
+    id: CatalogueId
+    description: NonEmpty
+    functionals: list[FunctionalKind] = Field(min_length=1)
+    supports: list[Support] = Field(min_length=1)
+    quantities: list[CatalogueId] = Field(default_factory=list)
+    reads: list[NaiveInput] = Field(default_factory=list)
+    partial_optional: bool = False
+    day_only: bool = False
+    window: int | None = Field(default=None, ge=1, strict=True)
+    params: Params = Field(default_factory=dict)
+    impl: ImplPath
+
+    @model_validator(mode="after")
+    def _declared(self) -> NaiveItem:
+        from kanso.forecast.losses import admitted
+
+        for name in ("functionals", "supports", "quantities", "reads"):
+            values: list[str] = getattr(self, name)
+            repeated = sorted({value for value in values if values.count(value) > 1})
+            if repeated:
+                raise ValueError(f"{name}: repeats {', '.join(repeated)}")
+        for functional in self.functionals:
+            if not any(admitted(functional, support) for support in self.supports):
+                raise ValueError(
+                    f"functionals: no loss scores a {functional} of a "
+                    f"{' or '.join(self.supports)} target, so {self.id} would serve none"
+                )
+        for support in self.supports:
+            if not any(admitted(functional, support) for functional in self.functionals):
+                raise ValueError(
+                    f"supports: no loss scores a {' or '.join(self.functionals)} of a {support} "
+                    f"target, so {self.id} would serve none"
+                )
+        if self.partial_optional and "partial" not in self.reads:
+            raise ValueError("partial_optional: only a member that reads the partial falls back")
+        if (self.day_only or self.window is not None) and "history" not in self.reads:
+            raise ValueError("day_only and window: only a member that reads the history has them")
+        if not self.impl.startswith(f"{NAIVE_MODULE}."):
+            raise ValueError(
+                f"impl: {self.impl} is outside {NAIVE_MODULE}, where every naive forecaster's "
+                "arithmetic lives"
+            )
+        return self
 
 
 def _value(value: ParamValue, kind: str, field: str) -> None:

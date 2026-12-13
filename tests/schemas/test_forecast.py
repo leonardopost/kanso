@@ -1,4 +1,5 @@
-"""The `forecast:` block and the quantity catalogue's entries: their rules and round trips."""
+"""The `forecast:` block and the entries of the quantity catalogue and the naive library: their
+rules and round trips."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from kanso.schemas.forecast import (
     Decision,
     Family,
     ForecastSpec,
+    NaiveItem,
     PanelSpec,
     Quantile,
     QuantityItem,
@@ -49,6 +51,18 @@ QUANTITY: dict[str, Any] = {
 }
 
 
+NAIVE: dict[str, Any] = {
+    "id": "ewma_94",
+    "description": "an exponentially weighted mean of the history, updated with today's partial",
+    "functionals": ["mean"],
+    "supports": ["real", "positive", "nonnegative"],
+    "reads": ["history", "partial"],
+    "partial_optional": True,
+    "params": {"decay": 0.94},
+    "impl": "kanso.forecast.naive.ewma",
+}
+
+
 def spec(**changes: Any) -> ForecastSpec:
     document = deepcopy(SPEC)
     for key, value in changes.items():
@@ -57,6 +71,12 @@ def spec(**changes: Any) -> ForecastSpec:
         else:
             document[key] = value
     return ForecastSpec.model_validate(document)
+
+
+def naive(**changes: Any) -> NaiveItem:
+    document = deepcopy(NAIVE)
+    document.update(changes)
+    return NaiveItem.model_validate(document)
 
 
 def quantity(**changes: Any) -> QuantityItem:
@@ -99,6 +119,11 @@ def test_a_family_round_trips(value: Family) -> None:
 @given(gen.quantity_items())
 def test_a_quantity_entry_round_trips(value: QuantityItem) -> None:
     assert parse_yaml(QuantityItem, dump_yaml(value)) == value
+
+
+@given(gen.naive_items())
+def test_a_naive_entry_round_trips(value: NaiveItem) -> None:
+    assert parse_yaml(NaiveItem, dump_yaml(value)) == value
 
 
 def test_the_example_reads_its_functional_by_name_and_level() -> None:
@@ -267,3 +292,36 @@ def test_a_quantity_whose_span_may_be_through_may_sum_its_day_values() -> None:
         additive=True,
     )
     assert item.additive and item.ranges["grid"] == ("1s", "1h")
+
+
+def test_the_example_naive_entry_is_admissible_with_its_defaults() -> None:
+    item = naive()
+    assert item.quantities == [] and not item.day_only and item.window is None
+    windowed = naive(id="trailing_mean_22", reads=["history"], partial_optional=False, window=22)
+    assert windowed.window == 22 and windowed.params == {"decay": 0.94}
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"functionals": []}, "functionals"),
+        ({"functionals": ["mean", "mean"]}, "functionals: repeats mean"),
+        ({"supports": ["real", "real"]}, "supports: repeats real"),
+        ({"quantities": ["gap", "gap"]}, "quantities: repeats gap"),
+        ({"reads": ["history", "history"], "partial_optional": False}, "reads: repeats history"),
+        ({"reads": ["future"]}, "reads"),
+        ({"functionals": ["probability"]}, "no loss scores a probability of a real or positive"),
+        ({"supports": ["real", "binary"]}, "no loss scores a mean of a binary target"),
+        ({"reads": ["history"]}, "partial_optional: only a member that reads the partial"),
+        ({"reads": ["partial"], "day_only": True}, "day_only and window: only a member"),
+        ({"reads": ["partial"], "window": 5}, "day_only and window: only a member"),
+        ({"window": 0}, "window"),
+        ({"window": True}, "window"),
+        ({"impl": "kanso.forecast.targets.ewma"}, "is outside kanso.forecast.naive"),
+    ],
+)
+def test_a_naive_entry_that_breaks_a_rule_is_refused_by_name(
+    changes: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        naive(**changes)

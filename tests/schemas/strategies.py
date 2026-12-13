@@ -86,6 +86,7 @@ from kanso.schemas.forecast import (
     Decision,
     Family,
     ForecastSpec,
+    NaiveItem,
     PanelSpec,
     Quantile,
     QuantityItem,
@@ -1563,6 +1564,37 @@ def quantity_items(draw: st.DrawFn) -> QuantityItem:
         partial=draw(st.booleans()),
         additive=additive,
         impl="kanso.forecast.targets." + draw(IDENTIFIERS),
+    )
+
+
+@st.composite
+def naive_items(draw: st.DrawFn) -> NaiveItem:
+    """A library member of any shape the schema admits: functionals and supports that pair, what
+    it reads, and a window or a fallback only beside the input they qualify."""
+    functionals = draw(
+        st.lists(st.sampled_from(["mean", "quantile", "probability"]), min_size=1, unique=True)
+    )
+    supports = []
+    if "probability" in functionals:
+        supports.append("binary")
+    if set(functionals) - {"probability"}:
+        supports += draw(
+            st.lists(st.sampled_from(["real", "positive", "nonnegative"]), min_size=1, unique=True)
+        )
+    reads = draw(st.lists(st.sampled_from(["history", "partial", "scale"]), unique=True))
+    history = "history" in reads
+    return NaiveItem(
+        id=draw(CATALOGUE_IDS),
+        description=draw(SAFE_TEXT),
+        functionals=functionals,
+        supports=supports,
+        quantities=draw(st.lists(CATALOGUE_IDS, max_size=2, unique=True)),
+        reads=reads,
+        partial_optional="partial" in reads and draw(st.booleans()),
+        day_only=history and draw(st.booleans()),
+        window=draw(st.none() | st.integers(1, 1000)) if history else None,
+        params=draw(PARAMS),
+        impl="kanso.forecast.naive." + draw(IDENTIFIERS),
     )
 
 
