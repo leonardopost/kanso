@@ -70,15 +70,16 @@ ANSWER: Final = np.dtype("<f4")
 
 _DTYPES: Final = {"f8": np.dtype("<f8"), "i8": np.dtype("<i8")}
 
-REMEDY: Final = "start the card again; the child reads a stream the parent cut by the panel"
-
 
 class FeedError(PreconditionError):
     """A stream the child refuses: cut mid-frame, malformed, or holding a point outside the
-    span it was asked for or past the decision instant it was sent at."""
+    span it was asked for or past the decision instant it was sent at. It carries no remedy:
+    the parent cuts the same stream from the same panel every time, so a refused one is a
+    defect of kanso's own that no command of the operator's mends, and starting the card again
+    only cuts it again."""
 
     def __init__(self, message: str) -> None:
-        super().__init__(f"forecast feed: {message}", remedy=REMEDY)
+        super().__init__(f"forecast feed: {message}")
 
 
 @dataclass(frozen=True)
@@ -167,6 +168,14 @@ class Header:
             or not header.first <= header.last
         ):
             raise FeedError("the header states no span, slot or horizon, or its target is unread")
+        if header.horizons[0] < 1 or any(
+            later <= earlier
+            for earlier, later in zip(header.horizons, header.horizons[1:], strict=False)
+        ):
+            raise FeedError(
+                f"the header's horizons {list(header.horizons)} are not strictly increasing "
+                "whole sessions from 1"
+            )
         return header
 
 
@@ -346,13 +355,14 @@ def _laid_out(row: Row, header: Header) -> None:
     ]
     for name in header.instruments:
         for what, slots in (("tail", row.tail[name]), ("today", row.today[name])):
-            count = len(slots.stamps)
+            count = _length(f"{name}'s {what} stamps", slots.stamps)
             shapes.append((f"{name}'s {what}", slots.ohlcv.shape, (count, FIELDS)))
             if not 0 <= slots.first <= slots.first + count <= header.width:
                 raise FeedError(f"{name}'s {what} lies outside the {header.width} slots of a row")
     for name, prints in row.daily.items():
-        shapes.append((f"{name}'s daily bars", prints.ohlcv.shape, (len(prints.stamps), FIELDS)))
-    count = len(row.known.origins)
+        count = _length(f"{name}'s daily stamps", prints.stamps)
+        shapes.append((f"{name}'s daily bars", prints.ohlcv.shape, (count, FIELDS)))
+    count = _length("the known outcomes' origins", row.known.origins)
     for what, array in (
         ("columns", row.known.columns),
         ("values", row.known.values),
@@ -362,6 +372,13 @@ def _laid_out(row: Row, header: Header) -> None:
     for what, shape, wanted in shapes:
         if shape != wanted:
             raise FeedError(f"{what} are shaped {shape}, and the header lays out {wanted}")
+
+
+def _length(what: str, array: NDArray) -> int:  # type: ignore[type-arg]
+    """How many entries a one-axis array holds, and an array of any other shape refused."""
+    if array.ndim != 1:
+        raise FeedError(f"{what} are shaped {array.shape}, and the header lays out one axis")
+    return len(array)
 
 
 def frame(payload: bytes) -> bytes:

@@ -14,16 +14,23 @@ dictionary that starts empty and persists across the card's origins; `config` is
 **Every row is checked before anything reads it**, as a card's child checks every point against
 the window it was asked for: its date lies inside the span and after the row before it, and is
 the session the row before it named next; its open, decision and close are a session on the
-slot grid; and every stamp in it lies inside the span's `[start, end)` and was public by the
-row's decision instant and not by the one before it — the previous session's slots after its
-decision, today's slots up to this one, the daily bars, the signals and the outcomes, each
-outcome of an origin before this one. A row that breaks any of these is refused
-(`kanso.forecast.wire.FeedError`) and the child exits 2 with the refusal on its standard error;
-nothing after it is read.
+slot grid; every stamp in it lies inside the span's `[start, end)` and was public by the row's
+decision instant and not by the one before it — the previous session's slots after its
+decision, today's slots up to this one, the daily bars, the signals and the outcomes; and each
+outcome is of an origin `s` before this one, `t`, at a declared horizon `h` with `s + h ≤ t`,
+since no outcome reads less than session `s + h`'s first bar. A row that breaks any of these is
+refused (`kanso.forecast.wire.FeedError`) and the child exits 2 with the refusal on its standard
+error; nothing after it is read. The check reads only what the child holds and the forecaster
+never reaches: its own header, decoded apart from the one `History` holds, the row before, and
+its own count of the origins answered.
 
-**Exit codes**: 0 once the stream ends at a frame's boundary; 1 when the forecaster, its file
-or its answer fails, with the traceback on standard error; 2 on a refused stream; and
-`kanso.supervise.ORPHANED`, 3, once the parent is gone.
+**Exit codes**: 0 once the stream ends at a frame's boundary; 2 on a refused stream, and only
+then, since a refusal is the child's own reading of what the parent sent; 1 when anything the
+forecaster's file runs fails, however it fails — an exception, `SystemExit` with any code, or a
+`FeedError` of its own making — and when its answer fails, with the traceback on standard error;
+and `kanso.supervise.ORPHANED`, 3, once the parent is gone. So a forecaster's failure is never
+read as the parent's, and a forecaster that ends its own child early never as a stream answered
+to its end.
 
 **No engine**: the child imports the standard library, numpy, `kanso.errors`,
 `kanso.supervise` and the forecast modules a forecaster's history reads — never
@@ -33,11 +40,14 @@ program a parent hands the interpreter to start it.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import random
 import sys
 import threading
-from collections.abc import Sequence
+import traceback
+from collections.abc import Callable, Sequence
+from datetime import date
 from typing import Final
 
 import numpy as np
@@ -51,6 +61,9 @@ BOOTSTRAP: Final = (
     "import sys; from kanso.forecast.child import main; raise SystemExit(main(sys.argv[1:]))"
 )
 """What the interpreter runs to start the child, with the descriptor and the pid after it."""
+
+CRASHED: Final = 1
+"""The exit code of a forecaster, its file or its answer failing."""
 
 REFUSED: Final = 2
 """The exit code of a refused stream."""
@@ -67,35 +80,65 @@ def main(argv: Sequence[str]) -> int:
     ).start()
     stream = sys.stdin.buffer
     try:
-        header = Header.decode(_required(read_frame(stream), "the header"))
+        written = _required(read_frame(stream), "the header")
+        header = Header.decode(written)
         source = _required(read_frame(stream), "the forecaster's file")
-        random.seed(header.seed)
-        np.random.seed(header.seed % SEED_MODULUS)
-        module = module_of(source, "forecast")
-        forecast = module.forecast
-        declared = getattr(module, "Config", None)
-        if declared is None and header.config:
-            raise ValueError(
-                f"the hypothesis sets {sorted(header.config)} and the file declares no Config"
-            )
-        config = None if declared is None else declared(**header.config)
-        history = History(header)
-        state: dict[str, object] = {}
-        previous: Row | None = None
-        while (payload := read_frame(stream)) is not None:
+    except FeedError as refused:
+        return _refuse(refused)
+    random.seed(header.seed)
+    np.random.seed(header.seed % SEED_MODULUS)
+    try:
+        forecast, config = _loaded(source, header)
+        history = History(Header.decode(written))
+    except BaseException:
+        return _crash()
+    state: dict[str, object] = {}
+    previous: Row | None = None
+    origin = 0
+    while True:
+        try:
+            payload = read_frame(stream)
+            if payload is None:
+                return 0
             row = Row.decode(payload, header)
-            check(header, row, previous, history.origin + 1)
+            check(header, row, previous, origin)
+        except FeedError as refused:
+            return _refuse(refused)
+        try:
             history._take(row)
             data = answer(forecast(history, state, config), len(header.horizons))
             history._answered(np.frombuffer(data, dtype=ANSWER))
-            _write(descriptor, data)
-            previous = row
-    except FeedError as refused:
-        sys.stderr.write(f"{refused.message}\n")
-        if refused.remedy is not None:
-            sys.stderr.write(f"remedy: {refused.remedy}\n")
-        return REFUSED
-    return 0
+        except BaseException:
+            return _crash()
+        _write(descriptor, data)
+        previous, origin = row, origin + 1
+
+
+def _loaded(source: bytes, header: Header) -> tuple[Callable[..., object], object]:
+    """The file's `forecast`, and its `Config` built with the header's overrides or `None`."""
+    module = module_of(source, "forecast")
+    forecast = module.forecast
+    declared = getattr(module, "Config", None)
+    if declared is None and header.config:
+        raise ValueError(
+            f"the hypothesis sets {sorted(header.config)} and the file declares no Config"
+        )
+    return forecast, None if declared is None else declared(**header.config)
+
+
+def _refuse(refused: FeedError) -> int:
+    sys.stderr.write(f"{refused.message}\n")
+    return REFUSED
+
+
+def _crash() -> int:
+    """Report the failure being handled, whatever its own printing raises, and exit 1."""
+    try:
+        traceback.print_exc()
+    except BaseException:
+        with contextlib.suppress(BaseException):
+            sys.stderr.write("the forecaster failed, and printing its failure failed too\n")
+    return CRASHED
 
 
 def _required(payload: bytes | None, what: str) -> bytes:
@@ -178,10 +221,16 @@ def check(header: Header, row: Row, previous: Row | None, origin: int) -> None:
         raise FeedError(f"an outcome sent at {day} is of an origin not before it")
     if np.any((known.columns < 0) | (known.columns >= len(header.horizons))):
         raise FeedError(f"an outcome sent at {day} is of no declared horizon")
+    if np.any(known.origins + np.asarray(header.horizons)[known.columns] > origin):
+        raise FeedError(
+            f"an outcome sent at {day} is of a session that has not opened: origin s at "
+            f"horizon h is known at origin s + h at the earliest, and this is origin {origin}"
+        )
     ahead = [int(value) for value in row.schedule[:, 0]]
     opens, closes = row.schedule[:, 1], row.schedule[:, 2]
     if (
         ahead[0] <= day.toordinal()
+        or ahead[-1] > date.max.toordinal()
         or np.any(np.diff(ahead) <= 0)
         or np.any(opens >= closes)
         or opens[0] <= row.close

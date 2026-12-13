@@ -39,7 +39,9 @@ than `τ_t`.
 * `seed` — the card's seed, for `numpy.random.default_rng(history.seed)`.
 
 It holds numpy arrays, dates, numbers and strings, and no stream, module or callable of the
-child's: a forecaster reaches nothing through it but what the rows sent.
+child's: a forecaster reaches nothing through it but what the rows sent. Every name above is
+read-only — a property, or a method — so a forecaster that assigns one fails there, and nothing
+of the child's own reading of the stream sits where a forecaster can move it.
 
 **Numpy only at import**: numpy, the standard library and `kanso.forecast.targets`, through
 `kanso.forecast.wire`; a quantity asked for reads the catalogue when it is asked.
@@ -115,11 +117,9 @@ class History:
     """The rows a forecaster's child has been sent, as the forecaster reads them."""
 
     def __init__(self, header: Header) -> None:
-        self.horizons = header.horizons
-        self.seed = header.seed
-        self.origin = -1
-        self.day = header.first
-        self.decision_ns = 0
+        self._origin = -1
+        self._day = header.first
+        self._decision_ns = 0
         self._header = header
         self._days: list[date] = []
         self._times = _Buffer((3,), np.int64, 0)
@@ -145,6 +145,31 @@ class History:
         self._own = _Buffer((len(header.horizons),), np.float32, np.nan)
         self._partial = math.nan
         self._schedule: tuple[Session, ...] = ()
+
+    @property
+    def horizons(self) -> tuple[int, ...]:
+        """The declared horizons, in sessions, in order."""
+        return self._header.horizons
+
+    @property
+    def seed(self) -> int:
+        """The card's seed."""
+        return self._header.seed
+
+    @property
+    def origin(self) -> int:
+        """This origin's index, from 0."""
+        return self._origin
+
+    @property
+    def day(self) -> date:
+        """This origin's session date."""
+        return self._day
+
+    @property
+    def decision_ns(self) -> int:
+        """This origin's decision instant, in nanoseconds."""
+        return self._decision_ns
 
     @property
     def days(self) -> tuple[date, ...]:
@@ -271,8 +296,8 @@ class History:
 
     def _take(self, row: Row) -> None:
         """Take origin `t`'s row, which the child has checked, and move to it."""
-        t = self.origin + 1
-        self.origin, self.day, self.decision_ns = t, row.day, row.decision
+        t = self._origin + 1
+        self._origin, self._day, self._decision_ns = t, row.day, row.decision
         self._days.append(row.day)
         self._times.append((row.open, row.close, row.decision))
         for name in self._header.instruments:

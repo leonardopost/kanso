@@ -128,10 +128,14 @@ def test_a_header_reads_back_and_refuses_what_this_version_did_not_write() -> No
         ({**body, "target": "Y"}, "its target is unread"),
         ({**body, "end": body["start"]}, "states no span"),
         ({**body, "horizons": []}, "states no span"),
+        ({**body, "horizons": [0]}, r"horizons \[0\] are not strictly increasing whole sessions"),
+        ({**body, "horizons": [1, 1]}, r"horizons \[1, 1\] are not strictly increasing"),
+        ({**body, "horizons": [2, 1]}, r"horizons \[2, 1\] are not strictly increasing"),
+        ({**body, "horizons": [-1, 2]}, "are not strictly increasing whole sessions from 1"),
     ):
         with pytest.raises(FeedError, match=wanted) as refused:
             Header.decode(json.dumps(broken).encode())
-        assert refused.value.remedy is not None and refused.value.code == 2
+        assert refused.value.remedy is None and refused.value.code == 2
     with pytest.raises(FeedError, match="does not decode"):
         Header.decode(b"\xff")
 
@@ -286,6 +290,23 @@ def test_a_row_that_is_not_laid_out_as_its_header_says_is_refused() -> None:
         (
             replace(row, known=replace(row.known, values=np.zeros(5))),
             "the known outcomes' values are shaped",
+        ),
+        (
+            replace(
+                row,
+                today={**row.today, "A": Slots(0, np.zeros((2, 5)), np.zeros((2, 1), np.int64))},
+            ),
+            r"A's today stamps are shaped \(2, 1\), and the header lays out one axis",
+        ),
+        (
+            replace(
+                row, daily={**row.daily, "C": Prints(np.zeros((1, 5)), np.zeros((), np.int64))}
+            ),
+            r"C's daily stamps are shaped \(\), and the header lays out one axis",
+        ),
+        (
+            replace(row, known=replace(row.known, origins=row.known.origins.reshape(1, -1))),
+            r"the known outcomes' origins are shaped \(1, 2\)",
         ),
     ):
         with pytest.raises(FeedError, match=wanted):

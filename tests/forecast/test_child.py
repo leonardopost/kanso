@@ -4,18 +4,20 @@ float32 per horizon, imports no engine, refuses a row outside its span, and ends
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
-import time
+import threading
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from kanso.forecast import child as children
-from kanso.forecast.child import REFUSED, check
+from kanso.forecast.child import CRASHED, REFUSED, check
 from kanso.forecast.history import History
 from kanso.forecast.panel import Panel
 from kanso.forecast.wire import FeedError, Header, Known, Prints, Row, Slots, frame, read_answer
@@ -139,8 +141,99 @@ def test_the_config_is_the_file_s_built_with_the_overrides_and_none_without_one(
 def test_a_forecaster_that_fails_is_a_crash_with_its_traceback(source: str, wanted: str) -> None:
     head, sent = feeds.hand(2)
     code, written, errors = feeds.run(feeds.stream(head, source, sent))
-    assert (code, written) == (1, b"")
+    assert (code, written) == (CRASHED, b"")
     assert "Traceback" in errors and wanted in errors
+
+
+AT_SECOND = "def forecast(history, state, config):\n    if history.origin == 1:\n"
+"""The start of a forecaster that answers origin 0 and does what follows at origin 1."""
+
+
+@pytest.mark.parametrize(
+    ("source", "wanted"),
+    [
+        (
+            AT_SECOND + "        from kanso.forecast.wire import FeedError\n"
+            "        raise FeedError('forged')\n"
+            "    return [1.5, 2.5]\n",
+            "FeedError: forecast feed: forged",
+        ),
+        (AT_SECOND + "        raise SystemExit(2)\n    return [1.5, 2.5]\n", "SystemExit: 2"),
+        (AT_SECOND + "        raise SystemExit(0)\n    return [1.5, 2.5]\n", "SystemExit: 0"),
+        (AT_SECOND + "        raise SystemExit\n    return [1.5, 2.5]\n", "SystemExit"),
+        (AT_SECOND + "        exit(2)\n    return [1.5, 2.5]\n", "SystemExit: 2"),
+        (AT_SECOND + "        raise KeyboardInterrupt\n    return [1.5, 2.5]\n", "Keyboard"),
+        (
+            AT_SECOND + "        history.origin = -5\n    return [1.5, 2.5]\n",
+            "AttributeError: property 'origin' of 'History' object has no setter",
+        ),
+        (
+            "class Loud(Exception):\n"
+            "    @property\n"
+            "    def __notes__(self):\n"
+            "        raise SystemExit(2)\n"
+            + AT_SECOND
+            + "        raise Loud()\n    return [1.5, 2.5]\n",
+            "the forecaster failed, and printing its failure failed too",
+        ),
+    ],
+    ids=[
+        "feed-error",
+        "exit-2",
+        "exit-0",
+        "exit-none",
+        "builtin-exit",
+        "interrupt",
+        "moves-history",
+        "unprintable",
+    ],
+)
+def test_a_forecaster_cannot_end_its_child_as_a_refusal_or_a_finished_stream(
+    source: str, wanted: str
+) -> None:
+    """Whatever a forecaster raises — a refusal of its own making, `SystemExit` with the code of
+    a refusal or of a clean end — and whatever it does to the history it is handed, its child
+    exits 1 after the answers it wrote: a forecaster's failure is never read as the parent's,
+    nor as a stream answered to its end."""
+    head, sent = feeds.hand(4)
+    code, written, errors = feeds.run(feeds.stream(head, source, sent))
+    assert code == CRASHED
+    assert read_answer(written, 2).tolist() == [1.5, 2.5]
+    assert wanted in errors
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "raise SystemExit(2)\n",
+        "from kanso.forecast.wire import FeedError\nraise FeedError('forged')\n",
+        "from dataclasses import dataclass\n"
+        "@dataclass(frozen=True)\n"
+        "class Config:\n"
+        "    window: int = 5\n"
+        "    def __post_init__(self):\n"
+        "        raise SystemExit(0)\n"
+        "def forecast(history, state, config):\n"
+        "    return [1.5, 2.5]\n",
+    ],
+    ids=["file-exits", "file-refuses", "config-exits"],
+)
+def test_a_forecaster_s_file_that_ends_its_child_while_loading_is_a_crash(source: str) -> None:
+    head, sent = feeds.hand(2)
+    code, written, errors = feeds.run(feeds.stream(head, source, sent))
+    assert (code, written) == (CRASHED, b"")
+    assert "Traceback" in errors
+
+
+def test_a_refusal_follows_the_child_s_own_count_of_origins() -> None:
+    """The child checks each row against the origins it has answered, never a number the
+    forecaster can reach: a stream whose third row repeats the second is refused at it, after
+    two answers, whatever the forecaster reads."""
+    head, sent = feeds.hand(4)
+    code, written, errors = feeds.run(feeds.stream(head, feeds.CONSTANT, [*sent[:2], sent[1]]))
+    assert code == REFUSED
+    assert read_answer(written, 4).tolist() == [1.5, 2.5] * 2
+    assert "is not the session the row of" in errors
 
 
 def broken(rows: list[Row], t: int, **changes: object) -> list[Row]:
@@ -156,7 +249,7 @@ def test_a_row_stamped_outside_its_span_is_refused_and_nothing_after_it_is_read(
     code, written, errors = feeds.run(feeds.stream(head, feeds.CONSTANT, rows))
     assert code == REFUSED == 2
     assert read_answer(written, 4).tolist() == [1.5, 2.5] * 2
-    assert "forecast feed: X's slots of" in errors and "remedy: start the card again" in errors
+    assert "forecast feed: X's slots of" in errors and "remedy" not in errors
 
 
 def test_a_stream_cut_or_without_its_file_is_refused() -> None:
@@ -172,11 +265,11 @@ def test_a_stream_cut_or_without_its_file_is_refused() -> None:
 
 
 def checked(head: Header, rows: list[Row]) -> None:
-    """The child's checks over `rows` in order, as it runs them."""
+    """The child's checks over `rows` in order, as it runs them, each read by `History` after."""
     read = History(head)
     previous = None
-    for row in rows:
-        check(head, row, previous, read.origin + 1)
+    for origin, row in enumerate(rows):
+        check(head, row, previous, origin)
         read._take(row)
         previous = row
 
@@ -198,6 +291,9 @@ def refusals(head: Header, sent: list[Row]) -> list[tuple[Header, list[Row], str
     shifted[0] -= head.slot
     schedule = third.schedule.copy()
     schedule[1, 0] = schedule[0, 0]
+    beyond = third.schedule.copy()
+    beyond[-1, 0] = date.max.toordinal() + 1
+    unopened = Known(np.array([1]), np.array([1]), np.array([0.5]), np.array([third.decision - 1]))
     return [
         (replace(head, last=second.day), sent, "lies outside the span"),
         (head, broken(sent, 2, day=second.day), "is not the session the row of"),
@@ -250,6 +346,12 @@ def refusals(head: Header, sent: list[Row]) -> list[tuple[Header, list[Row], str
             "is of no declared horizon",
         ),
         (head, broken(sent, 2, schedule=schedule), "are no calendar after it"),
+        (head, broken(sent, 2, schedule=beyond), "are no calendar after it"),
+        (
+            head,
+            broken(sent, 2, known=unopened),
+            "is of a session that has not opened: origin s at horizon h is known at origin s",
+        ),
     ]
 
 
@@ -259,7 +361,7 @@ def test_a_row_breaking_any_statement_the_child_holds_it_to_is_refused() -> None
     for wrong_head, rows, wanted in refusals(head, sent):
         with pytest.raises(FeedError, match=wanted) as refused:
             checked(wrong_head, rows)
-        assert refused.value.remedy is not None
+        assert refused.value.remedy is None
 
 
 def test_daily_bars_and_signals_are_held_to_the_row_s_instants(week_panel: Panel) -> None:
@@ -309,15 +411,42 @@ def test_the_child_ends_itself_once_its_parent_is_gone(tmp_path: Path) -> None:
 
 
 def test_the_child_starts_a_daemon_watch_on_its_parent(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run in this process: the watch is started on the pid it is handed, and a stream that
-    ends before its header is refused."""
-    watched: list[int] = []
-    monkeypatch.setattr(children, "end_with", watched.append)
+    """Run in this process: the watch is started, as a daemon thread, on the pid it is handed,
+    and a stream that ends before its header is refused."""
+    watched: list[tuple[int, bool]] = []
+    started = threading.Event()
+
+    def watch(parent: int) -> None:
+        watched.append((parent, threading.current_thread().daemon))
+        started.set()
+
+    monkeypatch.setattr(children, "end_with", watch)
 
     class Empty:
-        buffer = __import__("io").BytesIO(b"")
+        buffer = io.BytesIO(b"")
 
     monkeypatch.setattr(sys, "stdin", Empty)
     assert children.main(["9", "4242"]) == REFUSED
-    time.sleep(0.05)
-    assert watched == [4242]
+    assert started.wait(timeout=30)
+    assert watched == [(4242, True)]
+
+
+def test_a_failure_whose_printing_fails_is_still_a_crash(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Run in this process: printing the traceback raising, and writing the fallback raising
+    too, the child still answers 1."""
+
+    def failing() -> None:
+        raise SystemExit(2)
+
+    monkeypatch.setattr(children.traceback, "print_exc", failing)
+    assert children._crash() == CRASHED
+    assert "printing its failure failed too" in capsys.readouterr().err
+
+    class Closed:
+        def write(self, text: str) -> int:
+            raise SystemExit(0)
+
+    monkeypatch.setattr(sys, "stderr", Closed())
+    assert children._crash() == CRASHED
