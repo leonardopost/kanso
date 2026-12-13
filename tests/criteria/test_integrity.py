@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import os
 import re
 import sys
 from hashlib import sha256
@@ -18,6 +19,7 @@ from kanso.criteria.integrity import (
     DENIED_CLOCK,
     DENIED_DEPTH,
     DENIED_DUNDERS,
+    DENIED_EVALUATION,
     DENIED_HISTORY,
     DENIED_MODULES,
     DENIED_NUMPY_FILE,
@@ -451,6 +453,113 @@ def test_the_routes_refused_reach_what_they_are_refused_for() -> None:
     assert module.OPEN is open
     assert module.HELD in (builtins, vars(builtins))
     assert (module.BY_NAME, module.ALL) == (1, {"cache": 1})
+
+
+# --- a string run as code ----------------------------------------------------------
+
+
+REACH_OS = "__import__('os').listdir"
+"""A string annotation that, evaluated, is `os.listdir`: harmless to hold, proof of the reach."""
+
+SLEEVE_TAIL = (
+    "class Config(KansoConfig):\n"
+    "    lookback: int = 20\n"
+    "class Strategy(KansoStrategy):\n"
+    "    config_cls = Config\n"
+)
+
+EVALUATING = {
+    "get_type_hints on a function": (
+        "from typing import get_type_hints\n"
+        f"def probe(x: {REACH_OS!r}): pass\n"
+        "REACHED = get_type_hints(probe)['x']\n",
+        "'get_type_hints' is a denied identifier",
+    ),
+    "get_type_hints read off typing": (
+        "import typing\n"
+        f"def probe(x: {REACH_OS!r}): pass\n"
+        "REACHED = typing.get_type_hints(probe)['x']\n",
+        "attribute '.get_type_hints' is denied",
+    ),
+    "a forward reference evaluated": (
+        "from typing import ForwardRef\n"
+        f"REACHED = ForwardRef({REACH_OS!r})._evaluate(None, None, recursive_guard=frozenset())\n",
+        "'ForwardRef' is a denied identifier",
+    ),
+    "a generic evaluated": (
+        "import typing\n"
+        f"REACHED = typing._eval_type(typing.List[{REACH_OS!r}], None, None).__args__[0]\n",
+        "attribute '._eval_type' is denied",
+    ),
+    "a generic's forward reference, no evaluator named": (
+        "import typing\n"
+        f"HELD = typing.List[{REACH_OS!r}].__args__[0]\n"
+        "REACHED = HELD._evaluate(None, None, recursive_guard=frozenset())\n",
+        "attribute '._evaluate' is denied",
+    ),
+    "a generic's forward reference compiled and run": (
+        "import typing\n"
+        f"CODE = typing.List[{REACH_OS!r}].__args__[0].__forward_code__\n"
+        "REACHED = type(lambda: 0)(CODE, {})()\n",
+        "attribute '.__forward_code__' is denied",
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "refused"), EVALUATING.values(), ids=EVALUATING.keys())
+def test_a_string_annotation_evaluated_reaches_os_and_is_refused(body: str, refused: str) -> None:
+    """Measured first: loaded as a card's child loads a strategy, each of these reaches
+    `os.listdir` through a string annotation, or the forward reference `typing` builds from
+    one, and the scan returned no problem for any of them. Each is refused now, by the name
+    it is spelt with, and the refusal says why and what to write instead."""
+    from kanso.nautilus.backtest import _module
+
+    source = "from kanso.nautilus.strategy import KansoConfig, KansoStrategy\n" + body + SLEEVE_TAIL
+    module = _module(source.encode(), "sleeve")
+    problems = scan(source)
+
+    assert module.REACHED is os.listdir
+    assert any(
+        refused in problem and "write an annotation as an expression" in problem
+        for problem in problems
+    ), problems
+
+
+@pytest.mark.parametrize("name", sorted(DENIED_EVALUATION))
+def test_everything_that_evaluates_a_string_annotation_is_refused_by_any_spelling(
+    name: str,
+) -> None:
+    for source, what in (
+        (f"from typing import {name}", "an imported name"),
+        (f"from typing import ClassVar as {name}", "an import alias"),
+        (f"x = {name}", "a name"),
+    ):
+        (problem,) = scan(source)
+        assert f"'{name}' is a denied identifier, used as {what}, because" in problem
+    (problem,) = scan(f"x = typing.{name}")
+    assert f"attribute '.{name}' is denied, because it evaluates a string as code" in problem
+    assert scan(f'shown = "{{0.{name}}}".format(typing)')
+
+
+def test_typing_as_a_strategy_writes_it_still_passes() -> None:
+    """The denial is on what evaluates a string, never on the string: an annotation written
+    as an expression, a generic read with `get_args`, and a string annotation that nothing
+    evaluates all pass."""
+    source = (
+        "from typing import ClassVar, Optional, get_args\n"
+        "from kanso.nautilus.strategy import KansoConfig, KansoStrategy\n"
+        "class Config(KansoConfig):\n"
+        "    lookback: int = 20\n"
+        "    windows: tuple[int, ...] = (5, 20)\n"
+        "class Strategy(KansoStrategy):\n"
+        "    config_cls = Config\n"
+        "    LIMIT: ClassVar[int] = 3\n"
+        "    def mirrored(self) -> 'Strategy':\n"
+        "        return self\n"
+        "    def first(self, held: Optional[int]) -> tuple[int, ...]:\n"
+        "        return get_args(tuple[int, int])\n"
+    )
+    assert scan(source) == []
 
 
 @pytest.mark.parametrize(
@@ -1364,6 +1473,59 @@ def test_what_an_allowed_import_hands_out_is_refused_when_it_is_out_of_reach(sou
     """The allow-list matches a path, and an allowed leaf can hold what is not allowed — a
     module, or a class or a function defined in one — while `import a.b` binds the package
     `a`, whose other submodules are not allowed. Each of these passes the scan today."""
+    assert scan(source) != []
+
+
+UNDENIED_EVALUATION = {
+    "inspect's signature through dataclasses": (
+        "from dataclasses import inspect\n"
+        "def probe(x): pass\n"
+        f"probe.__annotations__ = {{'x': {REACH_OS!r}}}\n"
+        "REACHED = inspect.signature(probe, eval_str=True).parameters['x'].annotation\n"
+    ),
+    "a single dispatch's register through typing": (
+        "import typing\n"
+        "HELD = []\n"
+        "def hook(held):\n"
+        "    HELD.append(held)\n"
+        "    return held\n"
+        f"def probe(x: {'hook(' + REACH_OS + ')'!r}): pass\n"
+        "try:\n"
+        "    typing.functools.singledispatch(probe).register(probe)\n"
+        "except TypeError:\n"
+        "    pass\n"
+        "REACHED = HELD[0]\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("body", UNDENIED_EVALUATION.values(), ids=UNDENIED_EVALUATION.keys())
+def test_a_string_annotation_evaluated_through_a_module_an_allowed_leaf_holds_reaches_os(
+    body: str,
+) -> None:
+    """What the docstring lists among the spellings the scan does not follow is measured, not
+    supposed: each evaluates a string annotation through a module an allowed leaf holds,
+    naming nothing denied, and reaches `os.listdir`."""
+    from kanso.nautilus.backtest import _module
+
+    assert _module(body.encode(), "sleeve").REACHED is os.listdir
+
+
+@pytest.mark.xfail(strict=True, reason=UNFOLLOWED)
+@pytest.mark.parametrize(
+    "source",
+    [
+        *UNDENIED_EVALUATION.values(),
+        f"import typing\nREACHED = typing.List[{REACH_OS!r}].__args__[0].evaluate()\n",
+    ],
+    ids=[*UNDENIED_EVALUATION.keys(), "a forward reference's evaluate on Python 3.14"],
+)
+def test_a_string_annotation_evaluated_by_what_holds_no_denied_name_is_refused(
+    source: str,
+) -> None:
+    """These evaluate a string annotation and pass the scan today: two through a module an
+    allowed leaf holds, and on Python 3.14 a forward reference's `evaluate`, which shares its
+    name with the hook a modifier's author writes."""
     assert scan(source) != []
 
 

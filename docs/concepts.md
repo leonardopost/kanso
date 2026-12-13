@@ -1521,7 +1521,7 @@ already over. There are twelve.
 
 | gate | what it refuses |
 |---|---|
-| `strategy_integrity` | a file that reads what the embargo hides, imports outside the allow-list, calls the harness's own sends, reaches a method the base overrides past it, reaches the message bus, or applies an event to an order by hand; or one whose top-level class reaching a harness base binds in its body a name that base owns, or `bar_resolution` in a `Config`'s — a `Config` that gives `bar_resolution` a default of its own any other way is refused where the runner builds the class |
+| `strategy_integrity` | a file that reads what the embargo hides, imports outside the allow-list, calls the harness's own sends, reaches a method the base overrides past it, reaches the message bus, applies an event to an order by hand, or evaluates a string as code; or one whose top-level class reaching a harness base binds in its body a name that base owns, or `bar_resolution` in a `Config`'s — a `Config` that gives `bar_resolution` a default of its own any other way is refused where the runner builds the class |
 | `min_trades` | a metric earned on too few trades, or with a fold that closed no trade: where the metric was earned is `positive_folds`'s question |
 | `max_drawdown` | a run that fell further than the hypothesis permits, read at the period ends |
 | `intraday_drawdown` | a run that fell further than the hypothesis permits between the period ends: the same limit read on the path through every fill — cash after each fill, every open position at the price it last traded at, or at the runner's mark at the last period end when it has not traded since — re-anchored at each period end to the equity the runner struck there, so a book flat at its ends is judged on the fall it took inside them. The path holds what the runner holds: each split the venue applied to a held position is replayed where the runner booked it, the instant the venue applied it, after the fills of its name the venue matched before it there — an order landing behind the instant's first point, or a resting order an earlier point of it filled, is struck in the old shares — the quantity it changed, the last price divided by the ratio of the split it names, the cash it paid in lieu — and at each end every position is replaced by what the runner held there, at the runner's mark, under zero where that was, so a split's lost shares are never marked and a move to an end's mark is not counted again at the next fill. A run stored before runs kept their splits (`adjustments`) has none to replay, and its path holds a split's lost shares until the next end; one stored before holdings said their mark was under zero reads a position held there at the same price above zero, and the next fill of its name moves the path by twice that price on every unit held. Carries no parameter; its evidence carries the period-end reading beside it and the instant of the trough |
@@ -2313,6 +2313,18 @@ into the harness's own frames. A denied attribute named in a format field —
 keyword of a class pattern, `case object(__class__=c)`, which reads it as `.__class__`
 does.
 
+**A string is never run as code.** The gate reads a string only for the format fields in it,
+so a string annotation — `def f(x: "…")`, or a string a generic is subscripted with,
+`List["…"]`, which `typing` keeps as a forward reference — is data to it. What would evaluate
+one is denied as a name, an attribute and an import alias alike: `typing`'s `get_type_hints`
+and `_eval_type`; `ForwardRef`, with a forward reference's `_evaluate` and its
+`__forward_code__`, the string compiled, which a function built on it runs;
+`evaluate_forward_ref`, which `typing` has from Python 3.14; and `get_annotations`, which
+`inspect` and `annotationlib` evaluate a string with. Each evaluates in globals whose builtins
+reach `__import__`, and so `os`: measured on Python 3.12, 3.13 and 3.14, a strategy whose
+string annotation `get_type_hints` read reached `os.listdir`, and the gate returned no problem
+for it. A string annotation alone, which nothing the gate admits evaluates, passes.
+
 Two further denials are about corporate actions rather than about capability, both are
 listed in the same gate's output, and both name their reason there so a proposer can act on
 it. **`.cache`** is denied because it is the one route by which a `strategy.py` can hold an
@@ -2400,7 +2412,12 @@ held under the name `self` — the first parameter of a
 module-level function handed `Strategy` — reaches the engine's own `submit_order`. A module an
 allowed leaf holds passes on its path: `from typing import operator` is the `operator` module,
 `from dataclasses import inspect` the `inspect` module and `from nautilus_trader.model.data
-import pickle` the `pickle` module. A dotted read off an imported module is not followed:
+import pickle` the `pickle` module. Through those a string annotation is evaluated by what names
+nothing the gate denies: `inspect.signature(f, eval_str=True)`, and the `register` of a
+`functools.singledispatch` reached as `typing.functools`. On Python 3.14 a forward reference's
+`evaluate` evaluates its string as `_evaluate` does, and is not denied, because a modifier's
+author writes a hook of that name; a forward reference a generic holds,
+`typing.List["…"].__args__[0]`, reaches it without naming `ForwardRef`. A dotted read off an imported module is not followed:
 `import nautilus_trader.model` binds the package `nautilus_trader`, through which
 `nautilus_trader.execution` reads a package the allow-list refuses, and
 `nautilus_trader.persistence.catalog` the engine's data catalog, which the engine has imported

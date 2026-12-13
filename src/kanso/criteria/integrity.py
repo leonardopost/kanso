@@ -38,6 +38,16 @@ the other OHLC attributes are ordinary data, and the ban is on the builtin, not 
 A denied attribute named in a string's format field is refused as well, since
 `"{0.cache}".format(self)` reads it by that name.
 
+**A string is never run as code.** The scan reads a string for its format fields alone, so a
+string annotation — `def f(x: "…")`, or one a generic is subscripted with, `List["…"]`, which
+`typing` keeps as a forward reference — is data to it. What would evaluate one is refused as
+an identifier (`DENIED_EVALUATION`): `typing`'s `get_type_hints`, `_eval_type` and, on Python
+3.14, `evaluate_forward_ref`; `ForwardRef` with a forward reference's `_evaluate`, and its
+`__forward_code__`, the string compiled, which a function built on it runs; and
+`get_annotations`, which `inspect` and `annotationlib` evaluate a string with. Each evaluates
+in globals whose builtins reach `os`. A string annotation alone, which nothing the scan admits
+evaluates, passes.
+
 Two attribute sets are refused for reasons that are about corporate actions rather than
 about capability, and both carry the reason in the refusal, because a discarded card whose
 author is a model is worth nothing unless the model is told what it did.
@@ -148,7 +158,14 @@ what the rules above refuse when it is spelt directly:
 * a module an allowed leaf holds, which its path passes: `from typing import operator` is the
   `operator` module, `from dataclasses import inspect` the `inspect` module, `from
   nautilus_trader.model.data import pickle` the `pickle` module, and `from
-  kanso.nautilus.strategy import actions` kanso's `actions`;
+  kanso.nautilus.strategy import actions` kanso's `actions`; and through those a string
+  annotation is evaluated by what holds no denied name — `inspect.signature(f,
+  eval_str=True)`, and the `register` of a `functools.singledispatch` that `typing.functools`
+  reaches, which evaluates the annotation of the function it is handed;
+* on Python 3.14, a forward reference's `evaluate`, which evaluates its string as `_evaluate`
+  does and is not denied because a modifier's author writes a hook of that name: a forward
+  reference a generic holds — `typing.List["…"].__args__[0]` — reaches it without naming
+  `ForwardRef`;
 * a dotted read off an imported module, which is not followed: `import nautilus_trader.model`
   binds the package `nautilus_trader`, so `nautilus_trader.execution` and
   `nautilus_trader.core.rust` read packages the allow-list refuses to import, which the
@@ -287,6 +304,26 @@ DENIED_BRIDGE: Final = frozenset({"nautilus_pyo3", "capsule_to_list"})
 DENIED_NUMPY_FILE: Final = frozenset(
     {"load", "save", "savez", "fromfile", "tofile", "loadtxt", "genfromtxt", "savetxt", "memmap"}
 )
+DENIED_EVALUATION: Final = frozenset(
+    {
+        "get_type_hints",
+        "ForwardRef",
+        "_eval_type",
+        "_evaluate",
+        "__forward_code__",
+        "evaluate_forward_ref",
+        "get_annotations",
+    }
+)
+"""What evaluates a string annotation as code: `typing.get_type_hints` and `typing._eval_type`;
+a forward reference — `typing.ForwardRef`, which `typing` also builds from every string a
+generic is subscripted with (`List["…"]`) — through its `_evaluate`, and its
+`__forward_code__`, the string compiled, which a function built on it runs; on Python 3.14
+`typing.evaluate_forward_ref`; and `get_annotations`, which `inspect` and `annotationlib`
+evaluate a string with under `eval_str`. Each evaluates in the globals of the module the
+annotation was written in, or in an empty mapping, where the builtins reach `__import__`.
+Measured on Python 3.12.13, 3.13.12 and 3.14.6, a strategy loaded as a card's child loads it:
+each reached `os.listdir`, and the scan returned no problem for any."""
 DENIED_CLOCK: Final = frozenset(
     {
         "clock",
@@ -498,6 +535,12 @@ WHY_EVENTS: Final = (
     "take one back with cancel_order"
 )
 
+WHY_EVALUATION: Final = (
+    "it evaluates a string as code — a string annotation, or any string a forward reference is "
+    "built from — in globals whose builtins reach os; write an annotation as an expression, "
+    "and read the type you mean where you wrote it"
+)
+
 WHY_DEPTH: Final = (
     "the account sees a book's depth only on the grid `depth.every_ms` sets and level one on "
     "every change, which the harness hands to on_order_book_deltas and on_quote_tick; read "
@@ -542,10 +585,13 @@ WHY: Final = {
     ),
     **dict.fromkeys(DENIED_BUS, WHY_BUS),
     **dict.fromkeys(DENIED_EVENTS, WHY_EVENTS),
+    **dict.fromkeys(DENIED_EVALUATION, WHY_EVALUATION),
 }
 """Why each denial that carries a reason exists, said in the refusal so a proposer can act on it."""
 
-DENIED_IDENTIFIERS: Final = DENIED_MODULES | DENIED_DUNDERS | DENIED_BRIDGE | DENIED_NUMPY_FILE
+DENIED_IDENTIFIERS: Final = (
+    DENIED_MODULES | DENIED_DUNDERS | DENIED_BRIDGE | DENIED_NUMPY_FILE | DENIED_EVALUATION
+)
 """Refused as a name, an attribute or an import alias alike."""
 
 DENIED_ATTRIBUTES: Final = (
@@ -699,7 +745,10 @@ def _import_problem(path: str, line: int) -> str | None:
 
 def _identifier_problem(name: str, line: int, what: str) -> str | None:
     if name in DENIED_IDENTIFIERS or name in DENIED_BUILTINS:
-        return f"line {line}: '{name}' is a denied identifier, used as {what}"
+        why = WHY.get(name)
+        return f"line {line}: '{name}' is a denied identifier, used as {what}" + (
+            "" if why is None else f", because {why}"
+        )
     return None
 
 
