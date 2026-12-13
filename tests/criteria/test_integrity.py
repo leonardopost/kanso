@@ -2474,7 +2474,11 @@ def test_the_walk_finds_what_it_is_there_to_find() -> None:
 def test_functools_singledispatch_evaluates_a_string_annotation_and_is_refused() -> None:
     """Measured, loaded as the child loads a forecaster: the `register` of a
     `singledispatch` evaluates the string annotation of the function it is handed. `functools`
-    is no import of a forecaster's, and `dataclasses` holds it, so it is refused there too."""
+    is no import of a forecaster's. Python 3.12's `dataclasses` holds it and 3.13's does not, so
+    the route through `dataclasses` is measured where it exists, and every spelling is refused on
+    every version."""
+    import dataclasses
+
     from kanso.supervise import module_of
 
     body = (
@@ -2487,9 +2491,12 @@ def test_functools_singledispatch_evaluates_a_string_annotation_and_is_refused()
         "dispatch.register(probe)\n"
         "REACHED = SEEN[0]\n"
     )
+    direct = module_of(("import functools\n" + body + FORECASTER_TAIL).encode(), "forecast")
+    assert direct.REACHED is os.listdir
     probe = "import dataclasses\nfunctools = dataclasses.functools\n" + body
-    module = module_of((probe + FORECASTER_TAIL).encode(), "forecast")
-    assert module.REACHED is os.listdir
+    if hasattr(dataclasses, "functools"):
+        module = module_of((probe + FORECASTER_TAIL).encode(), "forecast")
+        assert module.REACHED is os.listdir
     assert any("attribute '.functools' is denied" in problem for problem in forecaster(probe))
     imported = "from dataclasses import functools\n" + body
     assert any("'functools' is a denied identifier" in p for p in forecaster(imported))

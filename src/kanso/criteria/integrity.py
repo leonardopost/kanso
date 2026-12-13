@@ -883,7 +883,9 @@ held in a string; `contextlib`, whose `chdir` moves the child's working director
 `warnings`, whose `formatwarning` hands back a line of any file it is handed the path of.
 Measured loaded as the child loads a forecaster, on Python 3.12.13 with numpy 2.5.2:
 `dataclasses.functools.singledispatch(f).register(probe)` evaluated `probe`'s string annotation
-to `os.listdir`, and `from dataclasses import functools` passes the path of an allowed leaf;
+to `os.listdir`, and `from dataclasses import functools` passes the path of an allowed leaf (on
+Python 3.13.12 `dataclasses` no longer holds `functools`, and both spellings are refused there all
+the same);
 `numpy.random.mtrand.operator.attrgetter("__globals__")` read a numpy function's globals, and
 `numpy.polynomial.polyutils.warnings.formatwarning` handed back a line of a file it was named.
 Each is reached as an attribute or a name a `from` import binds, and so refused there."""
