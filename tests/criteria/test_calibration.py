@@ -7,15 +7,18 @@ needs a horizon both rejected and material; the event floor, which counts the ra
 reading that skipped every horizon, which fails; and the readings reported and never judged.
 Then the hold-out's ladder: each Newey–West entry widened by the larger of its Bartlett factor
 and the two persistence readings, each block held to a quarter of the origins, the bootstrap's p
-counted as `(1 + #{t* ≥ t}) / (R + 1)`, and the worst entry taken.
+counted as `(1 + #{t* ≥ t}) / (R + 1)` over draws widened for persistence, and the worst entry
+taken.
 
 Then the rates, on seeded windows at the size the design reads: how often the reading fails a
 calibrated forecaster whose horizons overlap, at 3,265 origins, and how often it passes one
 miscalibrated by twice its `max_gap`; that a calibrated mean of a positive target is not refused
 as the sample grows, which a log-scale test would refuse; and how often the hold-out p passes a
 forecaster no better than its naive, over 150 to 250 origins whose loss differentials persist
-and have heavy tails. Each rate is held to the count the suite measured at its seed, within
-three of its draws' errors, so a change that moves one moves what the documentation states.
+and have heavy tails. Each rate is held within three of its draws' errors of the count the suite
+measured at its seed — a band as wide as the draws are few, which a count of two of 250 leaves
+from nought to six, so a change that moves a rate by less passes; what the rates rest on is held
+by hand above, and the rates the gates bound are held within three errors of their level too.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from kanso.criteria.calibration import (
     Decile,
     holdout,
     holm,
+    judge,
     mincer_zarnowitz,
     reading,
     recalibration,
@@ -48,8 +52,10 @@ from kanso.criteria.reality import (
     long_run_readings,
     measure,
     persistence,
+    stationary,
 )
 from kanso.errors import ValidationError
+from kanso.forecast.losses import LOSSES
 from tests.criteria.test_reality import (
     Forecast,
     a_forecast_grid,
@@ -212,16 +218,18 @@ def test_the_event_floor_counts_the_rarer_outcome() -> None:
 
 
 def test_a_skipped_horizon_passes_and_holm_judges_the_rest_alone() -> None:
-    """Beside a skipped horizon whose forecast is far off, a horizon whose `z` is 2.1 at lag
-    nought, so whose `p` lies between half the level and the level, is rejected — Holm's family
-    is the one horizon judged — and fails, its gap being material; the skipped horizon is neither
-    rejected nor failed."""
+    """Beside a skipped horizon whose forecast is right, so whose `p` is one, a horizon whose `z`
+    is 2.1 at lag nought, so whose `p` lies between half the level and the level, is rejected —
+    which it would not be in a family of two, where the smaller `p` is held to half the level —
+    and fails, its gap being material; the skipped horizon is neither rejected nor failed, and
+    the reason names it after the failure. The same horizons judged again at the level give the
+    same reading, and at 0.01 pass."""
     y = (np.random.default_rng(4).random((3000, 1)) < 0.1).astype(np.float64)
     judged = np.full_like(y, y.mean() - 2.1 * y.std(ddof=1) / sqrt(3000))
     rare = (np.arange(3000) < 10).astype(np.float64)[:, None]
     found = reading(
         np.hstack([y, rare]),
-        np.hstack([judged, np.full_like(rare, 0.9)]),
+        np.hstack([judged, np.full_like(rare, 10 / 3000)]),
         (1, 2),
         "probability",
         "binary",
@@ -232,9 +240,22 @@ def test_a_skipped_horizon_passes_and_holm_judges_the_rest_alone() -> None:
     )
     first, second = found.horizons
     assert 0.025 < first.p < 0.05 and first.rejected and first.failed
-    assert second.skipped is not None and second.p < 1e-6
+    assert second.skipped is not None and second.p == pytest.approx(1.0)
+    assert holm([first.p, second.p], 0.05) == (False, False)
     assert not second.rejected and not second.failed
-    assert not found.passed and found.reason.startswith("horizon 1: rejected under Holm at 0.05")
+    assert not found.passed
+    assert found.reason == (
+        f"horizon 1: rejected under Holm at 0.05 (p {first.p:.3g}) with a relative gap of "
+        f"{first.gap:.3g}, above 0.01; horizon 2: 10 of the rarer of its events and non-events, "
+        "under the floor of 15"
+    )
+    assert judge(found.horizons, "binary", 0.05, 0.01) == found
+    stricter = judge(found.horizons, "binary", 0.01, 0.01)
+    assert stricter.passed and not stricter.horizons[0].rejected
+    assert stricter.reason == (
+        "no horizon's calibration was rejected under Holm at 0.01 with a relative gap above "
+        "0.01; horizon 2: 10 of the rarer of its events and non-events, under the floor of 15"
+    )
 
 
 def test_a_reading_that_skipped_every_horizon_fails() -> None:
@@ -268,29 +289,46 @@ def test_a_reading_that_skipped_every_horizon_fails() -> None:
     )
 
 
-def test_a_forecast_at_or_below_zero_of_a_positive_mean_fails_its_horizon() -> None:
-    """A mean on positive support is above nought, so a forecast at or below it identifies no
-    mean of it: its horizon fails, reads no test, and is no member of Holm's family; a mean on
-    real support reads a forecast of any sign."""
+def test_a_forecast_at_or_below_nought_of_a_positive_mean_is_read_by_its_difference() -> None:
+    """`y/f − 1` identifies a mean only where every forecast is above nought, so a horizon of a
+    mean on positive or nonnegative support with forecasts at or below it is read by `y − f`
+    over the mean absolute outcome, as on real support, and judged by the rule every horizon is:
+    three such forecasts among a hundred otherwise right pass, the reason naming the horizon,
+    the support and the count, and the same three beside forecasts half the outcome fail as
+    those forecasts would on real support. A mean on real support reads a forecast of any sign
+    by `y − f` and counts none."""
     y = np.exp(np.random.default_rng(5).standard_normal((100, 2)))
     f = y.copy()
     f[:3, 1] = [0.0, -1.0, -2.0]
-    found = reading(y, f, (1, 2), "mean", "nonnegative", None, 4, 0.05, 0.1)
-    kept, outside = found.horizons
-    assert kept.p == 1.0 and not kept.failed
-    assert outside.outside == 3 and outside.failed and not outside.rejected
-    assert (outside.mean, outside.z, outside.p, outside.gap) == (None, None, None, None)
-    assert not found.passed
-    assert found.reason == (
-        "horizon 2: 3 forecast(s) at or below zero, which identify no mean of a target on "
-        "positive support"
+    for support in ("positive", "nonnegative"):
+        found = reading(y, f, (1, 2), "mean", support, None, 4, 0.05, 0.1)  # type: ignore[arg-type]
+        kept, outside = found.horizons
+        assert kept.p == 1.0 and kept.outside == 0 and not kept.failed
+        v = y[:, 1] - f[:, 1]
+        assert outside.outside == 3 and outside.mean == pytest.approx(v.mean(), rel=1e-12)
+        assert (outside.z, outside.p) == pytest.approx(by_hand(v, 4), rel=1e-12)
+        assert outside.gap == pytest.approx(abs(v.mean()) / np.abs(y[:, 1]).mean(), rel=1e-12)
+        assert found.passed and found.reason == (
+            "no horizon's calibration was rejected under Holm at 0.05 with a relative gap above "
+            f"0.1; horizon 2: 3 forecast(s) at or below nought of a mean on {support} support, so "
+            "read by y − f over the mean absolute outcome"
+        )
+    half = np.hstack([y[:, :1], np.where(f[:, 1:] > 0, f[:, 1:] / 2, f[:, 1:])])
+    failing = reading(y, half, (1, 2), "mean", "positive", None, 4, 0.05, 0.1)
+    real = reading(y, half, (1, 2), "mean", "real", None, 4, 0.05, 0.1)
+    assert failing.horizons[1] == replace(real.horizons[1], outside=3)
+    assert failing.horizons[1].failed and not failing.passed
+    assert failing.reason.endswith(
+        "horizon 2: 3 forecast(s) at or below nought of a mean on positive support, so read by "
+        "y − f over the mean absolute outcome"
     )
-    assert reading(y, f, (1, 2), "mean", "real", None, 4, 0.05, 0.1).horizons[1].outside == 0
+    assert real.horizons[1].outside == 0 and real.reason.startswith("horizon 2: rejected")
 
 
-def test_a_reading_refuses_arrays_it_cannot_read() -> None:
+def test_a_reading_refuses_what_it_cannot_read() -> None:
     """Outcomes and forecasts are origins by horizons, one column a horizon, at least one
-    origin, and finite."""
+    origin, and finite; a quantile is read at a level inside `(0, 1)`; and a lag is nought or
+    more."""
     y = np.ones((10, 2))
     for outcomes, forecasts, horizons in (
         (y, y, (1,)),
@@ -304,6 +342,11 @@ def test_a_reading_refuses_arrays_it_cannot_read() -> None:
         reading(
             y, np.where(np.eye(10, 2) > 0, np.nan, y), (1, 2), "mean", "real", None, 4, 0.05, 0.1
         )
+    for tau in (None, 0.0, 1.0, 1.5):
+        with pytest.raises(ValidationError, match=rf"level inside \(0, 1\), not {tau}"):
+            reading(y, y, (1, 2), "quantile", "real", tau, 4, 0.05, 0.1)
+    with pytest.raises(ValidationError, match="lag: -1 is not a Newey–West lag"):
+        reading(y, y, (1, 2), "mean", "real", None, -1, 0.05, 0.1)
 
 
 # --- the readings reported and never judged --------------------------------------------------
@@ -434,10 +477,11 @@ def test_each_lag_s_error_is_widened_by_the_larger_of_its_factor_and_the_reading
 
 
 def test_a_block_is_held_to_a_quarter_of_the_origins_and_the_p_is_the_worst_entry() -> None:
-    """Blocks of 6, 1,000 and nought over 100 origins are drawn at 6, 25 and 1; the entries come
-    lags first, then blocks, in the order given; and the hold-out's `p` is the largest of them."""
+    """Blocks of 6, 1,000 and one over 100 origins are drawn at 6, 25 and 1, and a block of two
+    over three origins at one; the entries come lags first, then blocks, in the order given; and
+    the hold-out's `p` is the largest of them."""
     atom = an_atom(np.random.default_rng(10), 100, 0.3, 0.05)
-    found = holdout(atom, a_grid(100), (5, 3), (6, 1000, 0), seed=3, resamples=99)
+    found = holdout(atom, a_grid(100), (5, 3), (6, 1000, 1), seed=3, resamples=99)
     assert [(entry.kind, entry.length) for entry in found.entries] == [
         ("lag", 5),
         ("lag", 3),
@@ -447,6 +491,9 @@ def test_a_block_is_held_to_a_quarter_of_the_origins_and_the_p_is_the_worst_entr
     ]
     assert found.p == max(entry.p for entry in found.entries)
     assert all(entry.factor >= 1.0 for entry in found.entries)
+    few = layout(origins(3, 1), 1)
+    assert few is not None
+    assert holdout([0.3, 0.1, 0.2], few, (1,), (2,), seed=3, resamples=9).entries[-1].length == 1
 
 
 def test_a_bootstrap_p_counts_the_draws_at_or_above_the_subject(
@@ -484,8 +531,10 @@ def test_a_bootstrap_p_counts_the_draws_at_or_above_the_subject(
 
 def test_a_skill_far_from_nought_reads_the_ends_of_every_entry() -> None:
     """An atom of mean one and spread a tenth reads a Newey–West `p` of nought and a bootstrap
-    `p` of one in a thousand at every entry, so a hold-out `p` of a thousandth; its negative reads
-    one throughout. Each block's factor is the persistence widening of the atom at that block."""
+    `p` of one in a thousand at every entry, so a hold-out `p` of a thousandth — the least a
+    bootstrap of 999 draws reads, and a hundredth at 99 draws; its negative reads one throughout.
+    Each block's factor is the square of the persistence widening of the atom at that block: a
+    variance ratio, as each lag's factor is."""
     grid = a_grid(200)
     atom = an_atom(np.random.default_rng(12), 200, 0.5, 0.0) * 0.1 + 1.0
     found = holdout(atom, grid, (10, 14), (6, 12), seed=5)
@@ -493,8 +542,33 @@ def test_a_skill_far_from_nought_reads_the_ends_of_every_entry() -> None:
     assert found.p == 0.001
     for entry in found.entries[2:]:
         held = persistence("skill", atom[None, None, :], None, entry.length)
-        assert entry.factor == held.common_widen > 1.0
+        assert entry.factor == held.common_widen**2 and held.common_widen > 1.0
+    assert holdout(atom, grid, (10, 14), (6, 12), seed=5, resamples=99).p == 0.01
     assert holdout(-atom, grid, (10, 14), (6, 12), seed=5).p == 1.0
+
+
+def test_a_bootstrap_p_counts_the_draws_widened_for_persistence() -> None:
+    """Over 120 origins of an atom persisting at 0.9 each block's `p` is one more than the count
+    of its seeded draws whose recentred estimate, widened for the persistence the blocks do not
+    carry (`reality.persistence` at that block), over its own error at the first lag reaches the
+    subject's `t`, over one more than the draws; the widening moves the count, so a hold-out that
+    left it out would read another `p`."""
+    grid = a_grid(120)
+    atom = an_atom(np.random.default_rng(15), 120, 0.9, 0.12)
+    found = holdout(atom, grid, (8, 11), (5, 10, 20), seed=9, resamples=199)
+    first = replace(grid, lags=(8,))
+    t = found.skill / found.error
+    for entry in found.entries[2:]:
+        rng = np.random.default_rng((9, entry.length))
+        drawn = np.stack([stationary(rng, 120, entry.length) for _ in range(199)])
+        estimates, errors = measure("skill", atom[drawn][:, None, :], None, first)
+        deviations = (estimates - atom.mean())[:, None]
+        held = persistence("skill", atom[None, None, :], None, entry.length)
+        widened = held.widened(deviations, drawn)[:, 0]
+        assert held.common_widen > 1.0 and bool((errors > 0).all())
+        counted = int(np.count_nonzero(widened / errors >= t))
+        assert entry.p == (1 + counted) / 200
+        assert counted > int(np.count_nonzero(deviations[:, 0] / errors >= t))
 
 
 def test_a_hold_out_reproduces_from_its_seed_and_each_block_draws_its_own() -> None:
@@ -523,7 +597,9 @@ def test_an_atom_that_does_not_vary_judges_nothing() -> None:
 
 
 def test_a_hold_out_refuses_what_it_cannot_read() -> None:
-    """One atom per origin of the grid, at a lag and a block at least."""
+    """One finite atom per origin of the grid, at a lag and a block at least, each lag nought or
+    more and each block one or more — a block below one is refused as the reality check refuses
+    one, where one beyond a quarter of the origins is drawn at a quarter."""
     grid = a_grid(60)
     atom = np.ones(60)
     for each, lags, blocks in (
@@ -534,6 +610,12 @@ def test_a_hold_out_refuses_what_it_cannot_read() -> None:
     ):
         with pytest.raises(ValidationError, match="a hold-out reads one atom per origin"):
             holdout(each, grid, lags, blocks, seed=1)
+    for value in (np.nan, np.inf, -np.inf):
+        with pytest.raises(ValidationError, match="a finite atom at every origin"):
+            holdout(np.r_[value, atom[1:]], grid, (4,), (3,), seed=1)
+    for lags, blocks in (((4, -1), (3,)), ((4,), (3, 0)), ((4,), (-2,))):
+        with pytest.raises(ValidationError, match="lags of nought or more and blocks of one"):
+            holdout(atom, grid, lags, blocks, seed=1)
 
 
 # --- the rates: calibration at 3,265 origins --------------------------------------------------
@@ -614,7 +696,8 @@ def windows(rng: np.random.Generator, design: Window, count: int) -> tuple[Any, 
 def failures(design: Window, count: int, seed: int, max_gap: float) -> tuple[int, int]:
     """How many of `count` seeded windows of `design` the reading fails at `min_p` 0.05 under
     `max_gap`, read at the lag a deepest horizon of five gives 3,265 origins — ten, twice the
-    deepest horizon, above the customary eight — and how many it fails at 0.01."""
+    deepest horizon, above the customary eight — and, where `max_gap` is nought, how many it
+    fails at 0.01."""
     rng = np.random.default_rng(seed)
     support = {"mean": "positive", "quantile": "real", "probability": "binary"}[design.functional]
     tau = TAU if design.functional == "quantile" else None
@@ -625,8 +708,7 @@ def failures(design: Window, count: int, seed: int, max_gap: float) -> tuple[int
         for y, f in zip(outcomes, forecasts, strict=True):
             found = reading(y, f, horizons, design.functional, support, tau, 10, 0.05, max_gap)  # type: ignore[arg-type]
             at_five += not found.passed
-            p = [horizon.p for horizon in found.horizons if horizon.p is not None]
-            at_one += max_gap == 0.0 and any(holm(p, 0.01))
+            at_one += max_gap == 0.0 and not judge(found.horizons, support, 0.01, 0.0).passed  # type: ignore[arg-type]
     return at_five, at_one
 
 
@@ -655,15 +737,19 @@ def test_the_reading_fails_a_calibrated_forecaster_whose_horizons_overlap_about_
     """Holm at `min_p` over five horizons whose identification functions overlap, each read at
     lag ten, fails a calibrated forecaster at about `min_p`: 2.6%, 4.9% and 3.8% of windows at
     0.05 for a mean of a positive target, a five per cent quantile and a probability, and 0.6%,
-    1.5% and 1.7% at 0.01. With `max_gap` nought nothing but the test stands between such a
-    forecaster and a failure, so this is the rate the gate's `min_p` bounds."""
+    1.5% and 1.7% at 0.01 — the last two over the level, within three of the draws' errors of it.
+    With `max_gap` nought nothing but the test stands between such a forecaster and a failure,
+    so this is the rate the gate's `min_p` bounds, and each is held within three errors of the
+    level as well as of the count stated."""
     for index, (design, stated) in enumerate(OVERLAPPING.items()):
         found = failures(design, OVERLAPPING_WINDOWS, seed=index, max_gap=0.0)
         assert all(
             near(count, expected, OVERLAPPING_WINDOWS)
             for count, expected in zip(found, stated, strict=True)
         ), (design, found)
-        assert found[0] <= 0.05 * OVERLAPPING_WINDOWS + 3 * sqrt(0.05 * 0.95 * OVERLAPPING_WINDOWS)
+        for count, level in zip(found, (0.05, 0.01), strict=True):
+            windows_n = OVERLAPPING_WINDOWS
+            assert count <= level * windows_n + 3 * sqrt(level * (1 - level) * windows_n), found
 
 
 PERSISTING = {
@@ -744,18 +830,57 @@ def test_a_calibrated_mean_of_a_positive_target_is_not_refused_as_the_sample_gro
 # --- the rates: the hold-out over 150 to 250 origins ------------------------------------------
 
 
-def holdout_passes(cell: Forecast, searches: int, seed: int) -> tuple[int, int]:
+def atoms_of(y: Any, naive: Any, forecasts: Any, loss: str, tau: float | None, grid: Layout) -> Any:
+    """Each forecaster's atom `z`, written out: at each origin, the mean over the horizons of its
+    loss differential against the baseline — the library member least lossy on the window under
+    the weights, as `skill_of` chooses it — over the baseline's weighted loss `c_h`."""
+    scoring = LOSSES[loss]
+    counts = np.asarray(grid.counts, dtype=np.float64)
+    weights = 1.0 / (len(counts) * counts[np.asarray(grid.folds)])
+    theirs = scoring(y[None], naive, tau)
+    chosen = np.einsum("t,kth->kh", weights, theirs).argmin(axis=0)
+    baseline = theirs[chosen, :, np.arange(y.shape[1])].T
+    d = baseline[None] - scoring(y[None], forecasts, tau)
+    return (d / (weights @ baseline)).mean(axis=-1)
+
+
+def test_a_hold_out_reads_the_atom_whose_weighted_mean_is_the_skill() -> None:
+    """The atom `z` and the linearised atom `a` share their weighted mean, the skill, and part
+    where the window's skill is away from nought: `a` takes `S_h L(y, b) / c_h` back out of each
+    origin, so `z` varies more where the baseline's losses are heavy."""
+    cell = Forecast("qlike", phi=0.5, periods=189, library=4, trials=3)
+    grid = a_forecast_grid(cell)
+    y, naive, forecasts, tau = a_reading(np.random.default_rng(16), cell)
+    skill, _, linearised = skill_of(y, naive, forecasts, cell.loss, tau, grid)
+    z = atoms_of(y, naive, forecasts, cell.loss, tau, grid)
+    for row in range(3):
+        assert holdout(z[row], grid, grid.lags, (6,), seed=1, resamples=9).skill == pytest.approx(
+            skill[row], rel=1e-9, abs=1e-12
+        )
+        assert holdout(linearised[row], grid, grid.lags, (6,), seed=1, resamples=9).skill == (
+            pytest.approx(skill[row], rel=1e-9, abs=1e-12)
+        )
+    assert not np.allclose(z, linearised)
+
+
+def holdout_passes(
+    cell: Forecast, searches: int, seed: int, *, linearised: bool = False
+) -> tuple[int, int]:
     """How many of `searches` seeded windows of a forecaster no better than its naive — one
     trial exchangeable with a library of one, shaped as `cell` — the hold-out `p` passes at 0.05
-    and at 0.01, read at the ladder of lags `cell`'s origins and deepest horizon give and at
-    blocks of the cube root of the origins, twice and four times it."""
+    and at 0.01, read off the forecaster's atom `z`, or off its linearised atom `a`, at the
+    ladder of lags `cell`'s origins and deepest horizon give and at blocks of the cube root of
+    the origins, twice and four times it."""
     rng = np.random.default_rng(seed)
     grid = a_forecast_grid(cell)
     cube = block_length(cell.periods)
     at_five = at_one = 0
     for search in range(searches):
         y, naive, forecasts, tau = a_reading(rng, cell)
-        atom = skill_of(y, naive, forecasts, cell.loss, tau, grid)[2][0]
+        if linearised:
+            atom = skill_of(y, naive, forecasts, cell.loss, tau, grid)[2][0]
+        else:
+            atom = atoms_of(y, naive, forecasts, cell.loss, tau, grid)[0]
         p = holdout(atom, grid, grid.lags, (cube, 2 * cube, 4 * cube), seed=search).p
         at_five += p <= 0.05
         at_one += p <= 0.01
@@ -763,50 +888,59 @@ def holdout_passes(cell: Forecast, searches: int, seed: int) -> tuple[int, int]:
 
 
 HOLDOUTS = {
-    Forecast("qlike", phi=0.9, periods=150, library=1, trials=1): (11, 4),
-    Forecast("qlike", phi=0.0, periods=189, library=1, trials=1): (18, 7),
-    Forecast("pinball", phi=0.9, periods=189, library=1, trials=1): (13, 2),
-    Forecast("brier", phi=0.9, periods=250, library=1, trials=1): (17, 5),
+    Forecast("qlike", phi=0.9, periods=150, library=1, trials=1): (7, 3),
+    Forecast("pinball", phi=0.5, periods=189, library=1, trials=1): (10, 4),
+    Forecast("brier", phi=0.0, periods=150, library=1, trials=1): (8, 1),
+    Forecast("qlike", phi=0.5, periods=250, library=1, trials=1): (6, 0),
 }
 """Forecasters no better than their naive over 150 to 250 hold-out origins at horizons one to
 five, the target's volatility persisting at 0.95: QLIKE on a lognormal target whose forecasters'
-errors persist at 0.9 over 150 origins and at nought over 189, pinball on a heavy-tailed return's
-five per cent quantile at 0.9 over 189, and Brier on an event at 0.9 over 250 — how many of 250
-windows each the hold-out `p` passed at 0.05 and at 0.01, at seeds 0 to 3."""
+errors persist at 0.9 over 150 origins and at 0.5 over 250, pinball on a heavy-tailed return's
+five per cent quantile at 0.5 over 189, and Brier on an event at nought over 150 — how many of
+250 windows each the hold-out `p` read off the atom passed at 0.05 and at 0.01, at seeds 0 to 3."""
 
 HOLDOUT_WINDOWS = 250
 
 
-def test_the_hold_out_p_passes_a_forecaster_no_better_than_its_naive_as_stated() -> None:
+def at_most(count: int, level: float, searches: int) -> bool:
+    """Whether `count` of `searches` is no more than three of its draws' errors over `level`."""
+    return count <= level * searches + 3 * sqrt(searches * level * (1 - level))
+
+
+def test_the_hold_out_p_holds_its_size_on_forecasters_no_better_than_their_naive() -> None:
     """The hold-out `p`, the worst of three Newey–West and three bootstrap entries each widened
-    for persistence, passed 4.4%, 7.2%, 5.2% and 6.8% of windows at 0.05 — 5.9% of the 1,000 —
-    and 1.6%, 2.8%, 0.8% and 2.0% at 0.01, 1.8% of them: near the level, and over it, since a
-    Newey–West error over 150 to 250 origins read at lags of ten or more is short by about a
-    tenth whatever it is widened by, and the bootstrap's blocks inherit the same window. The
-    gate judges at `max_p` over the family's size and states this size beside its verdict."""
+    for persistence and read off the atom, passed 2.8%, 4.0%, 3.2% and 2.4% of windows at 0.05 —
+    3.1% of the 1,000 — and 1.2%, 1.6%, 0.4% and none at 0.01, 0.8% of them: each held within
+    three of its draws' errors of the level, and of the count stated."""
     totals = [0, 0]
     for index, (cell, stated) in enumerate(HOLDOUTS.items()):
         found = holdout_passes(cell, HOLDOUT_WINDOWS, seed=index)
         assert all(
-            near(count, expected, HOLDOUT_WINDOWS)
-            for count, expected in zip(found, stated, strict=True)
+            near(count, expected, HOLDOUT_WINDOWS) and at_most(count, level, HOLDOUT_WINDOWS)
+            for count, expected, level in zip(found, stated, (0.05, 0.01), strict=True)
         ), (cell, found)
         totals = [total + count for total, count in zip(totals, found, strict=True)]
     windows_n = HOLDOUT_WINDOWS * len(HOLDOUTS)
-    assert near(totals[0], 59, windows_n) and near(totals[1], 18, windows_n), totals
+    assert near(totals[0], 31, windows_n) and near(totals[1], 8, windows_n), totals
+    assert at_most(totals[0], 0.05, windows_n) and at_most(totals[1], 0.01, windows_n), totals
 
 
-def test_a_hold_out_p_not_widened_for_persistence_passes_more_of_the_same_windows(
+def test_read_off_its_linearised_atom_or_unwidened_the_hold_out_passes_more_noise(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The widening is what holds the level back: read with its long-run factors left at the
-    Bartlett factor alone and its resampled deviations unwidened, the hold-out `p` passes 20 of
-    the 250 QLIKE windows over 150 origins whose errors persist at 0.9, where widened it passed
-    11 — the same windows, and each passed widened is passed unwidened too."""
+    """The atom and the widening are what hold the level: the same 250 QLIKE windows over 150
+    origins whose errors persist at 0.9 that the hold-out read off the atom passed seven of at
+    0.05 pass eleven read off the linearised atom `a`, whose error is short where the baseline's
+    heavy losses make a forecaster no better than it read ahead, and twelve read off the atom
+    with each long-run factor the Bartlett factor alone and each resampled deviation as drawn."""
+    cell = next(iter(HOLDOUTS))
+    linearised = holdout_passes(cell, HOLDOUT_WINDOWS, seed=0, linearised=True)
+    assert near(linearised[0], 11, HOLDOUT_WINDOWS), linearised
+    assert linearised[0] > HOLDOUTS[cell][0], linearised
     monkeypatch.setattr(
         calibration, "long_run_readings", lambda z: (np.asarray(1.0), np.asarray(1.0))
     )
     monkeypatch.setattr(Persistence, "widened", lambda self, deviations, positions: deviations)
-    cell = next(iter(HOLDOUTS))
-    found = holdout_passes(cell, HOLDOUT_WINDOWS, seed=0)
-    assert near(found[0], 20, HOLDOUT_WINDOWS) and found[0] > HOLDOUTS[cell][0], found
+    unwidened = holdout_passes(cell, HOLDOUT_WINDOWS, seed=0)
+    assert near(unwidened[0], 12, HOLDOUT_WINDOWS), unwidened
+    assert unwidened[0] > HOLDOUTS[cell][0], unwidened

@@ -27,9 +27,10 @@ five, read at lag ten, on targets read off a latent AR(1) at 0.9 through sums ov
 so that an origin's horizons overlap the next origins': a forecaster that knows today's latent,
 whose `V` overlaps and persists no further, failed 2.6%, 4.9% and 3.8% of 1,000 windows at
 `min_p` 0.05 — a mean of a positive target, a five per cent quantile, a probability — and 0.6%,
-1.5% and 1.7% at 0.01, with `max_gap` nought; one calibrated only on average, whose `V` persists
-as the latent does, failed 3.0% to 5.5% of 400 at 0.05 with the latent at 0.5, and 7.2% to 11.3%
-at 0.9, past what a Bartlett window at lag ten recovers. Miscalibrated by a relative gap of 0.2
+1.5% and 1.7% at 0.01, the last two over that level by under three of the draws' errors, with
+`max_gap` nought; one calibrated only on average, whose `V` persists as the latent does, failed
+3.0% to 5.5% of 400 at 0.05 with the latent at 0.5, and 7.2% to 11.3% at 0.9 and 4.8% to 6.5% at
+0.01, past what a Bartlett window at lag ten recovers. Miscalibrated by a relative gap of 0.2
 under a `max_gap` of 0.1, the three passed 0%, 47% and 5% of 400 windows: a five per cent
 quantile's `V` is an indicator of a rare outcome, and a fifth of five per cent moves its mean by a
 hundredth over a spread of 0.24.
@@ -37,8 +38,11 @@ hundredth over a spread of 0.24.
 A mean on positive support is identified by `y/f − 1`, not by the log of `y/f`: the log of a
 calibrated mean forecast is biased low by Jensen's inequality — `E[ln y − ln f] = −Var(ln y)/2`
 where `y` is lognormal — so a log-scale test refuses every calibrated forecaster once the sample
-is large enough. A forecast at or below nought of a mean on positive support identifies no mean,
-since such a mean is above nought, and its horizon fails, naming how many there were.
+is large enough. `y/f − 1` is `y − f` weighed by `1/f`, an identification only where every
+forecast is above nought; a horizon of a mean on positive or nonnegative support with a forecast
+at or below nought — which only a squared loss admits — is read by `y − f` over the mean absolute
+outcome, as a mean on real support is, and the reason names it and how many forecasts there were.
+It is judged by the rule every horizon is, and never failed for the forecasts alone.
 
 A quantile horizon with fewer than `EVENT_FLOOR` of the rarer of its hits and misses, or a
 probability horizon with fewer than that of the rarer of its events and non-events, is skipped,
@@ -55,39 +59,48 @@ outcome, or its share of hits for a quantile; and, for a probability inside `(0,
 and intercept of the logistic recalibration of the outcome on the forecast's log-odds, fitted by
 iteratively reweighted least squares, one where the forecast is calibrated.
 
-**The hold-out.** A forecaster's skill on its hold-out is the weighted mean of its linearised
-atom, `a = skill + u`, `u` the first-order influence of each origin, each origin weighed
-`1 / (F · n_k)` by the fold of the window it falls in (`reality.Layout`). Its p is the worst of a
-ladder of readings, each widened for persistence by the two long-run readings of `u` the reality
-check widens by (`reality.long_run_readings`): the Politis–White flat-top window and the
-Kendall-corrected AR(1).
+**The hold-out.** A forecaster's skill on its hold-out is the weighted mean of its atom `z`, one
+value per origin — the mean over its horizons of its loss differential against its baseline,
+each over the baseline's weighted loss `c_h` on the window — each origin weighed `1 / (F · n_k)`
+by the fold of the window it falls in (`reality.Layout`). The test reads `z` itself: it is the
+skill's first-order influence where the skill is nought, which is what the hold-out tests, so
+the test is a Diebold–Mariano test of the loss differentials. It is not read off the linearised
+atom `a = skill + u` a search's deflation resamples, `u = z − Σ_h S_h L(y, b) / (m c_h)` the
+influence at the skill the window shows, though the two share their weighted mean: where the
+loss differentials have heavy tails a positive skill over a short window is mostly the
+baseline's own heavy losses, which `u` takes back out of its spread by `S_h L(y, b)`, so an error
+read off `u` is short exactly where a forecaster no better than its naive reads ahead of it, and
+the test passes more noise (below).
+
+Its p is the worst of a ladder of readings, each widened for persistence by the two long-run
+readings of `z` the reality check widens by (`reality.long_run_readings`): the Politis–White
+flat-top window and the Kendall-corrected AR(1).
 
 * At each lag `ℓ` the caller names, a Newey–West p, `1 − Φ(skill / SE_ℓ)`, with
-  `SE_ℓ = sqrt(var u · λ_ℓ · Σ_k 1/n_k) / F` and `λ_ℓ` the largest of the Bartlett factor at `ℓ`
+  `SE_ℓ = sqrt(var z · λ_ℓ · Σ_k 1/n_k) / F` and `λ_ℓ` the largest of the Bartlett factor at `ℓ`
   and the two readings.
 * At each block `β` the caller names, each held to at most a quarter of the origins, a
-  stationary bootstrap-t of the mean of `a`: `RESAMPLES` draws, each of whose estimates is
-  recentred at the window mean of `a` (`reality.PLUGINS`), its deviation widened for the
+  stationary bootstrap-t of the mean of `z`: `RESAMPLES` draws, each of whose estimates is
+  recentred at the window mean of `z` (`reality.PLUGINS`), its deviation widened for the
   persistence its blocks do not carry exactly as the reality check widens one
   (`reality.persistence`), and divided by the error the draw reads at the first lag; the subject's
   `t` is its skill over the error it reads at that lag, and `p_β = (1 + #{t* ≥ t}) / (RESAMPLES
-  + 1)`.
+  + 1)`, never under `1 / (RESAMPLES + 1)`.
 
 The p is the largest of every entry. The lags, the blocks and the seed are the caller's; dividing
 the level by the family's size is the gate's.
 
-Its size is what was measured and nothing more. On forecasters no better than their naive — one
-trial exchangeable with a library of one — over 150 to 250 origins at horizons one to five, the
-target's volatility a HAR-type log-variance persisting at 0.95, read at the ladder of lags those
-origins give and at blocks of the cube root of the origins, twice and four times it: QLIKE on a
-lognormal target, pinball on a heavy-tailed return's five per cent quantile and Brier on an
-event, every forecaster's errors persisting as an AR(1) at nought, 0.5 or 0.9, nine designs of
-1,000 windows each passed 5.6% of them at 0.05 and 1.5% at 0.01, from 3.9% and 0.3% (Brier at
-0.9 over 250) to 7.9% and 2.7% (QLIKE at 0.9 over 150). The Newey–West entries alone passed up to
-8.9% there: over so few origins an error read at lags of ten or more is short by a tenth or more
-whatever it is widened by, and the worst of six entries takes back only part of that. Unwidened —
-each factor the Bartlett factor alone and each resampled deviation as drawn — the same windows of
-QLIKE at 0.9 over 150 origins passed 10.3% at 0.05 and 4.0% at 0.01.
+Its size is what the suite measures and nothing more, on forecasters no better than their naive —
+one trial exchangeable with a library of one — at horizons one to five, the target's volatility a
+HAR-type log-variance persisting at 0.95, read at the ladder of lags the origins give and at
+blocks of the cube root of the origins, twice and four times it: QLIKE on a lognormal target,
+pinball on a heavy-tailed return's five per cent quantile and Brier on an event. Over 250
+windows of each of four designs — QLIKE whose forecasters' errors persist as an AR(1) at 0.9 over
+150 origins and at 0.5 over 250, pinball at 0.5 over 189 and Brier at nought over 150 — it passed
+2.8%, 4.0%, 3.2% and 2.4% of them at 0.05, 3.1% of the 1,000, and 1.2%, 1.6%, 0.4% and none at
+0.01, 0.8% of them. Of the QLIKE windows at 0.9 over 150 origins it passed 2.8% of read off the
+atom, it passed 4.4% read off the linearised atom, and 4.8% read off the atom unwidened — each
+factor the Bartlett factor alone and each resampled deviation as drawn.
 """
 
 from __future__ import annotations
@@ -126,6 +139,7 @@ __all__ = [
     "Horizon",
     "holdout",
     "holm",
+    "judge",
     "mincer_zarnowitz",
     "reading",
     "recalibration",
@@ -161,17 +175,18 @@ class Decile:
 @dataclass(frozen=True)
 class Horizon:
     """One horizon's calibration: the origins it read; the mean of its identification function,
-    the test's `z` and two-sided `p`, and its relative gap — each `None` where the forecasts leave
-    the identification's domain (`outside` of them); the count of the rarer outcome, for a
-    quantile or a probability; why it was skipped, if it was; whether it rejected under Holm and
-    whether it failed the reading; and the descriptive readings, never judged."""
+    the test's `z` and two-sided `p`, and its relative gap; the count of the rarer outcome, for a
+    quantile or a probability; how many forecasts of a mean on positive or nonnegative support
+    were at or below nought (`outside`), which sends the horizon to `y − f` (module docstring);
+    why it was skipped, if it was; whether it rejected under Holm and whether it failed the
+    reading; and the descriptive readings, never judged."""
 
     horizon: int
     origins: int
-    mean: float | None
-    z: float | None
-    p: float | None
-    gap: float | None
+    mean: float
+    z: float
+    p: float
+    gap: float
     rarer: int | None
     outside: int
     skipped: str | None
@@ -230,31 +245,37 @@ def reading(
         )
     if not (np.isfinite(y).all() and np.isfinite(f).all()):
         raise ValidationError("calibration reads finite outcomes and forecasts only")
+    if functional == "quantile" and (tau is None or not 0 < tau < 1):
+        raise ValidationError(
+            f"a quantile's calibration is read at a level inside (0, 1), not {tau}"
+        )
+    if lag < 0:
+        raise ValidationError(f"lag: {lag} is not a Newey–West lag, which is nought or more")
     read = [
         _horizon(h, y[:, at], f[:, at], functional, support, tau, lag)
         for at, h in enumerate(horizons)
     ]
-    judged = [at for at, each in enumerate(read) if each.skipped is None and not each.outside]
-    rejected = dict(zip(judged, holm([_p(read[at]) for at in judged], min_p), strict=True))
+    return judge(read, support, min_p, max_gap)
+
+
+def judge(
+    horizons: Sequence[Horizon], support: Support, min_p: float, max_gap: float
+) -> Calibration:
+    """The verdict on horizons already read of a target of `support`: Holm at `min_p` over those
+    not skipped, each failing where it rejects and its relative gap exceeds `max_gap` (module
+    docstring) — `reading`'s own judgement, which the same horizons may be put to at another
+    level without being read again."""
+    judged = [at for at, each in enumerate(horizons) if each.skipped is None]
+    rejected = dict(zip(judged, holm([horizons[at].p for at in judged], min_p), strict=True))
     found = tuple(
         replace(
             each,
             rejected=rejected.get(at, False),
-            failed=bool(each.outside) or (rejected.get(at, False) and _gap(each) > max_gap),
+            failed=rejected.get(at, False) and each.gap > max_gap,
         )
-        for at, each in enumerate(read)
+        for at, each in enumerate(horizons)
     )
-    return Calibration(found, *_verdict(found, min_p, max_gap))
-
-
-def _p(horizon: Horizon) -> float:
-    assert horizon.p is not None
-    return horizon.p
-
-
-def _gap(horizon: Horizon) -> float:
-    assert horizon.gap is not None
-    return horizon.gap
+    return Calibration(found, *_verdict(found, support, min_p, max_gap))
 
 
 def _horizon(
@@ -283,18 +304,17 @@ def _horizon(
     deciles = reliability(y, f, functional)
     slope = recalibration(y, f) if functional == "probability" else None
     outside = int(np.count_nonzero(f <= 0)) if functional == "mean" and support != "real" else 0
-    if outside:
-        return Horizon(
-            h, n, None, None, None, None, rarer, outside, skipped, False, True, mz, deciles, slope
-        )
-    v = identification(functional, support, y, f, tau).tolist()
+    read_as: Support = "real" if outside else support
+    v = identification(functional, read_as, y, f, tau).tolist()
     centre = mean(v)
     spread = variances_of_means(v, (n,), (lag,))[0]
     z = centre / sqrt(spread) if spread > 0 else (copysign(inf, centre) if centre else 0.0)
-    scale = _scale(y, functional, support, tau)
+    scale = _scale(y, functional, read_as, tau)
     gap = abs(centre) / scale if scale > 0 else (inf if centre else 0.0)
     p = erfc(abs(z) / sqrt(2))
-    return Horizon(h, n, centre, z, p, gap, rarer, 0, skipped, False, False, mz, deciles, slope)
+    return Horizon(
+        h, n, centre, z, p, gap, rarer, outside, skipped, False, False, mz, deciles, slope
+    )
 
 
 def _scale(y: Array, functional: FunctionalKind, support: Support, tau: float | None) -> float:
@@ -308,34 +328,39 @@ def _scale(y: Array, functional: FunctionalKind, support: Support, tau: float | 
     return mean(np.abs(y).tolist()) if support == "real" else 1.0
 
 
-def _verdict(horizons: tuple[Horizon, ...], min_p: float, max_gap: float) -> tuple[bool, str]:
-    """Whether the reading passed, and why, in words a planner reads."""
-    skipped = [each.skipped for each in horizons if each.skipped is not None]
-    failed = [each for each in horizons if each.failed]
+def _verdict(
+    horizons: tuple[Horizon, ...], support: Support, min_p: float, max_gap: float
+) -> tuple[bool, str]:
+    """Whether the reading passed, and why, in words a planner reads: the horizons that failed,
+    or that none did, and then each horizon skipped or read by `y − f`."""
+    noted = [
+        each.skipped
+        if each.skipped is not None
+        else (
+            f"horizon {each.horizon}: {each.outside} forecast(s) at or below nought of a mean on "
+            f"{support} support, so read by y − f over the mean absolute outcome"
+        )
+        for each in horizons
+        if each.skipped is not None or each.outside
+    ]
+    failed = [
+        f"horizon {each.horizon}: rejected under Holm at {min_p} (p {each.p:.3g}) with a "
+        f"relative gap of {each.gap:.3g}, above {max_gap}"
+        for each in horizons
+        if each.failed
+    ]
     if failed:
-        return False, "; ".join(_failure(each, min_p, max_gap) for each in failed)
-    if len(skipped) == len(horizons):
+        return False, "; ".join([*failed, *noted])
+    if all(each.skipped is not None for each in horizons):
         return False, (
             "every horizon was skipped, and a reading that judged nothing does not pass: "
-            + "; ".join(skipped)
+            + "; ".join(noted)
         )
     found = (
         f"no horizon's calibration was rejected under Holm at {min_p} with a relative gap above "
         f"{max_gap}"
     )
-    return True, "; ".join([found, *skipped])
-
-
-def _failure(horizon: Horizon, min_p: float, max_gap: float) -> str:
-    if horizon.outside:
-        return (
-            f"horizon {horizon.horizon}: {horizon.outside} forecast(s) at or below zero, which "
-            "identify no mean of a target on positive support"
-        )
-    return (
-        f"horizon {horizon.horizon}: rejected under Holm at {min_p} (p {horizon.p:.3g}) with a "
-        f"relative gap of {horizon.gap:.3g}, above {max_gap}"
-    )
+    return True, "; ".join([found, *noted])
 
 
 # --- the readings reported and never judged -------------------------------------------------
@@ -410,9 +435,12 @@ def recalibration(outcomes: ArrayLike, probabilities: ArrayLike) -> tuple[float,
 
 @dataclass(frozen=True)
 class Entry:
-    """One entry of a hold-out's ladder: a Newey–West p at one lag, with the long-run factor its
-    error was read at — the largest of the Bartlett factor there and the two persistence readings
-    — or a bootstrap p at one block, with the factor its resampled deviations were widened by."""
+    """One entry of a hold-out's ladder, with the variance ratio it was widened by: a Newey–West
+    p at one lag, its error read at the largest of the Bartlett factor there and the two
+    persistence readings, each a long-run variance over the variance; or a bootstrap p at one
+    block, its resampled deviations widened by the root of the long-run variance over the
+    variance the stationary bootstrap's draws at that block carry (`reality.persistence`). The
+    ratio is recorded for both, never its root, so that the two kinds are in one unit."""
 
     kind: Literal["lag", "block"]
     length: int
@@ -439,12 +467,18 @@ def holdout(
     seed: int,
     resamples: int = RESAMPLES,
 ) -> HoldOut:
-    """The p a hold-out's skill is judged by, from its linearised atom `a` — one value per
-    scored origin, in order — laid out in folds by `grid`: the largest of a Newey–West p at each
-    of `lags` and a bootstrap p at each of `blocks`, the bootstrap's draws seeded by `seed` and the
-    block, so that each block's draws are its own (module docstring). The influence is the atom
-    less the skill, its weighted mean, so it is not passed beside it.
+    """The p a hold-out's skill is judged by, from its atom `z` — one finite value per scored
+    origin, in order, the mean over its horizons of its loss differentials over their baseline's
+    window loss, and never the linearised atom a deflation resamples — laid out in folds by
+    `grid`: the largest of a Newey–West p at each of `lags` and a bootstrap p at each of
+    `blocks`, the bootstrap's draws seeded by `seed` and the block, so that each block's draws
+    are its own (module docstring). The skill is the atom's weighted mean, and the influence the
+    test reads is the atom less it.
 
+    A lag below nought is refused, and so is a block below one, as the reality check refuses
+    one; a block beyond a quarter of the origins is drawn at a quarter, or at one where the
+    origins are fewer than four. A bootstrap p is never under `1 / (resamples + 1)`, a
+    thousandth at the default, so neither is the hold-out's: a level under it passes nothing.
     An atom that does not vary has no error, judges nothing and reads a p of one at every entry.
     """
     a = np.asarray(atom, dtype=np.float64)
@@ -452,6 +486,13 @@ def holdout(
         raise ValidationError(
             f"a hold-out reads one atom per origin of its grid ({len(grid.folds)}), at a lag and a "
             f"block at least: an atom of shape {a.shape}, lags {list(lags)}, blocks {list(blocks)}"
+        )
+    if not np.isfinite(a).all():
+        raise ValidationError("a hold-out reads a finite atom at every origin")
+    if min(lags) < 0 or min(blocks) < 1:
+        raise ValidationError(
+            f"a hold-out reads lags of nought or more and blocks of one or more, not lags "
+            f"{list(lags)} and blocks {list(blocks)}"
         )
     row = a[None, None, :]
     first = replace(grid, lags=(lags[0],))
@@ -483,7 +524,7 @@ def holdout(
         read = errors > 0
         drawn_t = np.where(read, deviations / np.where(read, errors, 1.0), -inf)
         p = (1 + int(np.count_nonzero(drawn_t >= t))) / (resamples + 1)
-        found.append(Entry("block", length, held.common_widen, p))
+        found.append(Entry("block", length, held.common_widen**2, p))
     return HoldOut(skill, error, tuple(found), max(entry.p for entry in found))
 
 
