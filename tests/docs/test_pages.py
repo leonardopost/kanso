@@ -2016,6 +2016,10 @@ def test_the_pages_state_the_calendar_s_session_and_its_early_closes() -> None:
     assert "has no answer outside the span on file or on a day the market did not open" in snapshot
     assert "the runner's own session clock keeps 16:00 on every day" in snapshot
     assert "a day that closed early is `rth` to 16:00" in prose(page("concepts.md"))
+    catalog = prose(section(page("workspace.md"), "`catalog/`"))
+    assert "`calendar: us_equity`" in catalog
+    assert "09:30 to 16:00 in `America/New_York` and to 13:00 on its early closes" in catalog
+    assert "a continuous or US equity dataset records its calendar" in catalog
     maintainers = prose(page("maintainers.md"))
     assert "`US_EQUITY_EARLY_CLOSES`, run to the same `last`" in maintainers
     assert "the cut is never moved to fit" in maintainers

@@ -317,7 +317,8 @@ published rule names one. `close_at` in `kanso.data.closures` answers a day's cl
 or 13:00 New York, and has no answer outside the span on file or on a day the market did not
 open, so whatever is timed off the close is refused there rather than guessed. In this
 version nothing in a card, a screen or a cost reads it: the runner's own session clock keeps
-16:00 on every day.
+16:00 on every day, and only the synthetic loader's `calendar: us_equity` generates the
+sessions it states.
 
 The US calendar is filed for the equity class on every venue, so an equity listed outside the
 US, and an equity option, is read on US closures: a day its own market opened while US venues
