@@ -153,7 +153,7 @@ def replacing(gate_id: str, **fields: Any) -> dict[str, Any]:
 
 def test_the_catalogue_is_the_shipped_yaml() -> None:
     items = catalogue()
-    assert len(items) == 48
+    assert len(items) == 50
     assert all(isinstance(item, CriteriaItem) for item in items.values())
     assert sum(1 for item in items.values() if item.kind == "objective") == 13
     assert sorted(criteria.objectives()) == sorted(
@@ -816,7 +816,7 @@ def test_a_contribution_is_guarded_against_trading_less() -> None:
     guarded = {
         objective
         for item in items.values()
-        if item.required_for and item.stage == "card"
+        if item.required_for and item.stage == "card" and item.forecasts is None
         for objective in item.required_for
     }
     assert guarded == CONTRIBUTION_FAMILY
@@ -1264,21 +1264,44 @@ def test_why_a_gate_does_not_judge_a_hypothesis_is_read_off_its_file() -> None:
     assert lib.forecast_refusal(items["positive_folds"], trading) is None
 
 
-def test_the_objectives_a_forecast_waits_on_calibration_for_are_its_quantiles_and_its_odds() -> (
-    None
-):
-    """The schema refuses a quantile or probability forecast naming the objectives that would
-    score it; those are every objective of those functionals the toolbox holds."""
-    from kanso.schemas.hypothesis import CALIBRATION_PENDING
+QUANTILES_AND_ODDS = frozenset({"skill_pinball", "skill_brier", "skill_log"})
+"""The objectives that score a quantile or a probability, which `forecast_calibration` guards."""
 
+
+def test_a_quantile_s_or_a_probability_s_skill_is_scored_beside_its_calibration() -> None:
+    """Scored without the check of its calibration, a quantile's or a probability's skill
+    rewards a forecaster that reads its own law wrongly, so the card gate that checks it is part
+    of what scoring on one means: declared `required_for` every objective of those functionals
+    the toolbox holds and no other, with both its thresholds, and never by a mean's."""
+    items = catalogue()
     held: dict[str, set[str]] = {}
-    for item in catalogue().values():
+    for item in items.values():
         for functional in (item.applies and item.applies.functional) or ():
             held.setdefault(functional, set()).add(item.id)
-    assert {kind: set(ids) for kind, ids in CALIBRATION_PENDING.items()} == {
-        kind: held[kind] for kind in CALIBRATION_PENDING
-    }
+    assert held["quantile"] | held["probability"] == QUANTILES_AND_ODDS
     assert held["mean"] == {"skill_qlike", "skill_squared", "skill_poisson"}
+    for objective in QUANTILES_AND_ODDS:
+        assert lib.required_card_gates(objective) == ("forecast_calibration",)
+    for objective in held["mean"]:
+        assert lib.required_card_gates(objective) == ()
+    calibrating = items["forecast_calibration"]
+    assert (calibrating.stage, calibrating.forecasts, calibrating.together) == (
+        "card",
+        "only",
+        True,
+    )
+    assert calibrating.ranges == {"min_p": (0.001, 0.2), "max_gap": (0.0, 0.5)}
+
+
+def test_the_floor_under_each_horizon_is_the_planner_s_to_ask_for() -> None:
+    floor = catalogue()["horizon_floor"]
+    assert (floor.stage, floor.forecasts, floor.together, floor.required_for) == (
+        "card",
+        "only",
+        True,
+        None,
+    )
+    assert floor.ranges == {"min_skill": (-0.5, 0.5), "k_se": (0.0, 3.0)}
 
 
 def a_forecast_context(params: dict[str, Any], lane: Path) -> Any:
@@ -1328,6 +1351,8 @@ def test_no_gate_that_claims_forecasts_skips_one(tmp_path: Path) -> None:
     assert {item.id for item in claimed} == {
         "deflated_skill",
         "embargoed_window",
+        "forecast_calibration",
+        "horizon_floor",
         "overfit_probability",
         "param_plateau",
         "positive_folds",

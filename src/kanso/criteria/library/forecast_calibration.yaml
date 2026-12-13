@@ -1,0 +1,11 @@
+id: forecast_calibration
+kind: gate
+stage: card
+forecasts: only
+required: false
+required_for: [skill_pinball, skill_brier, skill_log]
+together: true
+meaningful_when: "Calibration per horizon, Holm at min_p over the ladder's lags, failing past max_gap. Ladder size ≤5.75% at 0.05 (lag 10: 11.25%); 5% quantile off 0.2: passes 50% at max_gap 0.1."
+params: {min_p: float, max_gap: float}
+ranges: {min_p: [0.001, 0.2], max_gap: [0.0, 0.5]}
+impl: kanso.criteria.gates.forecast.forecast_calibration

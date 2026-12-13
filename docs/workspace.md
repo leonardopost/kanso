@@ -149,7 +149,6 @@ that is wrong; exit 4 is an operator act that is missing rather than a fault.
 | declare `forecast` at all, in a file the rows below admit | 3 · at `hyp validate` and `hyp add`, and at `classify` of a registered id whose file has gained the block, with no remedy: `forecast: this version checks a forecast only as far as the file itself answers, not its target, panel, signals or calendar against the workspace, so it validates, registers and classifies no forecast hypothesis` |
 | declare `forecast` beside `sizing`, `costs`, `capital`, `book`, `members`, `period_target`, `depth`, `benchmark`, `session_scope`, `risk_limits`, `bar_resolution` or `data_by_instrument`, or with a `data_requirements` entry other than `bar` and its panel's signals | 3 · at `hyp validate` and wherever the file is read, naming every such field and the remedy of dropping it: a forecaster places no order, and nothing but its answers reaches its score |
 | declare `forecast` with a `warmup` under 505 sessions plus its deepest horizon, or none | 3 · at `hyp validate` and wherever the file is read, naming the sessions to write: below them a naive is undefined at a scored origin |
-| declare a `{quantile: τ}` or `probability` forecast | 3 · at `hyp validate` and wherever the file is read: its objectives need `forecast_calibration`, which this version does not ship; forecast the mean |
 | leave out `risk_limits` on a hypothesis without `forecast` | 3 · at `hyp validate` and wherever the file is read, naming the three limits to state |
 | declare `depth` on a hypothesis whose `data_requirements` does not list `book`, or lists `quote` | 3 · at `hyp validate`: depth is a view of a book the hypothesis holds, and level one reaches `on_quote_tick` from it alone |
 | bind a name the strategy's base class owns in `strategy.py` — `self._close = 3`, `def _fund(...)`, `size = 10` in the class body | 3 · at `hyp validate`, naming the name and the line; a warning in `doctor`'s `base names`; the baseline refused at `research begin` (2), and any card that carries it a `discard` by `strategy_integrity` |
@@ -1319,7 +1318,7 @@ forecast:                          # scope: adding or changing it clears `best`
     instrument: SOXL.ARCX          # in the universe; its bars are what every target is computed from
     quantity: realised_variance    # an id of the quantity catalogue, kanso/forecast/library/quantities/
     params: {grid: 5m, gap: true, span: day}
-  functional: mean                 # mean; a {quantile: τ} or a probability is refused in this version
+  functional: mean                 # mean, {quantile: τ} or probability
   horizons: [1, 2, 3, 4, 5]        # strictly increasing whole sessions, 1 to 10
   decision: {before_close: 10m}    # each origin's decision instant: the calendar's close less this
   panel:
@@ -1341,9 +1340,10 @@ is required of every file without the block and refused beside it. The warmup ho
 505 sessions — the naive library's longest window, 500 known values and the five sessions its
 scale reads — before the deepest horizon, so every naive is defined at every scored origin:
 510 at horizons to five, refused below that with the number to write. A `{quantile: τ}` or a
-`probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, which need
-`forecast_calibration`, a gate this version does not ship, so either is refused with the remedy
-of forecasting the mean.
+`probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, and a file scored
+on one carries `forecast_calibration` with `min_p` and `max_gap` both set, in `constraints` or
+`required_constraints`: `kanso classify` sends an answer back without it, and validation
+refuses it missing (`docs/constructs.md`).
 
 A file those rules admit is refused anyway in this version (exit 3), with no remedy, by
 `kanso hyp validate` and `kanso hyp add`, and by `kanso classify` of a registered id whose file

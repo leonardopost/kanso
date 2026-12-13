@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date
+from math import fsum, sqrt
 from statistics import NormalDist
 from typing import Any
 
@@ -13,7 +14,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from kanso.criteria import skill
+from kanso.criteria import calibration, skill
 from kanso.criteria.context import ForecastReading, GateContext, Reading, TrialSeries
 from kanso.criteria.gates import (
     EXPECTED_MAXIMUM,
@@ -36,18 +37,21 @@ from kanso.criteria.gates.forecast import blocks, deflated_skill
 from kanso.criteria.gates.overfit_probability import gate as overfit_probability
 from kanso.criteria.gates.param_plateau import gate as param_plateau
 from kanso.criteria.gates.param_plateau import research as research_plateau
+from kanso.criteria.quantities import variances_of_means
 from kanso.criteria.reality import Layout
 from kanso.criteria.run import ForecastRun
 from kanso.errors import ValidationError
 from kanso.forecast.reference import Reference
 from tests.criteria.builders import build_run, context, make_hyp, trade
-from tests.criteria.forecasts import a_reference, a_run, make_forecast_hyp
+from tests.criteria.forecasts import FORECAST_HYPOTHESIS, a_reference, a_run, make_forecast_hyp
 
 OBJECTIVE = {"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}}
 FORECAST = make_forecast_hyp(objective=OBJECTIVE)
 """A forecast of a positive target's mean, scored on its skill under QLIKE."""
 
 THRESHOLD = {"min_probability": 0.95}
+
+FORECAST_BLOCK: dict[str, Any] = FORECAST_HYPOTHESIS["forecast"]
 
 
 @dataclass(frozen=True)
@@ -442,3 +446,240 @@ def test_the_selection_s_overfit_is_priced_on_a_skill_objective(skilled: Search)
         judged(skilled, params={"half_blocks": 2, "max_pbo": 0.25})
     )
     assert result.skipped == "no reader of the trials' stored measurements was supplied"
+
+
+# --- forecast_calibration and horizon_floor -------------------------------------------------
+
+CALIBRATED = {"min_p": 0.05, "max_gap": 0.2}
+FLOOR = {"min_skill": 0.0, "k_se": 1.0}
+
+
+def quantile_hyp(**overrides: Any) -> Any:
+    """A forecast of a daily log return's five per cent quantile, scored on its pinball skill."""
+    block = {
+        **FORECAST_BLOCK,
+        "target": {"instrument": "DEMO", "quantity": "log_return", "params": {"span": "day"}},
+        "functional": {"quantile": 0.05},
+    }
+    return make_forecast_hyp(
+        objective={"id": "skill_pinball", "params": {"min_delta": 0.0, "k_se": 1.0}},
+        forecast={**block, **overrides},
+    )
+
+
+def probability_hyp() -> Any:
+    """A forecast of the chance the price trades two per cent under its close, on its Brier
+    skill."""
+    block = {
+        **FORECAST_BLOCK,
+        "target": {
+            "instrument": "DEMO",
+            "quantity": "path_event",
+            "params": {"direction": "down", "threshold": 0.02},
+        },
+        "functional": "probability",
+    }
+    return make_forecast_hyp(
+        objective={"id": "skill_brier", "params": {"min_delta": 0.0, "k_se": 1.0}}, forecast=block
+    )
+
+
+def scored_reading(
+    y: NDArray[np.float64],
+    library: dict[str, NDArray[np.float64]],
+    answers: NDArray[np.float64],
+    *,
+    loss: str,
+    tau: float | None = None,
+) -> ForecastReading:
+    reference = a_reference(y, library, loss=loss, tau=tau)
+    return ForecastReading(a_run(reference, answers), reference)
+
+
+def on(read: ForecastReading, hyp: Any, params: dict[str, Any], **overrides: Any) -> GateContext:
+    """A gate's context over one reading of a forecast."""
+    fields: dict[str, Any] = {
+        "hyp": hyp,
+        "construct": "forecast",
+        "stage": "card",
+        "params": params,
+        "forecast": read,
+    }
+    return context(read.run.card(), **{**fields, **overrides})
+
+
+def test_a_calibrated_mean_passes_and_its_reading_is_the_arithmetic_s(skilled: Search) -> None:
+    """The card's answers read through the mean's identification on a positive target, at the
+    ladder of lags the card's error is read at: what the gate records of each horizon is what
+    `calibration.reading` reads, and a significant gap no wider than `max_gap` fails nothing."""
+    result = forecast_gates.forecast_calibration.evaluate(judged(skilled, params=CALIBRATED))
+    reference = skilled.reference
+    laid = skill.score(skilled.runs[0], reference).grid
+    kept = np.flatnonzero(reference.scored)
+    found = calibration.reading(
+        reference.y[kept],
+        skilled.runs[0].forecasts[kept].astype(np.float64),
+        reference.horizons,
+        "mean",
+        "positive",
+        None,
+        laid.lags,
+        0.05,
+        0.2,
+    )
+    evidence = result.evidence
+
+    assert result.passed and result.skipped is None and found.passed
+    assert (evidence["functional"], evidence["support"], evidence["tau"]) == (
+        "mean",
+        "positive",
+        None,
+    )
+    assert evidence["lags"] == list(laid.lags) == [6, 7, 16]
+    assert [one["p"] for one in evidence["horizons"]] == [one.p for one in found.horizons]
+    assert [one["gap"] for one in evidence["horizons"]] == [one.gap for one in found.horizons]
+    first = evidence["horizons"][0]
+    assert first["rejected"] and not first["failed"], "significant, and inside max_gap"
+    assert first["reliability"] and first["mincer_zarnowitz"] is not None
+    assert evidence["reason"] == found.reason
+
+
+def test_a_mean_forecast_under_the_target_fails(skilled: Search) -> None:
+    """Three-fifths of the skilled forecaster's answers, a gap of two-thirds of the mean at the
+    deepest horizon: rejected under Holm and wider than `max_gap` at every horizon."""
+    shrunk = a_run(skilled.reference, skilled.runs[0].forecasts[skilled.reference.scored] * 0.6)
+    read = ForecastReading(shrunk, skilled.reference)
+    result = forecast_gates.forecast_calibration.evaluate(
+        judged(skilled, params=CALIBRATED, forecast=read)
+    )
+
+    assert result.passed is False and result.skipped is None
+    assert [one["failed"] for one in result.evidence["horizons"]] == [True, True, True]
+    assert result.evidence["reason"].startswith("horizon 1: rejected under Holm at 0.05")
+
+
+def test_a_quantile_is_judged_by_its_hits_against_its_level() -> None:
+    """A five per cent quantile of a normal outcome reported at the normal's own, hit about one
+    origin in twenty, passes; one moved 0.65 toward the median, hit about one in six, fails at
+    every horizon, its relative gap past one and a half."""
+    rng = np.random.default_rng(6)
+    y = rng.standard_normal((600, 3))
+    library = {"wide": np.full_like(y, -2.5), "narrow": np.full_like(y, -1.0)}
+    truth = np.full_like(y, NormalDist().inv_cdf(0.05))
+    hyp = quantile_hyp()
+    held = forecast_gates.forecast_calibration.evaluate(
+        on(scored_reading(y, library, truth, loss="pinball", tau=0.05), hyp, CALIBRATED)
+    )
+    shifted = forecast_gates.forecast_calibration.evaluate(
+        on(scored_reading(y, library, truth + 0.65, loss="pinball", tau=0.05), hyp, CALIBRATED)
+    )
+
+    assert held.passed and held.evidence["functional"] == "quantile"
+    assert (held.evidence["support"], held.evidence["tau"]) == ("real", 0.05)
+    assert shifted.passed is False
+    assert all(one["failed"] and one["gap"] > 1.5 for one in shifted.evidence["horizons"])
+
+
+def test_a_probability_too_low_fails_and_one_too_rare_to_read_fails_too() -> None:
+    """A probability of an event that happens three times in ten passes stated at three in ten
+    and fails at half that; an event too rare to read at any horizon — fourteen of 600 — is
+    skipped there, and a reading that skipped every horizon fails, since a required gate that
+    judged nothing must not pass."""
+    rng = np.random.default_rng(6)
+    y = (rng.random((600, 3)) < 0.3).astype(np.float64)
+    library = {"half": np.full_like(y, 0.5), "tenth": np.full_like(y, 0.1)}
+    hyp = probability_hyp()
+    held = forecast_gates.forecast_calibration.evaluate(
+        on(scored_reading(y, library, np.full_like(y, 0.3), loss="brier"), hyp, CALIBRATED)
+    )
+    low = forecast_gates.forecast_calibration.evaluate(
+        on(scored_reading(y, library, np.full_like(y, 0.15), loss="brier"), hyp, CALIBRATED)
+    )
+    rare = np.zeros_like(y)
+    rare[:14] = 1.0
+    unread = forecast_gates.forecast_calibration.evaluate(
+        on(scored_reading(rare, library, np.full_like(y, 0.05), loss="brier"), hyp, CALIBRATED)
+    )
+
+    assert held.passed and (held.evidence["functional"], held.evidence["support"]) == (
+        "probability",
+        "binary",
+    )
+    assert low.passed is False
+    assert unread.passed is False and unread.skipped is None
+    assert all(one["skipped"] is not None for one in unread.evidence["horizons"])
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
+        forecast_gates.forecast_calibration,
+        forecast_gates.horizon_floor,
+    ],
+)
+def test_a_forecast_gate_without_what_it_judges_skips(gate: Any, skilled: Search) -> None:
+    """No thresholds, a hypothesis scored on no skill objective, or no answers over the window:
+    each skips, saying which."""
+    params = {"forecast_calibration": CALIBRATED, "horizon_floor": FLOOR}[gate.id]
+    assert gate.evaluate(judged(skilled)).skipped is not None
+    assert gate.evaluate(judged(skilled, params=params, hyp=make_hyp())).skipped == NO_OBJECTIVE
+    trading = make_forecast_hyp(
+        objective={"id": "net_edge_bps", "params": {"min_delta": 0.0, "k_se": 1.0}}
+    )
+    assert gate.evaluate(judged(skilled, params=params, hyp=trading)).skipped == NO_OBJECTIVE
+    assert gate.evaluate(judged(skilled, params=params, forecast=None)).skipped == NO_FORECAST
+
+
+@pytest.mark.parametrize(
+    "gate",
+    [
+        forecast_gates.forecast_calibration,
+        forecast_gates.horizon_floor,
+    ],
+)
+def test_a_forecast_gate_refuses_a_reference_struck_for_another_loss(gate: Any) -> None:
+    """A pinball reference handed to a gate of a hypothesis scored on QLIKE is the caller's
+    mistake, refused as the objective refuses it."""
+    rng = np.random.default_rng(7)
+    y = rng.standard_normal((120, 3))
+    read = scored_reading(y, {"zero": np.zeros_like(y)}, y * 0.5, loss="pinball", tau=0.05)
+    params = {"min_p": 0.05, "max_gap": 0.2, "min_skill": 0.0, "k_se": 1.0}
+    with pytest.raises(ValidationError, match="scores the qlike loss, and the reference scores"):
+        gate.evaluate(on(read, FORECAST, params))
+
+
+def test_every_horizon_of_a_skilled_forecaster_clears_its_floor(skilled: Search) -> None:
+    """Each horizon's skill is its share `S_h`, and its error is the one its own influence reads
+    at the ladder of lags, `sqrt(Σ_k s²_k λ_k / n_k) / F` over the folds, written out here."""
+    result = forecast_gates.horizon_floor.evaluate(judged(skilled, params=FLOOR))
+    scored = skill.score(skilled.runs[0], skilled.reference)
+    counts, lags = scored.grid.counts, scored.grid.lags
+
+    assert result.passed and result.evidence["below"] == []
+    for at, horizon in enumerate(result.evidence["horizons"]):
+        influence = scored.influences[:, at].tolist()
+        error = sqrt(fsum(variances_of_means(influence, counts, lags))) / len(counts)
+        assert horizon["horizon"] == at + 1
+        assert horizon["skill"] == scored.horizons[at]
+        assert horizon["standard_error"] == pytest.approx(error, rel=1e-12)
+        assert horizon["floor"] == horizon["skill"] - horizon["standard_error"]
+    assert result.evidence["lags"] == list(lags)
+
+
+def test_a_horizon_worse_than_its_naive_fails_the_floor_however_the_average_reads(
+    skilled: Search,
+) -> None:
+    """The skilled forecaster with its deepest horizon tripled: that horizon's skill is far
+    under nought, so the floor fails it alone, and a floor of minus a half with no errors
+    still fails it, where the skill averaged over the horizons need not."""
+    answers = skilled.runs[0].forecasts[skilled.reference.scored].astype(np.float64)
+    answers[:, 2] *= 3.0
+    read = ForecastReading(a_run(skilled.reference, answers), skilled.reference)
+    result = forecast_gates.horizon_floor.evaluate(judged(skilled, params=FLOOR, forecast=read))
+    loose = forecast_gates.horizon_floor.evaluate(
+        judged(skilled, params={"min_skill": -0.5, "k_se": 0.0}, forecast=read)
+    )
+
+    assert result.passed is False and result.evidence["below"] == [3]
+    assert [one["passed"] for one in result.evidence["horizons"]] == [True, True, False]
+    assert loose.passed is False and loose.evidence["below"] == [3]

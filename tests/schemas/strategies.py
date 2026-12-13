@@ -1584,11 +1584,10 @@ def forecast_specs(draw: st.DrawFn) -> ForecastSpec:
 
 @st.composite
 def forecast_hypotheses(draw: st.DrawFn, classified: bool | None = None) -> Hypothesis:
-    """A forecast hypothesis of any block the file alone admits: a mean forecast — a quantile
-    or a probability waits on `forecast_calibration` — warmed past the naive library's longest
-    window, beside nothing that trades, reading bars and some of its signals."""
+    """A forecast hypothesis of any block the file alone admits — a mean, a quantile or a
+    probability — warmed past the naive library's longest window, beside nothing that trades,
+    reading bars and some of its signals."""
     spec = draw(forecast_specs())
-    spec = spec.model_copy(update={"functional": "mean"})
     horizon = draw(durations())
     if classified is None:
         classified = draw(st.booleans())

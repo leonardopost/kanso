@@ -1250,10 +1250,12 @@ def _check_guarded(hyp: Hypothesis, objective: ObjectiveRef) -> None:
 
     The toolbox says which, in each gate's `required_for`: `edge_per_trade` guards the
     contributions, because a contribution moves toward zero as losing trades are dropped and
-    a card that trades less at a worse loss per trade is kept under one. Whether it runs is
-    not a decision; the values it runs at are, and either list may carry it. A gate that is
-    `required_for` an objective declares `together`, so wherever it is named it was already
-    held to every parameter it declares.
+    a card that trades less at a worse loss per trade is kept under one; `forecast_calibration`
+    guards the skill of a quantile and of a probability, which rewards a forecaster that reads
+    its own law wrongly unless its calibration is checked. Whether it runs is not a decision;
+    the values it runs at are, and either list may carry it. A gate that is `required_for` an
+    objective declares `together`, so wherever it is named it was already held to every
+    parameter it declares.
     """
     named = {ref.id for ref in hyp.card_gates}
     missing = [gate for gate in required_card_gates(objective.id) if gate not in named]
@@ -1266,10 +1268,15 @@ def _check_guarded(hyp: Hypothesis, objective: ObjectiveRef) -> None:
         f"{name}: <{ranges[name][0]}..{ranges[name][1]}>" if name in ranges else f"{name}: …"
         for name in items[gate].params
     )
+    why = (
+        "whose skill rewards a forecaster that reads its own law wrongly unless its calibration "
+        "is checked"
+        if hyp.forecast is not None
+        else "which rewards trading less once every trade loses"
+    )
     raise ValidationError(
         "; ".join(
-            f"constraints: {one} is required of a hypothesis scored on {objective.id}, which "
-            "rewards trading less once every trade loses"
+            f"constraints: {one} is required of a hypothesis scored on {objective.id}, {why}"
             for one in missing
         ),
         remedy=f"add `{{id: {gate}, params: {{{params}}}}}` to required_constraints or "
