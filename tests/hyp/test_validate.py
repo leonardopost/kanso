@@ -19,9 +19,12 @@ from kanso import hyp
 from kanso.config import CONFIG_NAME, load_config
 from kanso.data.instruments import resolve_universe
 from kanso.errors import Exit, KansoError, ValidationError
-from kanso.hyp.validate import venue_models
+from kanso.hyp.validate import _check_constraints, venue_models
+from kanso.schemas import ConstraintRef
 from kanso.state import StateStore
 from kanso.workspace import Workspace
+from tests.criteria.builders import make_hyp
+from tests.criteria.forecasts import FORECAST_HYPOTHESIS, make_forecast_hyp
 from tests.hyp.conftest import (
     DEMO_ENTRY,
     DOCUMENT,
@@ -1960,6 +1963,52 @@ def test_a_file_that_is_not_utf8_is_a_validation_failure(ws: Workspace) -> None:
 
     assert failure.value.code is Exit.VALIDATION
     assert "not UTF-8" in failure.value.message
+
+
+# -- a forecast ----------------------------------------------------------------
+
+
+def test_a_forecast_file_is_refused_whole_saying_what_this_version_does_not_check(
+    ws: Workspace,
+) -> None:
+    """The block parses, and nothing of it the workspace answers is checked here — its target's
+    quantity, its panel, its signals, the calendar — so the file is refused rather than admitted
+    half-checked, before any check that would ask it for risk limits, and with no remedy."""
+    failure = refused(ws, FORECAST_HYPOTHESIS)
+
+    assert failure.message == (
+        "forecast: this version checks a forecast only as far as the file itself answers, "
+        "not its target, panel, signals or calendar against the workspace, so it validates, "
+        "registers and classifies no forecast hypothesis"
+    )
+    assert failure.remedy is None
+
+
+@pytest.mark.parametrize("where", ["required_constraints", "constraints"])
+def test_a_forecast_s_constraints_name_only_gates_that_claim_a_forecast(
+    ws: Workspace, where: str
+) -> None:
+    """A card gate whose library file does not claim forecasts judges trades, fills or
+    holdings a forecaster has none of, so neither list may hold a forecast to one; a gate that
+    claims them is checked as any other. Asked of the constraints themselves, since the file is
+    refused before them in this version."""
+    forecast = make_forecast_hyp()
+    named = [
+        ConstraintRef(id="strategy_integrity"),
+        ConstraintRef(id="min_trades", params={"min": 30}),
+        ConstraintRef(id="positive_folds", params={"min_positive_folds": 0}),
+    ]
+
+    with pytest.raises(ValidationError) as failure:
+        _check_constraints(ws, forecast, named, where=where)
+
+    assert failure.value.message == (
+        f"{where}.min_trades: its library file does not declare that it judges a forecast, so "
+        f"no card of this hypothesis is held to it; {where}.positive_folds.min_positive_folds: "
+        "0 is outside the range [1, 4]"
+    )
+    _check_constraints(ws, forecast, named[:1], where=where)
+    _check_constraints(ws, make_hyp(), named[:2], where=where)
 
 
 # -- the classification --------------------------------------------------------

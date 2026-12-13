@@ -146,6 +146,7 @@ that is wrong; exit 4 is an operator act that is missing rather than a fault.
 | declare `period_target` without one of its keys, in a zone other than `America/New_York`, with an `opens` that is not a weekday and `HH:MM` or that a change of clocks skips or repeats on a date of the windows, with a `target_bp` at or below zero, or beside `book.reset: monthly`, a `benchmark` or `book` in `data_requirements` | 3 · at `hyp validate` and wherever the file is read, naming the key and its remedy: every key is yours, the weeks are New York's, and the rest would move the balance the target reads, flatten a hold for good, or change a book the target is never read at |
 | declare `period_target` under a `[research] return_period` of whole weeks with a window that opens on another weekday, or on an attached construct that does not state its host's | 3 · at `hyp validate`, naming the window or the host: the objective's weeks would be cut across the target's, or a construct's cards would run its host under another rule than its version |
 | run a version that declares `period_target` as a member of a shared book | 2 · naming the member; leave it out of the book |
+| declare `forecast` at all, in a file the rows below admit | 3 · at `hyp validate` and `hyp add`, and at `classify` of a registered id whose file has gained the block, with no remedy: `forecast: this version checks a forecast only as far as the file itself answers, not its target, panel, signals or calendar against the workspace, so it validates, registers and classifies no forecast hypothesis` |
 | declare `forecast` beside `sizing`, `costs`, `capital`, `book`, `members`, `period_target`, `depth`, `benchmark`, `session_scope`, `risk_limits`, `bar_resolution` or `data_by_instrument`, or with a `data_requirements` entry other than `bar` and its panel's signals | 3 · at `hyp validate` and wherever the file is read, naming every such field and the remedy of dropping it: a forecaster places no order, and nothing but its answers reaches its score |
 | declare `forecast` with a `warmup` under 505 sessions plus its deepest horizon, or none | 3 · at `hyp validate` and wherever the file is read, naming the sessions to write: below them a naive is undefined at a scored origin |
 | declare a `{quantile: τ}` or `probability` forecast | 3 · at `hyp validate` and wherever the file is read: its objectives need `forecast_calibration`, which this version does not ship; forecast the mean |
@@ -1342,11 +1343,26 @@ scale reads — before the deepest horizon, so every naive is defined at every s
 510 at horizons to five, refused below that with the number to write. A `{quantile: τ}` or a
 `probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, which
 `forecast_calibration` is to guard, and this version does not ship that gate, so either is
-refused with the remedy of forecasting the mean. `kanso classify` puts a file with the block on
-the `forecast` construct and nothing else, scores it on a `skill_*` objective its `functional`
-and its target's support admit, and holds it only to card gates whose library file claims
-forecasts; a file without the block is put on any construct but that one, and never on a skill
-objective (`docs/constructs.md`). No lane researches a forecast in this version.
+refused with the remedy of forecasting the mean.
+
+A file those rules admit is refused anyway in this version (exit 3), with no remedy, by
+`kanso hyp validate` and `kanso hyp add`, and by `kanso classify` of a registered id whose file
+has gained the block since it was pinned:
+
+```
+$ kanso hyp validate hypotheses/fc_rv/hypothesis.yaml
+error: forecast: this version checks a forecast only as far as the file itself answers, not its target, panel, signals or calendar against the workspace, so it validates, registers and classifies no forecast hypothesis
+```
+
+What it does not check is everything the workspace answers: whether the target's quantity
+exists with its parameters typed and in range, whether its instrument carries bars on the
+grids the target and the panel name, whether the daily instruments and signals are ones the
+workspace holds, and whether the calendar holds the windows' sessions and early closes.
+Admitted unchecked, the file would be registered half-checked, and every venue, sizing and
+cost check after it asks the risk limits a forecast does not state. So no forecast is
+registered, classified or researched in this version. A file without the block is classified
+onto any construct but `forecast`, and never scored on a `skill_*` objective
+(`docs/constructs.md`).
 
 `costs` is optional, with one case the scaffold's comment names: a hypothesis whose
 `data_requirements` do not include `quote` has no quotes to take a spread from, so it must

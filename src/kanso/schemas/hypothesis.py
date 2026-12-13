@@ -589,13 +589,14 @@ class Hypothesis(Versioned):
         return embargo(self.horizon)
 
     def limits(self) -> RiskLimits:
-        """The risk limits a trading hypothesis states; a forecast places no order and states
-        none, so asking one for them is a path that should never have reached it."""
+        """The risk limits a trading hypothesis states. A forecast places no order and states
+        none, so a path that asks one for them — a venue model, a sizing check, a harness, a
+        drawdown gate — is one that should never have taken it, and the refusal says so with
+        no remedy: nothing the operator writes makes a forecast trade."""
         if self.risk_limits is None:
             raise PreconditionError(
-                f"hypothesis {self.id!r} is a forecast, which places no order and has no risk "
-                "limits; it is carded on its answers and never run through the harness",
-                remedy=f"kanso hyp show {self.id}",
+                f"hypothesis {self.id!r} states a forecast, which places no order and states no "
+                "risk limits, so nothing that sizes, charges or runs a trading strategy takes it"
             )
         return self.risk_limits
 

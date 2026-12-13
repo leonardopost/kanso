@@ -921,12 +921,14 @@ def test_a_forecast_is_valid_and_states_no_risk_limits() -> None:
 
 def test_a_forecast_has_no_limits_to_read_and_a_hypothesis_that_trades_has_its_own() -> None:
     """The accessor every trading call site reads through: the limits a trading hypothesis
-    states, and a refusal naming the forecast that should never have reached one."""
+    states, and a refusal naming the forecast that should never have reached one — with no
+    remedy, since nothing an operator writes makes a forecast trade, and none sending them to a
+    command that cannot help."""
     assert build().limits() == build().risk_limits
-    with pytest.raises(KansoError, match="'rv_forecast' is a forecast") as caught:
+    with pytest.raises(KansoError, match="'rv_forecast' states a forecast") as caught:
         forecast().limits()
     assert caught.value.code == Exit.PRECONDITION
-    assert caught.value.remedy == "kanso hyp show rv_forecast"
+    assert caught.value.remedy is None
 
 
 def test_a_hypothesis_that_trades_states_its_risk_limits() -> None:

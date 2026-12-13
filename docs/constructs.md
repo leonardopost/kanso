@@ -37,7 +37,7 @@ not the refusal are elided as `…`.*
 | `execution` | How a host's orders are worked: order types, passive or aggressive tactics, slicing — implementation shortfall. | a sleeve | relative | classification only |
 | `allocation` | Capital or risk allocation across sleeves: risk parity, regime switching, a strategy of strategies. | the portfolio | relative | classification only |
 | `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; no stage runs one yet |
-| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | classification only; never composed |
+| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | a seam that no file reaches: a `forecast` block is refused at validation; never composed |
 
 Four declarations carry all of that, and each one refuses something.
 
@@ -49,10 +49,11 @@ Four declarations carry all of that, and each one refuses something.
   the horizon; an objective that does not apply is refused by name, with the applicable ones
   listed.
 - **`evaluates`** — `backtest` or `forecast`: whether a card of it is a backtest of the
-  orders it places or a forecast's answers scored against a naive. A file that states a
-  `forecast` block (`docs/workspace.md`) is classified onto a construct that evaluates a
-  forecast, and a file that states none onto one that does not; `kanso classify` sends either
-  crossing back to the model with the complaint.
+  orders it places or a forecast's answers scored against a naive. A file that states no
+  `forecast` block is classified onto a construct that does not evaluate a forecast, and
+  `kanso classify` sends the crossing back to the model with the complaint. A file that states
+  one (`docs/workspace.md`) is refused at validation in this version (exit 3), before any
+  construct is chosen for it.
 - **`runnable`** — whether this build can execute it. `false` means classifiable and
   nothing more.
 
