@@ -2340,6 +2340,13 @@ names, attributes and import aliases. Of the 751 classes the allowed imports hol
 the same way, they were the only four. And numpy's test helpers that run a string as code,
 `numpy.testing.runstring` and `numpy.testing.measure`, each of which ran `import os` in a
 strategy the gate passed, are denied by name, as numpy's file functions are.
+kanso does not evaluate one either. A stage restores the sequence fields of a version's
+configuration that its class declares as tuples, since the manifest holds lists, and it reads
+which those are off kanso's own configuration, resolved, and off the author's annotations as
+written: it resolved them with `get_type_hints` until this release, which evaluated a `Config`
+field's string annotation to `os.listdir` on every stage that loaded the version. A field
+annotated as a tuple by an expression is restored as before; one annotated by a string is
+handed on as the manifest stored it, a list.
 
 Two further denials are about corporate actions rather than about capability, both are
 listed in the same gate's output, and both name their reason there so a proposer can act on

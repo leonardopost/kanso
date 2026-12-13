@@ -26,7 +26,9 @@ The configuration is stored as plain data, so the manifest is legible and a node
 nothing but this directory to build the components. It is applied to the configuration
 class directly rather than through the engine's own JSON decoder, because `venue_model` is
 a free-form mapping and that decoder refuses one; the sequence fields a configuration
-declares as tuples are restored as tuples on the way in, since YAML has only lists.
+declares as tuples are restored as tuples on the way in, since YAML has only lists. Which
+those are is read off kanso's own configuration resolved and off an author's annotations as
+written, never evaluated, since a string annotation is code and a stage runs what it loads.
 
 Importing from the directory leaves a `__pycache__` in it, which is a transient artefact
 of the interpreter rather than part of the version, in the same way a lane directory's is.
@@ -41,6 +43,7 @@ without conversion, so a list handed to a tuple field stays a list unless it is 
 
 from __future__ import annotations
 
+import inspect
 import shutil
 import sys
 from dataclasses import dataclass
@@ -536,11 +539,34 @@ def _typed(config_cls: type, config: Mapping[str, Any]) -> dict[str, Any]:
     fields the class itself annotates as tuples, or as a tuple or nothing, are converted,
     so a field an author declared as a list stays one.
     """
-    hints = get_type_hints(config_cls)
+    hints = _hints(config_cls)
     return {
         name: tuple(value) if isinstance(value, list) and _a_tuple(hints.get(name)) else value
         for name, value in config.items()
     }
+
+
+def _hints(config_cls: type) -> dict[str, object]:
+    """Each field's annotation: kanso's own configuration resolved, an author's as written.
+
+    Resolving an annotation evaluates it, and a string an author wrote is code, run in the
+    globals of the module its class claims, whose builtins reach `os`. So only the harness
+    configuration the class derives from — `KansoConfig` or `KansoModifierConfig`, found in its
+    method resolution order by identity, never by the module a class names, which an author
+    sets — is resolved, with the engine's bases it derives from; every other class of the order
+    is read as written. An annotation written as an expression is the type it names, since a
+    stage imports the file as a module and evaluates it as the class is made; one written as a
+    string stays a string, which names no tuple.
+    """
+    from kanso.nautilus.strategy import KansoConfig, KansoModifierConfig
+
+    order = config_cls.__mro__
+    own = next((klass for klass in order if klass in (KansoConfig, KansoModifierConfig)), None)
+    hints: dict[str, object] = {} if own is None else get_type_hints(own)
+    for klass in reversed(order):
+        if own is None or klass not in own.__mro__:
+            hints.update(inspect.get_annotations(klass))
+    return hints
 
 
 def _a_tuple(hint: object) -> bool:

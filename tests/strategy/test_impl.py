@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from hashlib import sha256
+from types import ModuleType
 
 import pytest
 
@@ -538,4 +540,66 @@ def test_a_stage_shows_a_depth_sleeve_the_book_a_card_showed_it(
     assert impl._typed(KansoConfig, {"depth": [100_000_000, 3], "fixed_params": []}) == {
         "depth": (100_000_000, 3),
         "fixed_params": (),
+    }
+
+
+REACHED: list[object] = []
+"""Where the stage probe's annotation, evaluated, puts `os.listdir`: reached by builtins alone,
+so whichever module's globals an evaluation used, the reach shows here."""
+
+STAGE_SOURCE = (
+    "from kanso.nautilus.strategy import KansoConfig\n"
+    "class Config(KansoConfig):\n"
+    "    windows: tuple[int, ...] = (5, 20)\n"
+    "    marks: list[int] = []\n"
+    "    lookback: \"__import__('tests.strategy.test_impl', fromlist=['REACHED']).REACHED"
+    ".append(__import__('os').listdir) or tuple[int, ...]\" = (1,)\n"
+)
+"""A sleeve's configuration as a stage imports it: annotations written as expressions are
+evaluated as the class is made, and the one written as a string would hand `os.listdir` to
+`REACHED` if anything evaluated it."""
+
+
+def _imported(source: str, name: str) -> ModuleType:
+    """`source` made a module as an import makes one, its annotations not postponed."""
+    module = ModuleType(name)
+    exec(compile(source, f"<{name}>", "exec", dont_inherit=True), module.__dict__)
+    return module
+
+
+@pytest.mark.parametrize("claimed", ["impl_stage_probe", "kanso.nautilus.strategy"])
+def test_a_stage_reads_an_author_s_annotations_as_written_and_evaluates_none(
+    claimed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured first: `_typed` resolved the author's `Config` with `get_type_hints`, which
+    evaluated a field's string annotation and reached `os.listdir` on every stage that loaded
+    the version. It now resolves kanso's own classes alone, picked by identity and never by
+    the module a class claims, and reads an author's annotations as written: a tuple written
+    as an expression is still restored, a list stays one, and a string is evaluated by
+    nothing, so its field is handed on as it was stored."""
+    source = STAGE_SOURCE.replace("    windows:", f"    __module__ = {claimed!r}\n    windows:")
+    module = _imported(source, "impl_stage_probe")
+    monkeypatch.setitem(sys.modules, "impl_stage_probe", module)
+    REACHED.clear()
+
+    typed = impl._typed(
+        module.Config,
+        {"windows": [3, 9], "marks": [1, 2], "lookback": [4], "fixed_params": []},
+    )
+
+    assert REACHED == []
+    assert typed == {"windows": (3, 9), "marks": [1, 2], "lookback": [4], "fixed_params": ()}
+
+
+def test_a_configuration_on_no_harness_base_is_read_as_written() -> None:
+    """A class deriving from neither harness configuration resolves nothing: its tuple written
+    as an expression is restored and its string is left a string."""
+    module = _imported(
+        "class Plain:\n    windows: tuple[int, ...] = ()\n    marks: 'tuple[int, ...]' = ()\n",
+        "impl_plain_probe",
+    )
+
+    assert impl._typed(module.Plain, {"windows": [1], "marks": [2]}) == {
+        "windows": (1,),
+        "marks": [2],
     }
