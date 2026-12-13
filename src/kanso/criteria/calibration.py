@@ -13,27 +13,43 @@ gap that says how far the mean of `V` is from nought in units the functional fix
 | probability | `y − p` | `abs(mean V) / min(mean y, 1 − mean y)` |
 
 At each horizon, `z = mean V / sqrt(var V · λ / n)` over the `n` origins read, `λ` the long-run
-factor of `V` at the one lag the caller declares (`quantities.long_run_factor`), and
-`p = erfc(abs(z) / √2)`. One lag, and never the worst over a ladder of them: rejection here fails
-the forecaster, so the lag most favourable to the subject would be the one least likely to
-reject it, which is the reverse of reading the worst p of a claim of skill; a lag the caller
-declares beforehand reads neither way. Holm's step-down is applied across the horizons at
-`min_p`, and the reading fails where some horizon rejects under it *and* its relative gap
-exceeds `max_gap`: a miscalibration must be both significant and material. So the rate of
-failing a calibrated forecaster is bounded near `min_p` as far as the Newey–West test at that
-lag holds its size under the persistence `V` shows, and `max_gap` is what the power against a
-miscalibration is traded for. Measured in December 2026 at 3,265 origins over horizons one to
-five, read at lag ten, on targets read off a latent AR(1) at 0.9 through sums over each horizon
-so that an origin's horizons overlap the next origins': a forecaster that knows today's latent,
-whose `V` overlaps and persists no further, failed 2.6%, 4.9% and 3.8% of 1,000 windows at
-`min_p` 0.05 — a mean of a positive target, a five per cent quantile, a probability — and 0.6%,
-1.5% and 1.7% at 0.01, the last two over that level by under three of the draws' errors, with
-`max_gap` nought; one calibrated only on average, whose `V` persists as the latent does, failed
-3.0% to 5.5% of 400 at 0.05 with the latent at 0.5, and 7.2% to 11.3% at 0.9 and 4.8% to 6.5% at
-0.01, past what a Bartlett window at lag ten recovers. Miscalibrated by a relative gap of 0.2
-under a `max_gap` of 0.1, the three passed 0%, 47% and 5% of 400 windows: a five per cent
-quantile's `V` is an indicator of a rare outcome, and a fifth of five per cent moves its mean by a
-hundredth over a spread of 0.24.
+factor of `V` at the worst of the lags the caller names (`quantities.long_run_factor`), and
+`p = erfc(abs(z) / √2)`. The gate names the ladder a skill's error is read at
+(`kanso.criteria.skill.ladder`), 10, 15 and 58 over 3,265 origins at a deepest horizon of five:
+rejection here fails the forecaster, so an error read short fails calibrated forecasters more
+often than `min_p` says, and the ladder is declared by the window's length and its deepest
+horizon before anything is read, so it is no lag chosen for the subject. Holm's step-down is
+applied across the horizons at `min_p`, and the reading fails where some horizon rejects under
+it *and* its relative gap exceeds `max_gap`: a miscalibration must be both significant and
+material. So the rate of failing a calibrated forecaster is bounded near `min_p` as far as the
+Newey–West test at those lags holds its size under the persistence `V` shows, and `max_gap` —
+with the ladder, which reads every error at least as wide as its first lag does — is what the
+power against a miscalibration is traded for.
+
+Measured in December 2026 at 3,265 origins over horizons one to five, on targets read off a
+latent AR(1) through sums over each horizon so that an origin's horizons overlap the next
+origins', at `min_p` 0.05 and 0.01 with `max_gap` nought — a mean of a positive target, a five
+per cent quantile, a probability, each read at the ladder and, on the same windows, at lag ten
+alone:
+
+* a forecaster that knows today's latent, the latent at 0.9, whose `V` overlaps and persists no
+  further, failed 1.9%, 3.8% and 3.6% of 1,000 windows at 0.05 and 0.5%, 1.2% and 1.2% at 0.01;
+  at lag ten, 2.6%, 4.9% and 3.8%, and 0.6%, 1.5% and 1.7%;
+* one calibrated only on average, whose `V` persists as the latent does, failed 2.25%, 4.75% and
+  2.75% of 400 windows at 0.05 with the latent at 0.5 (3.0%, 5.5% and 3.25% at lag ten), and at
+  0.9 3.25%, 5.75% and 5.25% of 400 — 3.9%, 4.8% and 4.0% of 1,000 more — where lag ten failed
+  7.25%, 10.25% and 11.25% (10.7%, 8.6% and 9.5%), past what a Bartlett window there recovers.
+  At 0.01 and 0.9 the ladder failed 1.75%, 2.0% and 2.5% of the 400 (2.2%, 3.4% and 1.8% of the
+  1,000), and lag ten 4.75%, 6.0% and 6.5% (6.2%, 4.8% and 4.6%): the ladder holds 0.05, within
+  three of the draws' errors, where one lag does not, and at 0.01 it still fails such a
+  forecaster more often than the level says.
+
+Miscalibrated by a relative gap of 0.2 under a `max_gap` of 0.1, the three passed 0%, 50% and
+10.75% of 400 windows read at the ladder (0%, 47.25% and 5% at lag ten), and by 0.1 under 0.05,
+0%, 87.25% and 68.75% (0%, 85.25% and 60.25%): the ladder buys its size with power, and a five
+per cent quantile's `V` is an indicator of a rare outcome — a fifth of five per cent moves its
+mean by a hundredth over a spread of 0.24 — so the reading has little power against a quantile's
+miscalibration at any gap the toolbox admits.
 
 A mean on positive support is identified by `y/f − 1`, not by the log of `y/f`: the log of a
 calibrated mean forecast is biased low by Jensen's inequality — `E[ln y − ln f] = −Var(ln y)/2`
@@ -228,14 +244,14 @@ def reading(
     functional: FunctionalKind,
     support: Support,
     tau: float | None,
-    lag: int,
+    lags: Sequence[int],
     min_p: float,
     max_gap: float,
 ) -> Calibration:
     """The calibration reading of `forecasts` of `outcomes` — scored origins by horizons, one
     column for each of `horizons` — reporting `functional` of a target of `support` (a quantile at
-    level `tau`), each horizon's test read at the long-run factor's `lag`, judged under Holm at
-    `min_p` with the relative gap held to `max_gap` (module docstring)."""
+    level `tau`), each horizon's test read at the worst long-run factor over `lags`, judged under
+    Holm at `min_p` with the relative gap held to `max_gap` (module docstring)."""
     y = np.asarray(outcomes, dtype=np.float64)
     f = np.asarray(forecasts, dtype=np.float64)
     if y.ndim != 2 or y.shape != f.shape or y.shape[1] != len(horizons) or not len(y):
@@ -249,10 +265,13 @@ def reading(
         raise ValidationError(
             f"a quantile's calibration is read at a level inside (0, 1), not {tau}"
         )
-    if lag < 0:
-        raise ValidationError(f"lag: {lag} is not a Newey–West lag, which is nought or more")
+    if not lags or min(lags) < 0:
+        raise ValidationError(
+            f"lags: {list(lags)} — calibration is read at one Newey–West lag at least, each "
+            "nought or more"
+        )
     read = [
-        _horizon(h, y[:, at], f[:, at], functional, support, tau, lag)
+        _horizon(h, y[:, at], f[:, at], functional, support, tau, tuple(lags))
         for at, h in enumerate(horizons)
     ]
     return judge(read, support, min_p, max_gap)
@@ -285,7 +304,7 @@ def _horizon(
     functional: FunctionalKind,
     support: Support,
     tau: float | None,
-    lag: int,
+    lags: tuple[int, ...],
 ) -> Horizon:
     """One horizon's test, before Holm has judged it beside the others."""
     n = len(y)
@@ -307,7 +326,7 @@ def _horizon(
     read_as: Support = "real" if outside else support
     v = identification(functional, read_as, y, f, tau).tolist()
     centre = mean(v)
-    spread = variances_of_means(v, (n,), (lag,))[0]
+    spread = variances_of_means(v, (n,), lags)[0]
     z = centre / sqrt(spread) if spread > 0 else (copysign(inf, centre) if centre else 0.0)
     scale = _scale(y, functional, read_as, tau)
     gap = abs(centre) / scale if scale > 0 else (inf if centre else 0.0)
