@@ -69,10 +69,10 @@ slot does not divide five minutes; `scale_variance` is that realised variance, e
 and its partial.
 
 **What else the naive forecasters read.** `daily` says whether a target's outcomes are each one
-session's value of a daily series, or the sum of those values over the sessions ahead, and
-`day_values` is that series, each value defined exactly where the outcomes that read it are.
-`excursion` is a path event's `ln(extreme / X_t)` over the path it reads, the quantity the event
-thresholds.
+session's value of a daily series, or the sum of those values over the sessions ahead — the
+catalogue's `additive` says which quantities' `through` values are — and `day_values` is that
+series, each value defined exactly where the outcomes that read it are. `excursion` is a path
+event's `ln(extreme / X_t)` over the path it reads, the quantity the event thresholds.
 
 **Outcomes the loss cannot score.** `check_outcomes` refuses a window whose scored outcomes hold
 a value the objective's loss cannot score — an observed zero of a positive target under QLIKE —
@@ -80,8 +80,9 @@ naming the session and the objectives, `skill_<loss>`, whose losses could.
 
 **Numpy only at import.** The forecaster's child imports this module to compute a quantity over
 the bars it has been sent, so it imports numpy, the standard library, `kanso.errors` and
-`kanso.forecast.losses`, which is numpy-only too; the catalogue, `resolve` and `digest` read the
-schemas when they are called, which only the parent does.
+`kanso.forecast.losses`, which is numpy-only too; the catalogue, and `resolve`, `digest`, `daily`
+and `day_values`, which read it, read the schemas when they are called, which only the parent
+does.
 """
 
 from __future__ import annotations
@@ -125,6 +126,9 @@ SCALE_GRID_NS: Final = 300_000_000_000
 
 SCALE_SESSIONS: Final = 4
 """How many completed sessions `σ̂` reads beside today's partial."""
+
+DAY_SERIES: Final = ("realised_variance", "log_return", "gap", "range")
+"""The quantities whose outcomes read one daily series, the series `day_values` computes."""
 
 PARKINSON: Final = 4.0 * math.log(2.0)
 """The divisor that makes `ln(H/L)²` a variance under a driftless random walk."""
@@ -347,13 +351,15 @@ def excursion(target: Target, bars: Bars) -> Outcomes:
 
 
 def daily(target: Target) -> bool:
-    """Whether every outcome of `target` is one session's value of a daily series (`span: day`)
-    or the sum of those values over the sessions ahead (`span: through`): realised variance, a
-    log return from the origin's close, a gap and a range. A path event, a signal and a log return
-    from the decision price read their origin or a decision instant, and are not."""
-    if target.quantity in ("realised_variance", "gap", "range"):
-        return True
-    return target.quantity == "log_return" and target.params["from"] == "origin_close"
+    """Whether every outcome of `target` is one session's value of a daily series (`span: day`,
+    or a quantity with no span) or the sum of those values over the sessions ahead (`span:
+    through`, where the catalogue declares the quantity `additive`). Only the quantities of
+    `DAY_SERIES` have such a series. A target that reads its decision instant — a log return from
+    the decision price, whose first session is read from `P_t` and not from the close before it —
+    has none, whatever its quantity, and neither has a path event, which reads its origin."""
+    if target.quantity not in DAY_SERIES or _reads_decision(target):
+        return False
+    return target.params.get("span") != "through" or catalogue()[target.quantity].additive
 
 
 def day_values(target: Target, bars: Bars) -> Array:

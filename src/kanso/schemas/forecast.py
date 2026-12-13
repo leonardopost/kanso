@@ -215,7 +215,11 @@ class QuantityItem(KansoModel):
     default is the operator's to state. `support` lists every support the parameters can give
     the target; which one a target has is derived from its parameters by
     `kanso.forecast.targets`. `partial` says the quantity has a same-information proxy at the
-    decision instant, and `additive` that its `through` value is the sum of its day values.
+    decision instant, and `additive` that its `through` value at `h` is the sum of its `day`
+    values at `1..h` under the same parameters. Where those are one daily series' values, read
+    from no decision instant, it is the naive library's one statement of which `through` targets
+    sum a daily series (`kanso.forecast.targets.daily`); from a decision price the first is read
+    from `P_t`, so the sum still holds and no daily series is summed.
     """
 
     id: CatalogueId

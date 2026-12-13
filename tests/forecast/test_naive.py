@@ -225,6 +225,47 @@ def test_a_member_a_target_does_not_admit_is_refused_with_the_reason(
     assert naive.refusals(case_target(index))[name] == found
 
 
+PARAMS: dict[str, dict[str, Any]] = {
+    "realised_variance": {"grid": "5m", "gap": True},
+    "log_return": {},
+    "gap": {"power": 1},
+    "range": {},
+    "path_event": {"direction": "down", "threshold": 0.02},
+    "signal": {"name": SIGNAL[0], "field": SIGNAL[1], "support": "real"},
+}
+"""What each shipped quantity needs stated besides its span and its base."""
+
+
+def test_a_target_sums_a_daily_series_exactly_where_its_quantity_is_additive_from_its_close() -> (
+    None
+):
+    shipped = targets.catalogue()
+    assert set(PARAMS) == set(shipped)
+    for name, item in shipped.items():
+        for span in item.choices.get("span", [None]):
+            for start in item.choices.get("from", [None]):
+                params = {
+                    **PARAMS[name],
+                    **({"span": span} if span else {}),
+                    **({"from": start} if start else {}),
+                }
+                functional = "probability" if name == "path_event" else "mean"
+                tg = target(name, params, functional=functional, signals=(SIGNAL[0],))
+                summed = span == "through" and item.additive and start != "decision_price"
+                assert (naive.shape(tg) == "sum") == summed, (name, params)
+
+
+def test_the_catalogue_s_additive_is_what_makes_a_through_target_a_sum(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shipped = targets.catalogue()
+    tg = target("log_return", {"span": "through"})
+    assert naive.shape(tg) == "sum" and "ewma_94" in naive.offered(tg)
+    apart = shipped["log_return"].model_copy(update={"additive": False})
+    monkeypatch.setattr(targets, "catalogue", lambda: {**shipped, "log_return": apart})
+    assert naive.shape(tg) == "outcome" and "ewma_94" not in naive.offered(tg)
+
+
 def test_each_target_s_shape_says_which_history_its_members_read() -> None:
     shapes = [naive.shape(case_target(index)) for index in range(len(CASES))]
     assert shapes == [

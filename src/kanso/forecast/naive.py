@@ -53,9 +53,11 @@ only the origins whose `σ̂` is defined and above zero. Quantiles are `np.quant
 method="linear")`; deciles are cut at the nine linear quantiles of the known `σ̂_s`, a value on a
 cut falling in the lower decile.
 
-**Through targets.** Where a `through` target's value is the sum of its day values — realised
-variance, a log return from the origin's close — the partial and EWMA members read its daily
-series and forecast `h ×` their day-level forecast. Any other `through` target they do not serve.
+**Through targets.** Where a `through` target's value is the sum of a daily series' values —
+realised variance, a log return from the origin's close: the quantities the catalogue declares
+`additive`, read from no decision instant (`kanso.forecast.targets.daily`) — the partial and EWMA
+members read that series and forecast `h ×` their day-level forecast. Any other `through` target
+they do not serve.
 
 **Inside every domain.** Every rate member — the means as probabilities, `trailing_rate_250`,
 `bucketed_rate_10` — emits `(events + ½) / (count + 1)`, never 0 or 1, and the reflection members
