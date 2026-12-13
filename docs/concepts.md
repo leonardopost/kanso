@@ -2313,33 +2313,36 @@ into the harness's own frames. A denied attribute named in a format field —
 keyword of a class pattern, `case object(__class__=c)`, which reads it as `.__class__`
 does.
 
-**A string is never run as code.** The gate reads a string only for the format fields in it,
-so a string annotation — `def f(x: "…")`, or a string a generic is subscripted with,
-`List["…"]`, which `typing` keeps as a forward reference — is data to it. What would evaluate
-one is denied as a name, an attribute and an import alias alike: `typing`'s `get_type_hints`
-and `_eval_type`; `ForwardRef`, with a forward reference's `_evaluate` and its
-`__forward_code__`, the string compiled, which a function built on it runs;
-`evaluate_forward_ref`, which `typing` has from Python 3.14; and `get_annotations`, which
-`inspect` and `annotationlib` evaluate a string with. Each evaluates in globals whose builtins
-reach `__import__`, and so `os`: measured on Python 3.12, 3.13 and 3.14, a strategy whose
-string annotation `get_type_hints` read reached `os.listdir`, and the gate returned no problem
-for it. A string annotation alone, which nothing the gate admits evaluates, passes. Every
-annotation of a file a card loads is such a string — the loader compiles `strategy.py` under
-the postponed annotations of the module that loads it — and an engine config's own decoders
-evaluate them: `Config().validate()`, `Config.parse("{}")` and `Config.json_schema()` each
-reached `os.listdir` through a `Config` field's string annotation, and so did the engine's
+**A string is never run as code.** The gate reads a string only for the format fields in it, so
+a string annotation — `def f(x: "…")`, or a string a generic is subscripted with, `List["…"]`,
+which `typing` keeps as a forward reference — is data to it. What would evaluate one is denied
+as a name, an attribute and an import alias alike: `typing`'s `get_type_hints` and
+`_eval_type`; `ForwardRef`, with a forward reference's `_evaluate` and its `__forward_code__`,
+the string compiled, which a function built on it runs; `evaluate_forward_ref`, which `typing`
+has from Python 3.14; and `get_annotations`, which `inspect` and `annotationlib` evaluate a
+string with. Each evaluates in globals whose builtins reach `__import__`, and so `os`: measured
+on Python 3.12, 3.13 and 3.14, a strategy whose string annotation `get_type_hints` read reached
+`os.listdir`, and the gate returned no problem for it. A string annotation alone, which nothing
+the gate admits evaluates, passes.
+
+Every annotation of a file a card loads is such a string — the loader compiles `strategy.py`
+under the postponed annotations of the module that loads it — and an engine config's own
+decoders evaluate them: `Config().validate()`, `Config.parse("{}")` and `Config.json_schema()`
+each reached `os.listdir` through a `Config` field's string annotation, and so did the engine's
 factories, which decode a config by its `parse` after importing a module by a dotted path.
 `parse`, `validate` and `json_schema` are denied as attributes, the only way to reach them, so
 a name of your own spelt the same passes; `StrategyFactory`, `ActorFactory`,
 `create_strategy_from_config` and `create_actor_from_config` as names, attributes and import
 aliases. kanso builds the config from the hypothesis; a strategy reads it as `self.config`.
+
 pydantic evaluates the string annotations of a class that subclasses one of its models as it
 creates the class, and `kanso.nautilus.strategy` holds four, the records of what a period
 target stopped: `FlattenFill`, `OpenPeriod`, `PeriodStop` and `PeriodStops` are denied as
-names, attributes and import aliases. Of the 751 classes the allowed imports hold, measured
-the same way, they were the only four. And numpy's test helpers that run a string as code,
+names, attributes and import aliases. Of the 751 classes the allowed imports hold, measured the
+same way, they were the only four. numpy's test helpers that run a string as code,
 `numpy.testing.runstring` and `numpy.testing.measure`, each of which ran `import os` in a
 strategy the gate passed, are denied by name, as numpy's file functions are.
+
 kanso does not evaluate one either. A stage restores the sequence fields of a version's
 configuration that its class declares as tuples, since the manifest holds lists, and it reads
 which those are off kanso's own configuration, resolved, and off the author's annotations as
@@ -2435,14 +2438,16 @@ held under the name `self` — the first parameter of a
 module-level function handed `Strategy` — reaches the engine's own `submit_order`. A module an
 allowed leaf holds passes on its path: `from typing import operator` is the `operator` module,
 `from dataclasses import inspect` the `inspect` module and `from nautilus_trader.model.data
-import pickle` the `pickle` module. Through those a string annotation is evaluated by what names
-nothing the gate denies: `inspect.signature(f, eval_str=True)`, and the `register` of a
-`functools.singledispatch` reached as `typing.functools`. On Python 3.14 a forward reference's
-`evaluate` evaluates its string as `_evaluate` does, and is not denied, because a modifier's
-author writes a hook of that name; a forward reference a generic holds,
-`typing.List["…"].__args__[0]`, reaches it without naming `ForwardRef`. Nor does it see a
-model's class read off an instance: `type(record)` of a period target's record, which a helper
-`kanso.nautilus.strategy` holds builds, is `PeriodStop` under no name the gate denies. A dotted read off an imported module is not followed:
+import pickle` the `pickle` module.
+Through those a string annotation is evaluated by what names nothing the gate denies:
+`inspect.signature(f, eval_str=True)`, and the `register` of a `functools.singledispatch`
+reached as `typing.functools`. On Python 3.14 a forward reference's `evaluate` evaluates its
+string as `_evaluate` does, and is not denied, because a modifier's author writes a hook of
+that name; a forward reference a generic holds, `typing.List["…"].__args__[0]`, reaches it
+without naming `ForwardRef`. Nor does the gate see a model's class read off an instance:
+`type(record)` of a period target's record, which a helper `kanso.nautilus.strategy` holds
+builds, is `PeriodStop` under no name the gate denies.
+A dotted read off an imported module is not followed:
 `import nautilus_trader.model` binds the package `nautilus_trader`, through which
 `nautilus_trader.execution` reads a package the allow-list refuses, and
 `nautilus_trader.persistence.catalog` the engine's data catalog, which the engine has imported
@@ -2454,7 +2459,8 @@ holds and which imports whatever path it is handed as a string, and the builtin 
 numpy holds as `numpy.lib._datasource._open`. And numpy, allowed whole, opens a path or a URL
 with `numpy.lib.npyio.DataSource`, maps a file with `numpy.lib.format.open_memmap` and loads a
 shared library with `numpy.ctypeslib.load_library`, past the file functions the gate names,
-and `numpy.f2py.crackfortran` evaluates a string it is handed. numpy also opens a path with `numpy.fromregex`, `numpy.lib._datasource.open` and
+and `numpy.f2py.crackfortran` evaluates a string it is handed.
+numpy also opens a path with `numpy.fromregex`, `numpy.lib._datasource.open` and
 `numpy.ma.mrecords.fromtextfile`, starts a process with `numpy.f2py.run_main` and
 `numpy.test()`, and runs f2py's command line when `numpy.f2py.__main__` is imported, which in a
 card's child process ends the card as a `crash`. Each reaches what the gate refuses when it is

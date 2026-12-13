@@ -341,8 +341,10 @@ generic is subscripted with (`List["…"]`) — through its `_evaluate`, and its
 `typing.evaluate_forward_ref`; and `get_annotations`, which `inspect` and `annotationlib`
 evaluate a string with under `eval_str`. Each evaluates in the globals of the module the
 annotation was written in, or in an empty mapping, where the builtins reach `__import__`.
-Measured on Python 3.12.13, 3.13.12 and 3.14.6, a strategy loaded as a card's child loads it:
-each reached `os.listdir`, and the scan returned no problem for any."""
+Measured loaded as a card's child loads a strategy on Python 3.12.13, and with the standard
+library alone, executed into a fresh module, on 3.13.12 and 3.14.6: each reached `os.listdir`
+(`evaluate_forward_ref` on 3.14 alone, where it exists), and the scan returned no problem for
+any."""
 DENIED_CLOCK: Final = frozenset(
     {
         "clock",
