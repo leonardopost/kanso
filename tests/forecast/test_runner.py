@@ -15,6 +15,8 @@ from __future__ import annotations
 import math
 import os
 import signal
+import subprocess
+import sys
 import textwrap
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
@@ -332,6 +334,44 @@ def test_a_spy_forecaster_sees_nothing_past_its_origin_no_engine_and_no_workspac
     assert seen.tolist() == [1.0 + t for t in range(SESSIONS)]
     assert len(rooms) == 1 and not os.path.exists(rooms[0]), "the room is removed"
     assert not os.path.realpath(rooms[0]).startswith(os.path.realpath(workspace))
+
+
+def test_a_room_left_by_a_process_no_longer_running_goes_at_the_next_stream(
+    card: Card, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A process killed before it removed its room leaves the room behind, named for it; the
+    next stream removes it, and keeps a running process's room and whatever is not a room."""
+    monkeypatch.setattr(runner.tempfile, "tempdir", str(tmp_path))
+    finished = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.getpid())"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    left = tmp_path / f"{runner.ROOM}{int(finished.stdout)}-killed"
+    (left / "room").mkdir(parents=True)
+    (left / "stderr.txt").write_text("cut short", encoding="utf-8")
+    kept = [
+        tmp_path / f"{runner.ROOM}{os.getpid()}-running",
+        tmp_path / f"{runner.ROOM}card-1",
+        tmp_path / f"kanso-other-{int(finished.stdout)}-1",
+    ]
+    for each in kept:
+        each.mkdir()
+
+    result = runner.card(request(card, CONSTANT))
+
+    assert not result.crashed, result.traceback_tail
+    assert sorted(tmp_path.iterdir()) == sorted(kept)
+
+
+def test_a_process_this_user_may_not_signal_is_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refused(pid: int, sent: int) -> None:
+        raise PermissionError(pid, sent)
+
+    monkeypatch.setattr(runner.os, "kill", refused)
+
+    assert runner._running(1)
 
 
 NAIVES = textwrap.dedent(

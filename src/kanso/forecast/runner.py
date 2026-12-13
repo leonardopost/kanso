@@ -32,7 +32,10 @@ still holds is read.
 starts in a session of its own under the watch (`backtest.watched`), with the environment
 allow-list a card's child starts with (`backtest.child_env`) — no catalog path, no credential,
 no workspace variable — and its working directory an empty room made for it outside the
-workspace, under the system's temporary directory, removed once it has exited. It inherits the
+workspace, under the system's temporary directory, removed once it has exited. The room is named
+for this process (`kanso-forecast-<pid>-…`), and every stream first removes the rooms of
+processes no longer running, so a room a killed process left — one killed before it could remove
+its own — goes at the next stream on the host. It inherits the
 answer pipe's write end (`backtest.handed_down`), the descriptors the process already hands
 down, and no other; it ends itself once this process is gone (`kanso.supervise.end_with`); and
 the watch kills its process group at the request's wall-time or memory bound. A stop, a drain or
@@ -109,6 +112,10 @@ domain."""
 
 READ_BYTES: Final = 64 * 1024
 """The most of the answer pipe one read takes."""
+
+ROOM: Final = "kanso-forecast-"
+"""The prefix of a stream's room under the system's temporary directory, the pid of the process
+that made it after it."""
 
 
 @dataclass(frozen=True)
@@ -220,7 +227,8 @@ def stream(
     count = bisect_right(panel.days, last)
     header = _header(panel, reference, span, seed, config)
     backtest._refuse_if_interrupted()
-    base = Path(tempfile.mkdtemp(prefix="kanso-forecast-"))
+    _sweep()
+    base = Path(tempfile.mkdtemp(prefix=f"{ROOM}{os.getpid()}-"))
     reader, writer = os.pipe()
     held = [writer]
     try:
@@ -252,6 +260,25 @@ def stream(
         _close(held)
         os.close(reader)
         shutil.rmtree(base, ignore_errors=True)
+
+
+def _sweep() -> None:
+    """Remove the room of every stream whose process is no longer running."""
+    for left in Path(tempfile.gettempdir()).glob(f"{ROOM}*-*"):
+        pid = left.name.removeprefix(ROOM).split("-", 1)[0]
+        if pid.isdigit() and not _running(int(pid)):
+            shutil.rmtree(left, ignore_errors=True)
+
+
+def _running(pid: int) -> bool:
+    """Whether a process with this id runs: one this user may not signal runs too."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def _header(
