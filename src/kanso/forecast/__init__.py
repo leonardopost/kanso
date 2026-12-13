@@ -17,7 +17,10 @@ extension's:
 * `naive` — the naive library (`library/naive/`): the same-information forecasters every forecast
   is scored against, each member's arithmetic, which members a target admits and which a window
   makes eligible, and the strongest-naive rule that picks the bar per horizon after the fact under
-  the objective's own weights.
+  the objective's own weights;
+* `reference` — a run's reference: the outcomes, every offered member's forecasts, the scored set
+  and its fold weights, and the strongest member and its loss per horizon, read once from a panel
+  and turned into canonical bytes and back.
 
 Every point is placed, and every outcome stamped, by its `ts_init`: a bar's `ts_event` is read only
 to state its price in the panel's share basis and to check the calendar against the stream, and
