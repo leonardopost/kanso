@@ -73,8 +73,9 @@ naming the session and the objectives, `skill_<loss>`, whose losses could.
 
 **Numpy only at import.** The forecaster's child imports this module to compute a quantity over
 the bars it has been sent, so it imports numpy, the standard library, `kanso.errors` and
-`kanso.forecast.losses`, which is numpy-only too; the catalogue, `resolve` and `digest` read the
-schemas when they are called, which only the parent does.
+`kanso.forecast.losses`, which is numpy-only too; the catalogue, `resolve`, `digest` and `measure`
+read the schemas when they are called, which the child does only when a forecaster asks it for a
+quantity (`measure`, `kanso.forecast.history.History.quantity`), and they import no engine.
 """
 
 from __future__ import annotations
@@ -247,10 +248,37 @@ class _Days:
 
 def compute(target: Target, bars: Bars, signals: Signals | None = None) -> Outcomes:
     """The target's outcomes, their stamps and its partial proxy over `bars`."""
-    arithmetic: Callable[..., Outcomes] = getattr(
-        sys.modules[__name__], target.impl.rsplit(".", 1)[1]
-    )
-    return arithmetic(bars, target.params, target.horizons, signals or {})
+    return _arithmetic(target.impl)(bars, target.params, target.horizons, signals or {})
+
+
+def measure(
+    quantity: str,
+    given: Mapping[str, ParamValue],
+    horizons: Sequence[int],
+    bars: Bars,
+    signals: Signals,
+    *,
+    grid: str,
+) -> Outcomes:
+    """A catalogue quantity's outcomes over `bars`, its parameters checked against its entry as
+    `resolve` checks a target's, a grid against `grid` and a signal against those in `signals`:
+    what a forecaster computes of any quantity over the bars it has been sent."""
+    items = catalogue()
+    item = items.get(quantity)
+    if item is None:
+        raise ValidationError(
+            f"quantity: {quantity!r} is not a quantity this version computes",
+            remedy=f"name one of {', '.join(items)}",
+        )
+    declared = sorted({name for name, _ in signals})
+    params = _params(item, given, grid, declared, where="quantity.params")
+    return _arithmetic(item.impl)(bars, params, tuple(horizons), signals)
+
+
+def _arithmetic(impl: str) -> Callable[..., Outcomes]:
+    """The function of this module a quantity's `impl` names."""
+    function: Callable[..., Outcomes] = getattr(sys.modules[__name__], impl.rsplit(".", 1)[1])
+    return function
 
 
 def realised_variance(
@@ -528,7 +556,7 @@ def resolve(spec: ForecastSpec) -> Target:
             "version computes",
             remedy=f"name one of {', '.join(items)}",
         )
-    params = _params(item, spec)
+    params = _params(item, spec.target.params, spec.panel.grid, spec.panel.signals)
     support = _support(item, params)
     if not admitted(spec.kind, support):
         raise ValidationError(
@@ -606,17 +634,25 @@ def check_outcomes(
     )
 
 
-def _params(item: QuantityItem, spec: ForecastSpec) -> dict[str, ParamValue]:
-    given = spec.target.params
+def _params(
+    item: QuantityItem,
+    given: Mapping[str, ParamValue],
+    grid: str,
+    signals: Sequence[str],
+    where: str = "forecast.target.params",
+) -> dict[str, ParamValue]:
+    """Every parameter `item` declares, from `given` or its default, typed and checked; a grid
+    against the panel's `grid` and a signal against the panel's `signals`."""
     unknown = sorted(set(given) - set(item.params))
     if unknown:
         raise ValidationError(
-            f"forecast.target.params: {', '.join(unknown)} is not a parameter of {item.id}",
+            f"{where}: {', '.join(unknown)} is not a parameter of {item.id}",
             remedy=f"state only {', '.join(item.params)}" if item.params else "state none",
         )
     resolved: dict[str, ParamValue] = {}
+    block = where
     for name, kind in item.params.items():
-        where = f"forecast.target.params.{name}"
+        where = f"{block}.{name}"
         if name in given:
             value = given[name]
         elif name in item.defaults:
@@ -625,15 +661,20 @@ def _params(item: QuantityItem, spec: ForecastSpec) -> dict[str, ParamValue]:
             choices = item.choices.get(name)
             raise ValidationError(
                 f"{where}: {item.id} reads it, and it has no default",
-                remedy=f"state {name} under forecast.target.params"
+                remedy=f"state {name} under {block}"
                 + (f", one of {', '.join(map(str, choices))}" if choices else ""),
             )
-        resolved[name] = _param(item, spec, where, kind, value)
+        resolved[name] = _param(item, where, kind, value, grid, signals)
     return resolved
 
 
 def _param(
-    item: QuantityItem, spec: ForecastSpec, where: str, kind: str, value: ParamValue
+    item: QuantityItem,
+    where: str,
+    kind: str,
+    value: ParamValue,
+    grid: str,
+    signals: Sequence[str],
 ) -> ParamValue:
     """One parameter, typed and checked; a duration in its shortest spelling."""
     from kanso.schemas.duration import is_duration, parse_duration, render_duration
@@ -667,13 +708,13 @@ def _param(
                 f"kanso/forecast/library/quantities/{item.id}.yaml",
             )
     if kind == "duration":
-        slot = parse_duration(spec.panel.grid, "forecast.panel.grid").total_seconds()
+        slot = parse_duration(grid, "forecast.panel.grid").total_seconds()
         if _magnitude(typed) % slot:
             raise ValidationError(
-                f"{where}: {typed} is not a whole number of the panel's {spec.panel.grid} slots",
+                f"{where}: {typed} is not a whole number of the panel's {grid} slots",
                 remedy="state a grid that is a whole multiple of forecast.panel.grid",
             )
-    if kind == "signal" and typed not in spec.panel.signals:
+    if kind == "signal" and typed not in signals:
         raise ValidationError(
             f"{where}: {typed} is not a signal the panel declares",
             remedy=f"declare {typed} under forecast.panel.signals",
