@@ -45,8 +45,8 @@ from kanso.forecast.reference import Reference
 from kanso.schemas.forecast import Family
 from tests.criteria.builders import build_run, context, make_hyp, trade
 from tests.criteria.forecasts import FORECAST_HYPOTHESIS, a_reference, a_run, make_forecast_hyp
-from tests.criteria.test_calibration import at_most, near
-from tests.criteria.test_reality import Forecast, a_reading
+from tests.criteria.test_calibration import HOLDOUT_WINDOWS, HOLDOUTS, at_most, near
+from tests.criteria.test_reality import a_reading
 
 OBJECTIVE = {"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}}
 FORECAST = make_forecast_hyp(objective=OBJECTIVE)
@@ -764,19 +764,6 @@ def test_the_best_of_forecasters_with_no_skill_fails_its_hold_out(null: Search) 
     assert result.passed is False and result.evidence["p"] > 0.05
 
 
-HOLD_OUT_CELLS: dict[Forecast, tuple[int, int]] = {
-    Forecast("qlike", phi=0.9, periods=150, library=1, trials=1): (7, 3),
-    Forecast("pinball", phi=0.5, periods=189, library=1, trials=1): (10, 4),
-    Forecast("brier", phi=0.0, periods=150, library=1, trials=1): (8, 1),
-    Forecast("qlike", phi=0.5, periods=250, library=1, trials=1): (6, 0),
-}
-"""The hold-out designs `tests.criteria.test_calibration` holds the arithmetic's size on — one
-forecaster no better than its naive over 150 to 250 origins at horizons one to five — and how
-many of 250 windows each the gate passed at a `max_p` of 0.05 alone and at 0.05 over a family
-of five, at seeds 0 to 3, its runs and references struck as certification strikes them."""
-
-HOLD_OUT_WINDOWS = 250
-
 HYPS_BY_LOSS = {
     "qlike": FORECAST,
     "pinball": quantile_hyp(),
@@ -785,15 +772,16 @@ HYPS_BY_LOSS = {
 
 
 def test_the_gate_holds_the_hold_out_s_size_on_forecasters_no_better_than_their_naive() -> None:
-    """Through the gate, its answers stored as float32 and its reference's naive chosen after
-    the fact as certification hands them over: 2.8%, 4.0%, 3.2% and 2.4% of windows passed at
-    a `max_p` of 0.05, 3.1% of the 1,000, and 1.2%, 1.6%, 0.4% and none over a family of five,
-    0.8% of them — each within three of its draws' errors of the level and of the count stated,
-    and the counts the arithmetic reads on the same windows.
+    """Through the gate, on the designs and seeds the arithmetic's size is held on (`HOLDOUTS`),
+    its answers stored as float32 and its reference's naive chosen after the fact as
+    certification hands them over, each bootstrap seeded by its subject: 2.8%, 4.0%, 3.2% and
+    2.4% of windows passed at a `max_p` of 0.05, 3.1% of the 1,000, and 1.2%, 1.6%, 0.4% and
+    none over a family of five, judged at 0.01, 0.8% of them — each within three of its draws'
+    errors of the level and of the count the arithmetic's suite states for its design.
     A family's windows are judged again only where the gate passed alone, since a smaller level
     passes nothing a larger one failed."""
     totals = [0, 0]
-    for index, (cell, stated) in enumerate(HOLD_OUT_CELLS.items()):
+    for index, (cell, stated) in enumerate(HOLDOUTS.items()):
         rng = np.random.default_rng(index)
         hyp = HYPS_BY_LOSS[cell.loss]
         family = hyp.model_copy(
@@ -804,7 +792,7 @@ def test_the_gate_holds_the_hold_out_s_size_on_forecasters_no_better_than_their_
             }
         )
         found = [0, 0]
-        for search in range(HOLD_OUT_WINDOWS):
+        for search in range(HOLDOUT_WINDOWS):
             y, naive, forecasts, tau = a_reading(rng, cell)
             read = scored_reading(y, {"m0": naive[0]}, forecasts[0], loss=cell.loss, tau=tau)
             sha = f"{search:064x}"
@@ -817,10 +805,10 @@ def test_the_gate_holds_the_hold_out_s_size_on_forecasters_no_better_than_their_
             assert shared.passed == (alone.evidence["p"] <= 0.01)
             found[1] += shared.passed
         assert all(
-            near(count, expected, HOLD_OUT_WINDOWS) and at_most(count, level, HOLD_OUT_WINDOWS)
+            near(count, expected, HOLDOUT_WINDOWS) and at_most(count, level, HOLDOUT_WINDOWS)
             for count, expected, level in zip(found, stated, (0.05, 0.01), strict=True)
         ), (cell, found)
         totals = [total + count for total, count in zip(totals, found, strict=True)]
-    windows_n = HOLD_OUT_WINDOWS * len(HOLD_OUT_CELLS)
+    windows_n = HOLDOUT_WINDOWS * len(HOLDOUTS)
     assert near(totals[0], 31, windows_n) and near(totals[1], 8, windows_n), totals
     assert at_most(totals[0], 0.05, windows_n) and at_most(totals[1], 0.01, windows_n), totals

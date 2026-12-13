@@ -760,9 +760,9 @@ def near(count: int, stated: int, searches: int) -> bool:
     return abs(count - stated) <= max(3 * sqrt(searches * rate * (1 - rate)), 1.0)
 
 
-def within(count: int, level: float, searches: int) -> bool:
+def at_most(count: int, level: float, searches: int) -> bool:
     """Whether `count` of `searches` is no more than three of its draws' errors over `level`."""
-    return count <= level * searches + 3 * sqrt(level * (1 - level) * searches)
+    return count <= level * searches + 3 * sqrt(searches * level * (1 - level))
 
 
 def as_stated(found: Counts, stated: Counts, searches: int) -> bool:
@@ -801,7 +801,7 @@ def test_the_reading_fails_a_calibrated_forecaster_whose_horizons_overlap_about_
         assert as_stated(found, stated, OVERLAPPING_WINDOWS), (design, found)
         for counts in found.values():
             for count, level in zip(counts, (0.05, 0.01), strict=True):
-                assert within(count, level, OVERLAPPING_WINDOWS), found
+                assert at_most(count, level, OVERLAPPING_WINDOWS), found
 
 
 PERSISTING: dict[Window, Counts] = {
@@ -830,9 +830,9 @@ def test_where_errors_persist_the_ladder_holds_the_level_one_lag_does_not() -> N
     for index, (design, stated) in enumerate(PERSISTING.items(), start=3):
         found = failures(design, PERSISTING_WINDOWS, seed=index, max_gap=0.0)
         assert as_stated(found, stated, PERSISTING_WINDOWS), (design, found)
-        assert within(found[LADDER][0], 0.05, PERSISTING_WINDOWS), (design, found)
+        assert at_most(found[LADDER][0], 0.05, PERSISTING_WINDOWS), (design, found)
         assert found[LADDER][0] <= found[LAG_TEN][0], (design, found)
-        beyond += not within(found[LAG_TEN][0], 0.05, PERSISTING_WINDOWS)
+        beyond += not at_most(found[LAG_TEN][0], 0.05, PERSISTING_WINDOWS)
     assert beyond == 2
 
 
@@ -989,11 +989,6 @@ five per cent quantile at 0.5 over 189, and Brier on an event at nought over 150
 250 windows each the hold-out `p` read off the atom passed at 0.05 and at 0.01, at seeds 0 to 3."""
 
 HOLDOUT_WINDOWS = 250
-
-
-def at_most(count: int, level: float, searches: int) -> bool:
-    """Whether `count` of `searches` is no more than three of its draws' errors over `level`."""
-    return count <= level * searches + 3 * sqrt(searches * level * (1 - level))
 
 
 def test_the_hold_out_p_holds_its_size_on_forecasters_no_better_than_their_naive() -> None:
