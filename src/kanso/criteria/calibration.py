@@ -1,5 +1,5 @@
-"""A forecast's calibration reading: the arithmetic on arrays that a forecast gate reads, over
-the scored origins of one window.
+"""A forecast's calibration reading, and the p its hold-out skill is judged by: the arithmetic
+on arrays that the forecast gates read, over the scored origins of one window.
 
 **Calibration.** Each functional has an identification function `V(y, f)` whose expectation is
 nought under a forecast that reports it (`kanso.forecast.losses.identification`), and a relative
@@ -54,6 +54,40 @@ reliability of the forecast in deciles of its rank — each tenth's mean forecas
 outcome, or its share of hits for a quantile; and, for a probability inside `(0, 1)`, the slope
 and intercept of the logistic recalibration of the outcome on the forecast's log-odds, fitted by
 iteratively reweighted least squares, one where the forecast is calibrated.
+
+**The hold-out.** A forecaster's skill on its hold-out is the weighted mean of its linearised
+atom, `a = skill + u`, `u` the first-order influence of each origin, each origin weighed
+`1 / (F · n_k)` by the fold of the window it falls in (`reality.Layout`). Its p is the worst of a
+ladder of readings, each widened for persistence by the two long-run readings of `u` the reality
+check widens by (`reality.long_run_readings`): the Politis–White flat-top window and the
+Kendall-corrected AR(1).
+
+* At each lag `ℓ` the caller names, a Newey–West p, `1 − Φ(skill / SE_ℓ)`, with
+  `SE_ℓ = sqrt(var u · λ_ℓ · Σ_k 1/n_k) / F` and `λ_ℓ` the largest of the Bartlett factor at `ℓ`
+  and the two readings.
+* At each block `β` the caller names, each held to at most a quarter of the origins, a
+  stationary bootstrap-t of the mean of `a`: `RESAMPLES` draws, each of whose estimates is
+  recentred at the window mean of `a` (`reality.PLUGINS`), its deviation widened for the
+  persistence its blocks do not carry exactly as the reality check widens one
+  (`reality.persistence`), and divided by the error the draw reads at the first lag; the subject's
+  `t` is its skill over the error it reads at that lag, and `p_β = (1 + #{t* ≥ t}) / (RESAMPLES
+  + 1)`.
+
+The p is the largest of every entry. The lags, the blocks and the seed are the caller's; dividing
+the level by the family's size is the gate's.
+
+Its size is what was measured and nothing more. On forecasters no better than their naive — one
+trial exchangeable with a library of one — over 150 to 250 origins at horizons one to five, the
+target's volatility a HAR-type log-variance persisting at 0.95, read at the ladder of lags those
+origins give and at blocks of the cube root of the origins, twice and four times it: QLIKE on a
+lognormal target, pinball on a heavy-tailed return's five per cent quantile and Brier on an
+event, every forecaster's errors persisting as an AR(1) at nought, 0.5 or 0.9, nine designs of
+1,000 windows each passed 5.6% of them at 0.05 and 1.5% at 0.01, from 3.9% and 0.3% (Brier at
+0.9 over 250) to 7.9% and 2.7% (QLIKE at 0.9 over 150). The Newey–West entries alone passed up to
+8.9% there: over so few origins an error read at lags of ten or more is short by a tenth or more
+whatever it is widened by, and the worst of six entries takes back only part of that. Unwidened —
+each factor the Bartlett factor alone and each resampled deviation as drawn — the same windows of
+QLIKE at 0.9 over 150 origins passed 10.3% at 0.05 and 4.0% at 0.01.
 """
 
 from __future__ import annotations
@@ -61,12 +95,22 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from math import copysign, erfc, inf, sqrt
-from typing import TYPE_CHECKING, Final
+from statistics import NormalDist
+from typing import TYPE_CHECKING, Final, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from kanso.criteria.quantities import mean, variances_of_means
+from kanso.criteria.quantities import long_run_factor, mean, variance, variances_of_means
+from kanso.criteria.reality import (
+    PLUGINS,
+    RESAMPLES,
+    Layout,
+    long_run_readings,
+    measure,
+    persistence,
+    stationary,
+)
 from kanso.errors import ValidationError
 from kanso.forecast.losses import identification
 
@@ -77,7 +121,10 @@ __all__ = [
     "EVENT_FLOOR",
     "Calibration",
     "Decile",
+    "Entry",
+    "HoldOut",
     "Horizon",
+    "holdout",
     "holm",
     "mincer_zarnowitz",
     "reading",
@@ -96,6 +143,8 @@ DECILES: Final = 10
 
 ITERATIONS: Final = 100
 """The most Newton steps the logistic recalibration takes before it reports no fit."""
+
+_NORMAL: Final = NormalDist()
 
 
 @dataclass(frozen=True)
@@ -354,3 +403,90 @@ def recalibration(outcomes: ArrayLike, probabilities: ArrayLike) -> tuple[float,
             if float(np.abs(step).max()) < 1e-10:
                 return float(coefficients[0]), float(coefficients[1])
     return None
+
+
+# --- the hold-out ----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One entry of a hold-out's ladder: a Newey–West p at one lag, with the long-run factor its
+    error was read at — the largest of the Bartlett factor there and the two persistence readings
+    — or a bootstrap p at one block, with the factor its resampled deviations were widened by."""
+
+    kind: Literal["lag", "block"]
+    length: int
+    factor: float
+    p: float
+
+
+@dataclass(frozen=True)
+class HoldOut:
+    """A hold-out's skill, the error it reads at the first lag — the bootstrap's subject is its
+    skill over that error — every entry of its ladder, and its p, the largest of them."""
+
+    skill: float
+    error: float
+    entries: tuple[Entry, ...]
+    p: float
+
+
+def holdout(
+    atom: ArrayLike,
+    grid: Layout,
+    lags: Sequence[int],
+    blocks: Sequence[int],
+    seed: int,
+    resamples: int = RESAMPLES,
+) -> HoldOut:
+    """The p a hold-out's skill is judged by, from its linearised atom `a` — one value per
+    scored origin, in order — laid out in folds by `grid`: the largest of a Newey–West p at each
+    of `lags` and a bootstrap p at each of `blocks`, the bootstrap's draws seeded by `seed` and the
+    block, so that each block's draws are its own (module docstring). The influence is the atom
+    less the skill, its weighted mean, so it is not passed beside it.
+
+    An atom that does not vary has no error, judges nothing and reads a p of one at every entry.
+    """
+    a = np.asarray(atom, dtype=np.float64)
+    if a.ndim != 1 or len(a) != len(grid.folds) or not lags or not blocks:
+        raise ValidationError(
+            f"a hold-out reads one atom per origin of its grid ({len(grid.folds)}), at a lag and a "
+            f"block at least: an atom of shape {a.shape}, lags {list(lags)}, blocks {list(blocks)}"
+        )
+    row = a[None, None, :]
+    first = replace(grid, lags=(lags[0],))
+    estimate, whole = measure("skill", row, None, first)
+    skill, error = float(estimate[0]), float(whole[0])
+    influence = (a - skill).tolist()
+    spread = variance(influence)
+    if spread == 0.0 or not error > 0:
+        entries = [Entry("lag", lag, 1.0, 1.0) for lag in lags] + [
+            Entry("block", _held(block, len(a)), 1.0, 1.0) for block in blocks
+        ]
+        return HoldOut(skill, error, tuple(entries), 1.0)
+    flat_top, model = (float(each) for each in long_run_readings(a - skill))
+    inverse = float(np.sum(1.0 / np.asarray(grid.counts, dtype=np.float64)))
+    found: list[Entry] = []
+    for lag in lags:
+        factor = max(long_run_factor(influence, (lag,)), flat_top, model)
+        widened = sqrt(spread * factor * inverse) / len(grid.counts)
+        found.append(Entry("lag", lag, factor, 1.0 - _NORMAL.cdf(skill / widened)))
+    t = skill / error
+    plugin = float(PLUGINS["skill"](row, None, first)[0])
+    for block in blocks:
+        length = _held(block, len(a))
+        rng = np.random.default_rng((seed, length))
+        drawn = np.stack([stationary(rng, len(a), length) for _ in range(resamples)])
+        estimates, errors = measure("skill", a[drawn][:, None, :], None, first)
+        held = persistence("skill", row, None, length)
+        deviations = held.widened((estimates - plugin)[:, None], drawn)[:, 0]
+        read = errors > 0
+        drawn_t = np.where(read, deviations / np.where(read, errors, 1.0), -inf)
+        p = (1 + int(np.count_nonzero(drawn_t >= t))) / (resamples + 1)
+        found.append(Entry("block", length, held.common_widen, p))
+    return HoldOut(skill, error, tuple(found), max(entry.p for entry in found))
+
+
+def _held(block: int, origins: int) -> int:
+    """`block` held to at most a quarter of the origins, and to at least one."""
+    return max(1, min(block, origins // 4))

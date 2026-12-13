@@ -1,22 +1,26 @@
-"""A forecast's calibration reading, on samples with known answers and on seeded simulated
-windows.
+"""A forecast's calibration reading and its hold-out p, on samples with known answers and on
+seeded simulated windows.
 
 What is under test first is the arithmetic: each functional's identification function, its
 `z` at the declared lag and its relative gap; Holm's step-down, by hand; the fail rule, which
 needs a horizon both rejected and material; the event floor, which counts the rarer outcome; a
 reading that skipped every horizon, which fails; and the readings reported and never judged.
+Then the hold-out's ladder: each Newey–West entry widened by the larger of its Bartlett factor
+and the two persistence readings, each block held to a quarter of the origins, the bootstrap's p
+counted as `(1 + #{t* ≥ t}) / (R + 1)`, and the worst entry taken.
 
 Then the rates, on seeded windows at the size the design reads: how often the reading fails a
 calibrated forecaster whose horizons overlap, at 3,265 origins, and how often it passes one
-miscalibrated by twice its `max_gap`; and that a calibrated mean of a positive target is not
-refused as the sample grows, which a log-scale test would refuse. Each rate is held to the count
-the suite measured at its seed, within three of its draws' errors, so a change that moves one
-moves what the documentation states.
+miscalibrated by twice its `max_gap`; that a calibrated mean of a positive target is not refused
+as the sample grows, which a log-scale test would refuse; and how often the hold-out p passes a
+forecaster no better than its naive, over 150 to 250 origins whose loss differentials persist
+and have heavy tails. Each rate is held to the count the suite measured at its seed, within
+three of its draws' errors, so a change that moves one moves what the documentation states.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import erfc, sqrt
 from statistics import NormalDist
 from typing import Any
@@ -24,9 +28,11 @@ from typing import Any
 import numpy as np
 import pytest
 
+from kanso.criteria import calibration
 from kanso.criteria.calibration import (
     EVENT_FLOOR,
     Decile,
+    holdout,
     holm,
     mincer_zarnowitz,
     reading,
@@ -34,8 +40,25 @@ from kanso.criteria.calibration import (
     reliability,
 )
 from kanso.criteria.quantities import long_run_factor, mean, variance
+from kanso.criteria.reality import (
+    Layout,
+    Persistence,
+    block_length,
+    layout,
+    long_run_readings,
+    measure,
+    persistence,
+)
 from kanso.errors import ValidationError
-from tests.criteria.test_reality import ladder
+from tests.criteria.test_reality import (
+    Forecast,
+    a_forecast_grid,
+    a_reading,
+    ladder,
+    origins,
+    persisting,
+    skill_of,
+)
 
 _NORMAL = NormalDist()
 
@@ -360,6 +383,159 @@ def test_the_descriptive_readings_are_reported_and_never_judged() -> None:
     assert quantile.mincer_zarnowitz is None and quantile.recalibration is None
 
 
+# --- the hold-out, by hand --------------------------------------------------------------------
+
+
+def an_atom(rng: np.random.Generator, periods: int, phi: float, centre: float = 0.0) -> Any:
+    """A linearised atom over `periods` origins: `centre` plus noise of spread one persisting as
+    an AR(1) at `phi`."""
+    return centre + persisting(rng, phi, (periods,), 0.0)
+
+
+def a_grid(periods: int, short: float = 0.0) -> Layout:
+    """`periods` origins a day apart in four folds, the second lacking `short` of its days."""
+    grid = layout(origins(periods, 4, short), 4)
+    assert grid is not None
+    return grid
+
+
+def test_a_hold_out_s_skill_is_its_weighted_mean_and_its_error_the_first_lag_s() -> None:
+    """On folds of 89, 36, 89 and 86 origins the skill is the atom's mean weighted `1/(F·n_k)`
+    and its error the skill statistic's read at the first lag of the ladder alone."""
+    grid = a_grid(300, short=0.6)
+    assert grid.counts == (89, 36, 89, 86)
+    atom = an_atom(np.random.default_rng(8), 300, 0.5, 0.1)
+    found = holdout(atom, grid, (10, 9, 18), (7,), seed=1, resamples=99)
+    weights = 1.0 / (4 * np.asarray(grid.counts, dtype=np.float64)[np.asarray(grid.folds)])
+    assert found.skill == pytest.approx(float(weights @ atom), rel=1e-12)
+    _, error = measure("skill", atom[None, None, :], None, replace(grid, lags=(10,)))
+    assert found.error == float(error[0])
+
+
+def test_each_lag_s_error_is_widened_by_the_larger_of_its_factor_and_the_readings() -> None:
+    """Each Newey–West entry's factor is the largest of the Bartlett factor of the influence at
+    its lag and the influence's two long-run readings, and its `p` is `1 − Φ(skill / SE)` at that
+    factor: over 250 origins of an atom persisting at 0.9, the readings widen the first lag's
+    error well past its own Bartlett factor."""
+    grid = a_grid(250, short=0.4)
+    atom = an_atom(np.random.default_rng(9), 250, 0.9, 0.3)
+    found = holdout(atom, grid, (1, 10, 60), (7,), seed=2, resamples=99)
+    influence = (atom - found.skill).tolist()
+    flat_top, model = (float(each) for each in long_run_readings(atom - found.skill))
+    inverse = sum(1.0 / count for count in grid.counts)
+    lags = [entry for entry in found.entries if entry.kind == "lag"]
+    assert [entry.length for entry in lags] == [1, 10, 60]
+    for entry in lags:
+        factor = max(long_run_factor(influence, (entry.length,)), flat_top, model)
+        assert entry.factor == pytest.approx(factor, rel=1e-12)
+        error = sqrt(variance(influence) * factor * inverse) / 4
+        assert entry.p == pytest.approx(1.0 - _NORMAL.cdf(found.skill / error), rel=1e-9)
+    assert lags[0].factor > 3 * long_run_factor(influence, (1,))
+
+
+def test_a_block_is_held_to_a_quarter_of_the_origins_and_the_p_is_the_worst_entry() -> None:
+    """Blocks of 6, 1,000 and nought over 100 origins are drawn at 6, 25 and 1; the entries come
+    lags first, then blocks, in the order given; and the hold-out's `p` is the largest of them."""
+    atom = an_atom(np.random.default_rng(10), 100, 0.3, 0.05)
+    found = holdout(atom, a_grid(100), (5, 3), (6, 1000, 0), seed=3, resamples=99)
+    assert [(entry.kind, entry.length) for entry in found.entries] == [
+        ("lag", 5),
+        ("lag", 3),
+        ("block", 6),
+        ("block", 25),
+        ("block", 1),
+    ]
+    assert found.p == max(entry.p for entry in found.entries)
+    assert all(entry.factor >= 1.0 for entry in found.entries)
+
+
+def test_a_bootstrap_p_counts_the_draws_at_or_above_the_subject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drawn at four fixed sets of positions and with no widening, the block's `p` is one more
+    than the count of draws whose recentred estimate over its own error at the first lag reaches
+    the subject's `t`, over one more than the draws: the window itself (a deviation of nought,
+    under the subject's `t`), one origin repeated (no error, so no `t`), the largest origins
+    repeated (counted) and the smallest (not) — two in five."""
+    grid = a_grid(40)
+    atom = an_atom(np.random.default_rng(11), 40, 0.0, 0.4)
+    order = np.argsort(atom)
+    positions = [
+        np.arange(40),
+        np.zeros(40, dtype=np.intp),
+        np.resize(order[-10:], 40),
+        np.resize(order[:10], 40),
+    ]
+    drawn = iter(positions)
+    monkeypatch.setattr(calibration, "stationary", lambda rng, periods, block: next(drawn))
+    monkeypatch.setattr(Persistence, "widened", lambda self, deviations, positions: deviations)
+    found = holdout(atom, grid, (3,), (2,), seed=4, resamples=4)
+    first = replace(grid, lags=(3,))
+    t = found.skill / found.error
+    assert t > 0
+    counted = 0
+    for at in positions:
+        estimate, error = measure("skill", atom[at][None, None, :], None, first)
+        if float(error[0]) > 0:
+            counted += (float(estimate[0]) - float(atom.mean())) / float(error[0]) >= t
+    assert counted == 1
+    assert found.entries[-1].p == (1 + counted) / 5 == 0.4
+
+
+def test_a_skill_far_from_nought_reads_the_ends_of_every_entry() -> None:
+    """An atom of mean one and spread a tenth reads a Newey–West `p` of nought and a bootstrap
+    `p` of one in a thousand at every entry, so a hold-out `p` of a thousandth; its negative reads
+    one throughout. Each block's factor is the persistence widening of the atom at that block."""
+    grid = a_grid(200)
+    atom = an_atom(np.random.default_rng(12), 200, 0.5, 0.0) * 0.1 + 1.0
+    found = holdout(atom, grid, (10, 14), (6, 12), seed=5)
+    assert [entry.p for entry in found.entries] == [0.0, 0.0, 0.001, 0.001]
+    assert found.p == 0.001
+    for entry in found.entries[2:]:
+        held = persistence("skill", atom[None, None, :], None, entry.length)
+        assert entry.factor == held.common_widen > 1.0
+    assert holdout(-atom, grid, (10, 14), (6, 12), seed=5).p == 1.0
+
+
+def test_a_hold_out_reproduces_from_its_seed_and_each_block_draws_its_own() -> None:
+    """The same atom and seed read the same hold-out to the last bit; another seed draws other
+    resamples, so other bootstrap `p`s, and the same Newey–West ones."""
+    grid = a_grid(150)
+    atom = an_atom(np.random.default_rng(13), 150, 0.5, 0.15)
+    once = holdout(atom, grid, (10, 9, 13), (6, 12, 24), seed=6)
+    assert holdout(atom, grid, (10, 9, 13), (6, 12, 24), seed=6) == once
+    other = holdout(atom, grid, (10, 9, 13), (6, 12, 24), seed=7)
+    assert other.entries[:3] == once.entries[:3]
+    assert [entry.p for entry in other.entries[3:]] != [entry.p for entry in once.entries[3:]]
+
+
+def test_an_atom_that_does_not_vary_judges_nothing() -> None:
+    """A forecaster equal to its naive everywhere has an atom of nought throughout, no error, and
+    a `p` of one at every entry."""
+    found = holdout(np.zeros(60), a_grid(60), (4, 8), (3, 6), seed=8)
+    assert (found.skill, found.error, found.p) == (0.0, 0.0, 1.0)
+    assert [(entry.length, entry.factor, entry.p) for entry in found.entries] == [
+        (4, 1.0, 1.0),
+        (8, 1.0, 1.0),
+        (3, 1.0, 1.0),
+        (6, 1.0, 1.0),
+    ]
+
+
+def test_a_hold_out_refuses_what_it_cannot_read() -> None:
+    """One atom per origin of the grid, at a lag and a block at least."""
+    grid = a_grid(60)
+    atom = np.ones(60)
+    for each, lags, blocks in (
+        (atom[None, :], (4,), (3,)),
+        (atom[:59], (4,), (3,)),
+        (atom, (), (3,)),
+        (atom, (4,), ()),
+    ):
+        with pytest.raises(ValidationError, match="a hold-out reads one atom per origin"):
+            holdout(each, grid, lags, blocks, seed=1)
+
+
 # --- the rates: calibration at 3,265 origins --------------------------------------------------
 
 
@@ -563,3 +739,74 @@ def test_a_calibrated_mean_of_a_positive_target_is_not_refused_as_the_sample_gro
     assert [ladder(n, 1)[0] for n in (100, 1_000, 10_000, 100_000)] == [4, 6, 11, 18]
     assert refused_by_log == sorted(refused_by_log) and refused_by_log[2:] == [40, 40]
     assert refused_by_log[0] < 20, refused_by_log
+
+
+# --- the rates: the hold-out over 150 to 250 origins ------------------------------------------
+
+
+def holdout_passes(cell: Forecast, searches: int, seed: int) -> tuple[int, int]:
+    """How many of `searches` seeded windows of a forecaster no better than its naive — one
+    trial exchangeable with a library of one, shaped as `cell` — the hold-out `p` passes at 0.05
+    and at 0.01, read at the ladder of lags `cell`'s origins and deepest horizon give and at
+    blocks of the cube root of the origins, twice and four times it."""
+    rng = np.random.default_rng(seed)
+    grid = a_forecast_grid(cell)
+    cube = block_length(cell.periods)
+    at_five = at_one = 0
+    for search in range(searches):
+        y, naive, forecasts, tau = a_reading(rng, cell)
+        atom = skill_of(y, naive, forecasts, cell.loss, tau, grid)[2][0]
+        p = holdout(atom, grid, grid.lags, (cube, 2 * cube, 4 * cube), seed=search).p
+        at_five += p <= 0.05
+        at_one += p <= 0.01
+    return at_five, at_one
+
+
+HOLDOUTS = {
+    Forecast("qlike", phi=0.9, periods=150, library=1, trials=1): (11, 4),
+    Forecast("qlike", phi=0.0, periods=189, library=1, trials=1): (18, 7),
+    Forecast("pinball", phi=0.9, periods=189, library=1, trials=1): (13, 2),
+    Forecast("brier", phi=0.9, periods=250, library=1, trials=1): (17, 5),
+}
+"""Forecasters no better than their naive over 150 to 250 hold-out origins at horizons one to
+five, the target's volatility persisting at 0.95: QLIKE on a lognormal target whose forecasters'
+errors persist at 0.9 over 150 origins and at nought over 189, pinball on a heavy-tailed return's
+five per cent quantile at 0.9 over 189, and Brier on an event at 0.9 over 250 — how many of 250
+windows each the hold-out `p` passed at 0.05 and at 0.01, at seeds 0 to 3."""
+
+HOLDOUT_WINDOWS = 250
+
+
+def test_the_hold_out_p_passes_a_forecaster_no_better_than_its_naive_as_stated() -> None:
+    """The hold-out `p`, the worst of three Newey–West and three bootstrap entries each widened
+    for persistence, passed 4.4%, 7.2%, 5.2% and 6.8% of windows at 0.05 — 5.9% of the 1,000 —
+    and 1.6%, 2.8%, 0.8% and 2.0% at 0.01, 1.8% of them: near the level, and over it, since a
+    Newey–West error over 150 to 250 origins read at lags of ten or more is short by about a
+    tenth whatever it is widened by, and the bootstrap's blocks inherit the same window. The
+    gate judges at `max_p` over the family's size and states this size beside its verdict."""
+    totals = [0, 0]
+    for index, (cell, stated) in enumerate(HOLDOUTS.items()):
+        found = holdout_passes(cell, HOLDOUT_WINDOWS, seed=index)
+        assert all(
+            near(count, expected, HOLDOUT_WINDOWS)
+            for count, expected in zip(found, stated, strict=True)
+        ), (cell, found)
+        totals = [total + count for total, count in zip(totals, found, strict=True)]
+    windows_n = HOLDOUT_WINDOWS * len(HOLDOUTS)
+    assert near(totals[0], 59, windows_n) and near(totals[1], 18, windows_n), totals
+
+
+def test_a_hold_out_p_not_widened_for_persistence_passes_more_of_the_same_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The widening is what holds the level back: read with its long-run factors left at the
+    Bartlett factor alone and its resampled deviations unwidened, the hold-out `p` passes 20 of
+    the 250 QLIKE windows over 150 origins whose errors persist at 0.9, where widened it passed
+    11 — the same windows, and each passed widened is passed unwidened too."""
+    monkeypatch.setattr(
+        calibration, "long_run_readings", lambda z: (np.asarray(1.0), np.asarray(1.0))
+    )
+    monkeypatch.setattr(Persistence, "widened", lambda self, deviations, positions: deviations)
+    cell = next(iter(HOLDOUTS))
+    found = holdout_passes(cell, HOLDOUT_WINDOWS, seed=0)
+    assert near(found[0], 20, HOLDOUT_WINDOWS) and found[0] > HOLDOUTS[cell][0], found
