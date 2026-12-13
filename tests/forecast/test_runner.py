@@ -571,6 +571,28 @@ def test_a_child_that_writes_more_than_its_answers_died(card: Card) -> None:
     assert f"{SESSIONS * 8 + 8} bytes of answers" in (result.traceback_tail or "")
 
 
+def test_a_child_that_floods_the_answer_pipe_is_read_no_further_and_ends_at_its_bound(
+    card: Card, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Past the answers to every row nothing more is read and the stream ends: the child, still
+    writing to a pipe nobody reads, is held there until the watch's wall time ends it."""
+    readers: list[Any] = []
+
+    class Counted(runner._Answers):
+        def __init__(self, *args: Any) -> None:
+            super().__init__(*args)
+            readers.append(self)
+
+    monkeypatch.setattr(runner, "_Answers", Counted)
+    flood = "while True:\n                    os.write(int(sys.argv[1]), bytes(4096))"
+
+    result = runner.card(request(card, at(1, flood), budget_s=2.0))
+
+    assert result.crashed and result.reason == backtest.BUDGET
+    assert readers[0].ended
+    assert SESSIONS * 8 < len(readers[0].data) <= SESSIONS * 8 + runner.READ_BYTES
+
+
 def test_a_child_that_overruns_its_wall_time_is_killed(card: Card) -> None:
     result = runner.card(
         request(card, at(1, "while True:\n                    pass"), budget_s=1.0)

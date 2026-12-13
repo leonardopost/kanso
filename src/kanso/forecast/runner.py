@@ -45,8 +45,10 @@ the reference's sha — its wall time and the child's peak resident memory. A ch
 was killed or ended short is a crash result carrying an empty run and the reason: the watch's
 `budget` or `memory`, `exception` for the forecaster's own failure (the child's exit 1) with the
 tail of its standard error, `died` for a child that ended without answering every row or wrote
-more than it was asked; and `answer` for an answer at an origin the reference scores that is
-not finite and inside the loss's domain, naming the origin's date, the horizon and the value.
+more than it was asked — once it has, the pipe is read no further and the stream ends, so what
+it goes on writing costs this process nothing and the watch's bounds end it; and `answer` for an
+answer at an origin the reference scores that is not finite and inside the loss's domain, naming
+the origin's date, the horizon and the value.
 A child that refused the stream (exit 2) read a row this module cut wrongly, which is kanso's
 defect and never the forecaster's, so it is raised rather than recorded.
 
@@ -225,7 +227,7 @@ def stream(
         room = base / "room"
         room.mkdir()
         errors = base / "stderr.txt"
-        answers = _Answers(reader, len(reference.horizons))
+        answers = _Answers(reader, len(reference.horizons), count)
         feed = _feed(header, source, _rows(header, panel, reference, count), answers, held)
         ended: list[int] = []
         with backtest.handed_down(writer):
@@ -330,12 +332,15 @@ def _close(held: list[int]) -> None:
 
 class _Answers:
     """The child's answers off the pipe's read end, as they arrive: every byte read, how many
-    whole answers that is, and whether the pipe has ended."""
+    whole answers that is, and whether the pipe has ended — at its end, or once it has given
+    more than the answers to every row, after which nothing more is read, so a child that writes
+    without end holds this process to no more than one read past them."""
 
-    def __init__(self, descriptor: int, horizons: int) -> None:
+    def __init__(self, descriptor: int, horizons: int, rows: int) -> None:
         self._descriptor = descriptor
         self._horizons = horizons
         self._size = horizons * wire.ANSWER.itemsize
+        self._limit = rows * self._size
         self._ready = select.poll()  # not `select.select`, which refuses a descriptor past 1023
         self._ready.register(descriptor, select.POLLIN)
         self.data = bytearray()
@@ -360,7 +365,7 @@ class _Answers:
 
     def _take(self, chunk: bytes) -> None:
         self.data += chunk
-        self.ended = not chunk
+        self.ended = not chunk or len(self.data) > self._limit
 
     def values(self) -> wire.Answer:
         """Every answer read, origins × horizons, as the float32 the child wrote."""
