@@ -54,16 +54,15 @@ from kanso.criteria.reality import (
     persistence,
     stationary,
 )
+from kanso.criteria.skill import ladder
 from kanso.errors import ValidationError
 from kanso.forecast.losses import LOSSES
 from tests.criteria.test_reality import (
     Forecast,
     a_forecast_grid,
     a_reading,
-    ladder,
     origins,
     persisting,
-    skill_of,
 )
 
 _NORMAL = NormalDist()
@@ -842,6 +841,31 @@ def atoms_of(y: Any, naive: Any, forecasts: Any, loss: str, tau: float | None, g
     baseline = theirs[chosen, :, np.arange(y.shape[1])].T
     d = baseline[None] - scoring(y[None], forecasts, tau)
     return (d / (weights @ baseline)).mean(axis=-1)
+
+
+def skill_of(
+    y: Any, naive: Any, forecasts: Any, loss: str, tau: float | None, grid: Layout
+) -> tuple[Any, Any, Any]:
+    """Each forecaster's skill, its first-order influence and its linearised atom, written out.
+
+    Every origin weighs `1 / (F · n_k)` for the `n_k` origins of its fold. At each horizon the
+    baseline is the library member whose weighted loss is least on the window, ties to the
+    first, and `c_h` its weighted loss; `d` is the baseline's loss less the forecaster's, `S_h`
+    its weighted sum over `c_h`, and the skill the mean of `S_h` over the horizons. The
+    influence is `u_t = (1/m) Σ_h (d_th − S_h · L(y, b)_th) / c_h`, which the weights sum to
+    nought, and the atom is `a = skill + u`."""
+    scoring = LOSSES[loss]
+    counts = np.asarray(grid.counts, dtype=np.float64)
+    weights = 1.0 / (len(counts) * counts[np.asarray(grid.folds)])
+    theirs = scoring(y[None], naive, tau)
+    chosen = np.einsum("t,kth->kh", weights, theirs).argmin(axis=0)
+    baseline = theirs[chosen, :, np.arange(y.shape[1])].T
+    scale = weights @ baseline
+    d = baseline[None] - scoring(y[None], forecasts, tau)
+    each = np.einsum("t,jth->jh", weights, d) / scale
+    influence = ((d - each[:, None, :] * baseline[None]) / scale).mean(axis=-1)
+    skill = each.mean(axis=-1)
+    return skill, influence, skill[:, None] + influence
 
 
 def test_a_hold_out_reads_the_atom_whose_weighted_mean_is_the_skill() -> None:
