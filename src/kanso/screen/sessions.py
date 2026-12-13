@@ -196,8 +196,10 @@ def span_series(
     caller names — a bar's open, high, low and volume, any point's `ts_event`."""
     if kind not in ("bar", "trade", "quote"):
         raise ValueError(f"kind: {kind!r} is read point by point only as a bar, a print or a quote")
-    if set(fields) - set(FIELDS) or (kind != "bar" and set(fields) & set(BAR_FIELDS)):
-        raise ValueError(f"fields: a {kind} carries {', '.join(fields)} only among {FIELDS}")
+    allowed = FIELDS if kind == "bar" else tuple(n for n in FIELDS if n not in BAR_FIELDS)
+    unread = sorted(set(fields) - set(allowed))
+    if unread:
+        raise ValueError(f"fields: a {kind} carries none of {unread}; it is read with {allowed}")
     stamps: list[np.ndarray] = []
     prices: list[np.ndarray] = []
     bids: list[np.ndarray] = []

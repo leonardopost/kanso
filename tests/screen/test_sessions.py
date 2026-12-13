@@ -370,9 +370,11 @@ def test_the_reader_refuses_a_kind_it_does_not_read_and_a_field_the_kind_lacks(
     span = (0, 1)
     with pytest.raises(ValueError, match="kind: 'book'"):
         sessions.span_series(catalog, instrument, "book", "", span)
-    with pytest.raises(ValueError, match="a trade carries open"):
+    with pytest.raises(
+        ValueError, match=r"a trade carries none of \['open'\]; it is read with \('ts_event',\)"
+    ):
         sessions.span_series(catalog, instrument, "trade", "", span, ("open",))
-    with pytest.raises(ValueError, match="a bar carries vwap"):
+    with pytest.raises(ValueError, match=r"a bar carries none of \['vwap'\]"):
         sessions.span_series(catalog, instrument, "bar", "1m", span, ("vwap",))
     events = sessions.span_series(catalog, instrument, "quote", "", span, ("ts_event",))
     assert events.bid is not None and events.ts_event is not None and events.ts_event.size == 0
