@@ -6,22 +6,38 @@ claim about a market, so it is checked against that record day by day and in bot
 directions — every weekday the record shows closed is closed, and every other weekday of
 the span is open — because a day called closed that was open would let a snapshot pin a
 hole, and a day called open that was closed only costs a refusal.
+
+`fixtures/us_equity_early_closes.txt` is the same kind of record for the session's close: the
+sessions 1m bars measured closing early, how far apart they fell from a full day, the series
+and requests that measured each span, and the exchanges' published list. The early closes are
+held to it day by day, and to the exchanges' published rule, in both directions.
 """
 
 from __future__ import annotations
 
+import copy
 import csv
 import io
-from datetime import date, timedelta
+import pickle
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+import pytest
 from nautilus_trader.test_kit.providers import TestInstrumentProvider
 
 from kanso.data import closures
 from tests.data.catalog.conftest import equity
 
 RECORD = Path(__file__).parent / "fixtures" / "us_equity_sessions.txt"
+EARLY = Path(__file__).parent / "fixtures" / "us_equity_early_closes.txt"
 DAY = timedelta(days=1)
+NEW_YORK = ZoneInfo("America/New_York")
+LATE_SHARE_CUT = 0.10
+"""Under this share of a session's volume after 13:15, a liquid series calls it early."""
+
+EXCEPTIONS = {date(2003, 12, 26)}
+"""The early closes no standing rule names: the Friday after Christmas 2003."""
 
 
 def sections() -> tuple[dict[str, str], list[dict[str, str]]]:
@@ -130,3 +146,190 @@ def test_a_market_with_no_calendar_on_file_is_never_closed() -> None:
     assert closures.closed_days("FX", "SIM") is closures.never
     assert not closed(date(2021, 4, 18))
     assert not closures.never(date(2021, 4, 18))
+
+
+# -- the session's close ----------------------------------------------------------------
+
+
+def early_record() -> dict[str, list[dict[str, str]]]:
+    """The early-close record's blocks by name, each its CSV rows; a block opens on a line
+    that is its name in brackets, which no comment line is."""
+    text = EARLY.read_text(encoding="utf-8")
+    blocks: dict[str, list[dict[str, str]]] = {}
+    for chunk in text.split("\n[")[1:]:
+        name, body = chunk.split("]\n", 1)
+        blocks[name] = list(csv.DictReader(io.StringIO(body.strip() + "\n")))
+    return blocks
+
+
+def open_days(first: date, last: date) -> list[date]:
+    return [day for day in days(first, last) if not closures.US_EQUITY.closed(day)]
+
+
+def rule_days(first: date, last: date) -> set[date]:
+    """The early closes the exchanges' standing rule names from `first` to `last`: the day
+    after Thanksgiving, Christmas Eve and July 3, each where it is a session."""
+    named: set[date] = set()
+    for year in range(first.year, last.year + 1):
+        november = date(year, 11, 1)
+        thanksgiving = november + DAY * ((3 - november.weekday()) % 7 + 21)
+        named |= {thanksgiving + DAY, date(year, 12, 24), date(year, 7, 3)}
+    return {day for day in named if first <= day <= last and not closures.US_EQUITY.closed(day)}
+
+
+def measured_span(blocks: dict[str, list[dict[str, str]]]) -> tuple[date, date]:
+    spans = blocks["spans"]
+    return date.fromisoformat(spans[0]["first"]), date.fromisoformat(spans[-1]["last"])
+
+
+def test_the_early_close_record_is_the_one_its_header_describes() -> None:
+    """Five spans read every session the calendar opens but the eleven no 1m series was held
+    for, each early close by its span's rule, with a gap between the two kinds of session:
+    an early close's side summarises its rows, and a full day's names a full day it fell on."""
+    blocks = early_record()
+    unmeasured = [date.fromisoformat(row["date"]) for row in blocks["unmeasured"]]
+    first, last = measured_span(blocks)
+    read: list[date] = []
+    for span in blocks["spans"]:
+        start, end = date.fromisoformat(span["first"]), date.fromisoformat(span["last"])
+        rows = [
+            row for row in blocks["measured"] if start <= date.fromisoformat(row["date"]) <= end
+        ]
+        full = set(open_days(start, end)) - set(closures.US_EQUITY.early_closes)
+        assert int(span["sessions"]) == len(open_days(start, end))
+        assert int(span["early"]) == len(rows)
+        assert {row["series"] for row in rows} == {span["series"]}
+        assert span["early_late_share_max"] == max(row["late_share"] for row in rows)
+        assert span["early_last_bar_max"] == max(row["last_bar_0930_1600"] for row in rows)
+        assert date.fromisoformat(span["full_late_share_min_on"]) in full
+        assert date.fromisoformat(span["full_last_bar_min_on"]) in full
+        for row in rows:
+            am, late = float(row["volume_0930_1300"]), float(row["volume_1315_1600"])
+            assert float(row["late_share"]) == round(late / (am + late), 4)
+            if span["rule"] == "late_share":
+                assert late / (am + late) < LATE_SHARE_CUT
+            else:
+                assert span["rule"] == "no_late_bar" and late == 0
+                assert row["last_bar_0930_1600"] <= "13:15", "no bar opened from 13:15"
+        if span["rule"] == "late_share":
+            assert float(span["early_late_share_max"]) < LATE_SHARE_CUT
+            assert float(span["full_late_share_min"]) > LATE_SHARE_CUT
+        else:
+            assert span["early_last_bar_max"] <= "13:15" < span["full_last_bar_min"]
+        read += open_days(start, end)
+
+    assert (first, last) == (closures.US_EQUITY.first, date(2026, 12, 11))
+    assert len(unmeasured) == 11
+    assert sorted(read + unmeasured) == open_days(first, last)
+    assert len(blocks["measured"]) == 50
+
+
+def test_every_early_close_on_file_was_measured_or_published() -> None:
+    """To the end of the measurement the early closes are the sessions measured, after it the
+    exchanges' published list to the end of the span, each at the close it was found at."""
+    blocks = early_record()
+    _, last = measured_span(blocks)
+    measured = {date.fromisoformat(row["date"]): time(13) for row in blocks["measured"]}
+    published = {
+        date.fromisoformat(row["date"]): datetime.fromisoformat(row["close"])
+        .astimezone(NEW_YORK)
+        .time()
+        for row in blocks["upcoming"]
+        if row["status"] == "early-close"
+    }
+    on_file = dict(closures.US_EQUITY.early_closes)
+
+    assert {day: at for day, at in on_file.items() if day <= last} == measured
+    assert {day: at for day, at in on_file.items() if day > last} == {
+        day: at for day, at in published.items() if last < day <= closures.US_EQUITY.last
+    }
+    assert min(on_file) >= closures.US_EQUITY.first
+    assert max(on_file) <= closures.US_EQUITY.last
+    assert not any(closures.US_EQUITY.closed(day) for day in on_file)
+
+
+def test_every_early_close_is_one_the_exchanges_rule_names() -> None:
+    """Each early close is a rule day or the one exception, every rule day is one, and no
+    session the measurement could not see is a rule day it would have to have seen."""
+    blocks = early_record()
+    unmeasured = {date.fromisoformat(row["date"]) for row in blocks["unmeasured"]}
+    span = (closures.US_EQUITY.first, closures.US_EQUITY.last)
+
+    assert set(closures.US_EQUITY.early_closes) == rule_days(*span) | EXCEPTIONS
+    assert not unmeasured & rule_days(*span)
+    assert date(2026, 7, 3) not in rule_days(*span), "a July 3 the market is closed is no rule day"
+    assert date(2021, 11, 26) in rule_days(*span)
+
+
+@pytest.mark.parametrize(
+    ("day", "closing"),
+    [
+        (date(2024, 3, 4), datetime(2024, 3, 4, 21, tzinfo=ZoneInfo("UTC"))),
+        (date(2024, 7, 1), datetime(2024, 7, 1, 20, tzinfo=ZoneInfo("UTC"))),
+        (date(2025, 11, 28), datetime(2025, 11, 28, 18, tzinfo=ZoneInfo("UTC"))),
+        (date(2024, 7, 3), datetime(2024, 7, 3, 17, tzinfo=ZoneInfo("UTC"))),
+    ],
+)
+def test_a_session_closes_at_16_00_new_york_or_13_00_on_an_early_close(
+    day: date, closing: datetime
+) -> None:
+    """The close is a New York instant, so its UTC hour moves with daylight saving."""
+    found = closures.US_EQUITY.close_at(day)
+
+    assert found == closing
+    assert found is not None and found.tzinfo == NEW_YORK
+
+
+def test_every_full_day_of_the_span_closes_at_16_00() -> None:
+    first, last = closures.US_EQUITY.first, closures.US_EQUITY.last
+    wrong = [
+        day
+        for day in open_days(first, last)
+        if day not in closures.US_EQUITY.early_closes
+        and closures.US_EQUITY.close_at(day) != datetime.combine(day, time(16), NEW_YORK)
+    ]
+
+    assert closures.US_EQUITY.hours == (time(9, 30), time(16))
+    assert wrong == []
+
+
+@pytest.mark.parametrize(
+    "day",
+    [
+        date(2003, 9, 9),
+        date(2027, 9, 7),
+        date(2025, 12, 25),
+        date(2025, 11, 29),
+    ],
+)
+def test_close_at_has_no_answer_outside_the_span_or_on_a_closed_day(day: date) -> None:
+    """Exact or nothing: a weekday either side of the span, a holiday and a Saturday."""
+    assert closures.US_EQUITY.close_at(day) is None
+
+
+def test_a_calendar_without_hours_times_no_close() -> None:
+    saturdays = closures.Calendar(
+        authority="a market closed on Saturdays",
+        zone="UTC",
+        first=date(2024, 1, 1),
+        last=date(2024, 12, 31),
+        weekend=frozenset({5}),
+        closures=frozenset(),
+    )
+
+    assert saturdays.hours is None
+    assert dict(saturdays.early_closes) == {}
+    assert saturdays.close_at(date(2024, 3, 4)) is None
+
+
+def test_a_calendar_survives_a_pickle_and_a_deep_copy() -> None:
+    """What crosses to a child process crosses whole: the calendar, its early closes, and the
+    bound `closed` a caller is handed for it."""
+    closed = closures.closed_days("EQUITY", "XNAS")
+    revived = pickle.loads(pickle.dumps(closures.US_EQUITY))
+
+    assert revived == closures.US_EQUITY
+    assert hash(revived) == hash(closures.US_EQUITY)
+    assert revived.close_at(date(2024, 11, 29)) == closures.US_EQUITY.close_at(date(2024, 11, 29))
+    assert copy.deepcopy(closures.US_EQUITY) == closures.US_EQUITY
+    assert pickle.loads(pickle.dumps(closed))(date(2024, 11, 28))

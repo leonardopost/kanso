@@ -23,6 +23,7 @@ import yaml
 
 from kanso.classify import catalogue
 from kanso.config import Config, ResearchConfig, render_config
+from kanso.data.closures import US_EQUITY
 from kanso.env.envelope import MIN_DECLARED_MEM_PER_LANE_GB
 from kanso.errors import ValidationError
 from kanso.hyp.registry import SCOPE
@@ -1998,6 +1999,41 @@ def test_the_repair_budget_the_cli_page_states_is_the_one_the_driver_enforces() 
     stated = re.search(r"(\w+) repairs per idea", prose(page("cli.md")))
     assert stated is not None
     assert spelled(stated.group(1).lower()) == driver.REPAIRS
+
+
+def test_the_pages_state_the_calendar_s_session_and_its_early_closes() -> None:
+    """Early closes are dated facts with a count and a span, measured and published; the pages
+    state both, what `close_at` refuses, that nothing timed by the runner reads them yet, and
+    how a release extends them."""
+    snapshot = prose(section(page("concepts.md"), "Snapshot"))
+    count = len(US_EQUITY.early_closes)
+    assert (
+        f"closed at 13:00 on {count} early closes from {US_EQUITY.first} to {US_EQUITY.last}"
+        in snapshot
+    )
+    assert "measured from 1m bars to 2026-12-11" in snapshot
+    assert (
+        "Eleven sessions, from 2010-10-15 to 2010-10-29, were measured by no 1m series held"
+        in snapshot
+    )
+    assert "has no answer outside the span on file or on a day the market did not open" in snapshot
+    assert "the runner's own session clock keeps 16:00 on every day" in snapshot
+    assert "a day that closed early is `rth` to 16:00" in prose(page("concepts.md"))
+    gates = prose(section(page("concepts.md"), "What a card must satisfy"))
+    assert "the gate reads none of the early closes `kanso.data.closures` holds" in gates
+    assert "no calendar of early closes is on file" not in prose(page("concepts.md"))
+    catalog = prose(section(page("workspace.md"), "`catalog/`"))
+    assert "`calendar: us_equity`" in catalog
+    assert "09:30 to 16:00 in `America/New_York` and to 13:00 on its early closes" in catalog
+    assert "a continuous or US equity dataset records its calendar" in catalog
+    assert "a resolution that does not divide both its sessions, 6h30 and an early close's" in (
+        catalog
+    )
+    assert "calendar 'weekdays' has no settlements to generate" in catalog
+    maintainers = prose(page("maintainers.md"))
+    assert "`US_EQUITY_EARLY_CLOSES`, run to the same `last`" in maintainers
+    assert "the cut is never moved to fit, and nor is the window" in maintainers
+    assert "Its start, 13:15, was set on one session, as the record says: 2026-11-27" in maintainers
 
 
 def test_both_pages_state_the_utc_period_rule_a_continuous_calendar_relies_on() -> None:
