@@ -19,6 +19,12 @@ the sessions they touch:
 
 The study's first session reads its gap as zero, which the package leaves undefined; the port's own
 conventions keep that too, and nothing compared here reads it.
+
+A fourth difference is arithmetic and shows under either set of conventions: the package tests the
+event as `min L ≤ (1 − threshold)·C_t`, as its catalogue writes it, where the reference tests
+`1 − min L / C_t ≥ threshold`. The two agree except at an exact tie, which rounding can put on
+either side of the threshold, so the fixture keeps every entry off the tie and one test sets the
+package against the reference on it.
 """
 
 from __future__ import annotations
@@ -35,6 +41,7 @@ import pytest
 from kanso.forecast import targets
 from kanso.forecast.targets import NO_STAMP, Bars
 from kanso.schemas.forecast import ForecastSpec
+from tests.forecast import panels
 
 NEW_YORK = ZoneInfo("America/New_York")
 MINUTE = 60 * 10**9
@@ -187,18 +194,19 @@ def panel(days: list[Day]) -> Bars:
     return Bars(opens, closes, closes - 10 * MINUTE, MINUTE, ohlcv, stamps, int(closes[-1]))
 
 
-def package_targets(bars: Bars) -> dict[str, np.ndarray]:
-    def spec(quantity: str, params: dict[str, Any], functional: str = "mean") -> ForecastSpec:
-        return ForecastSpec.model_validate(
-            {
-                "target": {"instrument": "AAA.XNAS", "quantity": quantity, "params": params},
-                "functional": functional,
-                "horizons": list(HORIZONS),
-                "decision": {"before_close": "10m"},
-                "panel": {"grid": "1m", "instruments": ["AAA.XNAS"]},
-            }
-        )
+def spec(quantity: str, params: dict[str, Any], functional: str = "mean") -> ForecastSpec:
+    return ForecastSpec.model_validate(
+        {
+            "target": {"instrument": "AAA.XNAS", "quantity": quantity, "params": params},
+            "functional": functional,
+            "horizons": list(HORIZONS),
+            "decision": {"before_close": "10m"},
+            "panel": {"grid": "1m", "instruments": ["AAA.XNAS"]},
+        }
+    )
 
+
+def package_targets(bars: Bars) -> dict[str, np.ndarray]:
     def run(quantity: str, params: dict[str, Any], functional: str = "mean") -> targets.Outcomes:
         return targets.compute(targets.resolve(spec(quantity, params, functional)), bars)
 
@@ -280,3 +288,16 @@ def test_a_short_session_is_kept_where_the_reference_dropped_it() -> None:
     session_rv = np.r_[np.nan, package["rv"][:-1, 0]]  # origin s − 1's next session is s
     rows = [s if s < at else s - 1 for s in kept]
     np.testing.assert_allclose(session_rv[kept], own["RV"][rows], rtol=1e-12, atol=0)
+
+
+def test_at_an_exact_tie_the_package_counts_the_event_the_reference_s_ratio_rounds_away() -> None:
+    """A close of 50 and a low of 45 the next session is a fall of exactly ten per cent: the
+    package's `45 ≤ 0.9 × 50` holds, and the reference's `1 − 45/50`, rounded to
+    0.09999999999999998, falls short of 0.10."""
+    flat, tie = [(50.0, 50.0, 50.0, 50.0)] * 6, [(50.0, 50.0, 45.0, 48.0)] * 6
+    bars = panels.panel([flat, tie, *[flat] * len(HORIZONS)])
+    event = {"direction": "down", "threshold": THRESHOLD, "from": "origin_close"}
+    package = targets.compute(targets.resolve(spec("path_event", event, "probability")), bars)
+    assert package.y[0].tolist() == [1.0] * len(HORIZONS)
+    low, close = 45.0, 50.0
+    assert not 1 - low / close >= THRESHOLD and low <= (1 - THRESHOLD) * close

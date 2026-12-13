@@ -98,8 +98,9 @@ def laws(draw: st.DrawFn, low: float, high: float, zero_atom: bool = False) -> L
 
 
 @st.composite
-def discrete_laws(draw: st.DrawFn) -> Law:
-    values = draw(st.lists(st.integers(-50, 50), min_size=1, max_size=6, unique=True))
+def discrete_laws(draw: st.DrawFn, low: int = -50, high: int = 50) -> Law:
+    """Atoms alone, at up to six of the tenths from `low / 10` to `high / 10`."""
+    values = draw(st.lists(st.integers(low, high), min_size=1, max_size=6, unique=True))
     weights = draw(
         st.lists(st.floats(min_value=0.05, max_value=1.0), min_size=len(values), max_size=6)
     )[: len(values)]
@@ -142,6 +143,27 @@ def test_a_mean_loss_admitting_zero_is_strictly_consistent_beside_an_atom_at_zer
     law: Law, loss: str
 ) -> None:
     assert_strict_minimum(law, loss, law.mean, law.mean)
+
+
+@given(discrete_laws(1, 80), st.sampled_from(["squared", "qlike", "poisson"]))
+def test_every_mean_loss_is_strictly_consistent_for_the_mean_of_a_discrete_positive_law(
+    law: Law, loss: str
+) -> None:
+    assert_strict_minimum(law, loss, law.mean, law.mean)
+
+
+@given(
+    discrete_laws(0, 80).filter(lambda law: law.mean > 0), st.sampled_from(["squared", "poisson"])
+)
+def test_a_mean_loss_admitting_zero_is_strictly_consistent_for_a_discrete_law_with_zeros(
+    law: Law, loss: str
+) -> None:
+    assert_strict_minimum(law, loss, law.mean, law.mean)
+
+
+@given(discrete_laws())
+def test_squared_is_strictly_consistent_for_the_mean_of_a_discrete_real_law(law: Law) -> None:
+    assert_strict_minimum(law, "squared", law.mean, max(law.span[1] - law.span[0], 1.0))
 
 
 @given(laws(-5.0, 5.0), LEVELS)
