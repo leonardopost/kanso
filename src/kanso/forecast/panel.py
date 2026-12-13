@@ -22,12 +22,19 @@ divide every session in the panel and the lead must be a whole number of slots s
 it, so each decision falls on its session's grid and no slot holds points from both sides of
 it.
 
-**The sessions ahead.** For every session the panel keeps the calendar's next `max(horizons)`
-sessions — each one's date, scheduled open and scheduled close, early closes among them — read
-off the calendar and never off the data (`Panel.schedule`), which a forecaster reads at that
-origin (`kanso.forecast.history.History.schedule`). The last sessions of the window name sessions
-after it, which the calendar states as it states every other: no point of them is read. A window
-whose last session would name one past the span the calendar holds its closes for is refused.
+**The sessions ahead.** For every session the panel keeps the next `max(horizons)` sessions
+after it — each one's date, scheduled open and scheduled close, early closes among them — on the
+calendar as it was published in advance (`Calendar.closed_in_advance`,
+`Calendar.close_in_advance`), read off it and never off the data (`Panel.schedule`), which a
+forecaster reads at that origin (`kanso.forecast.history.History.schedule`). A day the exchanges
+closed, or closed early, by a decision of their own outside their standing rule is a full session
+there: 2018-12-05, closed by an order of 2018-12-01, is named as one by every origin before it,
+because a schedule that skipped it would tell an origin of 2018-11-28 what no one knew until
+three days later. So the sessions an origin is told lie ahead are the standing rule's, and the
+session a horizon counts, the market's next actual one, can fall later than the one named. The
+last sessions of the window name sessions after it, which the calendar states as it states every
+other: no point of them is read. A window whose last session would name one past the span the
+calendar holds its closes for is refused, naming the last session it may end on.
 
 **Slots, by `ts_init` alone.** Every `panel.instruments` member is placed on the target's
 grid: slot `k` of session `t` holds the bars whose `ts_init` lies in `(open + k·slot,
@@ -121,8 +128,8 @@ last midnight, is never needed by it. The panel is the same however the span is 
 **`panel_sha`.** The sha256 of the panel's whole content — the builder's version `BUILDER`, the
 target, the instruments, the grid, the bar size, the lead, the window, the warmup, the sessions
 and every array, the bases and the sessions ahead among them, little-endian — so two panels with
-one sha hold the same bytes. `BUILDER` moves
-whenever this module would place one point differently.
+one sha hold the same bytes. `BUILDER` moves whenever this module would place one point
+differently.
 
 NautilusTrader facts relied on (nautilus_trader 1.231.0): a `Bar` read back from the catalog
 carries `open`, `high`, `low` and `close` as `Price` and `volume` as `Quantity`, each of which
@@ -207,7 +214,8 @@ class Panel:
     spells it; `basis` each `panel.instruments` and `panel.daily` member's divisor of a panel
     price into the shares held at each session's decision instant; `schedule` sessions ×
     `max(horizons)` × (proleptic ordinal of the date, scheduled open, scheduled close), the
-    calendar's next sessions after each; `sha` the panel's content address.
+    next sessions after each on the calendar as published in advance; `sha` the panel's
+    content address.
     """
 
     target: str
@@ -272,7 +280,7 @@ def build(
     calendar = _calendar(held[target], target)
     days = _sessions(calendar, window, warmup)
     opens, closes, decisions = _instants(calendar, days, slot, lead, spec)
-    schedule = _schedule(calendar, days, opens, closes, max(spec.horizons))
+    schedule = _schedule(calendar, days, max(spec.horizons))
     span = (midnight_ns(days[0]), midnight_ns(window[1] + timedelta(days=1)))
     first = int(opens[0])
     width = int(((closes - opens) // slot).max())
@@ -408,7 +416,13 @@ def _instants(
     calendar: Calendar, days: Sequence[date], slot: int, lead: int, spec: ForecastSpec
 ) -> tuple[Ints, Ints, Ints]:
     """Each session's open, close and decision instant, the decision on the session's grid."""
-    opens, closes = _bounds(calendar, days)
+    assert calendar.hours is not None
+    zone = ZoneInfo(calendar.zone)
+    opens = np.array([_instant(day, calendar.hours[0], zone) for day in days], dtype=np.int64)
+    closes = np.array(
+        [int(_closing(calendar, day).timestamp()) * NS_PER_SECOND for day in days],
+        dtype=np.int64,
+    )
     lengths = closes - opens
     uneven = np.flatnonzero(lengths % slot)
     if uneven.size:
@@ -430,45 +444,54 @@ def _instants(
     return opens, closes, closes - lead
 
 
-def _bounds(calendar: Calendar, days: Sequence[date]) -> tuple[Ints, Ints]:
-    """Each session's scheduled open and close, in nanoseconds, off the calendar."""
-    assert calendar.hours is not None
-    zone = ZoneInfo(calendar.zone)
-    opens = np.array([_instant(day, calendar.hours[0], zone) for day in days], dtype=np.int64)
-    closes = np.array(
-        [int(_closing(calendar, day).timestamp()) * NS_PER_SECOND for day in days],
-        dtype=np.int64,
-    )
-    return opens, closes
-
-
-def _schedule(
-    calendar: Calendar, days: Sequence[date], opens: Ints, closes: Ints, reach: int
-) -> Ints:
-    """Sessions × `reach` × (ordinal, open, close): the calendar's next `reach` sessions after
-    each of `days`, those after the last of them read off the calendar alone."""
-    later: list[date] = []
+def _schedule(calendar: Calendar, days: Sequence[date], reach: int) -> Ints:
+    """Sessions × `reach` × (ordinal, open, close): the next `reach` sessions after each of
+    `days` on the calendar as published in advance (`Calendar.closed_in_advance`,
+    `Calendar.close_in_advance`), those after the last of them too."""
+    ahead = [
+        day
+        for day in (days[0] + timedelta(days=n) for n in range((days[-1] - days[0]).days + 1))
+        if not calendar.closed_in_advance(day)
+    ]
+    later = 0
     day = days[-1]
-    while len(later) < reach:
+    while later < reach:
         day += timedelta(days=1)
         if day > calendar.last:
             raise PreconditionError(
                 f"window: its last session, {days[-1]}, names the {reach} session(s) after it "
                 f"its forecasts are for, and the calendar holds its closes only to "
-                f"{calendar.last}, {len(later)} session(s) after it",
-                remedy=f"end the window {reach} sessions or more before {calendar.last}",
+                f"{calendar.last}, {later} session(s) after it",
+                remedy=f"end the window on {_latest(calendar, reach)} or earlier",
             )
-        if not calendar.closed(day):
-            later.append(day)
-    after_opens, after_closes = _bounds(calendar, later)
-    ordinals = np.array([one.toordinal() for one in [*days, *later]], dtype=np.int64)
+        if not calendar.closed_in_advance(day):
+            ahead.append(day)
+            later += 1
+    assert calendar.hours is not None
+    zone = ZoneInfo(calendar.zone)
+    closes = []
+    for day in ahead:
+        closing = calendar.close_in_advance(day)
+        assert closing is not None  # inside the span on file, and open in advance
+        closes.append(int(closing.timestamp()) * NS_PER_SECOND)
     every = (
-        ordinals,
-        np.concatenate([opens, after_opens]),
-        np.concatenate([closes, after_closes]),
+        np.array([day.toordinal() for day in ahead], dtype=np.int64),
+        np.array([_instant(day, calendar.hours[0], zone) for day in ahead], dtype=np.int64),
+        np.array(closes, dtype=np.int64),
     )
-    index = np.arange(len(days))[:, None] + np.arange(1, reach + 1)[None, :]
+    where = {day: n for n, day in enumerate(ahead)}
+    index = np.array([where[day] for day in days])[:, None] + np.arange(1, reach + 1)[None, :]
     return np.stack([column[index] for column in every], axis=-1)
+
+
+def _latest(calendar: Calendar, reach: int) -> date:
+    """The last session a window may end on and still name the `reach` sessions after it
+    inside the span the calendar holds closes for."""
+    found, day = 0, calendar.last
+    while calendar.closed_in_advance(day) or found < reach:
+        found += not calendar.closed_in_advance(day)
+        day -= timedelta(days=1)
+    return day
 
 
 def _closing(calendar: Calendar, day: date) -> datetime:

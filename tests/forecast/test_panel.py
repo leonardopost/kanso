@@ -77,6 +77,7 @@ def spec(
     signals: Sequence[str] = (),
     grid: str = "30m",
     lead: str = "30m",
+    horizons: Sequence[int] = (1, 2),
 ) -> ForecastSpec:
     """A forecast of AAA's realised variance on the panel stated."""
     return ForecastSpec.model_validate(
@@ -87,7 +88,7 @@ def spec(
                 "params": {"grid": grid, "gap": True, "span": "day"},
             },
             "functional": "mean",
-            "horizons": [1, 2],
+            "horizons": list(horizons),
             "decision": {"before_close": lead},
             "panel": {
                 "grid": grid,
@@ -280,9 +281,88 @@ def test_a_window_whose_last_session_names_one_past_the_calendar_s_span_is_refus
 ) -> None:
     # 2027-09-06 is Labor Day, the last day the calendar holds closes for: the window's last
     # session, Friday 2027-09-03, names two sessions after it, and the calendar can time none.
+    # The remedy names the last session that can name two, Wednesday 2027-09-01, and Thursday
+    # cannot: it names Friday and then a session past the span.
     with pytest.raises(PreconditionError, match="only to 2027-09-06, 0 session") as refused:
         made(store(tmp_path, []), window=(date(2027, 8, 30), date(2027, 9, 3)), warmup=0)
-    assert refused.value.remedy == "end the window 2 sessions or more before 2027-09-06"
+    assert refused.value.remedy == "end the window on 2027-09-01 or earlier"
+    named = panels._schedule(US_EQUITY, [date(2027, 8, 31), date(2027, 9, 1)], 2)
+    assert [date.fromordinal(each) for each in named[-1, :, 0]] == [
+        date(2027, 9, 2),
+        date(2027, 9, 3),
+    ]
+    with pytest.raises(PreconditionError, match="only to 2027-09-06, 1 session") as later:
+        panels._schedule(US_EQUITY, [date(2027, 9, 1), date(2027, 9, 2)], 2)
+    assert later.value.remedy == refused.value.remedy
+
+
+ORDERED = [
+    *(date(2018, 11, day) for day in (26, 27, 28, 29, 30)),
+    *(date(2018, 12, day) for day in (3, 4, 6, 7)),
+]
+"""The two weeks about 2018-12-05, which the exchanges closed by an order of 2018-12-01."""
+
+
+def test_a_session_closed_by_order_is_named_ahead_as_the_calendar_published_it(
+    tmp_path: Path,
+) -> None:
+    """Every session before 2018-12-05 names it a full session, as the calendar published in
+    advance did: a schedule that skipped it would tell the origin of 2018-11-28 what no one knew
+    until 2018-12-01. The panel's sessions are what happened, and leave it out."""
+    points = week(days=ORDERED)
+    found = made(
+        store(tmp_path, points),
+        spec(horizons=[1, 2, 3, 4, 5]),
+        window=(ORDERED[0], ORDERED[-1]),
+        warmup=0,
+    )
+    named = {
+        day: [date.fromordinal(each) for each in row[:, 0]]
+        for day, row in zip(found.days, found.schedule, strict=True)
+    }
+    funeral = date(2018, 12, 5)
+    hours = found.schedule[ORDERED.index(date(2018, 12, 4)), 0, 1:].tolist()
+
+    assert list(found.days) == ORDERED
+    assert named[date(2018, 11, 28)] == [
+        date(2018, 11, 29),
+        date(2018, 11, 30),
+        date(2018, 12, 3),
+        date(2018, 12, 4),
+        funeral,
+    ]
+    assert named[date(2018, 12, 4)] == [
+        funeral,
+        date(2018, 12, 6),
+        date(2018, 12, 7),
+        date(2018, 12, 10),
+        date(2018, 12, 11),
+    ]
+    assert funeral not in named[date(2018, 12, 6)]
+    assert hours == [ny(funeral, "09:30"), ny(funeral, "16:00")]
+    # A session names what it names whatever the window holds after it.
+    shorter = made(
+        store(tmp_path / "shorter", points),
+        spec(horizons=[1, 2, 3, 4, 5]),
+        window=(ORDERED[0], date(2018, 11, 30)),
+        warmup=0,
+    )
+    assert shorter.schedule.tolist() == found.schedule[:5].tolist()
+
+
+def test_an_early_close_by_order_is_named_ahead_as_a_full_day(tmp_path: Path) -> None:
+    """2003-12-26 closed at 13:00 by the exchanges' own decision, which no rule names: the
+    session before it names it closing at 16:00, and its own row closes at 13:00."""
+    days = [date(2003, 12, 23), date(2003, 12, 24), date(2003, 12, 26), date(2003, 12, 29)]
+    found = made(store(tmp_path, week(days=days)), window=(days[0], days[-1]), warmup=0)
+    friday = days[2]
+
+    assert found.schedule[1, 0].tolist() == [
+        friday.toordinal(),
+        ny(friday, "09:30"),
+        ny(friday, "16:00"),
+    ]
+    assert found.bars["AAA.XNAS"].closes[2] == ny(friday, "13:00")
 
 
 def test_a_bar_published_after_the_decision_is_in_no_slot_up_to_it(tmp_path: Path) -> None:

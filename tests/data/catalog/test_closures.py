@@ -126,6 +126,124 @@ def test_every_row_of_the_table_is_a_weekday_inside_its_span() -> None:
     assert max(table) == closures.US_EQUITY.last
 
 
+def easter(year: int) -> date:
+    """Easter Sunday of the Gregorian calendar (the anonymous Gregorian computus)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    g = (b - (b + 8) // 25 + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    weekday = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * weekday) // 451
+    month, day = divmod(h + weekday - 7 * m + 114, 31)
+    return date(year, month, day + 1)
+
+
+def nth_monday(year: int, month: int, n: int) -> date:
+    """The `n`-th Monday of a month, the last where `n` is -1."""
+    if n < 0:
+        after = date(year + month // 12, month % 12 + 1, 1)
+        return after - DAY * (after.weekday() or 7)
+    first = date(year, month, 1)
+    return first + DAY * ((7 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def observed(day: date) -> date:
+    """A holiday moved to the Friday before when it falls on a Saturday, the Monday after on a
+    Sunday."""
+    return day + DAY * {5: -1, 6: 1}.get(day.weekday(), 0)
+
+
+def holidays(first: date, last: date) -> set[date]:
+    """The closures the exchanges' standing rule names from `first` to `last`."""
+    named: set[date] = set()
+    for year in range(first.year, last.year + 1):
+        november = date(year, 11, 1)
+        new_year = date(year, 1, 1)
+        named |= {
+            nth_monday(year, 1, 3),
+            nth_monday(year, 2, 3),
+            easter(year) - DAY * 2,
+            nth_monday(year, 5, -1),
+            observed(date(year, 7, 4)),
+            nth_monday(year, 9, 1),
+            november + DAY * ((3 - november.weekday()) % 7 + 21),
+            observed(date(year, 12, 25)),
+        }
+        if new_year.weekday() != 5:  # New Year's Day on a Saturday closes nothing
+            named.add(observed(new_year))
+        if year >= 2022:
+            named.add(observed(date(year, 6, 19)))
+    return {day for day in named if first <= day <= last}
+
+
+def test_every_closure_is_one_the_exchanges_rule_names_or_one_they_ordered() -> None:
+    """The rule names every closure but the six days closed by order, and every rule day of the
+    span is a closure; `ordered` holds those six and the one early close no rule names, and a
+    decision outside the rule only ever closed a session or shortened one."""
+    calendar = closures.US_EQUITY
+    named = holidays(calendar.first, calendar.last)
+    by_order = {
+        date(2004, 6, 11),
+        date(2007, 1, 2),
+        date(2012, 10, 29),
+        date(2012, 10, 30),
+        date(2018, 12, 5),
+        date(2025, 1, 9),
+    }
+
+    assert calendar.closures - named == by_order
+    assert named <= calendar.closures
+    assert calendar.ordered == by_order | EXCEPTIONS
+    assert calendar.ordered <= calendar.closures | set(calendar.early_closes)
+    assert easter(2018) == date(2018, 4, 1) and easter(2025) == date(2025, 4, 20)
+
+
+@pytest.mark.parametrize(
+    ("day", "closing"),
+    [
+        (date(2018, 12, 5), time(16)),
+        (date(2012, 10, 30), time(16)),
+        (date(2003, 12, 26), time(16)),
+        (date(2024, 11, 29), time(13)),
+        (date(2024, 3, 4), time(16)),
+    ],
+)
+def test_ahead_of_an_order_the_day_it_closed_or_shortened_is_a_full_session(
+    day: date, closing: time
+) -> None:
+    """Read in advance, a day closed by order and the early close no rule names are full
+    sessions, and every other session is as it happened."""
+    calendar = closures.US_EQUITY
+
+    assert not calendar.closed_in_advance(day)
+    assert calendar.close_in_advance(day) == datetime.combine(day, closing, NEW_YORK)
+
+
+@pytest.mark.parametrize(
+    "day", [date(2024, 11, 28), date(2018, 12, 8), date(2003, 9, 9), date(2027, 9, 7)]
+)
+def test_ahead_of_it_a_holiday_or_a_weekend_is_closed_and_past_the_span_nothing_is(
+    day: date,
+) -> None:
+    calendar = closures.US_EQUITY
+    inside = calendar.first <= day <= calendar.last
+
+    assert calendar.closed_in_advance(day) is inside
+    assert calendar.close_in_advance(day) is None
+
+
+def test_every_session_closes_in_advance_as_it_closed_but_the_ordered_one() -> None:
+    first, last = closures.US_EQUITY.first, closures.US_EQUITY.last
+    moved = [
+        day
+        for day in open_days(first, last)
+        if closures.US_EQUITY.close_in_advance(day) != closures.US_EQUITY.close_at(day)
+    ]
+
+    assert moved == [date(2003, 12, 26)]
+
+
 def test_an_equity_reads_the_us_calendar_whatever_its_venue_is_spelled() -> None:
     """The venue is the operator's to spell, so the calendar is found by the asset class."""
     sunday = date(2021, 4, 18)
@@ -320,6 +438,7 @@ def test_a_calendar_without_hours_times_no_close() -> None:
     assert saturdays.hours is None
     assert dict(saturdays.early_closes) == {}
     assert saturdays.close_at(date(2024, 3, 4)) is None
+    assert saturdays.ordered == frozenset() and saturdays.close_in_advance(date(2024, 3, 4)) is None
 
 
 def test_a_calendar_survives_a_pickle_and_a_deep_copy() -> None:
@@ -332,4 +451,5 @@ def test_a_calendar_survives_a_pickle_and_a_deep_copy() -> None:
     assert hash(revived) == hash(closures.US_EQUITY)
     assert revived.close_at(date(2024, 11, 29)) == closures.US_EQUITY.close_at(date(2024, 11, 29))
     assert copy.deepcopy(closures.US_EQUITY) == closures.US_EQUITY
+    assert revived.ordered == closures.US_EQUITY.ordered and revived.ordered
     assert pickle.loads(pickle.dumps(closed))(date(2024, 11, 28))
