@@ -18,9 +18,9 @@ from __future__ import annotations
 import random
 import warnings
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
-from math import sqrt
+from math import ceil, floor, sqrt
 from statistics import NormalDist, variance
 from typing import Any
 
@@ -35,20 +35,27 @@ from kanso.criteria.gates import (
     robust_variance,
 )
 from kanso.criteria.objectives import REGISTRY
+from kanso.criteria.quantities import variances_of_means
 from kanso.criteria.reality import (
     EFFECTIVE,
+    PLUGINS,
     TAIL,
     UNSTORED_ROWS,
     Layout,
+    Persistence,
     atoms,
     block_length,
     layout,
+    long_run_readings,
     measure,
+    persistence,
     reality_check,
     seed_of,
     stationary,
 )
-from kanso.criteria.run import CardRun
+from kanso.criteria.run import CardRun, midnight_ns
+from kanso.errors import ValidationError
+from kanso.forecast.losses import LOSSES
 from tests.criteria.builders import START, at, build_run, context, make_hyp, trade
 
 # --- the objective's arithmetic ------------------------------------------------------------
@@ -134,6 +141,486 @@ def test_a_trade_is_held_by_its_own_fold_s_period() -> None:
     found = atoms("edge_bps", run, grid)
     assert found is not None
     assert found[1].tolist() == [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+
+def test_a_run_holds_no_atoms_for_a_forecast_s_skill() -> None:
+    """A forecast's skill atom is read off its forecasts and their reference, which a card's
+    run does not carry, so a run asked for one is refused, never read as a per-trade edge."""
+    run = build_run((1.0,) * 8, trades=(trade(START + timedelta(days=1), pnl=2.0),))
+    grid = layout(run, 4)
+    assert grid is not None
+    with pytest.raises(ValidationError, match="skill: a card's run holds no atoms"):
+        atoms("skill", run, grid)
+
+
+# --- the lags a grid is read at, the block a check draws, and what they leave alone ---------
+
+
+def fixed_searches() -> list[tuple[str, np.ndarray, np.ndarray | None, Layout]]:
+    """Six fixed searches, each statistic alone and against a run: a contribution of returns
+    that persist, a twelve-fold Sharpe and a per-trade edge of Poisson counts, seeded."""
+    rng = np.random.default_rng(20261213)
+    four = layout(build_run((0.0,) * 60), 4)
+    twelve = layout(build_run((0.0,) * 156), 12)
+    assert four is not None and twelve is not None
+    returns = rng.standard_normal((6, 60))
+    returns[:, 1:] += 0.6 * returns[:, :-1]
+    contribution = returns[:, None, :] * 10.0
+    host = rng.standard_normal((1, 60)) * 10.0
+    sharpe = (rng.standard_normal((5, 156)) * 0.01 + 0.001)[:, None, :]
+    hold = rng.standard_normal((1, 156)) * 0.01
+    count = rng.poisson(1.2, (5, 60)).astype(np.float64)
+    edge = np.stack([rng.standard_normal((5, 60)) * np.sqrt(count) * 10.0, count], axis=1)
+    their_count = rng.poisson(1.0, (1, 60)).astype(np.float64)
+    theirs = np.concatenate(
+        [rng.standard_normal((1, 60)) * np.sqrt(their_count) * 10.0, their_count]
+    )
+    return [
+        ("contribution_bps", contribution, None, four),
+        ("contribution_bps", contribution, host, four),
+        ("sharpe", sharpe, None, twelve),
+        ("sharpe", sharpe, hold, twelve),
+        ("edge_bps", edge, None, four),
+        ("edge_bps", edge, theirs, four),
+    ]
+
+
+FIXED_MEASURES = (
+    (
+        [4.596244158627448, 1.7941567860074599, 3.0860522771742076, -1.0003984745802788],
+        [1.4299277546260596, 2.1001168497373435, 2.262305945392051, 1.8968074533455188],
+    ),
+    (
+        [5.005324794348599, 2.2032374217286117, 3.495132912895359, -0.5913178388591271],
+        [1.6811576884729362, 2.2824089123411495, 2.5185962941560422, 2.272327268084105],
+    ),
+    (
+        [-0.013005165869493407, 0.9868069082947416, 1.366302593511602, 2.6269511908862557],
+        [1.7363912731052613, 1.619878760274613, 1.7817786062792556, 1.6895423209607336],
+    ),
+    (
+        [-2.2308297044026806, -1.2310176302384452, -0.8515219450215857, 0.4091266523530681],
+        [2.54250946655755, 2.459779459942255, 2.62313667061291, 2.347015803812299],
+    ),
+    (
+        [-2.5941977387396924, 1.2277732728932536, 0.5454038609862709, 0.01195045515215154],
+        [1.2501806136784934, 1.4842110147379195, 1.1925508929689854, 1.1140736461417224],
+    ),
+    (
+        [-1.4956782041287031, 2.326292807504243, 1.6439233955972608, 1.1104699897631412],
+        [1.9700424536531382, 2.0181337724273307, 1.740133778721972, 1.867933489313171],
+    ),
+)
+"""The first four rows' estimates and errors of each fixed search, read on main at 87422303,
+before a grid carried lags."""
+
+FIXED_CHECKS = (
+    (0.5276381909547738, 3.159288370369233, 4, 9, 21.666842685412217, 1.1598081922003316),
+    (0.011049291699283413, 3.8500181337709347, 4, 1, 21.666842685412217, 1.1598081922003316),
+    (0.6482412060301508, 2.475650400088821, 4, 9, 21.0802494670828, 1.1653793412649984),
+    (0.02352183824525294, 3.3159320411324855, 4, 1, 21.0802494670828, 1.1653793412649984),
+    (0.6030150753768844, 2.3951964410057505, 6, 10, 142.81652639999538, 1.0076302555213594),
+    (0.007286401549388052, 3.0729834552096307, 6, 1, 142.81652639999538, 1.0076302555213594),
+    (0.7688442211055276, 2.5016008261074707, 6, 12, 122.00415948765308, 1.0215300268536194),
+    (0.024645987617586004, 3.0529252813910985, 6, 1, 122.00415948765308, 1.0215300268536194),
+    (0.678391959798995, 2.407826026638637, 4, 9, 47.16744227944768, 1.0322921009623884),
+    (0.03362215169795059, 3.136157983482231, 4, 1, 47.16744227944768, 1.0322921009623884),
+    (0.7889447236180904, 2.4699702451835885, 4, 9, 48.237201010483126, 1.029206502598274),
+    (0.04964799639608002, 3.4150130204284657, 4, 1, 48.237201010483126, 1.029206502598274),
+)
+"""Each fixed search's check of a subject at t 1.5 with no unstored draw and with forty, at 0.95
+over 199 resamples: its probability, bar, block, tail, independent periods and widest widening,
+read on main at 87422303, before a check took a block."""
+
+
+@pytest.mark.parametrize("index", range(6))
+def test_no_lags_and_no_block_read_every_statistic_as_before_either_existed(index: int) -> None:
+    """Every estimate, error and check of the fixed searches is the value read before a grid
+    carried lags or a check took a block — to 1e-12, since two hosts' matrix products may
+    round a last bit apart, and counts exactly — and a check that names the cube root of its
+    periods is the check that names no block, to the last bit."""
+    statistic, own, against, grid = fixed_searches()[index]
+    estimates, errors = measure(statistic, own, against, grid)
+    assert estimates[:4].tolist() == pytest.approx(FIXED_MEASURES[index][0], rel=1e-12)
+    assert errors[:4].tolist() == pytest.approx(FIXED_MEASURES[index][1], rel=1e-12)
+    for offset, unstored in enumerate((0, 40)):
+        found = reality_check(
+            statistic, own, against, grid, 1.5, unstored, 0.95, seed=7 + index, resamples=199
+        )
+        probability, bar, block, tail, effective, widest = FIXED_CHECKS[2 * index + offset]
+        assert (found.block, found.tail, found.seed, found.resamples) == (
+            block,
+            tail,
+            7 + index,
+            199,
+        )
+        assert [found.probability, found.bar, found.effective, found.widest] == pytest.approx(
+            [probability, bar, effective, widest], rel=1e-12
+        )
+        named = reality_check(
+            statistic,
+            own,
+            against,
+            grid,
+            1.5,
+            unstored,
+            0.95,
+            seed=7 + index,
+            resamples=199,
+            block=block_length(own.shape[-1]),
+        )
+        assert named == found
+
+
+@pytest.mark.parametrize("index", range(6))
+def test_a_grid_s_lags_read_each_long_run_factor_at_the_worst_of_them(index: int) -> None:
+    """A ladder moves no estimate, and every error it reads is the largest its lags read one
+    at a time — each lag held to a row's periods less one, a per-trade edge's to the periods
+    that closed a trade — while a whole-window row read at its customary lag named is the row
+    read at none, to the last bit."""
+    statistic, own, against, grid = fixed_searches()[index]
+    periods = own.shape[-1]
+    customary = floor(4 * (periods / 100) ** (2 / 9))
+    estimates, errors = measure(statistic, own, against, grid)
+    ladder = (customary + 5, 2, periods // 4, 10 * periods)
+    each = [measure(statistic, own, against, replace(grid, lags=(lag,)))[1] for lag in ladder]
+    laddered, widest = measure(statistic, own, against, replace(grid, lags=ladder))
+    assert laddered.tolist() == estimates.tolist()
+    assert widest.tolist() == np.max(each, axis=0).tolist()
+    assert widest.tolist() != errors.tolist()
+    if statistic != "edge_bps":
+        named = measure(statistic, own, against, replace(grid, lags=(customary,)))
+        assert named[1].tolist() == errors.tolist()
+
+
+@dataclass(frozen=True)
+class Origins:
+    """A forecast's decision instants as a grid reads its periods: the window's bounds and the
+    instant of each origin, in order — no run, no returns."""
+
+    bounds: tuple[int, int]
+    period_ends_ns: tuple[int, ...]
+
+
+def origins(periods: int, folds: int, short: float = 0.0) -> Origins:
+    """`periods` decision instants a day apart at 20:00 UTC in a window of `folds` equal spans,
+    the second span lacking `short` of its days — sessions the calendar opened and the catalog
+    left empty — so its fold holds fewer origins than the others."""
+    per = ceil(periods / (folds - short))
+    span = per * folds
+    days = [day for day in range(span) if not per <= day < per + round(short * per)][:periods]
+    ends = tuple(at(START + timedelta(days=day), 20) for day in days)
+    return Origins((midnight_ns(START), midnight_ns(START + timedelta(days=span))), ends)
+
+
+def test_a_grid_is_laid_out_from_anything_with_bounds_and_period_ends() -> None:
+    """A run's grid and the grid of its bounds and period ends alone are one grid, and a window
+    whose second fold lost six of its ten days holds four origins there."""
+    run = build_run((0.0,) * 61)
+    assert layout(Origins(run.bounds, run.period_ends_ns), 4) == layout(run, 4)
+    grid = layout(origins(34, 4, short=0.6), 4)
+    assert grid is not None
+    assert grid.counts == (10, 4, 10, 10) and grid.lags == ()
+    assert replace(grid, lags=(10, 9)).counts == grid.counts
+
+
+def test_a_check_draws_blocks_of_the_mean_length_it_is_given() -> None:
+    """A named block is the one the draws and the widening are read at: over 250 periods of
+    returns that persist as an AR(1) at 0.8, blocks of 28 carry more of the dependence than
+    the cube root's 7, so the widening is smaller, and the draws are others."""
+    grid = layout(build_run((0.0,) * 250), 4)
+    assert grid is not None
+    own = a_search(np.random.default_rng(2), "ar8", 0.0, 30, 250)[:, None, :] * 10.0
+    cube = reality_check("contribution_bps", own, None, grid, 2.0, 0, 0.95, seed=3, resamples=199)
+    long = reality_check(
+        "contribution_bps", own, None, grid, 2.0, 0, 0.95, seed=3, resamples=199, block=28
+    )
+    assert (cube.block, long.block) == (7, 28)
+    assert 1.0 < long.widest < cube.widest
+    assert long.effective == cube.effective, "the independent periods are the window's"
+    assert long.bar != cube.bar
+
+
+def test_a_check_refuses_a_block_it_could_not_draw_a_null_from() -> None:
+    """A mean block below one period starts no block after the first, of nought divides by
+    nothing, and beyond a quarter of the periods leaves each resample a rotation or two of the
+    window, whose null collapses onto the subject's reading: each is refused, naming the block
+    and the periods, and a quarter of them is drawn."""
+    grid = layout(build_run((0.0,) * 250), 4)
+    assert grid is not None
+    own = np.random.default_rng(4).standard_normal((20, 1, 250))
+    for block in (0, -1, 63, 500):
+        with pytest.raises(ValidationError, match=rf"block: {block} is not .* 250 periods \(62\)"):
+            reality_check("skill", own, None, grid, 2.0, 0, 0.95, seed=1, resamples=99, block=block)
+    edge = reality_check("skill", own, None, grid, 2.0, 0, 0.95, seed=1, resamples=99, block=62)
+    assert edge.block == 62
+
+
+# --- a forecast's skill ---------------------------------------------------------------------
+
+
+def ladder(periods: int, deepest: int) -> tuple[int, ...]:
+    """The lags a forecast's error is read at over `periods` scored origins whose deepest
+    horizon is `deepest` sessions: the larger of the customary lag and twice the deepest
+    horizon, the larger of that horizon and four more and the cube root of the origins, and the
+    root of the origins, each at most a quarter of them — 10, 15 and 58 over 3,265 origins at a
+    deepest horizon of five, 10, 9 and 14 over 189. Written out, as the rule a forecast's caller
+    is to set a grid's lags by."""
+    customary = floor(4 * (periods / 100) ** (2 / 9))
+    return tuple(
+        min(periods // 4, lag)
+        for lag in (
+            max(customary, 2 * deepest),
+            max(deepest + 4, ceil(periods ** (1 / 3))),
+            ceil(sqrt(periods)),
+        )
+    )
+
+
+T4_FIVE_PERCENT = -2.131846786326649 / sqrt(2.0)
+"""The five per cent quantile of a Student's t of four degrees of freedom scaled to spread one."""
+
+
+@dataclass(frozen=True)
+class Forecast:
+    """One design of forecast search: the loss it is scored by, how its trials relate, the
+    persistence of every forecaster's errors (`phi`) and of the target's volatility (`vol`), its
+    origins, deepest horizon and folds — the second fold lacking `short` of its days — the
+    library its strongest naive is chosen from after the fact, how many trials it holds and how
+    many of them are stored; and how its deflation reads it: at blocks of these multiples of the
+    cube root of the origins, each at most a quarter of them, the grid and the subject's error
+    at the ladder of lags or at the customary lag."""
+
+    loss: str
+    design: str = "independent"
+    phi: float = 0.5
+    vol: float = 0.95
+    periods: int = 250
+    deepest: int = 5
+    folds: int = 4
+    short: float = 0.0
+    library: int = 1
+    trials: int = 20
+    stored: int = 0
+    skew: float = 0.0
+    resamples: int = 199
+    blocks: tuple[int, ...] = (1, 2, 4)
+    laddered: bool = True
+    subject_laddered: bool = True
+
+
+def persisting(rng: np.random.Generator, phi: float, shape: tuple[int, ...], skew: float) -> Any:
+    """Noise of mean zero and spread one (`a_draw`), an AR(1) at `phi` along its last axis."""
+    x = a_draw(rng, skew, shape)
+    shock = x.copy()
+    for step in range(1, shape[-1]):
+        x[..., step] = phi * x[..., step - 1] + sqrt(1 - phi * phi) * shock[..., step]
+    return x
+
+
+def volatility(rng: np.random.Generator, sessions: int, vol: float) -> Any:
+    """A HAR-type log-variance: each session's is `vol` times a blend of the last session's,
+    the last week's and the last month's, plus a shock — after 300 sessions of burn-in, scaled
+    to a spread of a half."""
+    burn = 300
+    x = np.zeros(sessions + burn)
+    shocks = rng.standard_normal(sessions + burn)
+    for s in range(22, sessions + burn):
+        blend = 0.5 * x[s - 1] + 0.3 * x[s - 5 : s].mean() + 0.2 * x[s - 22 : s].mean()
+        x[s] = vol * blend + shocks[s]
+    x = x[burn:]
+    return 0.5 * x / x.std()
+
+
+def a_reading(rng: np.random.Generator, cell: Forecast) -> tuple[Any, Any, Any, float | None]:
+    """One reading of a search shaped as `cell`: the outcomes (origins by horizons), the
+    library's and the trials' forecasts of them (forecasters by origins by horizons) and the
+    quantile level a pinball loss reads.
+
+    Every forecaster — each library member and each trial — reports the target's functional
+    under an error of one law, `0.35 (ζ + ν/2)`: `ζ` its own error on each target session, an
+    AR(1) at `phi` across sessions shared by every origin that forecasts that session, so the
+    horizons overlap, and `ν` its error at each origin and horizon. A mean is scaled by its
+    `exp`, a quantile moved by the volatility times it, a probability's log-odds moved by it
+    (at 0.6 in place of 0.35). So no trial is better than a library member in expectation, and
+    the strongest member, chosen after the fact, is at least as good. The target is a lognormal
+    of mean one times the variance for a mean (for `squared`, a gap that is nothing on three
+    sessions in ten), a Student's t of four degrees times the volatility for a quantile, and an
+    event whose log-odds follow the log-variance for a probability."""
+    origins_n, deepest = cell.periods, cell.deepest
+    sessions = origins_n + deepest
+    target = np.arange(origins_n)[:, None] + np.arange(1, deepest + 1)[None, :]
+    log_variance = volatility(rng, sessions, cell.vol)
+    sigma = np.exp(log_variance / 2)
+    functional = LOSSES[cell.loss].functional
+    if functional == "mean":
+        shock = np.exp(0.9 * rng.standard_normal(sessions) - 0.405)
+        if cell.loss == "squared":
+            shock = np.where(rng.random(sessions) < 0.3, 0.0, shock / 0.7)
+        outcome, truth = sigma**2 * shock, sigma**2
+    elif functional == "quantile":
+        outcome = sigma * rng.standard_t(4, sessions) / sqrt(2.0)
+        truth = sigma * T4_FIVE_PERCENT
+    else:
+        truth = -2.2 + 1.5 * log_variance
+        outcome = (rng.random(sessions) < 1 / (1 + np.exp(-truth))).astype(np.float64)
+    spread = 0.6 if functional == "probability" else 0.35
+    shared = persisting(rng, cell.phi, (sessions,), cell.skew) if cell.design == "factor" else None
+
+    def errors(count: int, factor: Any = None) -> Any:
+        own = persisting(rng, cell.phi, (count, sessions), cell.skew)
+        if factor is not None:
+            own = sqrt(0.5) * own + sqrt(0.5) * factor
+        return spread * (own[:, target] + 0.5 * a_draw(rng, cell.skew, (count, *target.shape)))
+
+    def forecast(error: Any) -> Any:
+        if functional == "mean":
+            return truth[target] * np.exp(error)
+        if functional == "quantile":
+            return truth[target] + sigma[target] * error
+        return 1 / (1 + np.exp(-(truth[target] + error)))
+
+    naive = errors(cell.library, shared)
+    if cell.design == "correlated":
+        tried = errors(cell.trials, persisting(rng, cell.phi, (sessions,), cell.skew))
+        naive = np.concatenate(
+            [
+                errors(1, persisting(rng, cell.phi, (sessions,), cell.skew))
+                for _ in range(cell.library)
+            ]
+        )
+    else:
+        tried = errors(cell.trials, shared)
+    forecasts = forecast(tried)
+    if cell.design == "clones":
+        clones = int(0.45 * cell.trials)
+        forecasts[cell.trials - clones :] = forecasts[cell.trials - clones]
+    elif cell.design in ("sparse", "scales"):
+        share = (
+            np.full(cell.trials, 0.2)
+            if cell.design == "sparse"
+            else np.exp(rng.uniform(np.log(0.05), 0.0, cell.trials))
+        )
+        moved = rng.random((cell.trials, origins_n, 1)) < share[:, None, None]
+        forecasts = np.where(moved, forecasts, forecast(naive[0]))
+    elif cell.design == "far":
+        third = cell.trials // 3
+        forecasts[:third] = forecast(2.5 * naive[0] + 0.2 * tried[:third])
+        forecasts[third : 2 * third] = forecast(2.0 * tried[third : 2 * third])
+    tau = 0.05 if functional == "quantile" else None
+    return outcome[target], forecast(naive), forecasts, tau
+
+
+def skill_of(
+    y: Any, naive: Any, forecasts: Any, loss: str, tau: float | None, grid: Layout
+) -> tuple[Any, Any, Any]:
+    """Each forecaster's skill, its first-order influence and its linearised atom, written out.
+
+    Every origin weighs `1 / (F · n_k)` for the `n_k` origins of its fold. At each horizon the
+    baseline is the library member whose weighted loss is least on the window, ties to the
+    first, and `c_h` its weighted loss; `d` is the baseline's loss less the forecaster's, `S_h`
+    its weighted sum over `c_h`, and the skill the mean of `S_h` over the horizons. The
+    influence is `u_t = (1/m) Σ_h (d_th − S_h · L(y, b)_th) / c_h`, which the weights sum to
+    nought, and the atom is `a = skill + u`."""
+    scoring = LOSSES[loss]
+    counts = np.asarray(grid.counts, dtype=np.float64)
+    weights = 1.0 / (len(counts) * counts[np.asarray(grid.folds)])
+    theirs = scoring(y[None], naive, tau)
+    chosen = np.einsum("t,kth->kh", weights, theirs).argmin(axis=0)
+    baseline = theirs[chosen, :, np.arange(y.shape[1])].T
+    scale = weights @ baseline
+    d = baseline[None] - scoring(y[None], forecasts, tau)
+    each = np.einsum("t,jth->jh", weights, d) / scale
+    influence = ((d - each[:, None, :] * baseline[None]) / scale).mean(axis=-1)
+    skill = each.mean(axis=-1)
+    return skill, influence, skill[:, None] + influence
+
+
+def a_forecast_grid(cell: Forecast) -> Layout:
+    """`cell`'s grid of origins, read at its ladder of lags."""
+    grid = layout(origins(cell.periods, cell.folds, cell.short), cell.folds)
+    assert grid is not None
+    return replace(grid, lags=ladder(cell.periods, cell.deepest))
+
+
+@pytest.mark.parametrize("loss", ["qlike", "squared", "pinball", "brier", "log"])
+def test_a_resample_reads_a_forecast_s_skill_as_its_computation_does(loss: str) -> None:
+    """On the identity resample, the skill statistic on each trial's linearised atom is its
+    skill, the weighted mean of its per-horizon shares, and its error is the computation's —
+    the variance of the influence times its long-run factor at the worst of the ladder, over
+    each fold's count, `sqrt(Σ_k s² λ / n_k) / F` — on folds of 89, 36, 89 and 86 origins, the
+    baseline chosen after the fact from a library of four."""
+    cell = Forecast(loss, library=4, periods=300, short=0.6, trials=6)
+    grid = a_forecast_grid(cell)
+    assert grid.counts == (89, 36, 89, 86) and grid.lags == (10, 9, 18)
+    y, naive, forecasts, tau = a_reading(np.random.default_rng(11), cell)
+    skill, influence, atom = skill_of(y, naive, forecasts, loss, tau, grid)
+    counts = np.asarray(grid.counts, dtype=np.float64)
+    weights = 1.0 / (len(counts) * counts[np.asarray(grid.folds)])
+    assert np.abs(influence @ weights).max() < 1e-12, "the weights sum the influence to nought"
+
+    estimate, error = measure("skill", atom[:, None, :], None, grid)
+
+    assert estimate.tolist() == pytest.approx(skill.tolist(), rel=1e-12, abs=1e-12)
+    expected = [
+        sqrt(sum(variances_of_means(row.tolist(), grid.counts, grid.lags))) / len(counts)
+        for row in influence
+    ]
+    assert error.tolist() == pytest.approx(expected, rel=1e-12)
+
+
+def test_a_forecast_s_skill_is_a_contribution_s_arithmetic_on_its_one_channel() -> None:
+    """The skill statistic is a contribution's on its channel, the atom: its estimate and error
+    to the last bit, recentred at the window's mean, read for persistence off the channel
+    itself, and checked against the same null."""
+    grid = a_forecast_grid(Forecast("qlike", periods=120, short=0.6))
+    atom = np.random.default_rng(12).standard_normal((5, 1, 120))
+    skill = measure("skill", atom, None, grid)
+    contribution = measure("contribution_bps", atom, None, grid)
+    assert [part.tolist() for part in skill] == [part.tolist() for part in contribution]
+    assert PLUGINS["skill"](atom, None, grid).tolist() == atom[:, 0, :].mean(axis=-1).tolist()
+    by_skill, by_contribution = (
+        persistence(statistic, atom, None, 5) for statistic in ("skill", "contribution_bps")
+    )
+    assert by_skill.common.tolist() == by_contribution.common.tolist()
+    assert by_skill.own_widen.tolist() == by_contribution.own_widen.tolist()
+    checks = [
+        reality_check(statistic, atom, None, grid, 2.0, 3, 0.95, seed=4, resamples=99, block=8)
+        for statistic in ("skill", "contribution_bps")
+    ]
+    assert checks[0] == checks[1]
+
+
+def test_a_series_long_run_variance_is_read_the_two_ways_the_widening_reads_it() -> None:
+    """Four AR(1) series at 0.8 over 20,000 periods, whose long-run variance is nine times
+    their variance, read about nine both ways; white noise about one; a series whose
+    neighbours disagree reads under one by its flat-top window and one as an AR(1), whose
+    autocorrelation is held at nought or above; and a series that does not vary, one."""
+    rng = np.random.default_rng(13)
+    flat_top, model = long_run_readings(a_search(rng, "ar8", 0.0, 4, 20_000))
+    assert flat_top.tolist() == pytest.approx([9.0] * 4, rel=0.15)
+    assert model.tolist() == pytest.approx([9.0] * 4, rel=0.1)
+    flat_top, model = long_run_readings(rng.standard_normal((3, 20_000)))
+    assert flat_top.tolist() == pytest.approx([1.0] * 3, abs=0.1)
+    assert model.tolist() == pytest.approx([1.0] * 3, abs=0.1)
+    flat_top, model = long_run_readings(np.asarray([[1.0, -1.0] * 100, [2.0] * 200]))
+    assert flat_top[0] < 1.0 == model[0]
+    assert (flat_top[1], model[1]) == (1.0, 1.0)
+
+
+def test_a_hold_out_s_one_series_is_read_alone_and_rows_against_one_another() -> None:
+    """One series by its periods reads one value each way, the value it reads as the only row;
+    passed beside a series a billion times wider, it varies by under a trillionth of that
+    one's variance and reads as a series that does not vary."""
+    series = a_search(np.random.default_rng(14), "ar8", 0.0, 1, 2_000)[0]
+    alone = long_run_readings(series)
+    as_row = long_run_readings(series[None, :])
+    assert [part.shape for part in alone] == [(), ()]
+    assert [float(part) for part in alone] == [float(part[0]) for part in as_row]
+    assert float(alone[1]) > 4.0
+    beside = long_run_readings(np.stack([series * 1e9, series]))
+    assert [float(part[1]) for part in beside] == [1.0, 1.0]
+    assert [float(part[0]) for part in beside] == pytest.approx([float(p) for p in alone])
 
 
 # --- the draws ------------------------------------------------------------------------------
@@ -433,7 +920,15 @@ def a_search(
 
 
 def gate_passes(
-    statistic: str, series: np.ndarray, grid: Layout, *, stored: int, seed: int, resamples: int
+    statistic: str,
+    series: np.ndarray,
+    grid: Layout,
+    *,
+    stored: int,
+    seed: int,
+    resamples: int,
+    blocks: Sequence[int | None] = (None,),
+    subject_grid: Layout | None = None,
 ) -> tuple[bool, bool]:
     """Whether the correction passes the best of a search at 0.95, and whether it judged by
     the reality check rather than the fallback, decided as the gate decides it: every trial of
@@ -441,33 +936,48 @@ def gate_passes(
     kept and the rest priced by their count; the reality check, or, where the rows' windows
     hold too few independent periods or cannot price the rest, the expected maximum of the
     search from the spread of every trial's estimate (`variance` for a Sharpe,
-    `robust_variance` else)."""
+    `robust_variance` else).
+
+    The check is drawn at each of `blocks` — the cube root of the periods where one is `None`
+    — and judges by the smallest of their probabilities, any block it cannot draw sending the
+    search to the expected maximum; and the subject's t is its estimate over its error on
+    `subject_grid`, the grid itself where none is named, as the card reads it. That block rule
+    is the one a forecast's deflation gate is to draw its ladder of blocks by, written out
+    here: no gate draws a ladder of blocks yet, so the suite holds the rule, not the gate."""
     estimates, errors = measure(statistic, series, None, grid)
+    if subject_grid is not None:
+        errors = measure(statistic, series, None, subject_grid)[1]
     best = int(np.argmax(estimates))
     if not errors[best] > 0:
         return False, False
     order = np.concatenate(([best], np.setdiff1d(np.arange(len(series)), [best])))
     unstored = len(series) - stored
+
+    def expected() -> tuple[bool, bool]:
+        spread = (variance if statistic == "sharpe" else robust_variance)(estimates.tolist())
+        bar = expected_maximum(spread, len(series))
+        return NormalDist().cdf((float(estimates[best]) - bar) / float(errors[best])) >= 0.95, False
+
     if unstored and stored < UNSTORED_ROWS:
-        spread = (variance if statistic == "sharpe" else robust_variance)(estimates.tolist())
-        bar = expected_maximum(spread, len(series))
-        return NormalDist().cdf((float(estimates[best]) - bar) / float(errors[best])) >= 0.95, False
-    found = reality_check(
-        statistic,
-        series[order[:stored]],
-        None,
-        grid,
-        float(estimates[best] / errors[best]),
-        unstored,
-        0.95,
-        seed=seed,
-        resamples=resamples,
-    )
-    if found.effective < EFFECTIVE or (unstored and found.tail < TAIL):
-        spread = (variance if statistic == "sharpe" else robust_variance)(estimates.tolist())
-        bar = expected_maximum(spread, len(series))
-        return NormalDist().cdf((float(estimates[best]) - bar) / float(errors[best])) >= 0.95, False
-    return found.probability >= 0.95, True
+        return expected()
+    probabilities = []
+    for block in blocks:
+        found = reality_check(
+            statistic,
+            series[order[:stored]],
+            None,
+            grid,
+            float(estimates[best] / errors[best]),
+            unstored,
+            0.95,
+            seed=seed if block is None else seed * 64 + block,
+            resamples=resamples,
+            block=block,
+        )
+        if found.effective < EFFECTIVE or (unstored and found.tail < TAIL):
+            return expected()
+        probabilities.append(found.probability)
+    return min(probabilities) >= 0.95, True
 
 
 @dataclass(frozen=True)
@@ -512,8 +1022,37 @@ def passes(cell: Cell, searches: int, seed: int) -> tuple[int, int]:
     return hits, resampled
 
 
+def skill_passes(cell: Forecast, searches: int, seed: int) -> tuple[int, int]:
+    """How many of `searches` seeded searches of null forecasters shaped as `cell` a deflation
+    of the skill passes, and how many of them the reality check judged rather than the
+    fallback: each search's linearised atoms on its grid, the best by skill its subject."""
+    rng = np.random.default_rng(seed)
+    laddered = a_forecast_grid(cell)
+    customary = replace(laddered, lags=())
+    grid = laddered if cell.laddered else customary
+    cube = block_length(cell.periods)
+    blocks = [min(cell.periods // 4, multiple * cube) for multiple in cell.blocks]
+    hits = resampled = 0
+    for search in range(searches):
+        y, naive, forecasts, tau = a_reading(rng, cell)
+        atom = skill_of(y, naive, forecasts, cell.loss, tau, grid)[2]
+        passed, by_rows = gate_passes(
+            "skill",
+            atom[:, None, :],
+            grid,
+            stored=cell.stored or cell.trials,
+            seed=search,
+            resamples=cell.resamples,
+            blocks=blocks,
+            subject_grid=laddered if cell.subject_laddered else customary,
+        )
+        hits += passed
+        resampled += by_rows
+    return hits, resampled
+
+
 def held(
-    cells: Sequence[Cell],
+    cells: Sequence[Cell | Forecast],
     searches: int,
     *,
     min_resampled: float = 0.0,
@@ -521,7 +1060,12 @@ def held(
 ) -> None:
     """Every cell passes noise at or under 0.05 within three of its draws' errors, and all of
     them together at or under it within 2.33 of the pooled error — one-sided at 0.99."""
-    outcomes = [passes(cell, searches, seed=index) for index, cell in enumerate(cells)]
+    outcomes = [
+        skill_passes(cell, searches, seed=index)
+        if isinstance(cell, Forecast)
+        else passes(cell, searches, seed=index)
+        for index, cell in enumerate(cells)
+    ]
     for cell, (count, resampled) in zip(cells, outcomes, strict=True):
         assert min_resampled <= resampled / searches <= max_resampled, (cell, resampled)
         assert count / searches <= 0.05 + 3 * sqrt(0.05 * 0.95 / searches), (cell, count)
@@ -664,3 +1208,114 @@ def test_searches_whose_returns_persist_pass_at_or_under_the_complement() -> Non
     """Resampled in blocks of the cube root of the window, an AR(1) at φ 0.5 passed noise 0.08
     over 44 periods and at φ 0.8 0.21 to 0.27; beside a shared factor, at φ 0.5, 0.098."""
     held(PERSISTING, 300)
+
+
+SKILLS = [
+    Forecast("qlike", phi=0.0),
+    Forecast("qlike", phi=0.95),
+    Forecast("qlike", "factor", phi=0.9),
+    Forecast("qlike", "correlated", skew=-1.0, short=0.6),
+    Forecast("qlike", "clones", skew=-1.0, short=0.6),
+    Forecast("qlike", "scales", short=0.6),
+    Forecast("qlike", "far", library=4),
+    Forecast("qlike", "sparse", phi=0.9),
+]
+"""Searches of null forecasters scored by QLIKE over 250 origins at horizons one to five, the
+target's volatility persisting at 0.95: independent trials whose errors persist not at all and
+at 0.95; trials beside a factor every forecaster shares at 0.9; trials sharing a factor of
+their own, a block of clones, and trials that leave the naive on a share of origins from a
+twentieth to all, so of unequal scale — those three on folds one of which lost three-fifths of
+its origins, the first two skewed to −1; a third of trials amplifying the first naive's error
+and a third twice as wide, far from a skill of nought on both sides of the covariance of their
+differentials with the baseline's loss, the baseline the strongest of four chosen after the
+fact; and sparse trials, each leaving the naive on a fifth of origins, whose errors persist at
+0.9."""
+
+SKILL_LOSSES = [
+    Forecast("squared", "far"),
+    Forecast("squared", phi=0.9),
+    Forecast("pinball", phi=0.9),
+    Forecast("brier", phi=0.9),
+    Forecast("log", phi=0.9, deepest=10),
+]
+"""The other losses, their errors persisting at 0.9: a squared gap that is nothing on three
+sessions in ten — far from nought and alone — a five per cent quantile of a heavy-tailed
+return, and an event scored by Brier at horizons one to five and by log at one to ten."""
+
+SKILL_SEARCHES = 120
+"""Searches of null forecasters per cell: each reads three blocks of 199 resamples."""
+
+
+def test_skill_searches_of_null_forecasters_pass_at_or_under_the_complement() -> None:
+    """Deflated as a forecast's deflation reads it — the reality check at blocks of the cube
+    root of the origins, twice and four times it, the smallest probability of the three, the
+    grid and the subject read at the ladder of lags — every design of null search passes at or
+    under the complement. At 120 searches a cell, `held` bounds each cell at 0.110 and the
+    eight together at 0.066, so these cells catch a deflation that passes noise grossly; the
+    ladder's own design, below, catches one that reads the ladder short."""
+    held(SKILLS, SKILL_SEARCHES, min_resampled=0.9)
+
+
+def test_skill_under_every_loss_passes_at_or_under_the_complement() -> None:
+    """Every other loss, deflated the same way, passes at or under the complement: at 120
+    searches a cell, `held` bounds each cell at 0.110 and the five together at 0.071."""
+    held(SKILL_LOSSES, SKILL_SEARCHES, min_resampled=0.9)
+
+
+LADDER_HOLDS = Forecast("qlike", phi=0.95, deepest=10)
+"""Searches of null forecasters scored by QLIKE over 250 origins at horizons one to ten, every
+forecaster's errors and the target's volatility persisting at 0.95: the design whose loss
+differentials persist farthest past the customary lag, where the ladder of lags (20, 14 and 16
+there), and not the blocks, is what holds the level."""
+
+LADDER_SEARCHES = 1_000
+"""Searches of that design: enough to tell a deflation that passes noise about 0.03 from one
+that passes it about 0.07 by the level between them, which lies 3.7 of the first's draws'
+errors above it and 2.5 of the second's below."""
+
+
+def test_where_errors_outlast_the_customary_lag_the_ladder_holds_the_level() -> None:
+    """Deflated as a forecast's deflation reads it, these searches pass at or under the level
+    itself — not within three errors of it, as the cells above may — and the same searches
+    deflated at the customary lag, the grid and the subject alike, pass over it: so the suite
+    fails where the ladder stops reaching an error, or where a deflation reads it short. At
+    seed 3 they passed 29 and 71 of 1,000; one check at the cube root's blocks alone passed 31
+    and 72 of them, so the blocks move the rate little."""
+    count, resampled = skill_passes(LADDER_HOLDS, LADDER_SEARCHES, seed=3)
+    short, _ = skill_passes(
+        replace(LADDER_HOLDS, laddered=False, subject_laddered=False), LADDER_SEARCHES, seed=3
+    )
+    assert resampled >= 0.9 * LADDER_SEARCHES, resampled
+    assert count <= 0.05 * LADDER_SEARCHES < short, (count, short)
+
+
+def test_skill_trials_the_store_never_kept_are_priced_at_or_under_the_complement() -> None:
+    """Twenty stored trials of sixty, the rest priced by their count, at the 999 resamples the
+    gate draws, whose pooled tail reaches the bar where 199 do not."""
+    held([Forecast("qlike", trials=60, stored=20, resamples=999)], 100, min_resampled=0.8)
+
+
+def test_a_check_that_does_not_carry_the_persistence_fails_the_suite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The suite can fail. Drawn at one block of the cube root of the origins and read at the
+    customary lag, with its resampled deviations no longer widened for the persistence the
+    blocks do not carry, the check passes searches of null forecasters whose errors persist at
+    0.95 over horizons one to ten more often than any cell above may; widened, one block at
+    the customary lag passed 72 of the 1,000 searches the ladder's design reads above."""
+    monkeypatch.setattr(Persistence, "widened", lambda self, deviations, drawn: deviations)
+    cell = Forecast(
+        "qlike", phi=0.95, deepest=10, blocks=(1,), laddered=False, subject_laddered=False
+    )
+    count, _ = skill_passes(cell, 300, seed=1)
+    assert count / 300 > 0.05 + 3 * sqrt(0.05 * 0.95 / 300), count
+
+
+def test_a_subject_read_short_of_its_null_fails_the_suite() -> None:
+    """The suite can fail. A subject whose error is read at the customary lag, judged against
+    a null read at the ladder, passes searches of null forecasters whose errors persist at 0.95
+    over horizons one to ten more often than any cell above may: the card's error and the check
+    must read one ladder, which `measure` on the identity resample holds them to."""
+    cell = Forecast("qlike", phi=0.95, deepest=10, blocks=(1,), subject_laddered=False)
+    count, _ = skill_passes(cell, 400, seed=2)
+    assert count / 400 > 0.05 + 3 * sqrt(0.05 * 0.95 / 400), count
