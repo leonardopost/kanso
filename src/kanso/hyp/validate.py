@@ -106,6 +106,7 @@ adapter supplied it.
 
 from __future__ import annotations
 
+import math
 import posixpath
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -125,7 +126,8 @@ from kanso.criteria.integrity import clashes
 from kanso.criteria.library import forecast_objectives, forecast_refusal
 from kanso.criteria.objectives import measures_a_hold_over, measures_benchmark
 from kanso.data import registry
-from kanso.data.closures import Calendar, calendar_of
+from kanso.data.closures import CALENDARS, Calendar, calendar_of
+from kanso.data.conventions import ANY
 from kanso.data.instruments import resolve_universe
 from kanso.data.types import BUILTIN_TYPES, data_types
 from kanso.errors import ValidationError
@@ -152,7 +154,7 @@ from kanso.schemas import (
     resolve_venue_model,
     single_currency,
 )
-from kanso.schemas.duration import TICK_RESOLUTIONS, is_duration, parse_duration
+from kanso.schemas.duration import TICK_RESOLUTIONS, is_duration, parse_duration, render_duration
 from kanso.schemas.forecast import ForecastSpec
 from kanso.schemas.hypothesis import WEEKDAYS
 from kanso.schemas.venue import (
@@ -887,9 +889,19 @@ def _forecast_calendar(spec: ForecastSpec, instruments: Mapping[str, Any]) -> Ca
         raise ValidationError(
             f"forecast.target.instrument: kanso holds no calendar with session hours for "
             f"{name}'s market, so no session of it has a close to decide before",
-            remedy="forecast an instrument of a market kanso holds hours for: a US equity",
+            remedy="forecast an instrument of a market kanso holds session hours for: "
+            + _with_hours(),
         )
     return found
+
+
+def _with_hours() -> str:
+    """The markets whose calendars hold session hours, by asset class and venue."""
+    return ", ".join(
+        f"{asset_class} on {'any venue' if venue == ANY else venue}"
+        for (asset_class, venue), held in CALENDARS.items()
+        if held.hours is not None
+    )
 
 
 def _check_forecast_span(hyp: Hypothesis, spec: ForecastSpec, calendar: Calendar) -> None:
@@ -927,20 +939,25 @@ def _check_forecast_span(hyp: Hypothesis, spec: ForecastSpec, calendar: Calendar
         lengths.setdefault(length, session)
     slot = parse_duration(spec.panel.grid, "forecast.panel.grid")
     lead = parse_duration(spec.decision.before_close, "forecast.decision.before_close")
+    seconds = [int(length.total_seconds()) for length in lengths]
+    spelled = ", ".join(f"{each // 60} minutes" for each in sorted(seconds, reverse=True))
     for length, session in sorted(lengths.items(), key=lambda item: item[1]):
         minutes = int(length.total_seconds()) // 60
         if length % slot:
+            divisor = render_duration(timedelta(seconds=math.gcd(*seconds)))
             raise ValidationError(
                 f"forecast.panel.grid: {spec.panel.grid} does not divide the session of "
                 f"{session}, {minutes} minutes long, so its close would fall inside a slot",
-                remedy="state a grid that divides every session the windows hold, e.g. 30m, "
-                "which divides a full day's 6h30 and an early close's 3h30",
+                remedy=f"state a grid that divides {divisor}, which divides every session the "
+                f"windows hold: {spelled}",
             )
         if length <= lead:
+            shortest = render_duration(min(lengths))
             raise ValidationError(
                 f"forecast.decision.before_close: {spec.decision.before_close} decides at or "
                 f"before the open of the session of {session}, {minutes} minutes long",
-                remedy="state a before_close shorter than the shortest session the windows hold",
+                remedy=f"state a before_close shorter than {shortest}, the shortest session "
+                f"the windows hold: {spelled}",
             )
 
 

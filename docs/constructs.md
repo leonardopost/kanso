@@ -52,8 +52,9 @@ Four declarations carry all of that, and each one refuses something.
   orders it places or a forecast's answers scored against a naive. A file that states no
   `forecast` block is classified onto a construct that does not evaluate a forecast, and
   `kanso classify` sends the crossing back to the model with the complaint. A file that states
-  one (`docs/workspace.md`) is refused at validation in this version (exit 3), before any
-  construct is chosen for it.
+  one (`docs/workspace.md`) and that validation admits is classified onto `forecast`, the one
+  construct that evaluates a forecast, and `kanso research begin` refuses it in this version,
+  since the forecast runner is its seam.
 - **`runnable`** — whether this build can execute it. `false` means classifiable and
   nothing more.
 

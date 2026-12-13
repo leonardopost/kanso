@@ -2054,7 +2054,8 @@ def test_a_forecast_whose_target_grid_is_no_whole_number_of_slots_is_refused(
 
 
 def test_a_mean_of_a_binary_target_is_refused(held: Workspace) -> None:
-    """Only a probability scores a binary target, and nothing else admits one."""
+    """Only a probability scores a binary target, and nothing else admits one; this version
+    refuses every probability, so the remedy names a forecast it does score."""
     target = {
         "instrument": "DEMO.SIM",
         "quantity": "path_event",
@@ -2064,7 +2065,10 @@ def test_a_mean_of_a_binary_target_is_refused(held: Workspace) -> None:
     failure = refused(held, forecast({"target": target}))
 
     assert failure.message == "forecast.functional: no loss scores a mean of a binary target"
-    assert failure.remedy == "state functional: probability"
+    assert failure.remedy == (
+        "forecast the mean of a target that is not binary: a binary target's one functional "
+        "is a probability, which this version refuses until it ships forecast_calibration"
+    )
 
 
 def test_a_target_no_objective_of_the_toolbox_scores_is_refused(
@@ -2186,7 +2190,9 @@ def test_a_market_with_no_hours_on_file_is_refused(held: Workspace) -> None:
         "forecast.target.instrument: kanso holds no calendar with session hours for "
         "BTCUSDT-PERP.SIM's market, so no session of it has a close to decide before"
     )
-    assert failure.remedy == "forecast an instrument of a market kanso holds hours for: a US equity"
+    assert failure.remedy == (
+        "forecast an instrument of a market kanso holds session hours for: EQUITY on any venue"
+    )
 
 
 def test_windows_past_the_span_the_calendar_holds_are_refused(held: Workspace) -> None:
@@ -2239,8 +2245,8 @@ def test_a_grid_that_does_not_divide_a_full_session_is_refused(held: Workspace) 
         "so its close would fall inside a slot"
     )
     assert failure.remedy == (
-        "state a grid that divides every session the windows hold, e.g. 30m, which divides a "
-        "full day's 6h30 and an early close's 3h30"
+        "state a grid that divides 30m, which divides every session the windows hold: "
+        "390 minutes, 210 minutes"
     )
 
 
@@ -2274,8 +2280,9 @@ def test_a_decision_lead_as_long_as_an_early_close_is_refused(held: Workspace) -
         "forecast.decision.before_close: 210m decides at or before the open of the session "
         "of 2019-12-24, 210 minutes long"
     )
-    assert (
-        failure.remedy == "state a before_close shorter than the shortest session the windows hold"
+    assert failure.remedy == (
+        "state a before_close shorter than 210m, the shortest session the windows hold: "
+        "390 minutes, 210 minutes"
     )
 
 

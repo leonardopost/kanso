@@ -942,7 +942,9 @@ def test_a_support_the_entry_does_not_declare_is_refused(monkeypatch: pytest.Mon
             {"direction": "up", "threshold": 0.1},
             "mean",
             "no loss scores a mean of a binary target",
-            "state functional: probability",
+            "forecast the mean of a target that is not binary: a binary target's one "
+            "functional is a probability, which this version refuses until it ships "
+            "forecast_calibration",
         ),
         (
             "realised_variance",
@@ -961,6 +963,20 @@ def test_a_target_the_catalogue_does_not_admit_is_refused_with_a_remedy(
         target(quantity, params, functional=functional, grid="1m")
     if remedy is not None:
         assert refused.value.remedy == remedy
+
+
+def test_a_binary_target_s_remedy_is_its_probability_once_a_version_scores_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While every probability is refused the remedy names a forecast this version scores;
+    once `forecast_calibration` ships and the refusal goes, it names the probability."""
+    from kanso.schemas import hypothesis
+
+    monkeypatch.delitem(hypothesis.CALIBRATION_PENDING, "probability")
+
+    with pytest.raises(ValidationError, match="no loss scores a mean of a binary") as refused:
+        target("path_event", {"direction": "up", "threshold": 0.1}, functional="mean", grid="1m")
+    assert refused.value.remedy == "state functional: probability"
 
 
 @st.composite
