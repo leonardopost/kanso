@@ -1,4 +1,5 @@
-"""Parity with a reference arithmetic for five daily targets and the partial realised variance.
+"""Parity with a reference arithmetic for five daily targets, the partial realised variance and the
+naive baselines.
 
 The reference is a numpy port of a pre-registered study's session and target formulas, run on a
 synthetic one-minute fixture of 29 sessions from 2015-11-02 — the Thanksgiving closure among them
@@ -25,10 +26,27 @@ event as `min L ≤ (1 − threshold)·C_t`, as its catalogue writes it, where t
 `1 − min L / C_t ≥ threshold`. The two agree except at an exact tie, which rounding can put on
 either side of the threshold, so the fixture keeps every entry off the tie and one test sets the
 package against the reference on it.
+
+The naive library is held to the study's baselines on a longer fixture of 300 sessions, under the
+package's conventions, from the study's first origin (the 24th session): its B0 and B1 of realised
+variance, the squared gap and the log return as `expanding_mean` and `trailing_mean_22`, of the log
+return's 5% quantile as `expanding_quantile` and `trailing_quantile_250`, `zero` as the return's
+B0, and its event rates as `expanding_mean` and `trailing_rate_250`; its EWMA of realised variance
+meeting the partial (M1c) as `ewma_94`; and its reflection formula (M5a) as `reflection_gauss`.
+Each is equal to rounding but for four named differences:
+
+* the first session's gap is undefined, so the study's expanding means of realised variance and
+  its EWMA start at the second session, the first whose value is defined;
+* the study's event rates are raw shares, and the package's are smoothed to
+  `(events + ½) / (count + 1)`, so the comparison smooths the study's counts;
+* the study's reflection reads a fitted HAR's mean variance over the horizon, and the package's
+  reads the scale `σ̂_t`, so the formula is compared at `σ̂²`;
+* the package clips the reflection into `[1/1002, 1 − 1/1002]`.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -38,7 +56,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 
-from kanso.forecast import targets
+from kanso.forecast import naive, targets
 from kanso.forecast.targets import NO_STAMP, Bars
 from kanso.schemas.forecast import ForecastSpec
 from tests.forecast import panels
@@ -194,7 +212,7 @@ def panel(days: list[Day]) -> Bars:
     return Bars(opens, closes, closes - 10 * MINUTE, MINUTE, ohlcv, stamps, int(closes[-1]))
 
 
-def spec(quantity: str, params: dict[str, Any], functional: str = "mean") -> ForecastSpec:
+def spec(quantity: str, params: dict[str, Any], functional: Any = "mean") -> ForecastSpec:
     return ForecastSpec.model_validate(
         {
             "target": {"instrument": "AAA.XNAS", "quantity": quantity, "params": params},
@@ -301,3 +319,151 @@ def test_at_an_exact_tie_the_package_counts_the_event_the_reference_s_ratio_roun
     assert package.y[0].tolist() == [1.0] * len(HORIZONS)
     low, close = 45.0, 50.0
     assert not 1 - low / close >= THRESHOLD and low <= (1 - THRESHOLD) * close
+
+
+# --- the naive library ----------------------------------------------------------------------
+
+LONG = 300
+"""The long fixture's sessions: enough for the study's 250-session windows to fill."""
+STUDY = np.arange(23, LONG)
+"""The origins the study computes its baselines at."""
+
+
+@pytest.fixture(scope="module")
+def long() -> tuple[dict[str, np.ndarray], Bars]:
+    days = fixture(count=LONG)
+    return reference(days, calendar=True), panel(days)
+
+
+def members(
+    bars: Bars,
+    quantity: str,
+    params: dict[str, Any],
+    names: tuple[str, ...],
+    functional: Any = "mean",
+) -> dict[str, np.ndarray]:
+    target = targets.resolve(spec(quantity, params, functional))
+    read = naive.inputs(target, bars, targets.compute(target, bars))
+    return naive.forecasts(read, [naive.catalogue()[name] for name in names])
+
+
+def every_horizon(values: np.ndarray) -> np.ndarray:
+    return np.repeat(np.asarray(values, dtype=float)[:, None], len(HORIZONS), axis=1)
+
+
+def test_the_mean_members_reproduce_the_study_s_baselines_of_realised_variance(
+    long: tuple[dict[str, np.ndarray], Bars],
+) -> None:
+    s, bars = long
+    found = members(
+        bars,
+        "realised_variance",
+        {"grid": "5m", "gap": True, "span": "day"},
+        ("expanding_mean", "trailing_mean_22", "ewma_94"),
+    )
+    rv, rvd = s["RV"], s["RVd"]
+    assert np.isnan(rv[0]) and np.isfinite(rv[1:]).all()
+    exp_rv = [np.mean(rv[1:t]) for t in STUDY]
+    tr_rv = [np.mean(rv[t - 22 : t]) for t in STUDY]
+    ewma = np.full(LONG, np.nan)
+    ewma[1] = rv[1]
+    for t in range(2, LONG):
+        ewma[t] = 0.94 * ewma[t - 1] + 0.06 * rv[t]
+    ewma_dec = np.full(LONG, np.nan)
+    ewma_dec[2:] = 0.94 * ewma[1:-1] + 0.06 * rvd[2:]
+    np.testing.assert_allclose(found["expanding_mean"][STUDY], every_horizon(exp_rv), rtol=1e-12)
+    np.testing.assert_allclose(found["trailing_mean_22"][STUDY], every_horizon(tr_rv), rtol=1e-12)
+    np.testing.assert_allclose(found["ewma_94"][2:], every_horizon(ewma_dec[2:]), rtol=1e-12)
+
+
+def test_the_quantile_members_reproduce_the_study_s_baselines_of_the_log_return(
+    long: tuple[dict[str, np.ndarray], Bars],
+) -> None:
+    s, bars = long
+    found = members(
+        bars,
+        "log_return",
+        {"span": "day"},
+        ("expanding_quantile", "trailing_quantile_250"),
+        {"quantile": 0.05},
+    )
+    r = s["r"]
+    exq = [np.quantile(r[1:t], 0.05) for t in STUDY]
+    trq = [np.quantile(r[t - 250 : t], 0.05) for t in range(251, LONG)]
+    np.testing.assert_allclose(found["expanding_quantile"][STUDY], every_horizon(exq), rtol=1e-12)
+    np.testing.assert_allclose(found["trailing_quantile_250"][251:], every_horizon(trq), rtol=1e-12)
+    assert np.isnan(found["trailing_quantile_250"][:250]).all()
+
+
+def test_the_mean_members_reproduce_the_study_s_baselines_of_the_squared_gap_and_the_return(
+    long: tuple[dict[str, np.ndarray], Bars],
+) -> None:
+    s, bars = long
+    gaps = members(bars, "gap", {"power": 2}, ("expanding_mean", "trailing_mean_22"))
+    g2 = s["ov"]
+    exp_g2 = [np.mean(g2[1:t]) for t in STUDY]
+    tr_g2 = [np.mean(g2[t - 22 : t]) for t in STUDY]
+    np.testing.assert_allclose(gaps["expanding_mean"][STUDY], every_horizon(exp_g2), rtol=1e-12)
+    np.testing.assert_allclose(gaps["trailing_mean_22"][STUDY], every_horizon(tr_g2), rtol=1e-12)
+    returns = members(bars, "log_return", {"span": "day"}, ("zero", "expanding_mean"))
+    exp_r = [np.mean(s["r"][1:t]) for t in STUDY]
+    np.testing.assert_array_equal(returns["zero"], np.zeros((LONG, len(HORIZONS))))
+    np.testing.assert_allclose(returns["expanding_mean"][STUDY], every_horizon(exp_r), rtol=1e-12)
+
+
+def test_the_rate_members_are_the_study_s_event_baselines_smoothed(
+    long: tuple[dict[str, np.ndarray], Bars],
+) -> None:
+    s, bars = long
+    event = {"direction": "down", "threshold": THRESHOLD, "from": "origin_close"}
+    found = members(
+        bars, "path_event", event, ("expanding_mean", "trailing_rate_250"), "probability"
+    )
+    target = targets.resolve(spec("path_event", event, "probability"))
+    y = targets.compute(target, bars).y
+    count = len(s["C"])
+    for column, h in enumerate(HORIZONS):
+        mae = np.full(count, np.nan)
+        for t in range(count - h):
+            mae[t] = 1 - np.min(s["L"][t + 1 : t + h + 1]) / s["C"][t]
+        e = np.where(np.isfinite(mae), (mae >= THRESHOLD).astype(float), np.nan)
+        np.testing.assert_array_equal(y[:, column], e)
+        assert 0 < np.nansum(e) < np.isfinite(e).sum()
+        for t in range(h + 30, count):
+            known = e[: t - h]
+            known = known[np.isfinite(known)]
+            b0 = known.mean()  # the study's B0, a raw share
+            assert found["expanding_mean"][t, column] == pytest.approx(
+                (b0 * len(known) + 0.5) / (len(known) + 1), rel=1e-12
+            )
+            recent = e[max(0, t - 250) : t - h]
+            recent = recent[np.isfinite(recent)]
+            if len(recent) < 50:
+                assert np.isnan(found["trailing_rate_250"][t, column])
+                continue
+            b1 = recent.mean()  # the study's B1
+            assert found["trailing_rate_250"][t, column] == pytest.approx(
+                (b1 * len(recent) + 0.5) / (len(recent) + 1), rel=1e-12
+            )
+
+
+def test_the_gaussian_reflection_is_the_study_s_formula_at_the_scale(
+    long: tuple[dict[str, np.ndarray], Bars],
+) -> None:
+    s, bars = long
+    event = {"direction": "down", "threshold": THRESHOLD, "from": "origin_close"}
+    found = members(bars, "path_event", event, ("reflection_gauss",), "probability")
+    rv, rvd = s["RV"], s["RVd"]
+    sigma = np.full(LONG, np.nan)
+    for t in range(5, LONG):
+        sigma[t] = math.sqrt((rv[t - 4 : t].sum() + rvd[t]) / 5)
+    bound = 0.5 / 501
+    for column, h in enumerate(HORIZONS):
+        # M5a: min(2Φ(ln(1 − thr) / √(h F̄)), 1), with σ̂² for the fitted F̄.
+        z = math.log(1 - THRESHOLD) / np.sqrt(h * sigma**2)
+        study = np.minimum(2 * 0.5 * (1.0 + np.vectorize(math.erf)(z / math.sqrt(2.0))), 1.0)
+        np.testing.assert_allclose(
+            found["reflection_gauss"][:, column], np.clip(study, bound, 1 - bound), rtol=1e-12
+        )
+    assert np.isnan(found["reflection_gauss"][:5]).all()
+    assert np.isfinite(found["reflection_gauss"][5:]).all()
