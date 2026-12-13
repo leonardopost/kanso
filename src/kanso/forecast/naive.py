@@ -66,8 +66,9 @@ score it, and a member the strongest would have been is lost to it.
 
 **Causal by construction.** A member's forecast at `t` reads history known by `τ_t`, today's
 partial and `σ̂_t` and nothing else, so over a panel cut at `τ_t` it is the same as over the whole
-(a property test holds every member to it). `NAIVE_HISTORY` sessions before an origin define every
-member there: the library's longest window, 500 known values, and the five sessions `σ̂` reads.
+(a property test holds every member to it). `NAIVE_HISTORY + h` sessions before an origin, none of
+them missing, define every member there at horizon `h`: the library's longest window, 500 known
+values, the five sessions `σ̂` reads, and the `h` sessions an outcome takes to become known.
 
 **Structural and scored eligibility.** `offered` is what a member's file admits of a target — its
 functional, support, quantity and shape, and a partial where it needs one — the same set on any
@@ -116,9 +117,10 @@ LIBRARY: Final = Path(__file__).resolve().parent / "library" / "naive"
 """One YAML file per member, named by its id."""
 
 NAIVE_HISTORY: Final = 505
-"""The sessions before an origin that define every member there: the library's longest window,
-500 known values, beside the five sessions `σ̂` reads, four completed and today's. A forecast
-hypothesis warms on at least `NAIVE_HISTORY + h_m` sessions."""
+"""With the `h` sessions an outcome takes to become known, the sessions before an origin that
+define every member there at horizon `h`: the library's longest window, 500 known values, beside
+the five sessions `σ̂` reads, four completed and today's. A forecast hypothesis warms on at least
+`NAIVE_HISTORY + h_m` sessions."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -149,9 +151,8 @@ class Strongest:
     """The strongest eligible member at each horizon and what the window made of every member.
 
     `members[j]` is `k*_h` at the `j`-th horizon and `normaliser[j]` its weighted loss `c_h`,
-    `None` and NaN where no member is eligible;
-    `losses[id][j]` is each member's weighted loss there, `None` where it is not eligible, and
-    `reasons[id][j]` why not, `None` where it is.
+    `None` and NaN where no member is eligible; `losses[id][j]` is each member's weighted loss
+    there, `None` where it is not eligible, and `reasons[id][j]` why not, `None` where it is.
     """
 
     members: tuple[str | None, ...]
@@ -274,10 +275,10 @@ def eligibility(
                 reasons.append(None)
                 continue
             first = days[int(origins[np.argmax(outside)])]
-            missing = np.isnan(forecast)
+            undefined = np.isnan(forecast)
             what = (
                 "undefined"
-                if missing[outside].all()
+                if undefined[outside].all()
                 else f"not finite or outside the {loss} loss's domain, {rule.domain},"
             )
             count = int(outside.sum())
