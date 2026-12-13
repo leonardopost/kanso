@@ -82,7 +82,10 @@ Anything found in use without a checkout goes to the issue tracker with `kanso d
   requests to the record, re-record its `[upcoming]` block, and append the published early
   closes up to the new `last` to the table. A span whose full days and early closes do not
   fall either side of that tenth is a change of method, argued in the pull request; the cut is
-  never moved to fit. `uv run pytest tests/data/catalog/test_closures.py` holds the table to
+  never moved to fit, and nor is the window. Its start, 13:15, was set on one session, as the
+  record says: 2026-11-27, the one early close measured since SPY's minutes began carrying the
+  trading after an early close's 13:00 bar, whose share read from 13:01 is above the tenth.
+  `uv run pytest tests/data/catalog/test_closures.py` holds the table to
   the record and to the exchanges' rule — the day after Thanksgiving, Christmas Eve and July 3,
   each where it is a session — in both directions, so an early close the rule does not name
   is added to the test's exceptions with the record's evidence for it.
