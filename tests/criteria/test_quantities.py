@@ -6,6 +6,7 @@ from datetime import date
 from math import acos, cos, pi, sqrt, tan
 from statistics import NormalDist
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -233,6 +234,58 @@ def test_the_allowance_is_at_least_one_and_finite(values: list[float]) -> None:
     factor = long_run_factor(values)
     assert factor >= 1.0
     assert factor < float("inf")
+
+
+def test_a_ladder_of_lags_reads_the_worst_of_them() -> None:
+    """1, 2, 3, 4 at a lag of one is 1.25 and at two 1 + 2 × (2/3 × 1.25 + 1/3 × −1.5) / 5 =
+    1.133…, so the ladder (1, 2) reads 1.25, its customary lag's; a lag past the series is held
+    to three, and the customary lag alone is the empty ladder to the last bit."""
+    assert long_run_factor([1.0, 2.0, 3.0, 4.0], (2,)) == pytest.approx(1 + 2 * (5 / 6 - 0.5) / 5)
+    assert long_run_factor([1.0, 2.0, 3.0, 4.0], (1, 2)) == long_run_factor([1.0, 2.0, 3.0, 4.0])
+    assert long_run_factor([1.0, 2.0, 3.0, 4.0], (50,)) == long_run_factor(
+        [1.0, 2.0, 3.0, 4.0], (3,)
+    )
+    tens = [float(i // 10 % 2) for i in range(122)]
+    assert long_run_factor(tens, (4,)) == long_run_factor(tens)
+    assert long_run_factor(tens, (4, 9)) == long_run_factor(tens, (9,)) > long_run_factor(tens)
+    assert long_run_factor([1.0, -1.0] * 50, (3, 10)) == 1.0, "never narrowed"
+    assert long_run_factor([3.0, 9.0], (1,)) == long_run_factor([2.0] * 9, (5,)) == 1.0
+
+
+@given(
+    st.lists(st.floats(-1e6, 1e6, allow_nan=False), min_size=3, max_size=60),
+    st.lists(st.integers(0, 80), min_size=1, max_size=4),
+)
+def test_a_ladder_reads_the_largest_factor_of_its_lags(
+    values: list[float], lags: list[int]
+) -> None:
+    assert long_run_factor(values, lags) == max(long_run_factor(values, (lag,)) for lag in lags)
+    assert long_run_factor(values, lags) >= 1.0
+
+
+def test_no_ladder_reads_the_customary_lag_as_before_ladders_existed() -> None:
+    """Three hundred and the first forty-four periods of an AR(1)-like series, and 1, 2, 3, 4:
+    the factors and fold variances read before a ladder could be named, to 1e-12."""
+    series = np.random.default_rng(5).standard_normal(300)
+    series[1:] += 0.7 * series[:-1]
+    factors = [
+        long_run_factor(series.tolist()),
+        long_run_factor(series[:44].tolist()),
+        long_run_factor([1.0, 2.0, 3.0, 4.0]),
+    ]
+    assert factors == pytest.approx([1.8683143612642956, 1.1965794137963732, 1.25], rel=1e-12)
+    assert variances_of_means(series.tolist(), [100, 120, 80]) == pytest.approx(
+        [0.025856769742206843, 0.021547308118505703, 0.03232096217775855], rel=1e-12
+    )
+
+
+def test_each_fold_mean_varies_at_the_ladder_s_worst_lag() -> None:
+    """A series that holds each value for ten periods, at the lags 2 and 9: its variance times
+    the factor at nine, over each fold's count."""
+    series = [float(i // 10 % 2) for i in range(122)]
+    spread = variance(series) * long_run_factor(series, (9,))
+    assert variances_of_means(series, [61, 61], (2, 9)) == pytest.approx([spread / 61] * 2)
+    assert variances_of_means(series, [61, 61]) == variances_of_means(series, [61, 61], ())
 
 
 def test_each_fold_mean_varies_by_the_window_s_dispersion_over_its_own_count() -> None:
