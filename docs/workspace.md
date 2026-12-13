@@ -1319,7 +1319,7 @@ forecast:                          # scope: adding or changing it clears `best`
     instrument: SOXL.ARCX          # in the universe; its bars are what every target is computed from
     quantity: realised_variance    # an id of the quantity catalogue, kanso/forecast/library/quantities/
     params: {grid: 5m, gap: true, span: day}
-  functional: mean                 # mean; a {quantile: τ} or a probability waits on forecast_calibration
+  functional: mean                 # mean; a {quantile: τ} or a probability is refused in this version
   horizons: [1, 2, 3, 4, 5]        # strictly increasing whole sessions, 1 to 10
   decision: {before_close: 10m}    # each origin's decision instant: the calendar's close less this
   panel:
@@ -1341,9 +1341,9 @@ is required of every file without the block and refused beside it. The warmup ho
 505 sessions — the naive library's longest window, 500 known values and the five sessions its
 scale reads — before the deepest horizon, so every naive is defined at every scored origin:
 510 at horizons to five, refused below that with the number to write. A `{quantile: τ}` or a
-`probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, which
-`forecast_calibration` is to guard, and this version does not ship that gate, so either is
-refused with the remedy of forecasting the mean.
+`probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, which need
+`forecast_calibration`, a gate this version does not ship, so either is refused with the remedy
+of forecasting the mean.
 
 A file those rules admit is refused anyway in this version (exit 3), with no remedy, by
 `kanso hyp validate` and `kanso hyp add`, and by `kanso classify` of a registered id whose file
