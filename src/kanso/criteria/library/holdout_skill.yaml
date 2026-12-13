@@ -1,0 +1,11 @@
+id: holdout_skill
+kind: gate
+stage: cert
+forecasts: only
+required: false
+required_for: [skill_squared, skill_qlike, skill_poisson, skill_pinball, skill_brier, skill_log]
+together: true
+meaningful_when: "Hold-out skill: worst widened p of Newey–West lags and bootstrap blocks off the atom z, passing at p <= max_p / m, m the family's size (1 if none). Noise passed 3.1% at 0.05."
+params: {max_p: float}
+ranges: {max_p: [0.001, 0.1]}
+impl: kanso.criteria.gates.forecast.holdout_skill

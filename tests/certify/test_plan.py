@@ -45,6 +45,7 @@ from kanso.models.mock import MockClient
 from kanso.research import records
 from kanso.schemas import (
     Card,
+    CertificationPlan,
     CriteriaItem,
     Hypothesis,
     ModelSpec,
@@ -1447,6 +1448,59 @@ def test_a_sharpe_s_invariants_require_entry_timing_from_the_first_plan() -> Non
     assert "entry_timing" not in told["required_gates"]
     assert not any("entry_timing" in rule for rule in told["rules"])
     assert "entry_timing" in {item["id"] for item in plan_module._toolbox(edge, 4)}
+
+
+def test_a_forecast_s_invariants_require_its_hold_out_at_its_family_s_level() -> None:
+    """Every skill is guarded by `holdout_skill`, so a forecast's plan carries it from the first
+    plan on; the rule says what it judges and the level the family the file declares divides
+    `max_p` to, and a file declaring none is told it judges at `max_p` itself."""
+    from tests.criteria.forecasts import FORECAST_HYPOTHESIS, make_forecast_hyp
+
+    objective = {"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}}
+    alone = make_forecast_hyp(objective=objective)
+    family = {**FORECAST_HYPOTHESIS["forecast"], "family": {"id": "rv_family", "size": 4}}
+    shared = make_forecast_hyp(objective=objective, forecast=family)
+
+    stated = plan_module._invariants(alone)
+    (rule,) = [rule for rule in stated["rules"] if rule.startswith("holdout_skill")]
+    assert "holdout_skill" in stated["required_gates"]
+    assert "skill_qlike" in rule and "may not be excluded" in rule
+    assert "declares no forecast family, so it judges at max_p itself" in rule
+    assert "drift" not in rule, "an absolute objective's reason is not a forecast's"
+    (told,) = [rule for rule in plan_module._invariants(shared)["rules"] if "holdout_skill" in rule]
+    assert "the forecast family rv_family of 4, so it judges at max_p / 4" in told
+
+
+def test_a_forecast_plan_pinned_without_its_hold_out_is_refused_with_the_way_out() -> None:
+    """The check `cert plan` and `cert run` hold a pinned plan to: one without `holdout_skill`,
+    or naming it without `max_p`, is not a plan this kanso can run, and the way out is to plan
+    again; the reader did not choose its values, so it is not told they are theirs."""
+    from tests.criteria.test_library import FORECAST_PLAN, forecasting
+
+    def pinned(gates: list[dict[str, Any]]) -> CertificationPlan:
+        return CertificationPlan.model_validate({**FORECAST_PLAN, "gates": gates})
+
+    without = pinned([gate for gate in FORECAST_PLAN["gates"] if gate["id"] != "holdout_skill"])
+    half = pinned(
+        [
+            {**gate, "params": {}} if gate["id"] == "holdout_skill" else gate
+            for gate in FORECAST_PLAN["gates"]
+        ]
+    )
+    for plan_pinned, problem in (
+        (without, "holdout_skill is required for skill_qlike"),
+        (half, "gates.holdout_skill.max_p"),
+    ):
+        with pytest.raises(ValidationError) as refused:
+            plan_module._refuse_unusable(plan_pinned, forecasting(), 4, 40)
+        assert "is not one this kanso can run" in refused.value.message
+        assert problem in refused.value.message
+        assert "yours" not in refused.value.message
+        assert (
+            refused.value.remedy
+            == f"run `kanso cert plan {plan_pinned.hyp_id} --replan` to plan again"
+        )
+    plan_module._refuse_unusable(pinned(FORECAST_PLAN["gates"]), forecasting(), 4, 40)
 
 
 def test_paper_forward_without_a_parameter_is_retried_and_one_pinned_so_refused(

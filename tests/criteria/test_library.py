@@ -153,7 +153,7 @@ def replacing(gate_id: str, **fields: Any) -> dict[str, Any]:
 
 def test_the_catalogue_is_the_shipped_yaml() -> None:
     items = catalogue()
-    assert len(items) == 50
+    assert len(items) == 51
     assert all(isinstance(item, CriteriaItem) for item in items.values())
     assert sum(1 for item in items.values() if item.kind == "objective") == 13
     assert sorted(criteria.objectives()) == sorted(
@@ -841,7 +841,7 @@ def test_an_absolute_objective_s_timing_is_told_from_its_exposure() -> None:
     guarded = {
         objective
         for item in items.values()
-        if item.required_for and item.stage == "cert"
+        if item.required_for and item.stage == "cert" and item.forecasts is None
         for objective in item.required_for
     }
     assert guarded == ABSOLUTE
@@ -1150,11 +1150,17 @@ FORECAST_PLAN: dict[str, Any] = plan(
             "params": {"min_probability": 0.95},
             "rationale": "forty forecasters behind a skill",
         },
+        {
+            "id": "holdout_skill",
+            "stage": "cert",
+            "params": {"max_p": 0.05},
+            "rationale": "the skill tested on the window it is judged on",
+        },
     ],
     excluded=[{"id": "overfit_probability", "reason": "too few trials kept a measurement"}],
 )
 """The demo plan for a forecast: no order to replay, no trade to resample, no edge to deflate;
-its skill's correction in their place."""
+its skill's correction and its hold-out test in their place."""
 
 
 def forecasting(**overrides: Any) -> Any:
@@ -1293,6 +1299,17 @@ def test_a_quantile_s_or_a_probability_s_skill_is_scored_beside_its_calibration(
     assert calibrating.ranges == {"min_p": (0.001, 0.2), "max_gap": (0.0, 0.5)}
 
 
+def test_every_skill_is_certified_on_its_hold_out() -> None:
+    """Every objective that scores a forecast is guarded by the cert gate that tests the skill
+    on the window it is judged on, with `max_p` set."""
+    items = catalogue()
+    for objective in lib.forecast_objectives():
+        assert lib.required_cert_gates(objective) == ("holdout_skill",)
+    held = items["holdout_skill"]
+    assert (held.stage, held.forecasts, held.together, held.reads) == ("cert", "only", True, None)
+    assert held.ranges == {"max_p": (0.001, 0.1)}
+
+
 def test_the_floor_under_each_horizon_is_the_planner_s_to_ask_for() -> None:
     floor = catalogue()["horizon_floor"]
     assert (floor.stage, floor.forecasts, floor.together, floor.required_for) == (
@@ -1302,6 +1319,59 @@ def test_the_floor_under_each_horizon_is_the_planner_s_to_ask_for() -> None:
         None,
     )
     assert floor.ranges == {"min_skill": (-0.5, 0.5), "k_se": (0.0, 3.0)}
+
+
+def forecast_plan_gates() -> list[str]:
+    """Every gate a forecast's plan must carry, read from the toolbox: each structural invariant
+    a forecast is offered and each cert gate its objective is guarded by."""
+    hyp = forecasting()
+    assert hyp.objective is not None
+    offered = lib.plannable_for(hyp)
+    return sorted(
+        {
+            *(gate_id for gate_id, item in offered.items() if item.required),
+            *(gate for gate in lib.required_cert_gates(hyp.objective.id) if gate in offered),
+        }
+    )
+
+
+def test_a_forecast_s_plan_is_held_to_publication_lag_and_its_hold_out_among_others() -> None:
+    assert {"holdout_skill", "publication_lag", "forward_holdout"} <= set(forecast_plan_gates())
+
+
+@pytest.mark.parametrize("gate_id", forecast_plan_gates())
+def test_a_forecast_plan_missing_a_gate_it_must_carry_is_refused(gate_id: str) -> None:
+    """Read from the toolbox, so a gate a later version requires of a forecast is held here
+    without anyone listing it: the planner's own check refuses the plan, a plan pinned without
+    it is refused as one this kanso cannot run, and excluding it is refused too."""
+    bare = plan(
+        gates=[gate for gate in FORECAST_PLAN["gates"] if gate["id"] != gate_id],
+        excluded=FORECAST_PLAN["excluded"],
+    )
+    with pytest.raises(ValidationError, match=rf"gates: {gate_id} (is a structural|is required)"):
+        validate_plan(bare, forecasting(), FOLDS)
+    pinned = CertificationPlan.model_validate(bare)
+    problems = lib.plan_complaints(pinned.gates, pinned.excluded, forecasting(), FOLDS, 40)
+    assert any(problem.startswith(f"gates: {gate_id} ") for problem in problems)
+    left = plan(
+        gates=bare["gates"],
+        excluded=[*FORECAST_PLAN["excluded"], {"id": gate_id, "reason": "not wanted"}],
+    )
+    with pytest.raises(ValidationError, match=rf"excluded\.{gate_id}: is required"):
+        validate_plan(left, forecasting(), FOLDS)
+
+
+def test_a_forecast_plan_naming_its_hold_out_without_max_p_is_refused() -> None:
+    """A guard named with half its rule — here none of it — judges nothing and a skip passes."""
+    half = plan(
+        gates=[
+            {**gate, "params": {}} if gate["id"] == "holdout_skill" else gate
+            for gate in FORECAST_PLAN["gates"]
+        ],
+        excluded=FORECAST_PLAN["excluded"],
+    )
+    with pytest.raises(ValidationError, match=r"gates\.holdout_skill\.max_p"):
+        validate_plan(half, forecasting(), FOLDS)
 
 
 def a_forecast_context(params: dict[str, Any], lane: Path) -> Any:
@@ -1352,6 +1422,7 @@ def test_no_gate_that_claims_forecasts_skips_one(tmp_path: Path) -> None:
         "deflated_skill",
         "embargoed_window",
         "forecast_calibration",
+        "holdout_skill",
         "horizon_floor",
         "overfit_probability",
         "param_plateau",

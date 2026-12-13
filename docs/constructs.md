@@ -621,7 +621,10 @@ errors persist past it up to 11.25% of windows at a `min_p` of 0.05, where the l
 most 5.75% — and it has little power against a five per cent quantile's miscalibration: off by
 a relative 0.2 under a `max_gap` of 0.1, such a quantile passed half the time
 (`kanso.criteria.calibration`). `horizon_floor`, a card gate the planner or the classifier may
-name, holds each horizon's skill, less `k_se` of its own errors, to `min_skill`.
+name, holds each horizon's skill, less `k_se` of its own errors, to `min_skill`. And every plan
+for a forecast carries `holdout_skill` with `max_p` set, which tests the skill on the window it
+is judged on and passes at `max_p` over the size of the forecast family the hypothesis declares,
+one where it declares none (`docs/concepts.md`).
 
 No file reaches these objectives in this version: validation refuses a `forecast` block
 (`docs/workspace.md`).

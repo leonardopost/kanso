@@ -1867,8 +1867,9 @@ Both are evaluated, yours first, and a gate you require is not reprised by a mod
 it too. A card gate the toolbox declares `required_for` the objective — `edge_per_trade` on a
 contribution, `forecast_calibration` on a quantile's or a probability's skill — must be in one
 of them with every parameter set, and either list satisfies it. A cert gate declared
-`required_for` it — `entry_timing` on a contribution or a Sharpe — is in neither: every
-certification plan for the hypothesis carries it (*Certification*). See `docs/workspace.md`.
+`required_for` it — `entry_timing` on a contribution or a Sharpe, `holdout_skill` on every skill
+— is in neither: every certification plan for the hypothesis carries it (*Certification*). See
+`docs/workspace.md`.
 
 **A gate added clears the best.** A best is only as good as the gates it was kept under, so a
 re-pin whose card gates name one the held pin did not — or name one at other parameters —
@@ -3232,6 +3233,28 @@ The `cert run --sha` route is closed the same way. A card scored on `wf_contribu
 `wf_sharpe_net` before a re-pin to an objective the gate does not guard is judged on its own
 objective, so a plan made for the new one, which rightly leaves the gate out, is refused for it
 (exit 2), naming the gate, at any number of cards, with certifying the best as the remedy.
+
+**A forecast's skill is tested on its hold-out, from the first plan.** A skill's search
+correction reads the research window; nothing in it says the skill is there on the window the
+certificate is judged on. So `holdout_skill` is declared `required_for` all six `skill_*`
+objectives, and every plan for a forecast includes it with `max_p` set — refused by the planner's
+own check, and again by `cert plan` and `cert run` on a plan already pinned, with `kanso cert
+plan ID --replan` as the way out — while `max_p`, in `[0.001, 0.1]`, is the planner's. It reads
+the certification window's answers and the reference they are scored against, takes the atom
+`z` — at each scored origin the mean over the horizons of the loss differential against the
+strongest naive over that naive's window loss, a Diebold–Mariano reading, never the linearised
+atom a deflation resamples, which passes more noise on a short window — and judges it by the
+worst of a ladder of p's: a Newey–West p at each lag of the skill's ladder and a stationary
+bootstrap-t p at blocks of the cube root of the origins, twice and four times it, every entry
+widened for persistence (`kanso.criteria.calibration`). It passes where that p is at most
+`max_p / m`, `m` the `size` of the forecast `family` the hypothesis declares and one where it
+declares none: a family's forecasts share one level on one hold-out, and how many questions it
+asks is the operator's statement. Over 150 to 250 hold-out origins at horizons one to five,
+through the gate, forecasters no better than their naive passed 3.1% of 1,000 windows at a
+`max_p` of 0.05 and 0.8% over a family of five, judged at 0.01. It judges at that level at every
+look the lineage takes at the window; what the level bounds across the looks is shown beside
+them (`kanso.certify.looks`) and never applied. A card gate, `horizon_floor`, holds each
+horizon's skill to a floor where the planner or the classifier asks for it.
 
 **A stall certifies only a best whose research gates pass on research data.** Seven cert gates
 say `reads: research` in their library files: the four corrections — `deflated_skill`, which

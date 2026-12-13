@@ -1343,7 +1343,9 @@ scale reads — before the deepest horizon, so every naive is defined at every s
 `probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, and a file scored
 on one carries `forecast_calibration` with `min_p` and `max_gap` both set, in `constraints` or
 `required_constraints`: `kanso classify` sends an answer back without it, and validation
-refuses it missing (`docs/constructs.md`).
+refuses it missing (`docs/constructs.md`). The `family`, where stated, is the forecast family
+the hypothesis is one of and how many it holds, and `holdout_skill` judges its hold-out at the
+plan's `max_p` divided by that size (`docs/concepts.md`).
 
 A file those rules admit is refused anyway in this version (exit 3), with no remedy, by
 `kanso hyp validate` and `kanso hyp add`, and by `kanso classify` of a registered id whose file

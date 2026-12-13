@@ -1,5 +1,5 @@
 """The gates that judge a forecast alone: the search correction for its skill, the check of its
-calibration, and the floor under each horizon's skill.
+calibration, the floor under each horizon's skill, and the test of its skill on the hold-out.
 
 **`deflated_skill`** prices the search behind a forecaster's research skill as the other
 deflation gates price theirs: its t — the skill over its error, both the objective's own
@@ -45,6 +45,22 @@ floor: `S_h − k_se · SE_h ≥ min_skill` at every horizon, `SE_h` read off th
 influence `(d_th − S_h L(y_th, b_th)) / c_h` (`skill.Scored.influences`) under the objective's
 fold weights and over the same ladder of lags. The objective averages its horizons with equal
 weights, and this is the guard against the average hiding a horizon worse than its naive.
+
+**`holdout_skill`**, a cert gate, tests the skill on the window it is judged on — the
+certification window, whose answers and reference certification hands it (`GateContext.forecast`)
+— by the worst of a ladder of p's (`kanso.criteria.calibration.holdout`): a Newey–West p at each
+lag of the skill's ladder over the hold-out's origins and a stationary bootstrap-t p at each
+block of `blocks`, every entry widened for persistence, all read off the atom `z` — a
+Diebold–Mariano test of the loss differentials — and never off the linearised atom a search's
+deflation resamples, which passes more noise on a short window of heavy-tailed differentials.
+It passes where that p is at most `max_p / m`, `m` the size of the forecast family the
+hypothesis declares, one where it declares none: a family of forecasts is judged at a level the
+family shares, the operator's statement of how many questions it asks of one hold-out. It is
+declared `required_for` every skill objective, so every forecast plan carries it with `max_p`
+set (`kanso.criteria.library.plan_complaints`). It judges at that level at every look the
+lineage takes at the window (`kanso.certify.looks`), and copies the look into its evidence where
+its caller counted one; the bound across looks is shown beside them and never applied. Its size
+is what `kanso.criteria.calibration` states the suite measures, and nothing more.
 """
 
 from __future__ import annotations
@@ -73,8 +89,8 @@ from kanso.criteria.gates import (
     priced,
     robust_variance,
 )
-from kanso.criteria.reality import Checked, block_length
-from kanso.criteria.skill import REGISTRY, Scored, error, score
+from kanso.criteria.reality import RESAMPLES, Checked, block_length, seed_of
+from kanso.criteria.skill import REGISTRY, STATISTIC, Scored, error, score
 from kanso.errors import ValidationError
 from kanso.forecast.targets import resolve
 from kanso.schemas import GateResult
@@ -226,7 +242,7 @@ deflated_skill: Final[Gate] = _DeflatedSkill()
 """What the toolbox entry `deflated_skill` resolves to."""
 
 
-# --- the card's calibration and each horizon's floor ------------------------------------------
+# --- the card's calibration, each horizon's floor, and the hold-out ----------------------------
 
 
 def _scored(ctx: GateContext) -> tuple[ForecastReading, Scored] | str:
@@ -364,8 +380,75 @@ class _HorizonFloor:
         )
 
 
+class _HoldoutSkill:
+    """The skill on the window judged, by the worst widened p of a ladder, at `max_p` over the
+    family's size (module docstring)."""
+
+    id: ClassVar[str] = "holdout_skill"
+
+    def evaluate(self, ctx: GateContext) -> GateResult:
+        found = self._judge(ctx)
+        if ctx.looks is None:
+            return found
+        counted = {
+            "look": ctx.looks.look,
+            "looks": ctx.looks.looks,
+            "lineage": list(ctx.looks.lineage),
+        }
+        return found.model_copy(update={"evidence": {**found.evidence, **counted}})
+
+    def _judge(self, ctx: GateContext) -> GateResult:
+        """The verdict, or the skip, before the look is copied in."""
+        max_p = number(ctx, "max_p")
+        if max_p is None:
+            return skipped(self.id, "no max_p was chosen, so no hold-out test was made")
+        read = _scored(ctx)
+        if isinstance(read, str):
+            return skipped(self.id, read)
+        reading, scored = read
+        assert ctx.hyp.forecast is not None  # `_scored` reads no forecast without the block
+        family = ctx.hyp.forecast.family
+        size = 1 if family is None else family.size
+        level = max_p / size
+        lags = scored.grid.lags
+        drawn = blocks(len(scored.z))
+        seed = seed_of((ctx.strategy_sha, reading.run.reference_sha), STATISTIC, RESAMPLES, 0)
+        held = calibration.holdout(scored.z, scored.grid, lags, drawn, seed)
+        worst = max(held.entries, key=lambda entry: entry.p)
+        return verdict(
+            self.id,
+            held.p <= level,
+            {
+                "skill": held.skill,
+                "standard_error": held.error,
+                "p": held.p,
+                "max_p": max_p,
+                "family": None if family is None else family.id,
+                "family_size": size,
+                "level": level,
+                "origins": len(scored.z),
+                "lags": list(lags),
+                "blocks": list(drawn),
+                "seed": f"{seed:016x}",
+                "worst": {"kind": worst.kind, "length": worst.length},
+                "entries": [
+                    {
+                        "kind": entry.kind,
+                        "length": entry.length,
+                        "factor": entry.factor,
+                        "p": entry.p,
+                    }
+                    for entry in held.entries
+                ],
+            },
+        )
+
+
 forecast_calibration: Final[Gate] = _ForecastCalibration()
 """What the toolbox entry `forecast_calibration` resolves to."""
 
 horizon_floor: Final[Gate] = _HorizonFloor()
 """What the toolbox entry `horizon_floor` resolves to."""
+
+holdout_skill: Final[Gate] = _HoldoutSkill()
+"""What the toolbox entry `holdout_skill` resolves to."""
