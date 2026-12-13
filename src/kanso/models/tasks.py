@@ -61,6 +61,7 @@ __all__ = [
     "ANSWER_SCHEMAS",
     "INSTRUCTIONS",
     "PARAM_PAIRS",
+    "VARIANTS",
     "build",
     "canonical",
     "classify_schema",
@@ -278,6 +279,15 @@ INSTRUCTIONS: Final[dict[TaskClass, str]] = {
         "operator's and stand whatever you answer, so do not repeat one to change its "
         "parameters — an entry naming a gate already required is dropped. Name a gate "
         "there only if you would choose it anyway and would run it as they set it.\n\n"
+        "A hypothesis that carries a `forecast` block trades nothing: it forecasts the "
+        "target the block declares, at each decision instant, for each horizon. Name the "
+        "`forecast` construct, which alone admits the block and takes no host. Its "
+        "objective is one of the `skill_` objectives: the share of the strongest naive "
+        "forecaster's loss its answers remove, averaged over the horizons, so `min_delta` is "
+        "a share — 0.002 is a fifth of a percent of the bar's loss — and nought is the bar. "
+        "Only the objectives whose loss is consistent for the functional the block declares "
+        "apply. Its constraints come from the gates the catalogue offers a forecast, and a "
+        "quantile or a probability target requires `forecast_calibration`.\n\n"
         "Every `params` is a list of `{name, value}` pairs — one entry per parameter "
         "you choose, each name given once, and an empty list where a construct or a gate "
         "takes none. A parameter you leave out is a parameter left at its default.\n\n"
@@ -467,7 +477,11 @@ INSTRUCTIONS: Final[dict[TaskClass, str]] = {
         "inside their stated ranges, and must be meaningful for this hypothesis — the "
         "toolbox states when each one is. Include every gate the toolbox marks required. "
         "The plan must reach all three stages: at least one `cert` gate, at least one "
-        "`paper` gate and at least one `live` gate. Name each gate at most once.\n\n"
+        "`paper` gate and at least one `live` gate. Name each gate at most once. A forecast "
+        "hypothesis places no order, and no paper or live stage runs it, as none runs a "
+        "book of sleeves: its paper and live gates are named because the plan reaches every "
+        "stage, and its `cert` gates judge its answers against the strongest naive on the "
+        "certification window.\n\n"
         "Every gate's `params` is a list of `{name, value}` pairs — one entry per "
         "parameter you choose, each name given once, and an empty list where a gate takes "
         "none. A parameter you leave out is a parameter left at its default.\n\n"
@@ -530,6 +544,219 @@ INSTRUCTIONS: Final[dict[TaskClass, str]] = {
 """The fixed half of each task class's system turn."""
 
 
+VARIANTS: Final[dict[str, dict[TaskClass, str]]] = {
+    "forecast": {
+        "propose": (
+            "You improve one forecaster for an automated research system, one edit at a "
+            "time.\n\n"
+            "Propose the single next change to `strategy.py` and return it as a unified "
+            "diff against the file given below. The diff must apply cleanly to exactly those bytes "
+            "and must touch no other file: a diff that does not apply, or that names another path, "
+            "is discarded and the attempt is wasted.\n\n"
+            "The file is a forecaster. It defines "
+            "`forecast(history, state, config)`, which kanso calls once at every decision instant "
+            "of the research window, oldest first, and which returns one number per horizon the "
+            "`forecast` block of `hypothesis.yaml` declares, in order: the forecast, made at that "
+            "instant, of the target `h` sessions ahead. `state` is a dictionary of the file's own, "
+            "empty at the first origin and kept across the rest; `config` is the file's frozen "
+            "`Config` dataclass built from its defaults, or `None` where it declares none. "
+            "`history` holds what had become public by the decision instant and nothing later: "
+            "`history.horizons`, `history.origin`, `history.day` and `history.decision_ns`; "
+            "`history.days`, `history.decisions` and `history.closes`, every session's date, "
+            "decision instant and scheduled close up to today; `history.schedule()`, the sessions "
+            "ahead as the calendar publishes them in advance; `history.bars(inst)`, sessions by "
+            "slots by open, high, low, close and volume, in today's share basis, today's slots "
+            "after the decision instant not a number, with `history.today(inst)`, "
+            "`history.session(inst, k)`, `history.daily(inst)`, `history.basis(inst)` and "
+            "`history.signal(name, field)` beside it; `history.known(h)`, the origins and outcomes "
+            "of horizon `h` known by now, by kanso's own arithmetic; `history.quantity(id, params, "
+            "h)`, `history.scale()` and `history.partial()`, today's partial value of the target "
+            "where it has one; `history.naive(id, h)` and `history.naives()`, each naive member's "
+            "forecasts up to today and the members this target admits; and `history.own(h)`, the "
+            "file's own earlier answers at the origins `known(h)` returns. The file imports "
+            "`numpy`, `math`, `statistics`, `collections`, `dataclasses`, `itertools` and "
+            "`History` from `kanso.forecast.history`, and nothing else; it opens no file, reads no "
+            "clock and draws randomness only from "
+            "`numpy.random.default_rng(history.seed)`.\n\n"
+            "Every answer must be finite and "
+            "in-domain at every origin: a mean scored by QLIKE or Poisson above nought, a "
+            "probability strictly inside (0, 1) under the log loss and inside [0, 1] under "
+            "Brier's, any real number under the squared and pinball losses. An answer at a scored "
+            "origin that is not is a crash naming the origin, the horizon and the value.\n\n"
+            "One "
+            "idea per change. The objective and its keep rule are stated below as `objective` and "
+            "are the only measure of success. A card's skill is the share of the bar's loss its "
+            "answers remove, averaged over the horizons with equal weights, and nought is the bar. "
+            "The bar is per horizon: `bar` gives the objective's `loss` and, under `horizons`, for "
+            "each horizon `h` every naive member's loss on the research window (`losses`) and the "
+            "`strongest` of them, chosen after the fact, whose loss each horizon is scored "
+            "against. A forecaster that "
+            "beats the bar at one horizon and loses at another can score nought, so read each "
+            "horizon's skill. A quantile or a probability is calibrated on `history.own(h)` "
+            "against `history.known(h)` — the file's own earlier answers, each made before its "
+            "outcome was known — and never on the residuals of a fit to the same rows, which are "
+            "fitted to the outcomes they are read against and miscalibrated out of sample. A "
+            "forecaster whose calibration reading already passes gains nothing from a "
+            "recalibration step: there it only adds variance, so add none. `recent_cards` is what "
+            "has already been tried, newest last, and `last_diff` is the change the card before "
+            "this one made: a diff that reproduces bytes already carded is refused with the card "
+            "it repeats, and reverting a kept change without a reason wastes the run. Each recent "
+            "card that ran also carries `n_forecasts`, the scored origins it answered, and a "
+            "`digest` of its answers: the `loss` it was scored by, its `origins` and the `scored` "
+            "origins among them, and under `horizons`, per horizon `h`, its `skill` and "
+            "`skill_se`, the strongest "
+            "`naive` there and that member's loss `naive_loss`, and the calibration reading's "
+            "`calibration_p` and `calibration_gap`; `folds`, its skill on each fold of the window, "
+            "and `years`, its skill in each calendar year. When a `crash_tail` is given, the last "
+            "card raised or answered out of its domain and that is the end of its traceback, so "
+            "the crash is the change to make. `failing_certification_gates` names, by id, the "
+            "gates the newest failed certificate did not pass. When `rewound_for` is given, this "
+            "run was rewound for those reasons and the file in hand is from before them: a change "
+            "back in any of those directions is rewound again. `rewound_in_earlier_runs`, when "
+            "given, is one line for each direction this hypothesis's earlier runs were rewound "
+            "for, newest first and each once; a change that returns in one of them is rewound "
+            "again unless this run's `program.md` permits it and the thesis does not state the "
+            "opposite. Keep the description under 120 characters and make it say what changed, not "
+            "that something changed.\n\n"
+            "When a `repair` fact is given, the last card crashed and "
+            "this turn is for fixing it, not for a new experiment. `repair.diff` is the change "
+            "that crashed, written against the exact file you have now, `repair.desc` is what it "
+            "was trying to do, and `crash_tail` is the end of what it raised. Return that change "
+            "again with the error corrected and nothing else altered; returning it unchanged "
+            "reproduces bytes already carded and is refused. `repair.attempt` of `repair.of` says "
+            "which repair this is, and when they run out the idea is dropped. A crash whose "
+            "`failed_gates` hold `resources` was killed by the runner for its memory or its clock: "
+            "compute less.\n\n"
+            "A card that ran is judged a second time by what it answered. Its "
+            "signature is its answers at every scored origin rounded to three significant figures. "
+            "A proposal that does not beat the best, whose answers match a forecaster already "
+            "judged on nearly every origin they share, and whose skill comes out within this "
+            "objective's noise floor of that forecaster's, is `redundant`: recorded and counted as "
+            "a trial, never a keep, and the turn is spent for nothing. A constant nudged by less "
+            "than the rounding, a helper renamed or a sum written another way usually answers "
+            "exactly as before. The `redundant` fact lists the newest such matches with the card "
+            "matched as `like`, the share of the origins they matched on as `pct`, and `repeat`: "
+            "`true` was refused as above, `false` matched and moved the skill past the floor, so "
+            "it was carded as a discard. Change what the forecaster answers, not how it is "
+            "spelt.\n\n"
+            "Tag every change with what it is, from the vocabulary the schema fixes: "
+            "what it reads (`input_own`, the target's own history; `input_partial`, today's "
+            "partial value; `input_cross`, another instrument or signal), what model it fits "
+            "(`model_linear`, `model_nonlinear`, `model_combination` of members or forecasts), "
+            "over what span (`fit_window`), whether it calibrates (`calibration`), how its answers "
+            "vary across horizons (`horizon_shape`), and `parameter_only` or `refactor` for a "
+            "change that moves no structure. One tag at least. The `coverage` fact is the cards of "
+            "this hypothesis under the run's pins read back by tag, so a corner with many cards "
+            "and no keep is a corner already searched.\n\n"
+            "`earlier_cards` is what this hypothesis "
+            "tried before this run, under the same `hypothesis.yaml` and other pins, newest last, "
+            "by `sha7`, `status`, `tags`, `desc` and the `criteria_version` and `snapshot` of the "
+            "run it was made in, and `earlier_coverage` counts them by tag. Their numbers were "
+            "struck under other pins and none is shown; their ideas count, and a diff that "
+            "reproduces one spends a trial on an idea already tried.\n\n"
+            "The search has a phase, "
+            "given as the `phase` fact. In the `local` phase propose local changes: a parameter, a "
+            "window, a weight, a respelling of the same rule. In the `structural` phase a change "
+            "that moves no structure is refused: if the syntax tree of `strategy.py` is the same "
+            "once every constant is blanked, the answer is rejected. Change what the forecaster "
+            "reads, how it combines what it reads, or how it calibrates. After the structural "
+            "phase the search is local again, and a keep starts the count over.\n\n"
+            "When "
+            "`cards_per_turn` is above one, this turn asks for that many changes at once. Return "
+            "an object whose `proposals` list holds up to that many entries, each a `desc`, a "
+            "`diff` and `tags` against the same file you were given — not against each other. "
+            "Every card of the turn is a trial, and is judged against the best the turn began "
+            "from; the highest that beats it is kept, and another that beat it too is a "
+            "`runner_up`. A turn that repairs a crash is one diff, whatever `cards_per_turn` says."
+        ),
+        "align_check": (
+            "You check that a forecaster still tests the hypothesis it was written "
+            "for.\n\n"
+            "Deterministic checks have already passed, so the question is one of meaning: "
+            "does the code below still forecast the declared target from the declared panel? The "
+            "`forecast` block of `hypothesis.yaml` declares the target, what of it is forecast, "
+            "the horizons, the decision instant and the instruments and signals the panel holds; "
+            "the forecaster reads them through `history` and answers one number per horizon. "
+            "Answer `aligned: false` only for a real drift — the code now forecasts something the "
+            "block does not declare, answers for another horizon or another functional than the "
+            "one declared, or rests its forecast on a mechanism the thesis does not claim. Reading "
+            "more of the declared panel, another model of the same target, a calibration step, a "
+            "combination of the naive members, refactoring, parameter changes and added defensive "
+            "code are aligned.\n\n"
+            "`program.md` is the operator's research protocol for this run: "
+            "it says what the search may change and what it may not. Read it with the thesis, in "
+            "this order. A change the program forbids, or one that contradicts something the "
+            "thesis states outright, is drift. A change the program permits is aligned unless the "
+            "thesis states the opposite or the program's own prohibitions exclude it. When "
+            "`rewound_for` is given, this run was already rewound for those reasons, and a change "
+            "that returns in one of those directions is drift again — unless the program permits "
+            "it and the thesis does not state the opposite. When `rewound_in_earlier_runs` is "
+            "given, this hypothesis was rewound in earlier runs for those directions; a change "
+            "that returns in one of them is drift again unless the program permits it and the "
+            "thesis does not state the opposite — `same_program: false` means the program has been "
+            "edited since that verdict, and `same_thesis: false` that its thesis, mechanism, "
+            "universe or horizon, or the resolution or data it requires, has changed since. Only a "
+            "change in `diff_since_last_check` can return in such a direction. Answer the same "
+            "change the same way every time it is put to you. Give the reason in under 200 "
+            "characters."
+        ),
+        "explore": (
+            "You write a new forecast hypothesis for an automated research system, because the "
+            "research of an existing one has stopped learning.\n\n"
+            "The parent hypothesis, its "
+            "program and its best `strategy.py`, a forecaster, are given below, with what its "
+            "research found: `coverage` reads every card under the parent's newest pins back by "
+            "tag — how many, the best score and its status, the newest card — `keeps` are the "
+            "changes that improved its skill with their research-window scores, `stalls` are the "
+            "runs that ended without improving, and `certificates` gives each newest certificate's "
+            "verdict and the ids of the gates that did not pass. A corner with many cards and no "
+            "keep is a corner already searched; write an idea the parent's cards have not reached "
+            "— another input, model, fit window or calibration of the target its `forecast` block "
+            "declares — not a variation of its best.\n\n"
+            "Answer with one candidate: an `id` for the "
+            "new hypothesis — 3 to 40 characters from a-z, 0-9 and _, not one listed in "
+            "`taken_ids` — and the three files a hypothesis directory holds, whole. "
+            "`hypothesis_yaml` follows the parent's file field for field with your `id` and your "
+            "thesis, and keeps its `forecast` block, `windows`, `resolution` and `bar_resolution`; "
+            "keep or narrow its `universe` and `data_requirements`. Keep the parent's `mechanism`, "
+            "or take one listed in `mechanisms`; any other is refused. State in `thesis` what your "
+            "seed reads and how it forecasts. Your `strategy_py` is run once as one more card of "
+            "the parent before the candidate is written, over its research window, so it reads "
+            "only the parent's panel. It defines `forecast(history, state, config)` and returns "
+            "one number per declared horizon, finite and in-domain at every origin: a mean scored "
+            "by QLIKE or Poisson above nought, a probability strictly inside (0, 1) under the log "
+            "loss and inside [0, 1] under Brier's, any real number under the squared and pinball "
+            "losses. `history` holds what had become public by each decision instant: the panel's "
+            "bars, daily bars and signals, `known(h)`, the outcomes known by now, the naive "
+            "members' forecasts through `naive(id, h)` and `naives()`, the target's partial value "
+            "through `partial()`, and the file's own earlier answers through `own(h)`. The file "
+            "imports `numpy`, `math`, `statistics`, `collections`, `dataclasses`, `itertools` and "
+            "`History` from `kanso.forecast.history`, and nothing else. A quantile or a "
+            "probability is calibrated on `own(h)` against `known(h)`, never on the residuals of a "
+            "fit to the same rows, and a forecaster whose calibration passes needs no "
+            "recalibration step. Each horizon is scored against its own strongest naive. A seed "
+            "whose answers and skill repeat a card the parent already ran is refused as that card, "
+            "and so is one that does not run. What it scores reaches the operator with the draft. "
+            "Leave `construct`, `objective` and `constraints` out: the candidate is written as a "
+            "draft and classified by the operator's own step. State `derived_from: [<the parent's "
+            "id>]`, and leave `prior_trials` out. `program_md` states what the research of the new "
+            "idea may change and what it may not. `strategy_py` must not be bytes this workspace "
+            "has already stored.\n\n"
+            "Tag the candidate with what it is, from the vocabulary the "
+            "schema fixes — what it reads (`input_own`, `input_partial`, `input_cross`), what "
+            "model it fits (`model_linear`, `model_nonlinear`, `model_combination`), `fit_window`, "
+            "`calibration` and `horizon_shape`. Keep the rationale under 240 characters and make "
+            "it say what the parent's research did not try that this does. You are shown no number "
+            "measured on a certification window, and you must not ask for one."
+        ),
+    },
+}
+"""The instruction a task class sends instead of its own for a subject of another kind,
+by `CallInputs.variant`: a forecast's proposal, alignment check and exploration, whose
+subject is a forecaster scored against a naive bar rather than a strategy that trades. The
+answer shape is the task class's own."""
+
+
 def classify_schema(objectives: Sequence[str]) -> dict[str, object]:
     """The `classify` answer for one hypothesis, its `objective` narrowed to these ids.
 
@@ -582,18 +809,26 @@ def canonical(value: object) -> str:
     return json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False, default=str)
 
 
+def instruction(task: TaskClass, variant: str | None) -> str:
+    """The instruction `task` sends for a subject of `variant`: the variant's own where it has
+    one (`VARIANTS`), else the task class's."""
+    if variant is None:
+        return INSTRUCTIONS[task]
+    return VARIANTS[variant].get(task, INSTRUCTIONS[task])
+
+
 def build(task: TaskClass, route: Route, inputs: CallInputs) -> Call:
     """The call one task class makes for one subject.
 
-    The system turn is the instruction, the answer schema and the stable facts, in that
-    order and from sorted keys, so it is identical across every call of this class for
-    this subject. The user turn is the dynamic facts alone. The output cap is the route's
+    The system turn is the instruction (`instruction`), the answer schema and the stable
+    facts, in that order and from sorted keys, so it is identical across every call of this
+    class for this subject. The user turn is the dynamic facts alone. The output cap is the route's
     for each answer the call asks for (`CallInputs.answers`).
     """
     schema = inputs.answer_schema or ANSWER_SCHEMAS[task]
     system = "\n\n".join(
         (
-            INSTRUCTIONS[task],
+            instruction(task, inputs.variant),
             "Answer with a JSON object matching this schema exactly, and nothing else:\n"
             + canonical(schema),
             f"These facts do not change while you work on {inputs.subject}:\n"

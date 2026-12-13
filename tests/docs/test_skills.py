@@ -89,7 +89,7 @@ def test_the_hypothesis_skill_reads_a_draft_s_seed_beside_the_parent_s_best_and_
     assert "`B` is `parent_best`" in text and "`T` is `inherited_trials`" in text
     assert "which every result it reaches is priced against" not in text
     assert (
-        "the cards of the families its `derived_from` names that ran and traded, plus the "
+        "the cards of the families its `derived_from` names that ran and acted, plus the "
         "settings their `prior_trials` grids declared"
     ) in text
     assert "`kanso inbox` prints the whole rationale beneath the entry" in text

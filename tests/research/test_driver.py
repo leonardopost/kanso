@@ -21,10 +21,12 @@ from kanso.config import ResearchConfig
 from kanso.errors import PreconditionError
 from kanso.hyp import STRATEGY_FILE
 from kanso.models import INSTRUCTIONS, Call, reset_mock, spend
+from kanso.models.tasks import VARIANTS
 from kanso.research import align, driver, lanes, records, scheduler
 from kanso.research import diff as diffs
 from kanso.research import loop as research_loop
-from kanso.schemas import CardDigest, Commands, RunRecord
+from kanso.schemas import CardDigest, Commands, ForecastDigest, RunRecord
+from kanso.schemas.forecast import ForecastHorizon
 from kanso.schemas.models import ROUTING_DEFAULTS
 from kanso.state import StateStore
 from kanso.workspace import Workspace
@@ -577,7 +579,11 @@ def test_every_fact_the_proposer_is_sent_is_named_in_its_instruction() -> None:
         "earlier_coverage",
         "rewound_in_earlier_runs",
     } <= keys, "the scan found them"
-    assert [key for key in sorted(keys) if f"`{key}`" not in said] == []
+    forecast_only = {"bar"}
+    assert forecast_only <= keys, "the scan found them"
+    assert [key for key in sorted(keys - forecast_only) if f"`{key}`" not in said] == []
+    forecaster = VARIANTS["forecast"]["propose"]
+    assert [key for key in sorted(keys) if f"`{key}`" not in forecaster] == []
     assert f"`{STRATEGY_FILE}`" in said, "the file itself, which is not a constant key"
 
 
@@ -586,8 +592,13 @@ def test_the_instruction_names_every_number_a_recent_card_s_digest_carries() -> 
     the counts nested under `commands` among them."""
     said = INSTRUCTIONS["propose"]
     assert "`n_trades`" in said and "`digest`" in said
-    assert [name for name in CardDigest.model_fields if f"`{name}`" not in said] == []
+    shown = set(CardDigest.model_fields) - {"kind"}  # `_summary` drops it: a card's kind is known
+    assert [name for name in sorted(shown) if f"`{name}`" not in said] == []
     assert [name for name in Commands.model_fields if f"`{name}`" not in said] == []
+    forecaster = VARIANTS["forecast"]["propose"]
+    answered = (set(ForecastDigest.model_fields) | set(ForecastHorizon.model_fields)) - {"kind"}
+    assert "`n_forecasts`" in forecaster
+    assert [name for name in sorted(answered) if f"`{name}`" not in forecaster] == []
 
 
 def test_the_instruction_states_the_granularity_the_signature_reads_at() -> None:
@@ -731,7 +742,7 @@ def test_each_recent_card_that_ran_shows_its_trades_and_its_edge_per_trade(
     assert shown[1]["digest"]["net_bps_per_trade"] == round(kept.digest.net_bps_per_trade, 4)
     assert shown[1]["digest"]["sessions"] == kept.digest.sessions
     assert shown[1]["digest"]["period"] == ws.config.research.return_period == "1d"
-    assert set(shown[1]["digest"]) == set(type(kept.digest).model_fields)
+    assert set(shown[1]["digest"]) == set(type(kept.digest).model_fields) - {"kind"}
     assert shown[0]["digest"]["net_bps_per_trade"] is None, "the flat baseline closed nothing"
     assert "digest" not in shown[2] and crashed.digest is None
     assert baseline.digest is not None
@@ -1390,8 +1401,8 @@ def test_a_failed_edge_per_trade_withholds_the_session_score(
     active = records.require_active(store, prepared_hyp)
     summary = driver._summary(
         store.connection.execute(
-            "SELECT strategy_sha, status, metric, metric_se, description, n_trades, digest,"
-            " gate_results FROM cards WHERE description = ?",
+            "SELECT strategy_sha, status, metric, metric_se, description, n_trades, n_forecasts,"
+            " digest, gate_results FROM cards WHERE description = ?",
             ("fewer trades",),
         ).fetchone()
     )

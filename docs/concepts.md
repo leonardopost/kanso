@@ -131,7 +131,11 @@ effect on its host**: the host is run by itself once per run, and every card's n
 difference. A neutral modifier therefore scores exactly zero, which is what the baseline of
 an attached construct should be. A benchmark objective is the same difference against a
 hold run by the same runner rather than against a host, so a strategy that only rode its
-market scores zero too. Here is a relative one, on a filter attached to the demo sleeve:
+market scores zero too. A forecast's objectives are a third family: a `skill_*` objective scores
+a forecast's answers against the strongest of a naive library on the window being read, applies
+to a hypothesis that states a `forecast` block and to no other, and is never a trading
+objective's alternative (Forecast, below). Here is a relative one, on a filter attached to the
+demo sleeve:
 
 ```
 $ kanso research begin demo_filter
@@ -663,6 +667,109 @@ itself a finding before any proposal is paid for.
 
 **A screen never gates a lane.** `research begin` and `queue add` read no screen result.
 
+## Forecast
+
+A forecast hypothesis asks what a target will be, not what to hold: at each session's
+**decision instant** its forecaster reports one number per declared horizon — the target's
+mean, a τ-quantile of it, or the probability of an event — and the number it is scored on is the
+share of a naive forecast's loss those answers remove. It places no order, so nothing about it
+is a fill, a cost or an equity return, and `nautilus/costs.py` is never called from it. The
+`forecast` block that states it, and every refusal of one, is `docs/workspace.md`'s; the
+construct is `docs/constructs.md`'s; this section is how a card of one is made and read.
+
+**The panel and its decision instants.** A run builds one decision panel for the research
+window, from the snapshot `kanso forecast baseline` reads, and every card of the run reads
+it. Its sessions are the target market's calendar days; each session's decision instant is its
+scheduled close — the calendar's hours, the early closes among them, which are measured dated
+facts (`kanso.data.closures`) — less the declared lead, and is never read off the data, so a
+half day's decision is at 12:50 under a ten-minute lead whatever bars arrived. A panel slot holds
+the points whose `ts_init` falls in it and no other: every point is placed by when it became
+public, its `ts_event` read only to state its price and to check the calendar against the stream.
+The panel reads the catalog through backtest's own readers (`market_points`, `_custom_points`),
+as a card of a strategy does. Prices are stated in the share basis of the panel's first session,
+and a split rescales only the points stamped at or after it; the factor that restates a stored
+price into a session's shares is handed over at that session's decision instant, and reads only
+the splits taking effect by then. So what a forecaster was handed at an origin never changes
+with the window's end, or with a split the window's last day has not reached.
+
+**Lock-step.** A card's forecaster runs in a child with no catalog and no workspace, in an
+empty directory outside it, importing no engine. The parent writes the child the forecaster's
+file and then one row per origin — what became public by that origin's decision instant and was
+not sent before — and writes row `t` only once it has read answer `t − 1`, so no later point is
+in the child or its pipe when it answers. The child re-checks every row against the span and the
+instants before it reads it. The answers come back as one float32 per origin and horizon; an
+answer at a scored origin that is not finite and inside the loss's domain is a crash naming the
+origin, the horizon and the value. The research panel is the only one a card may name: the
+runner refuses any other window, or a panel that reads past it.
+
+**Targets and functionals.** The target is one quantity of the catalogue (`kanso.forecast.
+targets`) on one universe instrument — a session's realised variance, a log return over a
+span, a path event — and its outcome at horizon `h` is computed by kanso's own arithmetic from
+the target's bars, stamped at the instant the last point it reads became public. The functional
+is what of the outcome's law the answer reports, and the loss is the objective's: a skill
+objective's `applies` names the functionals its loss is consistent for and the target supports
+it is defined on, so naming the objective names a loss that rewards reporting the functional
+honestly — strictly so where the target's law is continuous — and `tests/forecast/test_losses.py`
+fails when a pair the catalogue admits is not consistent.
+
+**The naive library and the after-the-fact rule.** Every forecast is scored against the
+package's library of naive forecasters (`kanso.forecast.naive`): trailing, expanding and
+exponentially weighted means, quantiles and rates, the last value, and means that read today's
+partial value of the target, each computed at every decision instant from what the forecaster
+itself holds — `NAIVE_HISTORY + h` sessions before an origin, 505 plus the horizon, define every
+member there, which is why a forecast's warmup is at least that. Per horizon, the bar is the member whose weighted loss over the window being read is least —
+chosen *after* the fact, on that window, under the objective's own weights — which can only
+favour the naive. No model and no operator names it. `research begin` strikes it once for the
+run, as the **reference** — the outcomes, every offered member's forecasts, the scored origins
+and their fold weights, and per horizon the strongest member and its loss — stores it, and
+records its sha on `run_begun`; `kanso forecast baseline` prints the same bar without a run.
+
+**The skill and its error.** Per horizon the skill is one minus the forecaster's weighted loss
+over the bar's, and the objective is the mean over the horizons, each weighing alike, in units
+of the bar's loss — the objective's definition, not a choice. Nought is the bar; a copy of any
+member scores at most nought, and the strongest itself exactly nought. Its error is the delta
+method's, read off each origin's influence at the worst of three lags the window's length and the
+deepest horizon set (`kanso.criteria.skill`), since overlapping horizons and persistent errors
+make a loss differential persist well past one lag. That error is first-order and the card's t
+is not an exact test: of 600 readings of a forecaster no better than its naive over 1,500
+origins, its errors persisting at 0.5, 0.8 and 0.9, a card's one-sided test at 0.05 passed 37,
+38 and 41, where the customary lag alone passed 51, 52 and 51 (`tests/criteria/test_skill.py`,
+measured on 2026-12-13; `docs/constructs.md`, Objectives).
+
+**The keep rule pairs two cards origin by origin.** Two cards of one run share its reference,
+so the bar's loss cancels: their difference is the skill of one less the other's, its error read
+off the difference of their influences at the same lags, and a card keeps where that difference
+clears `max(min_delta, k_se × se)` (The keep rule, below). Two cards scored against different
+references are never compared. A card whose answers, rounded to three significant figures,
+match a card already judged on `[research] redundant_pct` percent of the run's origins, and
+whose skill is within the noise floor of that card's, is redundant.
+
+**A run is its panel and its reference.** A lane that did not begin the run builds the panel
+again from the catalog and cards on it only where its sha is the one the run's reference was
+struck on, refusing (exit 2, remedy `kanso research end ID`) a catalog that has moved under the
+run, and a run whose `[research] folds` moved since it began. A forecast card's digest says
+what it answered (Card, above), and its measurement is its answers beside the reference's sha,
+so `kanso forecast show ID --series` prints every scored origin's answer, outcome and bar.
+
+**The search is priced and its gates are required.** Every forecast card acts by answering, so
+it is a trial: from the second, a plan carries `deflated_skill`, a reality check of the trials'
+stored skill at three block lengths whose size `tests/criteria/test_reality.py` holds on the
+searches of noise it builds. A forecast's plan carries `holdout_skill`, which judges at the
+plan's `max_p` over the size of the forecast family the operator declares, and a quantile's or a
+probability's carries `forecast_calibration` among its card gates (`docs/constructs.md`).
+
+**No forecast is certified at a stall, nor in this version.** A forecast's stall judges its
+research gates on research data — `deflated_skill` first — and starts no certification child
+however they fall: spared where one refuses the best, recorded `ready` where none does. Its
+certification window is read by nothing in this version: `kanso cert run` refuses a forecast
+card, and no reference struck on a certification window is stored.
+
+**What it does not do.** The panel holds bars and declared signals, and no quote, print or
+book. Its slots are the regular session's: no pre- or post-market point is a forecaster's. And
+a target is computed off the last regular-session bar's close, not the official closing print;
+a forecaster may read the daily bars, stamped by the decision instant, as an input, and the
+outcome it is scored on stays the bars' own.
+
 ## Card
 
 One experiment: store the lane's `strategy.py` as a blob under its sha256, run the backtest,
@@ -679,11 +786,11 @@ evaluate, record. Four outcomes, and each does something different to the lane.
 restore. Three proposals into the demo:
 
 ```
-sha7	metric	metric_se	n_trials	n_trades	wall_s	peak_mem_gb	status	desc	trades_per_session	hit_rate	median_hold_s	maker_share	fill_ratio	gross_bps_per_trade	cost_bps_per_trade	net_bps_per_trade	net_bps_per_trade_se	gross_bps_per_session	cost_bps_per_session	net_bps_per_session	first_fill_s	last_fill_s	active_s
-93510e2	0.000000	0.000000	1	0	6.168	0.185	discard	baseline	0.0000									0.0000	0.0000	0.0000			
-f729a53	9.986730	1.065174	2	1003	14.868	0.216	keep	fade a 2-sigma deviation from a 60-bar rolling mean	3.8429	0.7498	960.0000	0.0000		15.0843	5.0038	10.0805	1.0545	5.7693	1.9137	3.8556	2340.0000	21060.0000	17460.0000
-340620b	5.285159	0.838720	3	1164	13.608	0.214	discard	exit at 1 sigma rather than half a sigma	4.4598	0.7474	540.0000	0.0000		10.3818	5.0026	5.3792	0.8191	4.6091	2.2204	2.3887	2760.0000	20760.0000	17040.0000
-020aef2	0.000000	0.000000	4	0	1.588	0.196	crash	scale by a rolling sigma helper that does not exist (intentional crash)															
+sha7	metric	metric_se	n_trials	n_trades	wall_s	peak_mem_gb	status	desc	trades_per_session	hit_rate	median_hold_s	maker_share	fill_ratio	gross_bps_per_trade	cost_bps_per_trade	net_bps_per_trade	net_bps_per_trade_se	gross_bps_per_session	cost_bps_per_session	net_bps_per_session	first_fill_s	last_fill_s	active_s	skill_h	calibration_p_h
+93510e2	0.000000	0.000000	1	0	6.168	0.185	discard	baseline	0.0000									0.0000	0.0000	0.0000					
+f729a53	9.986730	1.065174	2	1003	14.868	0.216	keep	fade a 2-sigma deviation from a 60-bar rolling mean	3.8429	0.7498	960.0000	0.0000		15.0843	5.0038	10.0805	1.0545	5.7693	1.9137	3.8556	2340.0000	21060.0000	17460.0000		
+340620b	5.285159	0.838720	3	1164	13.608	0.214	discard	exit at 1 sigma rather than half a sigma	4.4598	0.7474	540.0000	0.0000		10.3818	5.0026	5.3792	0.8191	4.6091	2.2204	2.3887	2760.0000	20760.0000	17040.0000		
+020aef2	0.000000	0.000000	4	0	1.588	0.196	crash	scale by a rolling sigma helper that does not exist (intentional crash)																	
 ```
 
 **A card that ran carries a digest of what its trades did.** A metric is one number, and one
@@ -736,6 +843,21 @@ first point — the session's first bar, which closes at 09:31 in New York in wi
 alike — with 17,460 s, nearly five hours, between them: a book that trades through the
 session, where one whose stop ended its day a second after the open would read a span of
 about a second.
+
+**A forecast's card digests its answers instead.** It placed no order, so it has no trade and
+no venue model: its `n_trades` is 0, its `n_forecasts` the scored origins it answered, and its
+digest, stored with `"kind": "forecast"` where a trading card's carries `"kind": "trades"` (a
+digest stored with no `kind` is a trading card's), holds the `loss` it was scored by, its
+`origins` and the `scored` origins among them; per horizon its `skill` and `skill_se`, the
+strongest `naive` there and its loss `naive_loss`, and the calibration reading's
+`calibration_p` and `calibration_gap`; and its skill per fold (`folds`) and per calendar year
+(`years`). `results.tsv` carries each horizon's skill and calibration p, comma-joined, in two
+columns after the trading digest's, `skill_h` and `calibration_p_h`, empty on a trading card;
+`research card` prints it a horizon a line, and `kanso forecast show` prints it again, with
+every scored origin's answers under `--series` (`docs/cli.md`). Wherever kanso counts the cards
+that **ran and acted** — the trials a search correction prices, the card a run's time budget is
+struck from, the searches behind a book — a card acted when it traded or when it answered a
+scored origin, so a forecast search of two is priced as two draws (## Forecast, below).
 
 **A card that ran keeps what its number was computed from.** The metric is one reading of
 the run the card child measured — its return and equity at each period end, every closed
@@ -1408,7 +1530,7 @@ the trades, the objective, the window, the snapshot and run, the measurement's s
 books it was compared with, a book it matched without repeating, `parent_best`, the parent's
 best measured under the same pins and reading or `null` where it was not, and
 `inherited_trials`, the draws every number the draft's search is priced by starts from: the
-cards of the families its `derived_from` names that ran and traded, plus the settings their
+cards of the families its `derived_from` names that ran and acted, plus the settings their
 `prior_trials` grids declared — not `n_trials`, which counts crashes and cards that placed no
 order and no grid — so a draft's first card that trades is priced at one more. Every
 attempt, by hand or by a lane, leaves an event under the parent — `explored`
@@ -1895,8 +2017,11 @@ improvement counts only when that difference clears `max(min_delta, k_se × se)`
 is the error of the difference (below). `min_delta` is the operator's smallest interesting
 difference, in the objective's own units — basis points of the capital per return period for
 a contribution, basis points of the position per trade for a per-trade edge, an annualised
-Sharpe for a Sharpe, over a hold or not — and `k_se` how many errors of the difference it
-must clear. Both parameters are fixed at classification, before any result is seen.
+Sharpe for a Sharpe, over a hold or not, a share of the bar's loss for a forecast's skill — and
+`k_se` how many errors of the difference it must clear. Both parameters are fixed at
+classification, before any result is seen. A forecast's two cards are paired origin by origin:
+their difference is struck from each origin's atom `z`, its error read off the difference of
+their influences at the skill's lags, and the reference they share cancels (Forecast, above).
 
 The error was once the spread of the fold means over the root of their count: four numbers,
 three degrees of freedom, scattering from half to one and a half times the true error card
@@ -2257,6 +2382,13 @@ Enforcement has two layers, and neither is a convention anyone has to remember.
 declares, and the card path accepts only the research window; a certification-window request
 is a refusal in code. The child process re-checks the points it was handed against the
 window it was asked for, so the refusal survives the trip across the process boundary.
+
+A forecaster's card is held the same way without the engine. The parent builds its decision
+panel from the window a card may name and streams it to a catalog-less child one decision
+instant at a time, writing what became public by an origin only after the child has answered
+the origin before it, so no later point is in the child or its pipe when it answers (Forecast,
+above). No reference struck on a certification window is stored, and what research is shown of
+a certificate stays the ids of its failing gates.
 
 A `warmup` widens only the lower bound of that check. The runner resolves the sessions
 before the window in the parent, puts them on the request as a span, and the child admits
@@ -3191,7 +3323,7 @@ its correction skipping while the certificate was stamped with hundreds of cards
 
 ```
 $ kanso cert run demo_mr
-error: demo_mr has 3 cards that ran and traded behind it and 1 of them scored under wf_contribution_bps, so deflated_contribution cannot read the spread of the search that selected this card: it prices the search from two cards in its units
+error: demo_mr has 3 cards that ran and acted behind it and 1 of them scored under wf_contribution_bps, so deflated_contribution cannot read the spread of the search that selected this card: it prices the search from two cards in its units
 remedy: research it further with `kanso research begin demo_mr` until two cards are scored under wf_contribution_bps
 ```
 
@@ -3264,7 +3396,7 @@ require it.
 
 **A stall certifies only a best whose research gates pass on research data.** Seven cert gates
 say `reads: research` in their library files: the four corrections — `deflated_skill`, which
-judges a forecast and no lane's best in this version, among them — `walk_forward_consistency`,
+judges a forecast's best alone, among them — `walk_forward_consistency`,
 `overfit_probability` and `research_plateau`. Each reads the research window's runs, the trials
 and the measurements their cards kept, and nothing of the certification window — `tests/criteria/test_library.py` judges every one of them on a context
 whose certification slots hold an unrelated run and holds it to the same verdict — and a
@@ -3583,7 +3715,7 @@ same count of every card's own folds, before anything is selected on them.
 `overfit_probability` asks whether the search's selection holds out of sample: the probability
 of backtest overfitting, estimated by combinatorially symmetric cross-validation after Bailey,
 Borwein, López de Prado and Zhu (2014). The trials are the cards of the hypothesis's family that
-ran and traded — the set the corrections read — one row per strategy: the newest card of its
+ran and acted — the set the corrections read — one row per strategy: the newest card of its
 bytes whose stored measurement shares the grid of the subject's newest card, the same window,
 periods, host and benchmark, and its reading, the capital, account currency and venue model its
 run was struck under, so two byte strings are two rows however alike their results, and identical
@@ -3969,8 +4101,9 @@ subject travels with the files even where `state.db` does not.
 The search correction is one gate per objective. `deflated_contribution` is the
 multiple-testing control for a run scored on a contribution, `deflated_edge` for one scored on
 a per-trade edge, `deflated_sharpe` for one scored on a Sharpe, and `deflated_skill` for a
-forecast scored on a skill — which no certificate reaches in this version, since no card of a
-forecast is struck (`docs/constructs.md`) — each skipping on the others: the
+forecast scored on a skill — which no certificate reaches in this version, since a forecast's
+stall judges it on research data and `cert run` refuses a forecast card (`## Forecast`) — each
+skipping on the others: the
 research estimate — in basis points per period or per trade, the annualised Sharpe, or the
 share of the strongest naive's loss a forecast removes — over the error its card carried, held against the best the search behind it throws up when none of
 its trials has an edge, reported as a probability (`dsr` under `deflated_sharpe`) and held to

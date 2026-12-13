@@ -21,7 +21,7 @@ TAXONOMY = {
     "execution": ("sleeve", "relative", False),
     "allocation": ("portfolio", "relative", False),
     "sleeve_book": ("none", "absolute", True),
-    "forecast": ("none", "absolute", False),
+    "forecast": ("none", "absolute", True),
 }
 
 

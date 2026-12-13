@@ -9,7 +9,10 @@ The stub is the sleeve's, because an unclassified hypothesis is a strategy of it
 until classification says otherwise. `stub` renders any construct's, which is what lets
 classification replace an untouched stub with the one its construct actually needs: the
 rendering is a pure function of the hypothesis id, the construct and the host, so a
-caller compares content addresses rather than guessing whether the file was edited.
+caller compares content addresses rather than guessing whether the file was edited. A
+forecast's stub is a forecaster, which attaches to nothing, so it takes no host either; a
+hypothesis scaffolded as a forecast gets it from the start, and its `program.md` is the
+forecast protocol (`program_forecast.md`), since a forecaster answers rather than trades.
 
 Scaffolding refuses to write over an existing directory. A hypothesis is scaffolded once
 and everything after that is an edit; silently overwriting a `strategy.py` would throw
@@ -25,7 +28,12 @@ from typing import TYPE_CHECKING, Final
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
-from kanso.classify.construct import MODIFIER_TEMPLATE, SLEEVE_TEMPLATE
+from kanso.classify.construct import (
+    FORECAST,
+    FORECAST_TEMPLATE,
+    MODIFIER_TEMPLATE,
+    SLEEVE_TEMPLATE,
+)
 from kanso.errors import PreconditionError, ValidationError
 from kanso.schemas import HypId
 from kanso.workspace import utc_today
@@ -46,6 +54,9 @@ STRATEGY_FILE: Final = "strategy.py"
 
 SLEEVE: Final = "sleeve"
 """The construct an unclassified hypothesis is scaffolded as: a strategy of its own."""
+
+FORECAST_PROGRAM: Final = "program_forecast.md"
+"""The research protocol a forecast's `program.md` is rendered from."""
 
 _ID: Final = TypeAdapter(HypId)
 
@@ -74,9 +85,16 @@ def check_id(hyp_id: str) -> str:
 def stub(hyp_id: str, construct: str = SLEEVE, host: str | None = None) -> str:
     """The `strategy.py` a construct starts from, rendered for this hypothesis.
 
-    A sleeve is a strategy of its own and takes no host; every other construct is layered
-    on one and is written against it, so the host is part of what the stub says.
+    A sleeve is a strategy of its own and takes no host, and so is a forecast, a forecaster
+    that attaches to nothing; every other construct is layered on one and is written against
+    it, so the host is part of what the stub says.
     """
+    if construct == FORECAST:
+        if host is not None:
+            raise ValidationError(
+                f"host: a {FORECAST} attaches to nothing, but {host!r} was named as its host"
+            )
+        return render(FORECAST_TEMPLATE, hyp_id=hyp_id)
     if construct == SLEEVE:
         if host is not None:
             raise ValidationError(
@@ -91,10 +109,12 @@ def stub(hyp_id: str, construct: str = SLEEVE, host: str | None = None) -> str:
     return render(MODIFIER_TEMPLATE, hyp_id=hyp_id, construct=construct, host=host)
 
 
-def scaffold(ws: Workspace, hyp_id: str) -> Path:
+def scaffold(ws: Workspace, hyp_id: str, *, forecast: bool = False) -> Path:
     """Create `hypotheses/<id>/` with the hypothesis, the program and the strategy stub.
 
-    Returns the directory. Refuses (precondition) an id whose directory already exists.
+    `forecast` scaffolds a forecast: the forecast protocol as its program and a forecaster as
+    its stub. Returns the directory. Refuses (precondition) an id whose directory already
+    exists.
     """
     identity = check_id(hyp_id)
     directory = hypothesis_dir(ws, identity)
@@ -107,9 +127,9 @@ def scaffold(ws: Workspace, hyp_id: str) -> Path:
     _write(directory / HYPOTHESIS_FILE, render(HYPOTHESIS_FILE, hyp_id=identity))
     _write(
         directory / PROGRAM_FILE,
-        render(PROGRAM_FILE, hyp_id=identity, today=utc_today()),
+        render(FORECAST_PROGRAM if forecast else PROGRAM_FILE, hyp_id=identity, today=utc_today()),
     )
-    _write(directory / STRATEGY_FILE, stub(identity))
+    _write(directory / STRATEGY_FILE, stub(identity, FORECAST if forecast else SLEEVE))
     return directory
 
 

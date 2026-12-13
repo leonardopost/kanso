@@ -7,7 +7,8 @@ decision panel and the reference of its research window — built from `hyp.wind
 and from no other window, so the certification window is never read here — under the loss
 of its objective, on `[research] folds` spans (`kanso.forecast.panel`,
 `kanso.forecast.reference`). Nothing is stored: the reference a run is scored against is the
-one `research begin` builds, and this is the same arithmetic read ahead of it.
+one `research begin` builds and stores — `struck` on the file the run pins, under the
+definitions the store holds — and this is the same arithmetic read ahead of it.
 
 The panel is read from the catalog only where a snapshot covers what it reads, over each day
 the market opened from the first warmup session to the research window's last, read as a
@@ -25,13 +26,14 @@ longer holds is refused by name.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from kanso.criteria.library import forecast_objectives
 from kanso.data.catalog import open_catalog
-from kanso.data.closures import calendar_of
+from kanso.data.closures import Calendar, calendar_of
 from kanso.data.instruments import current_definitions, resolve_universe
 from kanso.data.manifest import manifests
 from kanso.data.snapshot import Snapshot
@@ -60,8 +62,8 @@ class Baseline:
     """A forecast's research panel and the reference struck on it.
 
     `objective` is the skill objective whose loss the reference is struck in, `snapshot` the
-    snapshot that covers the panel, and `early_closes` the window's sessions the calendar
-    closes early."""
+    snapshot that covers the panel, `early_closes` the window's sessions the calendar closes
+    early, and `calendar` the target's market calendar the decision instants are read off."""
 
     hyp: Hypothesis
     objective: str
@@ -69,25 +71,37 @@ class Baseline:
     panel: Panel
     reference: Reference
     early_closes: tuple[date, ...]
+    calendar: Calendar
 
 
 def research(ws: Workspace, store: StateStore, hyp_id: str) -> Baseline:
     """The baseline of `hyp_id`'s research window, under the hypothesis as it is pinned."""
     registry.show(ws, store, hyp_id)
     hyp = registry.hypothesis_of(ws, store, hyp_id)
-    spec = hyp.forecast
-    if spec is None:
+    if hyp.forecast is None:
         raise PreconditionError(
             f"{hyp_id} states no forecast block, so no naive is a bar for it to beat"
         )
+    instruments = resolve_universe(ws, hyp.universe, runner.research(hyp)[0], record=False)
+    return struck(ws, hyp, instruments, ws.config.research.folds)
+
+
+def struck(ws: Workspace, hyp: Hypothesis, instruments: Mapping[str, Any], folds: int) -> Baseline:
+    """The baseline of a forecast `hyp`'s research window over `folds` folds, its universe
+    priced under `instruments`: the panel read from the catalog the newest snapshot covering it
+    pins, and the reference struck on it in the loss of the objective the file names.
+
+    `kanso forecast baseline` strikes it for the registered file, and `kanso research begin`
+    for the file a run pins, under the definitions the store holds."""
+    spec = hyp.forecast
+    assert spec is not None  # noqa: S101 - both callers read a forecast's file
     window = runner.research(hyp)
-    instruments = resolve_universe(ws, hyp.universe, window[0], record=False)
     check_forecast(ws, hyp, instruments)
     if hyp.objective is None:
         raise PreconditionError(
-            f"{hyp_id} names no objective, so there is no loss to strike its baseline in",
-            remedy=f"run `kanso classify {hyp_id}`, or state objective.id in "
-            f"hypotheses/{hyp_id}/hypothesis.yaml and re-pin it with `kanso hyp add`",
+            f"{hyp.id} names no objective, so there is no loss to strike its baseline in",
+            remedy=f"run `kanso classify {hyp.id}`, or state objective.id in "
+            f"hypotheses/{hyp.id}/hypothesis.yaml and re-pin it with `kanso hyp add`",
         )
     calendar = calendar_of(instruments[spec.target.instrument])
     assert calendar is not None  # noqa: S101 - `check_forecast` refused a market without one
@@ -115,11 +129,11 @@ def research(ws: Workspace, store: StateStore, hyp_id: str) -> Baseline:
     built = panels.build(
         open_catalog(ws), spec, runner.research(hyp), resolution=hyp.resolution, warmup=warmup
     )
-    struck = references.build(built, spec, loss=loss, folds=ws.config.research.folds)
+    reference = references.build(built, spec, loss=loss, folds=folds)
     early = tuple(
         day for day in built.days if window[0] <= day <= window[1] and day in calendar.early_closes
     )
-    return Baseline(hyp, hyp.objective.id, snapshot, built, struck, early)
+    return Baseline(hyp, hyp.objective.id, snapshot, built, reference, early, calendar)
 
 
 def _signals(ws: Workspace, spec: ForecastSpec) -> list[Series]:

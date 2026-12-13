@@ -238,7 +238,7 @@ def test_a_declared_grid_is_among_the_draws_the_precheck_deflates_by(
     ws: Workspace, store: StateStore
 ) -> None:
     """The stall's correction counts the search the certificate's would: the cards that ran
-    and traded and the settings the family declared, from the same spread. The research
+    and acted and the settings the family declared, from the same spread. The research
     window here holds eight periods, too few to resample, so the expected maximum judges."""
     sha = best_with(ws, store, *WIDE)
     alone = precheck(ws, store, HYP_ID, sha, plan_of(ws))

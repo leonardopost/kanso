@@ -111,7 +111,7 @@ before the window was read, so nothing the window shows spares or moves them.
 
 **A search is priced in full, or no certificate is written.** The deflation a plan must carry
 from the search's second draw prices the selection over every card of the hypothesis's family
-that ran and traded, under any objective (`kanso.criteria.gates._searched`), against the null
+that ran and acted, under any objective (`kanso.criteria.gates._searched`), against the null
 the stored series of the cards scored under the subject's own resample, or the expected
 maximum from those cards' spread where they cannot price it: a hypothesis re-pinned to another
 objective carries across the strategy the earlier search selected, and it is that search
@@ -195,7 +195,7 @@ from kanso.criteria import (
 )
 from kanso.criteria import catalogue as toolbox
 from kanso.criteria.book import PICKS, SelectionNull, combine, selection_null
-from kanso.criteria.context import Gate, MovedRunError, skipped, verdict
+from kanso.criteria.context import ForecastReading, Gate, MovedRunError, skipped, verdict
 from kanso.criteria.digest import session_edge
 from kanso.criteria.library import (
     SEARCH_TRIALS,
@@ -215,6 +215,7 @@ from kanso.data.snapshot import read as read_snapshot
 from kanso.data.types import type_id_of
 from kanso.env.envelope import engine_version
 from kanso.errors import Exit, KansoError, PreconditionError
+from kanso.forecast.panel import BUILDER
 from kanso.hyp import HYPOTHESIS_FILE, Registration, host_resolution, host_sizing, set_status
 from kanso.hyp import show as registration_of
 from kanso.inbox import escalate
@@ -469,6 +470,10 @@ class _Researched:
     benchmark: CardRun | None = None
     members: tuple[_Researched, ...] = ()
     """A sleeve book's members' own research runs, in its members' order; empty otherwise."""
+    forecast: ForecastReading | None = None
+    """A forecast's answers over the research window with the reference they are scored
+    against, `research` then the empty run that stands for the window (`ForecastRun.card`);
+    `None` otherwise."""
 
 
 @dataclass(frozen=True, init=False)
@@ -762,7 +767,7 @@ def unpriced(store: StateStore, hyp_id: str, objective_id: str, n_trials: int) -
     """Why the search behind a card scored under `objective_id` cannot be priced, or `None`.
 
     The search is priced from `SEARCH_TRIALS` trials on, by the deflation gate the toolbox
-    says `deflates` the objective: over every card of the family that ran and traded and the
+    says `deflates` the objective: over every card of the family that ran and acted and the
     settings the family declares tried outside kanso (`records.prior_trials`), with the
     spread of the cards scored in the objective's units. A search of two such draws with
     fewer than two cards in those units has no spread to price it by, and a deflation that
@@ -782,7 +787,7 @@ def unpriced(store: StateStore, hyp_id: str, objective_id: str, n_trials: int) -
         return None
     beside = f", beside {prior} settings its family declares tried outside kanso" if prior else ""
     return (
-        f"{hyp_id} has {searched} cards that ran and traded behind it and {scored} of them "
+        f"{hyp_id} has {searched} cards that ran and acted behind it and {scored} of them "
         f"scored under {objective_id}{beside}, so {gate} cannot read the spread of the search "
         "that selected this card: it prices the search from two cards in its units"
     )
@@ -902,12 +907,22 @@ def precheck(
             plan, hyp, f"the newest card of {sha[:7]} kept no measurement to judge it from"
         )
     research = ws.config.research
-    expected = (
-        ("objective", measured.objective.id, hyp.objective.id),
-        ("folds", measured.folds, research.folds),
-        ("return_period", measured.run.period, research.return_period),
-        ("capital", measured.run.capital, hyp.capital or research.capital),
-        ("criteria_version", measured.criteria_version, criteria_version()),
+    reading = measured.forecast
+    expected: tuple[tuple[str, object, object], ...] = (
+        (
+            ("objective", measured.objective.id, hyp.objective.id),
+            ("folds", measured.folds, research.folds),
+            ("panel builder", reading.reference.builder, BUILDER),
+            ("criteria_version", measured.criteria_version, criteria_version()),
+        )
+        if reading is not None
+        else (
+            ("objective", measured.objective.id, hyp.objective.id),
+            ("folds", measured.folds, research.folds),
+            ("return_period", measured.traded.period, research.return_period),
+            ("capital", measured.traded.capital, hyp.capital or research.capital),
+            ("criteria_version", measured.criteria_version, criteria_version()),
+        )
     )
     moved = next(
         (
@@ -924,13 +939,18 @@ def precheck(
         # Certification fails every gate on this snapshot without judging a research gate,
         # and that failing certificate is how such a snapshot reaches the operator.
         return _unsupported(plan, hyp, snapshot, blocked)
+    researched = (
+        _Researched(reading.run.card(), forecast=reading)
+        if reading is not None
+        else _Researched(measured.traded, measured.host, measured.benchmark)
+    )
     readings = _research_readings(
         store,
         plan,
         hyp,
         run.snapshot_id,
         sha,
-        _Researched(measured.run, measured.host, measured.benchmark),
+        researched,
         measured.folds,
         stop_at_refusal=True,
         unread=moved,
@@ -1045,6 +1065,8 @@ def _research_context(
         tunable=dict(tunable or {}),
         rerun=rerun,
         selection=selection,
+        forecast=researched.forecast,
+        research_forecast=researched.forecast,
     )
 
 
@@ -1217,8 +1239,15 @@ def _subject_of(
             "to certify it as",
             remedy=f"run `kanso classify {hyp_id}` and research it again",
         )
+    if card.venue_model is None:
+        raise PreconditionError(
+            f"{hyp_id}@{chosen[:7]} is a forecast card, and this version certifies no "
+            "forecast: a stall judges its research gates on research data and reads no "
+            "certification window, and nothing else reads one",
+            remedy=f"`kanso forecast show {hyp_id} --sha {chosen[:7]}` prints what it answered",
+        )
     if hyp.construct.id == BOOK:
-        return _book_subject(ws, store, hyp, chosen, card, run)
+        return _book_subject(ws, store, hyp, chosen, card.venue_model, run)
     harness = construct_for(hyp.construct.id, ws).harness(
         hyp, _host(ws, hyp.construct), version=run.host_version
     )
@@ -1256,11 +1285,16 @@ def _subject_of(
 
 
 def _book_subject(
-    ws: Workspace, store: StateStore, hyp: Hypothesis, chosen: str, card: Card, run: RunRecord
+    ws: Workspace,
+    store: StateStore,
+    hyp: Hypothesis,
+    chosen: str,
+    venue_model: VenueModel,
+    run: RunRecord,
 ) -> Subject:
     """A sleeve book's card as a subject: its composition's members, each read off the run
     the composition names exactly as that member's own certification would read it, with the
-    weight the book's rule struck."""
+    weight the book's rule struck, under the venue model its card was charged under."""
     composition = composition_of(store, chosen)
     members: list[tuple[Subject, float]] = []
     for pinned in composition.members:
@@ -1297,7 +1331,7 @@ def _book_subject(
             base="",
             template="",
         ),
-        venue_model=card.venue_model,
+        venue_model=venue_model,
         capital=composition.capital,
         folds=ws.config.research.folds,
         period=ws.config.research.return_period,

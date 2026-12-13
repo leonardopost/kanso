@@ -139,16 +139,18 @@ from kanso.classify.construct import Construct, Harness, HostRef
 from kanso.classify.construct import get as construct_for
 from kanso.criteria import CardRun, GateContext, check_folds, criteria_version, gates
 from kanso.criteria import catalogue as toolbox
-from kanso.criteria.context import verdict
+from kanso.criteria.context import ForecastReading, verdict
 from kanso.criteria.digest import digest as digest_of
 from kanso.criteria.gates import strategy_integrity
 from kanso.criteria.integrity import check as check_integrity
 from kanso.criteria.objectives import measures_benchmark
+from kanso.criteria.run import ForecastRun
 from kanso.data.instruments import run_definitions
 from kanso.data.manifest import Manifest, catalog_path, manifest_file, snapshots_path
 from kanso.data.snapshot import Snapshot, covering, snapshot_file, with_terms
 from kanso.env import read as read_envelope
 from kanso.errors import KansoError, PreconditionError, ValidationError
+from kanso.forecast import runner as forecasts
 from kanso.hyp import (
     HYPOTHESIS_FILE,
     PROGRAM_FILE,
@@ -167,6 +169,7 @@ from kanso.hyp import (
 from kanso.hyp.registry import PAIRED
 from kanso.hyp.registry import keep_rule as pinned_keep_rule
 from kanso.nautilus import backtest, sizing
+from kanso.research import forecasting as fc
 from kanso.research import lanes, records
 from kanso.research.keep import Against, compared, noise_floor
 from kanso.research.keep import grew_by as lines_added
@@ -175,7 +178,6 @@ from kanso.research.passages import BEGUN, RESEED_FROM, WITHOUT_TERMS, reseed_of
 from kanso.research.results import write_results
 from kanso.schemas import (
     Card,
-    CardDigest,
     CardStatus,
     GateResult,
     Hypothesis,
@@ -187,6 +189,7 @@ from kanso.schemas import (
     parse_duration,
     parse_yaml,
 )
+from kanso.schemas.run import Digest
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.state import StateStore
@@ -319,6 +322,12 @@ day holds one of each per live run."""
 BENCHMARK_KEY: Final = "benchmark"
 """The cache entries a benchmark run is kept under, beside the host runs of `_HOST_RUNS`."""
 
+Result = backtest.RunResult | forecasts.ForecastResult
+"""What a card's run came back as: a backtest's, or a forecaster's answers."""
+
+Request = backtest.RunRequest | forecasts.ForecastRequest
+"""What a card asked its child for: a backtest, or a forecaster's answers."""
+
 
 @dataclass(frozen=True)
 class Setup:
@@ -331,7 +340,9 @@ class Setup:
     hyp: Hypothesis
     harness: Harness
     impl: Construct
-    venue_model: VenueModel
+    venue_model: VenueModel | None
+    """The model every fill of a card is charged under; `None` for a forecast, which fills
+    nothing."""
     capital: float
     folds: int
     period: str
@@ -352,6 +363,9 @@ class Setup:
     """The workspace extensions imported while the setup was built, each by its directory
     and module name: what a card child imports before it unpickles the points it is handed,
     so a custom type an extension registers is one it can read (`kanso.ext.imported`)."""
+    forecasting: fc.Forecasting | None = None
+    """A forecast's panel and the reference its cards are scored against, struck once for the
+    run (`kanso.research.forecasting`); `None` for a construct evaluated on a backtest."""
 
     @property
     def window(self) -> tuple[date, date]:
@@ -431,8 +445,21 @@ class Setup:
         `tests/research/test_loop.py::test_the_settings_the_digest_leaves_out_move_no_number`
         measures by changing it and reading back the same metric. Wiring it is what makes
         that test fail, and it belongs here on the same day.
+
+        A forecast's number reads none of the trading terms: it is digested from its forecast
+        block, its panel and the panel's builder, its reference, the calendar its decision
+        instants were read off, its folds, and the numpy, Python and platform its answers are
+        computed and scored on (`kanso.research.forecasting.measured_under`).
         """
         digest = sha256()
+        if self.forecasting is not None:
+            digest.update(
+                json.dumps(
+                    fc.measured_under(self.forecasting, self.hyp, self.folds), sort_keys=True
+                ).encode("utf-8")
+            )
+            return digest.hexdigest()[:12]
+        assert self.venue_model is not None  # every setup but a forecast's charges its fills
         measured: tuple[object, ...] = (
             self.capital,
             self.folds,
@@ -530,7 +557,13 @@ def _blob(store: StateStore, sha: str, what: str) -> bytes:
     return store.get_blob(sha)
 
 
-def _setup(ws: Workspace, store: StateStore, hyp: Hypothesis, version: int | None = None) -> Setup:
+def _setup(
+    ws: Workspace,
+    store: StateStore,
+    hyp: Hypothesis,
+    version: int | None = None,
+    forecasting: fc.Forecasting | None = None,
+) -> Setup:
     """The construct's harness, the venue model and the run's numeric settings.
 
     `version` is the host version the run is pinned to, so every card of a run differences
@@ -545,6 +578,10 @@ def _setup(ws: Workspace, store: StateStore, hyp: Hypothesis, version: int | Non
 
     Refused where the card gates carry values `[research] folds` no longer admits
     (`_refuse_unadmitted`), so no card is scored under folds its gates' ranges exclude.
+
+    A forecast's setup is `forecasting`, its run's panel and reference: no venue model, no
+    host, no grains and no warmup prefix, since a forecaster's child is sent the panel's rows
+    and fills nothing.
     """
     ref = hyp.construct
     if ref is None:
@@ -555,9 +592,24 @@ def _setup(ws: Workspace, store: StateStore, hyp: Hypothesis, version: int | Non
     extensions = ext.imported(ws)
     impl = construct_for(ref.id, ws)
     harness = impl.harness(hyp, _host(ws, hyp), version=version)
+    research = ws.config.research
+    if forecasting is not None:
+        _refuse_unadmitted(ws, hyp, research.folds)
+        return Setup(
+            hyp=hyp,
+            harness=harness,
+            impl=impl,
+            venue_model=None,
+            capital=research.capital,
+            folds=research.folds,
+            period=research.return_period,
+            max_lines=research.max_lines_per_keep,
+            catalog=catalog_path(ws),
+            extensions=extensions,
+            forecasting=forecasting,
+        )
     instruments = run_definitions(ws, hyp.universe, hyp.windows.research.start)
     model = _one_venue_model(venue_models(ws, hyp, instruments))
-    research = ws.config.research
     _refuse_unadmitted(ws, hyp, research.folds)
     host_source: bytes | None = None
     modifiers: tuple[tuple[str, bytes, Mapping[str, Any]], ...] = ()
@@ -623,9 +675,15 @@ def setup_of(ws: Workspace, store: StateStore, run: RunRecord) -> Setup:
 
     The one way a card, a turn of cards and a probe set themselves up, so the three cannot
     read one run two ways. Refused, as `_setup` refuses, when the pins can no longer be set
-    up: a host that is gone, venues that resolve to two models, a definition missing.
+    up: a host that is gone, venues that resolve to two models, a definition missing — and,
+    for a forecast, a panel the catalog no longer builds as the run's reference was struck
+    on (`kanso.research.forecasting.of_run`).
     """
-    return _setup(ws, store, _pinned(ws, store, run), run.host_version)
+    hyp = _pinned(ws, store, run)
+    found = (
+        None if hyp.forecast is None else fc.of_run(ws, store, run, hyp, ws.config.research.folds)
+    )
+    return _setup(ws, store, hyp, run.host_version, found)
 
 
 def _sleeve_budget(
@@ -672,7 +730,7 @@ def _request(
         strategy_source=strategy,
         window=setup.window,
         snapshot_id=snapshot_id,
-        venue_model=setup.venue_model.model_dump(),
+        venue_model=_charged(setup).model_dump(),
         capital=setup.capital,
         modifiers=attached,
         budget_s=budget_s,
@@ -683,6 +741,34 @@ def _request(
         prefix=setup.prefix,
         version_source=version_source,
         version_hyp=version_hyp,
+    )
+
+
+def _charged(setup: Setup) -> VenueModel:
+    """The venue model a backtest's fills are charged under: every setup but a forecast's
+    has one, and a forecast runs no backtest."""
+    assert setup.venue_model is not None
+    return setup.venue_model
+
+
+def _forecast_request(
+    setup: Setup,
+    source: bytes,
+    snapshot_id: str,
+    *,
+    budget_s: float | None,
+    mem_cap_gb: float | None,
+) -> forecasts.ForecastRequest:
+    """The answers a forecast's card asks for: `source` over the run's panel, against its
+    reference, under the card's bounds."""
+    assert setup.forecasting is not None
+    return fc.request(
+        setup.hyp,
+        setup.forecasting,
+        source,
+        snapshot_id,
+        budget_s=budget_s,
+        mem_cap_gb=mem_cap_gb,
     )
 
 
@@ -800,7 +886,10 @@ def _beside(
     setup: Setup, snapshot_id: str, budget_s: float, directory: Path, cache: dict[str, CardRun]
 ) -> tuple[CardRun | None, CardRun | None]:
     """The host-alone run and then the benchmark run a card is scored beside (`_host_run`,
-    `_benchmark_run`), each computed once per `cache`."""
+    `_benchmark_run`), each computed once per `cache`; neither for a forecast, which is
+    scored against its reference alone."""
+    if setup.forecasting is not None:
+        return None, None
     return (
         _host_run(
             setup, snapshot_id=snapshot_id, budget_s=budget_s, directory=directory, cache=cache
@@ -863,9 +952,7 @@ def mem_cap(ws: Workspace, run: RunRecord, *, slots: int = 1) -> float:
     return share / width
 
 
-def _killed(
-    result: backtest.RunResult, request: backtest.RunRequest, slots: int = 1
-) -> list[GateResult]:
+def _killed(result: Result, request: Request, slots: int = 1) -> list[GateResult]:
     """The failed `RESOURCES` verdict of a card the runner killed for its memory or its
     clock, or nothing for any other card."""
     if result.reason == backtest.MEMORY:
@@ -895,7 +982,11 @@ def _context(
     benchmark_run: CardRun | None = None,
     trials: int = 1,
     prior_trials: int = 0,
+    forecast: ForecastReading | None = None,
 ) -> GateContext:
+    """What a card gate is handed. A forecast's run slot holds the empty run that stands for
+    its window (`ForecastRun.card`) and its answers are `forecast`, read beside the reference
+    they are scored against, so `forecast_calibration` and `horizon_floor` judge them."""
     return GateContext(
         hyp=setup.hyp,
         construct=setup.construct,
@@ -912,11 +1003,27 @@ def _context(
         pinned={HYPOTHESIS_FILE: run.hypothesis_sha, PROGRAM_FILE: run.program_sha},
         trials=trials,
         prior_trials=prior_trials,
+        forecast=forecast,
+        research_forecast=forecast,
     )
 
 
 def _empty_run(setup: Setup) -> CardRun:
-    """A run over the research window that measured nothing: what a static failure gets."""
+    """A run over the research window that measured nothing: what a static failure gets, and
+    what a forecast's card gates are handed in the run slot, charged under no venue model."""
+    if setup.venue_model is None:
+        return CardRun(
+            window=setup.window,
+            period=setup.period,
+            period_ends_ns=(),
+            returns=(),
+            equity=(),
+            trades=(),
+            fills=(),
+            capital=setup.capital,
+            currency="",
+            venue_model={},
+        )
     return CardRun(
         window=setup.window,
         period=setup.period,
@@ -947,7 +1054,7 @@ def _integrity(setup: Setup, run: RunRecord, strategy_sha: str, directory: Path)
 def _constraints(
     setup: Setup,
     run: RunRecord,
-    card_run: CardRun,
+    card_run: CardRun | ForecastRun,
     *,
     host_run: CardRun | None,
     strategy_sha: str,
@@ -959,11 +1066,17 @@ def _constraints(
     """Every card-stage gate the classification chose, apart from the one already run.
 
     `trials` is the search this card is one draw of: the hypothesis's cards that ran to a
-    result and traded before it, this one, and the `prior_trials` its family declares tried
-    outside kanso (`kanso.research.records.prior_trials`).
+    result and acted before it, this one, and the `prior_trials` its family declares tried
+    outside kanso (`kanso.research.records.prior_trials`). A forecast's answers are handed
+    to each gate beside the reference they are scored against.
     """
     registry = gates()
     results: list[GateResult] = []
+    reading: ForecastReading | None = None
+    if isinstance(card_run, ForecastRun):
+        assert setup.forecasting is not None
+        reading = ForecastReading(card_run, setup.forecasting.reference)
+        card_run = card_run.card()
     for ref in setup.hyp.card_gates:
         if ref.id == strategy_integrity.id:
             continue
@@ -978,6 +1091,7 @@ def _constraints(
             benchmark_run=benchmark_run,
             trials=trials,
             prior_trials=prior_trials,
+            forecast=reading,
         )
         results.append(registry[ref.id].evaluate(ctx))
     return results
@@ -985,7 +1099,7 @@ def _constraints(
 
 def _measure(
     setup: Setup,
-    card_run: CardRun,
+    card_run: CardRun | ForecastRun,
     host_run: CardRun | None,
     benchmark_run: CardRun | None = None,
 ) -> records.Measurement:
@@ -1003,8 +1117,39 @@ def _measure(
             remedy=f"run `kanso classify {setup.hyp.id}`",
         )
     return records.Measurement(
-        ref, setup.folds, card_run, host_run, benchmark_run, criteria_version=criteria_version()
+        ref,
+        setup.folds,
+        card_run,
+        host_run,
+        benchmark_run,
+        criteria_version=criteria_version(),
+        reference=None if setup.forecasting is None else setup.forecasting.reference,
     )
+
+
+def _held(setup: Setup, card_run: CardRun | ForecastRun) -> records.Signature:
+    """What a card held, for the redundancy check: a backtest's book (`records.signature`), or
+    a forecast's answers at its scored origins (`kanso.research.forecasting.signature`)."""
+    if isinstance(card_run, ForecastRun):
+        assert setup.forecasting is not None
+        return fc.signature(card_run, setup.forecasting.reference.days)
+    return records.signature(card_run, setup.hourly)
+
+
+def _acted(result: Result) -> tuple[int, int]:
+    """The trades a card's run made and the scored origins it answered: a backtest makes
+    trades and answers none, a forecaster answers and makes none."""
+    if isinstance(result, forecasts.ForecastResult):
+        return 0, fc.answered(result.run)
+    return len(result.run.trades), 0
+
+
+def _digest(setup: Setup, result: Result) -> Digest:
+    """What a card's trades or answers did."""
+    if isinstance(result, forecasts.ForecastResult):
+        assert setup.forecasting is not None
+        return fc.digest_of(result.run, setup.forecasting.reference, setup.hyp)
+    return digest_of(result.run, result.intents, result.firsts_ns, result.commands)
 
 
 def _grew_by(store: StateStore, run: RunRecord, source: bytes) -> int:
@@ -1070,7 +1215,8 @@ def _record(
     directory: Path,
     tags: Sequence[Tag] = (),
     restore_all: bool = False,
-    digest: CardDigest | None = None,
+    digest: Digest | None = None,
+    n_forecasts: int = 0,
     measured_sha: str | None = None,
     against: Against | None = None,
     runner: str | None = None,
@@ -1091,9 +1237,10 @@ def _record(
     `reused` is the replayed card whose stored run this card was judged on instead
     (`_same_program`): such a card records no runner, appends a `same_program` event naming
     that card, and strikes the run's card budget, when it is the run's first card that
-    traded, from that card's backtest as a child of a turn running `slots` children at once
+    acted, from that card's backtest as a child of a turn running `slots` children at once
     would have taken it —
-    its own wall is a lookup's.
+    its own wall is a lookup's. `n_forecasts` is the scored origins a forecast's card
+    answered, and a card acted when it traded or answered one.
     """
     made = Card(
         run_id=run.run_id,
@@ -1103,6 +1250,7 @@ def _record(
         metric_se=se,
         n_trials=n_trials,
         n_trades=n_trades,
+        n_forecasts=n_forecasts,
         wall_s=wall_s,
         peak_mem_gb=peak_mem_gb,
         status=status,
@@ -1117,7 +1265,7 @@ def _record(
     )
     card_id = records.record_card(store, run, made)
     struck = wall_s if reused is None else reused.single_wall_s * max(1, slots)
-    if n_trades > 0:
+    if n_trades > 0 or n_forecasts > 0:
         records.strike_budget(store, run, strategy_sha, _budget(struck))
     program = None if runner is None or measured_sha is None else rerun.fingerprint(source)
     if reused is None and runner is not None and program is not None:
@@ -1165,13 +1313,13 @@ def _judge(
     source: bytes,
     desc: str,
     integrity: GateResult,
-    result: backtest.RunResult,
+    result: Result,
     host_run: CardRun | None,
     directory: Path,
     tags: Sequence[Tag] = (),
     baseline: bool = False,
     benchmark_run: CardRun | None = None,
-    request: backtest.RunRequest | None = None,
+    request: Request | None = None,
     runner: str | None = None,
     reused: records.Stored | None = None,
 ) -> Card:
@@ -1203,21 +1351,23 @@ def _judge(
         directory=directory,
         tags=tags,
     )
-    if result.refused is not None:
+    refused = result.refused if isinstance(result, backtest.RunResult) else None
+    if refused is not None:
         return record(
             status="discard",
             metric=0.0,
             se=0.0,
             n_trades=0,
-            gate_results=[integrity, verdict(sizing.GATE, False, result.refused.payload())],
+            gate_results=[integrity, verdict(sizing.GATE, False, refused.payload())],
             crash_tail=None,
         )
+    n_trades, n_forecasts = _acted(result)
     if result.crashed:
         return record(
             status="crash",
             metric=0.0,
             se=0.0,
-            n_trades=len(result.run.trades),
+            n_trades=n_trades,
             gate_results=[integrity, *([] if request is None else _killed(result, request))],
             crash_tail=result.traceback_tail or result.reason,
         )
@@ -1239,7 +1389,7 @@ def _judge(
     passed = integrity.passed and all(gate.passed for gate in constraints)
     against = _against(store, run, measured, metric, se) if passed else None
     kept = passed and _keeps(setup, store, run, source, against)
-    held = records.signature(result.run, setup.hourly)
+    held = _held(setup, result.run)
     floor = _noise_floor(setup, se)
     like = (
         None
@@ -1260,14 +1410,11 @@ def _judge(
         status="keep" if kept else REDUNDANT if repeat else "discard",
         metric=metric,
         se=se,
-        n_trades=len(result.run.trades),
+        n_trades=n_trades,
+        n_forecasts=n_forecasts,
         gate_results=[integrity, *constraints],
         crash_tail=None,
-        digest=(
-            digest_of(result.run, result.intents, result.firsts_ns, result.commands)
-            if reused is None
-            else reused.digest
-        ),
+        digest=_digest(setup, result) if reused is None else reused.digest,
         measured_sha=measured_sha,
         against=against,
         runner=runner,
@@ -1423,11 +1570,18 @@ def begin(
             remedy="run `kanso env detect`",
         )
     held = partial(_admitted, store, hyp_id, lane)
+    panel_snapshot: Snapshot | None = None
     with backtest.wanted(held):
-        setup = _setup(ws, store, hyp)
-        check_tick_costs(ws, hyp, {setup.venue_model.venue: setup.venue_model})
-        prefixes = _warmup_spans(setup)
-    snapshot = covering(
+        if hyp.forecast is None:
+            setup = _setup(ws, store, hyp)
+            model = _charged(setup)
+            check_tick_costs(ws, hyp, {model.venue: model})
+            prefixes = _warmup_spans(setup)
+        else:
+            struck, panel_snapshot = fc.struck(ws, hyp, ws.config.research.folds)
+            setup = _setup(ws, store, hyp, forecasting=struck)
+            prefixes = ()
+    snapshot = panel_snapshot or covering(
         ws,
         hyp.universe,
         hyp.data_requirements,
@@ -1443,7 +1597,11 @@ def begin(
             f"windows{warmed} at {hyp.grain}",
             remedy="load the data and run `kanso data snapshot`",
         )
-    bare = _without_terms(ws, hyp, snapshot, setup, prefixes)
+    bare = (
+        None
+        if setup.forecasting is not None
+        else _without_terms(ws, hyp, snapshot, setup, prefixes)
+    )
     program = hypothesis_dir(ws, hyp_id) / PROGRAM_FILE
     if not program.is_file():
         raise PreconditionError(
@@ -1512,6 +1670,8 @@ def begin(
         begun[RESEED_FROM] = reseeded
     if bare is not None:
         begun[WITHOUT_TERMS] = list(bare)
+    if setup.forecasting is not None:
+        begun[fc.REFERENCE] = fc.store_reference(store, setup.forecasting)
     with store.transaction():
         repinned = _registered_sha(store, hyp_id) != pins[HYPOTHESIS_FILE]
         if not repinned:
@@ -1526,6 +1686,8 @@ def begin(
             "lane puts it back in the queue and begins it when it is served again",
         )
     _HOST_RUNS[run.run_id] = host_cache
+    if setup.forecasting is not None:
+        fc.remember(run, hyp, setup.folds, setup.forecasting)
     if registration.status != RESEARCHING:
         set_status(store, hyp_id, RESEARCHING)
     _judge(
@@ -1569,7 +1731,7 @@ def _without_terms(
     read without terms over both."""
     from kanso.nautilus.venue import PRINT_SIZE
 
-    if setup.venue_model.costs.limit_fill not in PRINT_SIZE:
+    if _charged(setup).costs.limit_fill not in PRINT_SIZE:
         return None
     names = [name for name in sorted(hyp.universe) if "trade" in hyp.required_of(name)]
     certification = hyp.windows.certification
@@ -1678,7 +1840,7 @@ def _baseline(
     pins: Mapping[str, str],
     *,
     from_best: bool,
-) -> backtest.RunResult:
+) -> Result:
     """Run the unmodified `strategy.py`, or refuse the run outright.
 
     The static half of `strategy_integrity` is checked here too, and for the same reason
@@ -1696,6 +1858,24 @@ def _baseline(
     )
     if problems:
         _refuse_baseline(setup.hyp.id, "; ".join(problems[:5]), from_best=from_best)
+    if setup.forecasting is not None:
+        answered = forecasts.card(
+            _forecast_request(
+                setup,
+                (directory / STRATEGY_FILE).read_bytes(),
+                snapshot_id,
+                budget_s=float(ws.config.research.baseline_budget_s),
+                mem_cap_gb=None,
+            )
+        )
+        if answered.crashed:
+            _refuse_baseline(
+                setup.hyp.id,
+                f"{answered.reason}: {answered.traceback_tail or 'no output'}",
+                from_best=from_best,
+                over_budget=answered.reason == backtest.BUDGET,
+            )
+        return answered
     result = backtest.run_subprocess(
         _request(
             setup,
@@ -1763,13 +1943,23 @@ def _card_run(
     directory: Path,
     *,
     cache: dict[str, CardRun],
-) -> tuple[backtest.RunRequest, backtest.RunResult, CardRun | None, CardRun | None]:
+) -> tuple[Request, Result, CardRun | None, CardRun | None]:
     """A card's backtest: the host-alone and benchmark runs it reads, each computed once per
     `cache`, then `source` under the run's card budget and memory cap over the research
     window, in a child of `directory`. The request, the result and the two runs beside it.
+    A forecast's card is its answers over the run's panel, with no run beside them.
 
     Shared by `card` and `probe`, so one strategy is never run two ways as a card of a run.
     """
+    if setup.forecasting is not None:
+        asked = _forecast_request(
+            setup,
+            source,
+            run.snapshot_id,
+            budget_s=run.card_budget_s,
+            mem_cap_gb=mem_cap(ws, run),
+        )
+        return asked, forecasts.card(asked), None, None
     host_run, benchmark_run = _beside(setup, run.snapshot_id, run.card_budget_s, directory, cache)
     request = _request(
         setup,
@@ -1834,7 +2024,7 @@ class _Reused:
     runs it was scored with again."""
 
     stored: records.Stored
-    result: backtest.RunResult
+    result: Result
     host_run: CardRun | None
     benchmark_run: CardRun | None
 
@@ -1882,8 +2072,11 @@ def _same_program(
     again = _measure(setup, measured.run, host_run, benchmark_run)
     if sha256(records.encode_measurement(again)).hexdigest() != stored.measured_sha:
         return None
-    result = backtest.RunResult(
-        run=measured.run, wall_s=time.monotonic() - started, peak_mem_gb=0.0, intents=()
+    wall = time.monotonic() - started
+    result: Result = (
+        forecasts.ForecastResult(run=measured.run, wall_s=wall, peak_mem_gb=0.0)
+        if isinstance(measured.run, ForecastRun)
+        else backtest.RunResult(run=measured.run, wall_s=wall, peak_mem_gb=0.0, intents=())
     )
     return _Reused(stored, result, host_run, benchmark_run)
 
@@ -1919,8 +2112,8 @@ class Probe:
     its clock carries, and empty for every other run.
     """
 
-    request: backtest.RunRequest
-    result: backtest.RunResult
+    request: Request
+    result: Result
     measured: records.Measurement | None
     metric: float = 0.0
     se: float = 0.0
@@ -1957,7 +2150,8 @@ def probe(
     request, result, host_run, benchmark_run = _card_run(
         ws, setup, run, source, directory, cache=cache
     )
-    if result.refused is not None or result.crashed:
+    refused = result.refused if isinstance(result, backtest.RunResult) else None
+    if refused is not None or result.crashed:
         return Probe(request, result, None, killed=tuple(_killed(result, request)))
     measured = _measure(setup, result.run, host_run, benchmark_run)
     metric, se = measured.compute()
@@ -1965,7 +2159,7 @@ def probe(
     like = records.matched_book(
         store,
         run,
-        records.signature(result.run, setup.hourly),
+        _held(setup, result.run),
         ws.config.research.redundant_pct,
         metric,
         floor,
@@ -2032,7 +2226,7 @@ def card(
     still = partial(ongoing, store, run)
     cache = _HOST_RUNS.setdefault(run.run_id, {})
     built = _runner(ws, setup, run.snapshot_id)
-    request: backtest.RunRequest | None = None
+    request: Request | None = None
     with backtest.wanted(still):
         reused = (
             None
@@ -2097,9 +2291,10 @@ class _Decided:
     crash_tail: str | None = None
     like: records.Match | None = None
     measured_sha: str | None = None
-    digest: CardDigest | None = None
+    digest: Digest | None = None
     against: Against | None = None
     reused: records.Stored | None = None
+    n_forecasts: int = 0
 
 
 def run_batch(
@@ -2124,6 +2319,10 @@ def run_batch(
     The highest metric that clears the floor is the one keep; a tie keeps the earlier
     slot, and every other slot that cleared it is a `RUNNER_UP`. Every proposal is
     recorded, in slot order, and a redundant one does not refuse the rest of the turn.
+
+    A forecast's cards are answered in turn rather than together, each under one card's
+    budget and the lane's whole share: every child is sent the whole panel, which the lane
+    holds once, and a turn's children at once would each be sent it at once.
     """
     run = records.require_active(store, hyp_id, lanes.check_lane(lane))
     setup = setup_of(ws, store, run)
@@ -2131,10 +2330,11 @@ def run_batch(
     frozen = run
     prior = records.prior_trials(store, hyp_id)
     margin = records.candidates(store, hyp_id) + len(proposals) + prior
-    cap = mem_cap(ws, run, slots=slots)
-    budget = frozen.card_budget_s * max(1, slots)
+    in_turn = setup.forecasting is not None
+    cap = mem_cap(ws, run, slots=1 if in_turn else slots)
+    budget = frozen.card_budget_s * (1 if in_turn else max(1, slots))
     prepared: list[tuple[str, bytes, Sequence[Tag], str, GateResult]] = []
-    running: list[tuple[int, backtest.RunRequest]] = []
+    running: list[tuple[int, Request]] = []
     still = partial(ongoing, store, frozen)
     cache = _HOST_RUNS.setdefault(frozen.run_id, {})
     built = _runner(ws, setup, frozen.snapshot_id)
@@ -2164,22 +2364,15 @@ def run_batch(
             if found is not None:
                 reused[len(prepared) - 1] = found
                 continue
+            asking = _forecast_request if in_turn else _request
             running.append(
                 (
                     len(prepared) - 1,
-                    _request(
-                        setup,
-                        source,
-                        frozen.snapshot_id,
-                        budget_s=budget,
-                        mem_cap_gb=cap,
-                    ),
+                    asking(setup, source, frozen.snapshot_id, budget_s=budget, mem_cap_gb=cap),
                 )
             )
-    results: dict[int, backtest.RunResult] = {
-        index: found.result for index, found in reused.items()
-    }
-    asked: dict[int, backtest.RunRequest] = {}
+    results: dict[int, Result] = {index: found.result for index, found in reused.items()}
+    asked: dict[int, Request] = {}
     host_run: CardRun | None = None
     benchmark_run: CardRun | None = None
     vouched: str | None = None
@@ -2188,11 +2381,23 @@ def run_batch(
             host_run, benchmark_run = _beside(
                 setup, frozen.snapshot_id, frozen.card_budget_s, directory, cache
             )
-            ran = backtest.run_subprocesses(
-                [request for _index, request in running],
-                setup.catalog,
-                directory,
-                setup.extensions,
+            ran: Sequence[Result] = (
+                [
+                    forecasts.card(request)
+                    for _index, request in running
+                    if isinstance(request, forecasts.ForecastRequest)
+                ]
+                if in_turn
+                else backtest.run_subprocesses(
+                    [
+                        request
+                        for _index, request in running
+                        if isinstance(request, backtest.RunRequest)
+                    ],
+                    setup.catalog,
+                    directory,
+                    setup.extensions,
+                )
             )
         still()
         for (index, request_made), result in zip(running, ran, strict=True):
@@ -2209,7 +2414,8 @@ def run_batch(
             decided.append(_Decided(desc, source, digest_sha, tags, "discard", [integrity]))
             continue
         result = results[index]
-        if result.refused is not None:
+        refused = result.refused if isinstance(result, backtest.RunResult) else None
+        if refused is not None:
             decided.append(
                 _Decided(
                     desc,
@@ -2217,12 +2423,13 @@ def run_batch(
                     digest_sha,
                     tags,
                     "discard",
-                    [integrity, verdict(sizing.GATE, False, result.refused.payload())],
+                    [integrity, verdict(sizing.GATE, False, refused.payload())],
                     wall_s=result.wall_s,
                     peak_mem_gb=result.peak_mem_gb,
                 )
             )
             continue
+        n_trades, n_forecasts = _acted(result)
         if result.crashed:
             decided.append(
                 _Decided(
@@ -2231,8 +2438,8 @@ def run_batch(
                     digest_sha,
                     tags,
                     "crash",
-                    [integrity, *_killed(result, asked[index], slots)],
-                    n_trades=len(result.run.trades),
+                    [integrity, *_killed(result, asked[index], 1 if in_turn else slots)],
+                    n_trades=n_trades,
                     wall_s=result.wall_s,
                     peak_mem_gb=result.peak_mem_gb,
                     crash_tail=result.traceback_tail or result.reason,
@@ -2257,7 +2464,7 @@ def run_batch(
         passed = all(gate.passed for gate in constraints)
         against = _against(store, frozen, measured, metric, se) if passed else None
         kept = passed and _keeps(setup, store, frozen, source, against)
-        held = records.signature(result.run, setup.hourly)
+        held = _held(setup, result.run)
         floor = _noise_floor(setup, se)
         like = (
             None
@@ -2286,18 +2493,15 @@ def run_batch(
                 [integrity, *constraints],
                 metric=metric,
                 se=se,
-                n_trades=len(result.run.trades),
+                n_trades=n_trades,
                 wall_s=result.wall_s,
                 peak_mem_gb=result.peak_mem_gb,
                 like=like,
                 measured_sha=measured_sha,
-                digest=(
-                    digest_of(result.run, result.intents, result.firsts_ns, result.commands)
-                    if found is None
-                    else found.stored.digest
-                ),
+                digest=_digest(setup, result) if found is None else found.stored.digest,
                 against=against,
                 reused=None if found is None else found.stored,
+                n_forecasts=n_forecasts,
             )
         )
     best_at: int | None = None
@@ -2332,11 +2536,12 @@ def run_batch(
                 directory=directory,
                 tags=item.tags,
                 digest=item.digest,
+                n_forecasts=item.n_forecasts,
                 measured_sha=item.measured_sha,
                 against=item.against,
                 runner=vouched,
                 reused=item.reused,
-                slots=len(running) + (item.reused is not None),
+                slots=1 if in_turn else len(running) + (item.reused is not None),
             )
         )
         if item.status == "keep":
@@ -2401,6 +2606,7 @@ def ongoing(store: StateStore, run: RunRecord) -> RunRecord:
     if current is not None and current.run_id == run.run_id:
         return current
     _HOST_RUNS.pop(run.run_id, None)
+    fc.forget(run.run_id)
     raise TakenError(
         f"the run {run.tag} of {run.hyp_id} was ended while lane {run.lane} worked it, so "
         "nothing more is recorded for it",
@@ -2418,5 +2624,6 @@ def end(ws: Workspace, store: StateStore, hyp_id: str) -> RunRecord:
     closed = records.close(store, run)
     lanes.remove(ws.root / run.dir)
     _HOST_RUNS.pop(run.run_id, None)
+    fc.forget(run.run_id)
     store.event(ENDED, hyp_id, {"run_id": run.run_id, "tag": run.tag, "lane": run.lane})
     return closed

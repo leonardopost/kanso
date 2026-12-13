@@ -403,6 +403,13 @@ fills; 704,643 for a synthetic run of 12,000 fills alone, which is about 0.7 GB 
 cards of that size; 1,409,471 for the same run beside a host-alone run of its size, about
 1.4 GB a thousand; and 707,664 beside a hold of one fill over the same 98 periods.
 
+A forecast card stores its answers — one float32 per origin and horizon — and the sha of its
+run's reference, which `research begin` stores once for the run: the outcomes, every offered
+naive member's forecasts, the scored origins and their fold weights, and the strongest member
+and its loss per horizon. Its row's `n_forecasts` is the scored origins it answered, and
+`venue_model` holds `{}`, since it fills nothing; on every other card `n_forecasts` is 0
+(migration `0020_card_forecasts`).
+
 **Deleting `state.db` is not a reset — it is a loss.** The next command creates an empty
 database, reports it behind by every migration this kanso ships, and after `kanso migrate`
 the workspace has no
@@ -1396,9 +1403,30 @@ its daily bars and its signals is read where a panel is built — by `kanso fore
 (`docs/cli.md`, Forecasts), which strikes the strongest naive on the research window — and a
 file admitted with nothing loaded is registered all the same. An admitted file is registered
 as a draft and classified onto the `forecast` construct and a `skill_*` objective whose loss
-scores its functional on its target's support (`docs/constructs.md`); `kanso research begin`
-refuses it, since this version runs no forecast. A file without the block is classified onto
-any construct but `forecast`, and never scored on a `skill_*` objective.
+scores its functional on its target's support (`docs/constructs.md`), and `kanso research
+begin` runs it. A file without the block is classified onto any construct but `forecast`, and
+never scored on a `skill_*` objective.
+
+**A forecast's `strategy.py` is a forecaster, and its `program.md` the forecast protocol.** The
+file defines `forecast(history, state, config)` and returns one value per declared horizon, in
+order, each finite and inside the domain of the objective's loss — above nought under QLIKE and
+the Poisson deviance, strictly inside (0, 1) under the log score and inside [0, 1] under Brier's,
+any real number under the squared and pinball losses — at every origin; an answer that is not,
+at a scored origin, is a crash naming the origin, the horizon and the value. `history`
+(`kanso.forecast.history.History`) is the one name of kanso it may import: what had become
+public by the origin's decision instant — the panel's bars in today's share basis, its daily bars
+and signals as of that instant, the outcomes known, every naive member's forecasts and the
+file's own earlier answers — and nothing later. Its allowed imports are `numpy`, `math`,
+`statistics`, `collections`, `dataclasses`, `itertools` and that one name, and
+`strategy_integrity` discards a card that reaches for anything else. `state` is the card's own
+dictionary, kept across its origins; `config` is the file's `Config`, where it declares one, built
+from its defaults. `kanso hyp new ID --forecast` writes the forecaster stub — per horizon the
+mean of the naive members the target admits, a combination that may score above the strongest
+of them or below it, since an average of forecasts can beat its best member — and renders
+`program.md` from the forecast protocol (`program_forecast.md`), which says what is scored, what
+`history` holds and what a card may not do; a file scaffolded without the flag and given a
+`forecast` block keeps the trading protocol and the sleeve stub, and its `program.md` and
+`strategy.py` are yours to replace before `research begin`.
 
 `costs` is optional, with one case the scaffold's comment names: a hypothesis whose
 `data_requirements` do not include `quote` has no quotes to take a spread from, so it must
@@ -2333,7 +2361,10 @@ its return periods it filled (`docs/concepts.md`, Card) — appended after `desc
 first nine columns sit where they always sat, and the timing after the twelve that came before
 it. A digest number with nothing to be read off, and every digest cell of a crash, of a card
 refused before or during its backtest and of a card recorded before 0.17, is empty; so are the
-three timing cells of a card recorded before the digest timed its fills.
+three timing cells of a card recorded before the digest timed its fills. A forecast card
+fills two more columns after those, `skill_h` and `calibration_p_h`: each horizon's skill and
+its calibration p, comma-joined in the order of its horizons. Its `n_trades` is 0 and its
+trading digest cells empty, and on a trading card the two forecast cells are empty.
 
 ## `screens/<id>/`
 

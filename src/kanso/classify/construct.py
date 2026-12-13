@@ -73,6 +73,9 @@ SLEEVE_BASE: Final = "kanso.nautilus.strategy.KansoStrategy"
 MODIFIER_BASE: Final = "kanso.nautilus.strategy.KansoModifier"
 SLEEVE_TEMPLATE: Final = "strategy_sleeve.py"
 MODIFIER_TEMPLATE: Final = "strategy_modifier.py"
+FORECAST_TEMPLATE: Final = "strategy_forecast.py"
+"""The forecaster a forecast's run starts from: per horizon, the mean of today's answers of the
+naive members the library offers its target, a value every loss admits."""
 
 PACKAGE: Final = "kanso"
 """The source recorded on a construct this package ships."""

@@ -81,14 +81,9 @@ def _classify(ws: Workspace, hyp_id: str) -> Report:
 
 
 def _next(hyp: Hypothesis, runnable: bool) -> str:
-    """What to run next: research it, read a forecast's baseline, or see what this build runs.
-
-    A forecast this build cannot run still has a bar it would be scored against, and that is
-    what can be read of it; an extension cannot supply its construct (`docs/extensions.md`)."""
+    """What to run next: research it, or see what this build runs."""
     if runnable:
         return f"kanso research begin {hyp.id}"
-    if hyp.forecast is not None:
-        return f"kanso forecast baseline {hyp.id}"
     return f"this build cannot run a {_construct(hyp)}; see `kanso ext show`"
 
 

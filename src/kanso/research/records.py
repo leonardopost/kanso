@@ -144,30 +144,33 @@ import json
 import sqlite3
 import zlib
 from collections.abc import Callable, Mapping, Sequence, Set
-from dataclasses import KW_ONLY, dataclass, replace
+from dataclasses import KW_ONLY, dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import yaml
 from numpy.typing import NDArray
+from pydantic import TypeAdapter
 
-from kanso.criteria import reality
-from kanso.criteria.codec import decode_run, encode_run
-from kanso.criteria.context import TrialFolds, TrialSeries
+from kanso.criteria import reality, skill
+from kanso.criteria.codec import FORECAST, decode_forecast, decode_run, encode_forecast, encode_run
+from kanso.criteria.context import ForecastReading, TrialFolds, TrialSeries
 from kanso.criteria.library import objectives
 from kanso.criteria.objectives import ABSOLUTE, BENCHMARK, difference
-from kanso.criteria.run import NS_PER_DAY, CardRun, day_of
+from kanso.criteria.run import NS_PER_DAY, CardRun, ForecastRun, day_of
 from kanso.errors import PreconditionError, ValidationError
+from kanso.forecast.reference import Reference
+from kanso.forecast.reference import decode as decode_reference
 from kanso.schemas import (
     Card,
-    CardDigest,
     GateResult,
     ObjectiveRef,
     PriorTrials,
     RunRecord,
     VenueModel,
 )
+from kanso.schemas.run import Digest
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.state import StateStore
@@ -261,6 +264,12 @@ _INSERT_RUN = (
     f"INSERT INTO runs ({', '.join(_RUN_COLUMNS)}) VALUES ({', '.join('?' * len(_RUN_COLUMNS))})"
 )
 
+ACTED: Final = "({table}n_trades > 0 OR {table}n_forecasts > 0)"
+"""Whether a card acted: it traded, or it answered a scored origin. A forecast acts by
+answering and never trades, so every count of the draws a search made — the trials its
+correction prices, the cards a budget is struck from — reads a card that acted, which on a
+trading card is one that traded, as it always was."""
+
 _CARD_COLUMNS = (
     "run_id",
     "hyp_id",
@@ -272,6 +281,7 @@ _CARD_COLUMNS = (
     "metric_se",
     "n_trials",
     "n_trades",
+    "n_forecasts",
     "wall_s",
     "peak_mem_gb",
     "aligned",
@@ -683,7 +693,8 @@ def trial_metrics(store: StateStore, hyp_id: str, objective_id: str) -> list[flo
 
 
 def _trial_rows(store: StateStore, hyp_id: str) -> list[sqlite3.Row]:
-    """Every card of the hypothesis's family that ran to a result and traded, in the order
+    """Every card of the hypothesis's family that ran to a result and acted (`ACTED`), in the
+    order
     they were recorded: its `card_id`, `strategy_sha`, `measured_sha` and `metric`, and the
     `hypothesis_sha` its run pinned. The one set `trial_metrics` and `trial_folds` read, so the
     trials a deflation's spread is taken over and the trials a selection is ranked among are
@@ -693,7 +704,7 @@ def _trial_rows(store: StateStore, hyp_id: str) -> list[sqlite3.Row]:
         "SELECT cards.card_id, cards.strategy_sha, cards.measured_sha, cards.metric,"
         " runs.hypothesis_sha FROM cards JOIN runs USING (run_id)"
         f" WHERE cards.hyp_id IN ({_placeholders(ids)})"
-        " AND cards.status != 'crash' AND cards.n_trades > 0"
+        f" AND cards.status != 'crash' AND {ACTED.format(table='cards.')}"
         " ORDER BY cards.card_id",
         ids,
     ).fetchall()
@@ -723,10 +734,10 @@ def candidates(store: StateStore, hyp_id: str) -> int:
 
 
 def _traded(store: StateStore, members: Sequence[str]) -> int:
-    """How many cards of `members` ran to a result and traded."""
+    """How many cards of `members` ran to a result and acted (`ACTED`)."""
     row = store.connection.execute(
         f"SELECT COUNT(*) FROM cards WHERE hyp_id IN ({_placeholders(members)})"
-        " AND status != 'crash' AND n_trades > 0",
+        f" AND status != 'crash' AND {ACTED.format(table='')}",
         tuple(members),
     ).fetchone()
     return int(row[0])
@@ -757,6 +768,11 @@ def objective_of(store: StateStore, pin: str) -> str | None:
     return str(objective["id"]) if isinstance(objective, dict) and "id" in objective else None
 
 
+def forecasts(store: StateStore, pin: str) -> bool:
+    """Whether a pinned hypothesis file states a `forecast` block: a forecast hypothesis's."""
+    return isinstance(_document(store, pin).get("forecast"), dict)
+
+
 def record_card(store: StateStore, run: RunRecord, card: Card) -> int:
     """Append one card to a run, in the order the run produced them, and return its id."""
     row = store.connection.execute(
@@ -773,13 +789,16 @@ def record_card(store: StateStore, run: RunRecord, card: Card) -> int:
         card.metric_se,
         card.n_trials,
         card.n_trades,
+        card.n_forecasts,
         card.wall_s,
         card.peak_mem_gb,
         int(card.aligned),
         json.dumps(list(card.tags)),
         json.dumps([gate.model_dump(by_alias=True) for gate in card.gate_results], sort_keys=True),
         card.crash_tail,
-        json.dumps(card.venue_model.model_dump(mode="json"), sort_keys=True),
+        NO_VENUE_MODEL
+        if card.venue_model is None
+        else json.dumps(card.venue_model.model_dump(mode="json"), sort_keys=True),
         card.desc,
         card.created_at.isoformat(),
         None
@@ -816,23 +835,54 @@ class Measurement:
 
     objective: ObjectiveRef
     folds: int
-    run: CardRun
+    run: CardRun | ForecastRun
     host: CardRun | None = None
     benchmark: CardRun | None = None
     _: KW_ONLY
     criteria_version: str
+    reference: Reference | None = field(default=None, compare=False, repr=False)
+    """A forecast's reference, the one its run names (`ForecastRun.reference_sha`): attached
+    when the measurement is read from the store, which keeps it as a blob of its own, and never
+    part of the measurement's bytes. `None` on a trading card's."""
+
+    @property
+    def forecast(self) -> ForecastReading | None:
+        """A forecast's run and reference as a gate reads them; `None` on a trading card's."""
+        if not isinstance(self.run, ForecastRun):
+            return None
+        if self.reference is None:
+            raise ValidationError(
+                f"measurement: a forecast is scored against its reference "
+                f"{self.run.reference_sha[:12]}, and none was attached to it",
+                remedy="read it from the store, which keeps the reference beside it",
+            )
+        return ForecastReading(self.run, self.reference)
 
     def compute(self) -> tuple[float, float]:
         """The installed objective over the folds: the metric and the error of that mean."""
+        reading = self.forecast
+        if reading is not None:
+            return skill.REGISTRY[self.objective.id].compute(reading.run, reading.reference)
         found = objectives()[self.objective.id]
-        return found.compute(self.run, self.folds, self.host, self.benchmark)
+        return found.compute(self.traded, self.folds, self.host, self.benchmark)
 
     def fold_values(self, folds: int) -> tuple[float, ...]:
         """The installed objective's value on each of `folds` equal calendar spans of this
         measurement's window, in window order — the arithmetic `compute` takes the mean of,
-        at a count of its caller's choosing."""
+        at a count of its caller's choosing. A forecast's is the mean of its atoms `z` over
+        the scored origins in each span (`kanso.criteria.skill`), which at the reference's own
+        folds is its objective's own."""
+        reading = self.forecast
+        if reading is not None:
+            return _forecast_folds(reading, folds)
         found = objectives()[self.objective.id]
-        return found.fold_values(self.run, folds, self.host, self.benchmark)
+        return found.fold_values(self.traded, folds, self.host, self.benchmark)
+
+    @property
+    def traded(self) -> CardRun:
+        """The run of a trading card's measurement: every card's but a forecast's."""
+        assert isinstance(self.run, CardRun)  # `forecast` took every forecast's run first
+        return self.run
 
     def pairs(self, other: Measurement) -> bool:
         """Whether this and `other` were scored on one objective, struck their returns at the
@@ -842,7 +892,20 @@ class Measurement:
         that too, since each run is cut into folds over its own declared window
         (`CardRun.folds`) — two windows that differ only by days holding no period keep every
         period end and cut every fold over another span. Two cards of one run share their
-        run's window, which is what `against` relies on; `trial_folds` asks it beside this."""
+        run's window, which is what `against` relies on; `trial_folds` asks it beside this.
+
+        Two forecasts pair when they were answered against one reference, so every origin and
+        every horizon of one is scored against the bar the other is; a forecast never pairs
+        with a trading card."""
+        if isinstance(self.run, ForecastRun) or isinstance(other.run, ForecastRun):
+            return (
+                isinstance(self.run, ForecastRun)
+                and isinstance(other.run, ForecastRun)
+                and self.objective.id == other.objective.id
+                and self.run.reference_sha == other.run.reference_sha
+                and self.run.origins_ns == other.run.origins_ns
+                and self.run.scored == other.run.scored
+            )
         return (
             self.objective.id == other.objective.id
             and self.run.period_ends_ns == other.run.period_ends_ns
@@ -862,11 +925,19 @@ class Measurement:
         cancels, and the difference is the installed objective's own arithmetic with the best
         in the host's place (`objectives.difference`): a contribution's per-period differences,
         two Sharpes by Memmel, two per-trade edges linearised and differenced period by period,
-        each widened for serial correlation as every metric's error is.
+        each widened for serial correlation as every metric's error is. Two forecasts' are
+        their skills' difference, paired origin by origin against their one reference, its
+        error read off the difference of their influences (`kanso.criteria.skill`).
         """
         if not self.pairs(best):
             return None
-        return difference(objectives()[self.objective.id], self.run, best.run, self.folds)
+        reading, theirs = self.forecast, best.forecast
+        if reading is not None and theirs is not None:
+            return skill.REGISTRY[self.objective.id].difference(
+                reading.run, theirs.run, reading.reference
+            )
+        assert isinstance(best.run, CardRun)  # a forecast pairs with forecasts alone
+        return difference(objectives()[self.objective.id], self.traded, best.run, self.folds)
 
     def between(self, opens: int, closes: int) -> Measurement:
         """This measurement restricted to the half-open instant span `[opens, closes)`.
@@ -874,8 +945,14 @@ class Measurement:
         The host and the benchmark are restricted with the run, because a relative or
         benchmark objective cuts each into the same number of folds over its own window, and
         a whole-window host beside a prefix of the run would pair fold `i` of one span with
-        fold `i` of another.
+        fold `i` of another. A forecast's measurement is read whole: its skill is a share of
+        the bar's loss over the window its reference was struck on, so a span of it is refused.
         """
+        if isinstance(self.run, ForecastRun):
+            raise ValidationError(
+                "measurement: a forecast's skill is read over the window its reference was "
+                "struck on, and never over a span of it"
+            )
         return replace(
             self,
             run=self.run.between(opens, closes),
@@ -889,7 +966,9 @@ class Measurement:
             "objective": self.objective.model_dump(mode="json"),
             "folds": self.folds,
             "criteria_version": self.criteria_version,
-            "run": encode_run(self.run),
+            "run": encode_forecast(self.run)
+            if isinstance(self.run, ForecastRun)
+            else encode_run(self.run),
             "host": None if self.host is None else encode_run(self.host),
             "benchmark": None if self.benchmark is None else encode_run(self.benchmark),
         }
@@ -934,16 +1013,55 @@ def best_measurement(store: StateStore, run: RunRecord) -> Measurement | None:
 
 
 def _measurement(store: StateStore, sha: str) -> Measurement:
-    return read_measurement(json.loads(zlib.decompress(store.get_blob(sha))))
+    found = read_measurement(json.loads(zlib.decompress(store.get_blob(sha))))
+    if isinstance(found.run, ForecastRun):
+        return replace(found, reference=reference_of(store, found.run.reference_sha))
+    return found
+
+
+_REFERENCES: dict[str, Reference] = {}
+"""The references this process has decoded, by sha: a search reads one per run thousands of
+times, and each is every session's outcomes and every naive member's answers."""
+
+REFERENCES_HELD: Final = 8
+"""How many decoded references a process keeps: a lane works one run, and a search's trials
+span a few."""
+
+
+def reference_of(store: StateStore, sha: str) -> Reference:
+    """The reference a forecast run names, decoded from the blob its run's begin stored."""
+    found = _REFERENCES.get(sha)
+    if found is None:
+        found = decode_reference(store.get_blob(sha))
+        if len(_REFERENCES) >= REFERENCES_HELD:
+            del _REFERENCES[next(iter(_REFERENCES))]
+        _REFERENCES[sha] = found
+    return found
+
+
+def _forecast_folds(reading: ForecastReading, folds: int) -> tuple[float, ...]:
+    """A forecast's skill on each of `folds` equal calendar spans of its window: the mean of
+    its atoms `z` over the scored origins in each (`kanso.criteria.reality.layout`)."""
+    scored = skill.score(reading.run, reading.reference)
+    laid = reality.layout(reading.run, folds)
+    if laid is None:
+        raise ValidationError(
+            f"measurement: its scored origins leave one of {folds} spans of its window empty"
+        )
+    counts = np.asarray(laid.counts, dtype=np.float64)
+    sums = np.bincount(np.asarray(laid.folds), weights=scored.z, minlength=len(counts))
+    return tuple(float(value) for value in sums / counts)
 
 
 def read_measurement(payload: Mapping[str, Any]) -> Measurement:
     """A measurement back from its JSON form: the blob's, or `measurement` in what
-    `kanso research show ID --measured --json` prints."""
+    `kanso research show ID --measured --json` prints. A forecast's comes back without its
+    reference, which the store keeps beside it (`_measurement`)."""
+    run = payload["run"]
     return Measurement(
         objective=ObjectiveRef.model_validate(payload["objective"]),
         folds=int(payload["folds"]),
-        run=decode_run(payload["run"]),
+        run=decode_forecast(run) if run.get("kind") == FORECAST else decode_run(run),
         host=None if payload["host"] is None else decode_run(payload["host"]),
         benchmark=None if payload["benchmark"] is None else decode_run(payload["benchmark"]),
         criteria_version=str(payload["criteria_version"]),
@@ -984,7 +1102,7 @@ class Stored:
     card_id: int
     strategy_sha: str
     measured_sha: str
-    digest: CardDigest | None
+    digest: Digest | None
     wall_s: float
     peak_mem_gb: float
     slots: int
@@ -1030,9 +1148,7 @@ def same_program(
         card_id=int(row["card_id"]),
         strategy_sha=str(row["strategy_sha"]),
         measured_sha=str(row["measured_sha"]),
-        digest=None
-        if row["digest"] is None
-        else CardDigest.model_validate(json.loads(str(row["digest"]))),
+        digest=_digest(row["digest"]),
         wall_s=float(row["wall_s"]),
         peak_mem_gb=float(row["peak_mem_gb"] or 0.0),
         slots=int(row["slots"]),
@@ -1201,7 +1317,7 @@ def _paired_on_grid(store: StateStore, sha: str, grid: Measurement) -> Measureme
             return OTHER_OBJECTIVE
         if not measured.pairs(grid) or measured.run.window != grid.run.window:
             return OFF_GRID
-        if _reading(measured.run) != _reading(grid.run):
+        if _reading(measured) != _reading(grid):
             return OTHER_READING
         return measured
     except Exception:
@@ -1236,6 +1352,8 @@ def trial_series(
         return None
     try:
         grid = _measurement(store, str(newest["measured_sha"]))
+        if isinstance(grid.run, ForecastRun):
+            return _forecast_series(store, hyp_id, subject_sha, int(newest["card_id"]), grid, folds)
         objective = objectives()[grid.objective.id]
         against_run = (
             None
@@ -1251,7 +1369,7 @@ def trial_series(
             against_run is None or against_run.period_ends_ns != grid.run.period_ends_ns
         ):
             return None
-        own = reality.atoms(objective.statistic, objective.basis(grid.run), shape)
+        own = reality.atoms(objective.statistic, objective.basis(grid.traded), shape)
         against = (
             None
             if against_run is None
@@ -1268,7 +1386,7 @@ def trial_series(
         found = _paired_on_grid(store, sha, grid)
         if isinstance(found, str):
             return found
-        values = reality.atoms(statistic, objective.basis(found.run), shape)
+        values = reality.atoms(statistic, objective.basis(found.traded), shape)
         return UNREADABLE if values is None else values
 
     trials, rows, excluded = _per_strategy(
@@ -1288,10 +1406,57 @@ def trial_series(
     )
 
 
-def _reading(run: CardRun) -> tuple[float, str, Mapping[str, object]]:
+def _forecast_series(
+    store: StateStore, hyp_id: str, subject_sha: str, card_id: int, grid: Measurement, folds: int
+) -> TrialSeries | None:
+    """`trial_series` on a forecast's grid: each trial's atoms `skill + u` at every scored
+    origin (`kanso.criteria.skill.atoms`) on its grid of `folds` folds at its ladder of lags,
+    absolute, so read beside no run against; `None` where a fold of the grid holds no scored
+    origin, or where `folds` is not the count its reference was struck on."""
+    reading = grid.forecast
+    assert reading is not None
+    laid = skill.grid(reading.run, folds)
+    if laid is None:
+        return None
+    own = skill.atoms(reading.run, reading.reference, laid)
+    if own is None:
+        return None
+
+    def atoms(sha: str) -> NDArray[np.float64] | str:
+        """The atoms of one stored forecast on the grid, or why it has none."""
+        found = _paired_on_grid(store, sha, grid)
+        if isinstance(found, str):
+            return found
+        theirs = found.forecast
+        assert theirs is not None  # a forecast pairs with forecasts alone
+        values = skill.atoms(theirs.run, theirs.reference, laid)
+        return UNREADABLE if values is None else values
+
+    trials, rows, excluded = _per_strategy(store, hyp_id, (card_id, subject_sha, own), grid, atoms)
+    keys = tuple(key for _, key, _ in rows)
+    held = set(keys)
+    return TrialSeries(
+        statistic=skill.STATISTIC,
+        own=np.stack([values for _, _, values in rows]),
+        against=None,
+        layout=laid,
+        subject=keys.index(subject_sha),
+        keys=keys,
+        covered=sum(1 for row in trials if str(row["strategy_sha"]) in held),
+        excluded=excluded,
+    )
+
+
+def _reading(measured: Measurement) -> tuple[object, ...]:
     """The reading a stored run states it was struck under and `Measurement.pairs` does not
     ask: the capital it opened at, its account currency and the venue model each of its fills
-    was charged under."""
+    was charged under; for a forecast, which fills nothing, the reference it was scored
+    against, the panel that reference was struck on and the builder that built the panel."""
+    run = measured.run
+    if isinstance(run, ForecastRun):
+        reference = measured.forecast
+        assert reference is not None
+        return (run.reference_sha, reference.reference.panel_sha, reference.reference.builder)
     return (run.capital, run.currency, run.venue_model)
 
 
@@ -1685,6 +1850,18 @@ def cards_of(store: StateStore, hyp_id: str) -> list[Card]:
     return [_card(row) for row in rows]
 
 
+NO_VENUE_MODEL: Final = "{}"
+"""What a forecast card's `venue_model` column holds: it fills nothing, so it was charged under
+no venue model, and the column reads back as none."""
+
+_DIGEST: Final[TypeAdapter[Digest]] = TypeAdapter(Digest)
+
+
+def _digest(value: object) -> Digest | None:
+    """A card's stored digest, read by its `kind`; `None` for a card that stored none."""
+    return None if value is None else _DIGEST.validate_python(json.loads(str(value)))
+
+
 def _run(row: sqlite3.Row) -> RunRecord:
     return RunRecord.model_validate({name: row[name] for name in _RUN_COLUMNS})
 
@@ -1701,6 +1878,7 @@ def _card(row: sqlite3.Row) -> Card:
         metric_se=float(row["metric_se"] or 0.0),
         n_trials=int(row["n_trials"]),
         n_trades=int(row["n_trades"]),
+        n_forecasts=int(row["n_forecasts"]),
         wall_s=float(row["wall_s"]),
         peak_mem_gb=float(row["peak_mem_gb"] or 0.0),
         status=str(row["status"]),  # type: ignore[arg-type]
@@ -1709,10 +1887,8 @@ def _card(row: sqlite3.Row) -> Card:
         tags=list(tags),
         gate_results=[GateResult.model_validate(gate) for gate in gates],
         crash_tail=None if row["crash_tail"] is None else str(row["crash_tail"]),
-        venue_model=VenueModel.model_validate(model),
+        venue_model=VenueModel.model_validate(model) if model else None,
         created_at=datetime.fromisoformat(str(row["created_at"])),
-        digest=None
-        if row["digest"] is None
-        else CardDigest.model_validate(json.loads(str(row["digest"]))),
+        digest=_digest(row["digest"]),
         measured_sha=None if row["measured_sha"] is None else str(row["measured_sha"]),
     )

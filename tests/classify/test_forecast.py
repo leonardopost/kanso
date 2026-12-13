@@ -1,5 +1,5 @@
 """The `forecast` construct: what a file stating a forecast block is classified onto, and nothing
-else is; classifiable and not runnable, certified and never composed.
+else is; runnable by the forecast runner, certified and never composed.
 
 No module of `kanso.classify.constructs` is imported here by name: the first import of that
 package rebinds `kanso.classify.constructs` from the catalogue's function to the package, so a
@@ -53,8 +53,8 @@ def test_the_forecast_construct_attaches_to_nothing_and_is_measured_absolutely()
     construct = get("forecast")
 
     assert (entry.item.needs_host, entry.item.objective_mode) == ("none", "absolute")
-    assert (entry.item.evaluates, entry.item.runnable) == ("forecast", False)
-    assert (construct.evaluates, construct.runnable) == ("forecast", False)
+    assert (entry.item.evaluates, entry.item.runnable) == ("forecast", True)
+    assert (construct.evaluates, construct.runnable) == ("forecast", True)
     assert {
         construct_id
         for construct_id, entry in catalogue().entries.items()
@@ -92,12 +92,32 @@ def test_a_forecast_is_certified_never_composed() -> None:
     )
 
 
-def test_running_a_forecast_is_refused_with_its_seam() -> None:
-    with pytest.raises(PreconditionError, match="the seam is the forecast runner") as refused:
-        get("forecast").harness(make_forecast_hyp(), strategy())
-    assert refused.value.remedy == (
-        "classify onto a runnable construct, or implement the forecast seam"
+def classified_forecast() -> Any:
+    """`make_forecast_hyp` classified onto the forecast construct under a skill objective."""
+    return make_forecast_hyp(
+        construct={"id": "forecast"},
+        objective={"id": "skill_qlike", "params": SKILL},
     )
+
+
+def test_a_forecast_s_harness_names_the_forecaster_and_its_seed() -> None:
+    """A classified forecast runs a top-level `forecast(history, state, config)` started from
+    the forecast seed, attached to nothing."""
+    made = get("forecast").harness(classified_forecast())
+
+    assert (made.construct, made.entrypoint, made.template) == (
+        "forecast",
+        "forecast",
+        "strategy_forecast.py",
+    )
+    assert (made.host, made.objective_mode, made.base) == (None, "absolute", "")
+
+
+def test_a_forecast_given_a_host_or_left_unclassified_has_no_harness() -> None:
+    with pytest.raises(ValidationError, match="a forecast attaches to nothing, but"):
+        get("forecast").harness(classified_forecast(), strategy())
+    with pytest.raises(PreconditionError, match="rv_forecast is not classified"):
+        get("forecast").harness(make_forecast_hyp())
 
 
 def test_a_forecast_s_file_is_offered_the_forecast_construct_alone(

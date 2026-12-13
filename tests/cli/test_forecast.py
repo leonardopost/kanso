@@ -162,9 +162,9 @@ def added(runner: CliRunner, root: Path, **changes: Any) -> None:
 def test_a_forecast_is_added_classified_and_its_baseline_struck(
     runner: CliRunner, sessions: Path
 ) -> None:
-    """The whole path a mean forecast takes in this version: registered as a draft, classified
-    onto the forecast construct and a skill by the model, refused a run, since no forecast
-    runs in this version, and its research baseline struck, with one object under `--json`."""
+    """The path a mean forecast takes to its research: registered as a draft, classified onto
+    the forecast construct and a skill by the model, which the forecast runner runs, and its
+    research baseline struck, with one object under `--json`."""
     added(runner, sessions)
     mocked.scripted(sessions, classify=[CLASSIFICATION, CLASSIFICATION])
 
@@ -172,14 +172,11 @@ def test_a_forecast_is_added_classified_and_its_baseline_struck(
 
     assert classified.exit_code == Exit.OK, classified.stdout
     answer = payload(classified)
-    assert (answer["construct"]["id"], answer["runnable"]) == ("forecast", False)
+    assert (answer["construct"]["id"], answer["runnable"]) == ("forecast", True)
     assert answer["objective"]["id"] == "skill_qlike"
     human = at(runner, sessions, "classify", FORECAST_ID)
-    assert "construct  forecast (not runnable in this build)" in human.stdout.splitlines()
-    assert human.stdout.splitlines()[-1] == f"next       kanso forecast baseline {FORECAST_ID}"
-    begun = at(runner, sessions, "research", "begin", FORECAST_ID, "--json")
-    assert begun.exit_code == Exit.PRECONDITION
-    assert payload(begun)["error"].startswith("forecast is classifiable but not runnable")
+    assert "construct  forecast" in human.stdout.splitlines()
+    assert human.stdout.splitlines()[-1] == f"next       kanso research begin {FORECAST_ID}"
 
     result = at(runner, sessions, "forecast", "baseline", FORECAST_ID, "--json")
 
@@ -709,8 +706,8 @@ def test_a_forecast_s_plan_is_pinned_and_its_certification_finds_no_card(
     runner: CliRunner, sessions: Path
 ) -> None:
     """A classified forecast's plan names the gates that claim forecasts beside the paper and
-    live gates, and is pinned; with no card of it struck in this version, `cert run` has
-    nothing to judge."""
+    live gates, and is pinned; with no card of it struck yet, `cert run` has nothing to
+    judge."""
     added(runner, sessions)
     mocked.scripted(sessions, classify=[CLASSIFICATION], certify_plan=[PLAN])
     assert at(runner, sessions, "classify", FORECAST_ID).exit_code == Exit.OK

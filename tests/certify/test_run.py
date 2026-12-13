@@ -1245,7 +1245,7 @@ def test_a_declared_grid_is_among_the_draws_a_certificate_deflates_by_and_not_it
     ws: Workspace, store: StateStore
 ) -> None:
     """The grid's settings widen how many draws the maximum is taken over, beside the cards
-    that ran and traded; the spread is still the scored cards', and the certificate is still
+    that ran and acted; the spread is still the scored cards', and the certificate is still
     stamped with kanso's own cards, which its filename carries."""
     classify(ws, store, {**DOCUMENT, "prior_trials": a_grid(ws, 27)}, REVERTING)
     a_card(ws, store, FLAT, seq=1, metric=0.5, best=False)
@@ -1275,7 +1275,7 @@ def test_a_declared_grid_does_not_price_a_search_whose_spread_no_two_cards_read(
         certify(ws, store, HYP_ID)
 
     assert refused.value.message == (
-        "demo_mr has 1 cards that ran and traded behind it and 1 of them scored under "
+        "demo_mr has 1 cards that ran and acted behind it and 1 of them scored under "
         "wf_sharpe_net, beside 27 settings its family declares tried outside kanso, so "
         "deflated_sharpe cannot read the spread of the search that selected this card: it "
         "prices the search from two cards in its units"
@@ -1353,7 +1353,7 @@ def test_the_carried_strategy_is_not_certified_before_two_cards_score_it(
         certify(ws, store, HYP_ID)
 
     assert refused.value.message == (
-        "demo_mr has 4 cards that ran and traded behind it and 1 of them scored under "
+        "demo_mr has 4 cards that ran and acted behind it and 1 of them scored under "
         "wf_contribution_bps, so deflated_contribution cannot read the spread of the search "
         "that selected this card: it prices the search from two cards in its units"
     )

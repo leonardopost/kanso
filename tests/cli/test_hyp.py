@@ -38,6 +38,17 @@ def test_new_points_the_operator_at_the_next_command(runner: CliRunner, workspac
     assert "kanso hyp add" in result.stdout
 
 
+def test_new_scaffolds_a_forecast_with_its_protocol_and_a_forecaster(
+    runner: CliRunner, workspace: Path
+) -> None:
+    result = at(runner, workspace, "hyp", "new", "trial_one", "--forecast", "--json")
+
+    assert result.exit_code == Exit.OK, result.stdout
+    directory = Path(payload(result)["dir"])
+    assert "research protocol for forecast" in (directory / "program.md").read_text()
+    assert "def forecast(" in (directory / "strategy.py").read_text()
+
+
 def test_new_refuses_an_id_that_is_not_one(runner: CliRunner, workspace: Path) -> None:
     result = at(runner, workspace, "hyp", "new", "Not An Id", "--json")
 

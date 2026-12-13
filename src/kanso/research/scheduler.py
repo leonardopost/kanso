@@ -217,6 +217,11 @@ class Stall:
     or added a card gate landed after the stalled run began — once it had closed, best or no
     best — so the stall stands in no spell and parks nothing; `None` where the stall recorded
     no `stalled` event — a hypothesis retired before it."""
+    ready: bool | None = None
+    """For a forecast, whether its best's research gates passed on research data at this
+    stall — `ready` — or one refused it — spared; a forecast is never certified at a stall,
+    so `certifiable` is false for every one. `None` for every other subject, and for a
+    forecast with nothing worth judging."""
 
     def payload(self) -> dict[str, object]:
         return {
@@ -517,6 +522,11 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
     a child again; where it was the plateau that refused, that child runs the research window
     and its moves again to the same refusal.
 
+    A forecast's best is never certified at a stall. Its research gates are judged in the lane
+    as any best's are, the stall spared where one refuses it and recorded `ready` where none
+    does (the `stalled` event's `ready`), and no child is started either way, so a stall of a
+    forecast reads no certification window.
+
     The verdict says where the hypothesis stands and ends nothing: a pass certifies it and a
     fail returns it to research, and either way it is requeued at −1, or −3 while parked
     (`[research] park_after_stalls`), because the queue is left only when an operator retires
@@ -592,12 +602,14 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
     best, scored = records.best_of(store, hyp_id)
     measured_from = _measured_from(store, hyp_id)
     certifiable = False
+    forecast = False
     if best is not None and scored is not None and scored > 0:
         pinned = read_plan(ws, hyp_id)
         open_id = active_run(store, hyp_id)
         stalled = next((r for r in records.runs_of(store, hyp_id) if r.run_id == open_id), None)
         pin = pinned_sha(store, hyp_id, best) if stalled is None else stalled.hypothesis_sha
         objective = records.objective_of(store, pin)
+        forecast = records.forecasts(store, pin)
         certifiable = not judged(
             ws,
             store,
@@ -614,6 +626,9 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
     if certifiable:
         checked = precheck_at_stall(ws.root, store, hyp_id, cast("str", best), lane=lane)
         certifiable = not checked.spared
+    ready: bool | None = None
+    if forecast and checked is not None:
+        ready, certifiable = certifiable, False
     verdict: str | None = None
     cost: dict[str, object] = {}
     if certifiable:
@@ -645,6 +660,7 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
                 "parked": parks,
                 "stalls_on_best": stalls_on_best,
                 **cost,
+                **({} if ready is None else {"ready": ready}),
             },
         )
         dead = _status(store, hyp_id) in DEAD
@@ -653,13 +669,22 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
             _release(store, hyp_id, "retired")
         if dead or _kind(last_passage(store, hyp_id)) == REMOVED:
             return Stall(
-                hyp_id, best, certifiable, None, verdict, None, checks, parks, stalls_on_best
+                hyp_id, best, certifiable, None, verdict, None, checks, parks, stalls_on_best, ready
             )
         reseed = _reseed(store, hyp_id, best, ws.config.research.reseed_after_stalls)
         band = PARK_PRIORITY if parks else STALL_PRIORITY
         item = requeue(store, hyp_id, band, reseed_from=reseed)
     return Stall(
-        hyp_id, best, certifiable, item.priority, verdict, reseed, checks, parks, stalls_on_best
+        hyp_id,
+        best,
+        certifiable,
+        item.priority,
+        verdict,
+        reseed,
+        checks,
+        parks,
+        stalls_on_best,
+        ready,
     )
 
 

@@ -734,9 +734,10 @@ def _render_stub(
 ) -> bool:
     """Write the construct's stub, unless the file holds something kanso did not write.
 
-    Reports whether it wrote. A construct this version cannot run gets no stub: the two
-    templates kanso ships are a strategy and a modifier, and a construct that is neither
-    would be misdescribed by both. Nor does a sleeve book, which runs no strategy of its own.
+    Reports whether it wrote. A construct this version cannot run gets no stub: the templates
+    kanso ships are a strategy, a modifier and a forecaster, and a construct that is none of
+    them would be misdescribed by each. Nor does a sleeve book, which runs no strategy of its
+    own.
     """
     construct = catalogue(ws).entries[chosen.construct.id]
     if not construct.item.runnable or chosen.construct.id == BOOK:
@@ -752,9 +753,11 @@ def _render_stub(
 
 
 def _renderable(ws: Workspace, hyp_id: str, certified: Sequence[Mapping[str, Any]]) -> set[str]:
-    """The content address of every stub kanso could have written for this hypothesis."""
+    """The content address of every stub kanso could have written for this hypothesis: the
+    sleeve's and the forecaster's, which take no host, and each layered construct's on every
+    host it could name."""
     hosts = [str(spec["id"]) for spec in certified] + [PORTFOLIO]
-    addresses = {_address(stub(hyp_id))}
+    addresses = {_address(stub(hyp_id)), _address(stub(hyp_id, FORECAST))}
     for entry in catalogue(ws).entries.values():
         if entry.item.needs_host == NO_HOST or not entry.item.runnable:
             continue
