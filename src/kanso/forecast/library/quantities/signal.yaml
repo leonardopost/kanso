@@ -1,0 +1,12 @@
+id: signal
+description: "A declared signal's field as of session t+h's decision instant, on the support stated for it."
+params:
+  name: signal
+  field: str
+  support: str
+choices:
+  support: [real, positive, nonnegative, binary]
+support: [real, positive, nonnegative, binary]
+partial: true
+additive: false
+impl: kanso.forecast.targets.signal
