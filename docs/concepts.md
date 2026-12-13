@@ -2323,7 +2323,16 @@ and `_eval_type`; `ForwardRef`, with a forward reference's `_evaluate` and its
 `inspect` and `annotationlib` evaluate a string with. Each evaluates in globals whose builtins
 reach `__import__`, and so `os`: measured on Python 3.12, 3.13 and 3.14, a strategy whose
 string annotation `get_type_hints` read reached `os.listdir`, and the gate returned no problem
-for it. A string annotation alone, which nothing the gate admits evaluates, passes.
+for it. A string annotation alone, which nothing the gate admits evaluates, passes. Every
+annotation of a file a card loads is such a string — the loader compiles `strategy.py` under
+the postponed annotations of the module that loads it — and an engine config's own decoders
+evaluate them: `Config().validate()`, `Config.parse("{}")` and `Config.json_schema()` each
+reached `os.listdir` through a `Config` field's string annotation, and so did the engine's
+factories, which decode a config by its `parse` after importing a module by a dotted path.
+`parse`, `validate` and `json_schema` are denied as attributes, the only way to reach them, so
+a name of your own spelt the same passes; `StrategyFactory`, `ActorFactory`,
+`create_strategy_from_config` and `create_actor_from_config` as names, attributes and import
+aliases. kanso builds the config from the hypothesis; a strategy reads it as `self.config`.
 
 Two further denials are about corporate actions rather than about capability, both are
 listed in the same gate's output, and both name their reason there so a proposer can act on

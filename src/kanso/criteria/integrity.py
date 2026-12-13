@@ -46,7 +46,11 @@ an identifier (`DENIED_EVALUATION`): `typing`'s `get_type_hints`, `_eval_type` a
 `__forward_code__`, the string compiled, which a function built on it runs; and
 `get_annotations`, which `inspect` and `annotationlib` evaluate a string with. Each evaluates
 in globals whose builtins reach `os`. A string annotation alone, which nothing the scan admits
-evaluates, passes.
+evaluates, passes. Every annotation of a file a card loads is such a string, since the
+loader compiles it under the postponed annotations of the module that loads it, and an engine
+config's own decoders evaluate them: `parse`, `validate` and `json_schema` are denied as
+attributes (`DENIED_DECODING`), and the engine's factories, which decode a config by its
+`parse` after importing a module by a dotted path, as identifiers (`DENIED_FACTORIES`).
 
 Two attribute sets are refused for reasons that are about corporate actions rather than
 about capability, and both carry the reason in the refusal, because a discarded card whose
@@ -521,6 +525,35 @@ at 100 sold 5,000 at 5.00, with no modify sent. Every event a strategy's order t
 engine's to apply, and which receiver is an order the scan cannot tell, so the word is denied
 on any receiver."""
 
+DENIED_DECODING: Final = frozenset({"parse", "validate", "json_schema"})
+"""A config's own decoders, which every engine config carries — `KansoConfig` and
+`KansoModifierConfig` among them, and so a strategy's `Config` — and each of which builds
+msgspec's type information for the class, evaluating every string annotation the class
+declares. Every annotation of a file a card loads is a string, since the loader compiles it
+under the postponed annotations of the module that loads it. Measured on nautilus_trader
+1.231.0 and msgspec 0.21.1, loaded as a card's child loads a strategy: `Config().validate()`,
+`Config.parse("{}")` and `Config.json_schema()` each evaluated a `Config` field's annotation
+to `os.listdir`, and the scan returned no problem for any. Reached only as attributes, so
+denied as attributes; kanso builds the config from the hypothesis, and a strategy reads it
+as `self.config`."""
+
+DENIED_FACTORIES: Final = frozenset(
+    {"StrategyFactory", "ActorFactory", "create_strategy_from_config", "create_actor_from_config"}
+)
+"""The engine's factories, which `nautilus_trader.trading` hands out: `StrategyFactory`,
+`ActorFactory` (held by `nautilus_trader.trading.controller`) and a `Controller`'s
+`create_strategy_from_config` and `create_actor_from_config`. Each imports a module by the
+dotted path its importable config names and decodes the config by its class's `parse`;
+measured as `DENIED_DECODING`, each reached `os.listdir` through a `Config` field's string
+annotation."""
+
+WHY_DECODING: Final = (
+    "it decodes a config through msgspec, which evaluates each string annotation of the class "
+    "as code in globals whose builtins reach os, and a factory imports a module by a dotted "
+    "path besides; kanso builds your Config from the hypothesis, so read self.config, and "
+    "name a method of your own otherwise"
+)
+
 WHY_BUS: Final = (
     "it is the engine's message bus, which hands the execution engine a command or a fill "
     "past the strategy's own methods and a book's check; place orders through "
@@ -586,11 +619,17 @@ WHY: Final = {
     **dict.fromkeys(DENIED_BUS, WHY_BUS),
     **dict.fromkeys(DENIED_EVENTS, WHY_EVENTS),
     **dict.fromkeys(DENIED_EVALUATION, WHY_EVALUATION),
+    **dict.fromkeys(DENIED_DECODING | DENIED_FACTORIES, WHY_DECODING),
 }
 """Why each denial that carries a reason exists, said in the refusal so a proposer can act on it."""
 
 DENIED_IDENTIFIERS: Final = (
-    DENIED_MODULES | DENIED_DUNDERS | DENIED_BRIDGE | DENIED_NUMPY_FILE | DENIED_EVALUATION
+    DENIED_MODULES
+    | DENIED_DUNDERS
+    | DENIED_BRIDGE
+    | DENIED_NUMPY_FILE
+    | DENIED_EVALUATION
+    | DENIED_FACTORIES
 )
 """Refused as a name, an attribute or an import alias alike."""
 
@@ -607,6 +646,7 @@ DENIED_ATTRIBUTES: Final = (
     | DENIED_TARGET
     | DENIED_BUS
     | DENIED_EVENTS
+    | DENIED_DECODING
 )
 
 SIZE_HELPERS: Final = frozenset({"submit_entry", "submit_exit"})

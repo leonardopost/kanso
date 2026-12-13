@@ -17,9 +17,11 @@ from kanso.criteria.integrity import (
     DENIED_BOOK,
     DENIED_BUILTINS,
     DENIED_CLOCK,
+    DENIED_DECODING,
     DENIED_DEPTH,
     DENIED_DUNDERS,
     DENIED_EVALUATION,
+    DENIED_FACTORIES,
     DENIED_HISTORY,
     DENIED_MODULES,
     DENIED_NUMPY_FILE,
@@ -560,6 +562,117 @@ def test_typing_as_a_strategy_writes_it_still_passes() -> None:
         "        return get_args(tuple[int, int])\n"
     )
     assert scan(source) == []
+
+
+DECODED_HEAD = (
+    "from kanso.nautilus.strategy import KansoConfig, KansoStrategy\n"
+    "SEEN = []\n"
+    "class Config(KansoConfig):\n"
+    f"    lookback: {'SEEN.append(' + REACH_OS + ') or int'!r} = 20\n"
+    "class Strategy(KansoStrategy):\n"
+    "    config_cls = Config\n"
+)
+"""A sleeve whose `Config` field's annotation, evaluated, hands `os.listdir` to `SEEN`."""
+
+
+def _guarded(call: str) -> str:
+    return f"try:\n    {call}\nexcept Exception:\n    pass\n"
+
+
+STRATEGY_PATHS = "strategy_path=__name__ + ':Strategy', config_path=__name__ + ':Config'"
+ACTOR_PATHS = "actor_path=__name__ + ':Strategy', config_path=__name__ + ':Config'"
+
+DECODING = {
+    "a config validated": ("Config().validate()\n", "attribute '.validate' is denied"),
+    "a config parsed": ("Config.parse('{}')\n", "attribute '.parse' is denied"),
+    "a config's schema": (_guarded("Config.json_schema()"), "attribute '.json_schema' is denied"),
+    "the strategy factory": (
+        "from nautilus_trader.trading.config import ImportableStrategyConfig, StrategyFactory\n"
+        + _guarded(
+            f"StrategyFactory.create(ImportableStrategyConfig({STRATEGY_PATHS}, config={{}}))"
+        ),
+        "'StrategyFactory' is a denied identifier",
+    ),
+    "the actor factory": (
+        "from nautilus_trader.trading.controller import ActorFactory, ImportableActorConfig\n"
+        + _guarded(f"ActorFactory.create(ImportableActorConfig({ACTOR_PATHS}, config={{}}))"),
+        "'ActorFactory' is a denied identifier",
+    ),
+    "a controller's strategy": (
+        "from nautilus_trader.trading.config import ImportableStrategyConfig\n"
+        "from nautilus_trader.trading.controller import Controller\n"
+        + _guarded(
+            "Controller.create_strategy_from_config("
+            f"None, ImportableStrategyConfig({STRATEGY_PATHS}, config={{}}))"
+        ),
+        "attribute '.create_strategy_from_config' is denied",
+    ),
+    "a controller's actor": (
+        "from nautilus_trader.trading.controller import Controller, ImportableActorConfig\n"
+        + _guarded(
+            "Controller.create_actor_from_config("
+            f"None, ImportableActorConfig({ACTOR_PATHS}, config={{}}))"
+        ),
+        "attribute '.create_actor_from_config' is denied",
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "refused"), DECODING.values(), ids=DECODING.keys())
+def test_a_config_decoded_evaluates_its_string_annotation_and_is_refused(
+    body: str, refused: str
+) -> None:
+    """Measured first: every annotation of a file a card loads is a string, and an engine
+    config's decoders, and the factories that decode one, evaluate a `Config` field's string
+    annotation, reaching `os.listdir` with no problem from the scan. Each is refused now."""
+    from kanso.nautilus.backtest import _module
+
+    source = DECODED_HEAD + body
+    module = _module(source.encode(), "sleeve")
+    problems = scan(source)
+
+    assert os.listdir in module.SEEN
+    assert any(refused in problem and "kanso builds your Config" in problem for problem in problems)
+
+
+def test_a_config_built_and_read_evaluates_nothing() -> None:
+    """What a strategy does with its config, building it and reading it, evaluates no string
+    annotation and passes the scan."""
+    from kanso.nautilus.backtest import _module
+
+    body = "BUILT = Config(lookback=5)\nREAD = (BUILT.lookback, BUILT.dict(), BUILT.json())\n"
+    module = _module((DECODED_HEAD + body).encode(), "sleeve")
+
+    assert module.SEEN == []
+    assert scan(DECODED_HEAD + body) == []
+
+
+@pytest.mark.parametrize("name", sorted(DENIED_FACTORIES))
+def test_every_engine_factory_is_refused_as_a_name_and_an_attribute(name: str) -> None:
+    assert scan(f"from nautilus_trader.trading.controller import {name}")
+    assert scan(f"x = {name}")
+    assert scan(f"x = controller.{name}")
+
+
+@pytest.mark.parametrize("name", sorted(DENIED_DECODING))
+def test_every_config_decoder_is_refused_as_an_attribute_and_left_as_a_name(name: str) -> None:
+    """Reached only off a config, so a name of the author's own spelt the same passes."""
+    (problem,) = scan(f"x = self.config.{name}")
+    assert f"attribute '.{name}' is denied, because it decodes a config through msgspec" in problem
+    assert scan(f"{name} = 1\ndef {name}(held): return held") == []
+
+
+def test_the_program_template_names_only_what_the_scan_refuses_as_evaluating_a_string() -> None:
+    """`program.md` tells a proposer a string is never code, by example; each example is one
+    the scan refuses, read off a receiver or bound by name."""
+    program = (PACKAGE_ROOT / "templates" / "program.md").read_text(encoding="utf-8")
+    (bullet,) = (line for line in program.splitlines() if "A string is never code" in line)
+    examples = re.findall(r"`(\w+)`", bullet.split("refuses what would evaluate one — ")[1])
+    examples = [name for name in examples if name not in ("os", "self")]
+
+    assert len(examples) >= 8
+    for name in examples:
+        assert scan(f"x = held.{name}"), name
 
 
 @pytest.mark.parametrize(
