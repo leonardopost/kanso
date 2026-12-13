@@ -2789,7 +2789,7 @@ that you mean as text.
 The synthetic loader, as `demo.yaml` drives it, generates the weekday sessions of a US equity
 venue, 09:30 to 16:00 in `America/New_York`; a spec that sets `calendar: continuous`
 generates every calendar day from `start` to `end` instead, in UTC, 00:00 to 24:00 — what a
-round-the-clock venue looks like to the runner. Bars are stamped at their close on either
+round-the-clock venue looks like to the runner. Bars are stamped at their close on every
 calendar, so at a resolution that divides the day the last bar of a continuous day closes
 at 00:00Z of the next, and a daily bar
 lands in the day after the one it summarises (`docs/concepts.md`, the card's return
@@ -2801,19 +2801,31 @@ $ kanso data load --loader synthetic --spec round_the_clock.yaml
 error: timezone: 'America/New_York' conflicts with calendar 'continuous', whose every session is a UTC calendar day, 00:00 to 24:00; drop the field
 ```
 
+A spec that sets `calendar: us_equity` generates the US equity market's own sessions instead:
+the weekdays `kanso.data.closures` holds open, 09:30 to 16:00 in `America/New_York` and to
+13:00 on its early closes, so a holiday holds no point and an early close's last bar closes
+at 13:00 (`docs/concepts.md`, Snapshot). It fixes its zone and session as a continuous
+calendar does, refusing (exit 3) a spec that states them otherwise, naming the field, and it
+refuses a `start` or an `end` outside 2003-09-10 to 2027-09-06, the span the calendar holds
+its closures and early closes for, and a resolution that does not divide both its sessions,
+6h30 and an early close's 3h30 — one that divides 30 minutes does — under which a session's
+last bar would close short of its close.
+
 `calendar: weekdays` is the default and is recorded in no manifest, so a dataset generated
 before the field existed carries the request parameters it always did and its snapshot id
-is unchanged; a continuous dataset records its calendar with the zone and session it fixed.
-The loader emits bars, quotes and trades on either calendar, and on a continuous one a
+is unchanged; a continuous or US equity dataset records its calendar with the zone and
+session it fixed. The loader emits bars, quotes and trades on every calendar, and on a
+continuous one a
 perpetual's `funding` too: a settlement at 00:00, 08:00 and 16:00 UTC — each session's last
 at 00:00Z of the next day, as its last daily bar — with a rate drawn from the instrument's
 own seed, a whole number of hundredths of a basis point from -1 up to +2, so a card holding
 a perpetual pays and is paid funding with no vendor in the loop. Adding `funding` to `types`
-changes no other series of the spec, and a weekday spec that asks for it is refused (exit 3):
+changes no other series of the spec, and a spec on any other calendar that asks for it is
+refused (exit 3), naming the calendar:
 
 ```
 $ kanso data load --loader synthetic --spec weekday_funding.yaml
-error: types: funding is settled round the clock and needs calendar 'continuous'; a weekday calendar has no settlements to generate
+error: types: funding is settled round the clock and needs calendar 'continuous'; calendar 'weekdays' has no settlements to generate
 ```
 
 A spec may plant a lead. `leader_seed` and `leader_index` name the shocks another spec draws

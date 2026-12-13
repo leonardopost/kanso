@@ -19,6 +19,7 @@ from hypothesis import strategies as st
 from kanso.criteria import Fill
 from kanso.criteria.gates import TradingSession, first_reading, trading_hours
 from kanso.criteria.run import NS_PER_SECOND
+from kanso.data.closures import US_EQUITY
 from tests.criteria.builders import build_run, context
 
 NEW_YORK = ZoneInfo("America/New_York")
@@ -182,12 +183,14 @@ def test_a_fractional_lot_sold_in_pieces_comes_back_to_flat() -> None:
 
 
 def test_an_early_close_is_judged_against_the_stated_close() -> None:
-    """No calendar of early closes is on file: Friday 29 November 2024 closed at 13:00 in
-    New York, and a round trip at 14:00 and 15:00 that day is judged against 16:00."""
+    """The gate reads none of the early closes on file: Friday 29 November 2024 closed at
+    13:00 in New York, as `kanso.data.closures` holds, and a round trip at 14:00 and 15:00
+    that day is judged against 16:00."""
     friday = date(2024, 11, 29)
 
     result = judged(trade(utc(friday, 19)), trade(utc(friday, 20), "SELL"), start=friday)
 
+    assert US_EQUITY.close_at(friday) == datetime(2024, 11, 29, 18, tzinfo=UTC)
     assert result.passed
 
 

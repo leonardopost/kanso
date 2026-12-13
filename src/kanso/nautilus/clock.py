@@ -13,8 +13,8 @@ on the second as outside them while its leverage there is unset.
 **Segments.** Regular hours (`rth`) run from 09:30 to 16:00, the pre-market (`pre`) from
 04:00 and the post-market (`post`) to 20:00; anything else is `overnight`. No calendar is
 read: a day the market was closed has segments like any other (`kanso.data.closures` holds
-whole closed days and is not consulted here), and a day that closed early is `rth` to 16:00
-all the same.
+closed days and early closes and is not consulted here), and a day that closed early is
+`rth` to 16:00 all the same.
 
 **An instant, or the minute a point covers.** `segment_of` and `minute_of` read the instant
 they are handed. `session_of` reads the instant a nanosecond before it, because kanso stamps

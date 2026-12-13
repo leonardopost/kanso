@@ -10,14 +10,16 @@ a card nobody can reproduce.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 
 from kanso.criteria.run import NS_PER_SECOND, midnight_ns
+from kanso.data.closures import US_EQUITY
 from kanso.data.loader import get_loader, utc_day
 from kanso.data.loaders.synthetic import (
     SyntheticLoader,
@@ -29,6 +31,7 @@ from kanso.data.loaders.synthetic import (
 from kanso.errors import ValidationError
 
 NS_PER_HOUR = 3_600 * NS_PER_SECOND
+NEW_YORK = ZoneInfo("America/New_York")
 
 GOLDEN_OU = {
     ("DEMO.SIM", "bar"): "9779b7af8847202ff22320f5ecc7db5baf63eba9db3712eac9628f3365de769e",
@@ -279,9 +282,24 @@ def test_a_bad_spec_is_refused_with_the_reason(
         LOADER.discover({**synthetic_spec, **override})
 
 
-def test_a_range_holding_no_session_is_refused(synthetic_spec: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match="no weekday session"):
-        LOADER.discover({**synthetic_spec, "start": "2024-03-02", "end": "2024-03-03"})
+@pytest.mark.parametrize(
+    ("calendar", "start", "end"),
+    [
+        ("weekdays", "2024-03-02", "2024-03-03"),
+        ("us_equity", "2024-03-02", "2024-03-03"),
+        ("us_equity", "2024-11-28", "2024-11-28"),
+    ],
+)
+def test_a_range_holding_no_session_is_refused_naming_its_calendar(
+    synthetic_spec: dict[str, Any], calendar: str, start: str, end: str
+) -> None:
+    """A weekend holds no session on either calendar, and Thanksgiving, a Thursday, none on
+    the US equity one: the refusal names the calendar rather than calling it a weekday."""
+    spec = {**synthetic_spec, "calendar": calendar, "start": start, "end": end}
+    with pytest.raises(
+        ValidationError, match=f"start/end: no session of calendar '{calendar}' falls between"
+    ):
+        LOADER.discover(spec)
 
 
 def test_a_flat_path_never_falls_through_the_tick_floor() -> None:
@@ -307,12 +325,14 @@ def test_a_flat_path_never_falls_through_the_tick_floor() -> None:
     seed=st.integers(min_value=0, max_value=2**31),
     steps=st.sampled_from(["1m", "5m", "15m", "1h"]),
     model=st.sampled_from(["ou", "gbm"]),
-    calendar=st.sampled_from(["weekdays", "continuous"]),
+    calendar=st.sampled_from(["weekdays", "continuous", "us_equity"]),
 )
 def test_any_valid_spec_produces_ordered_available_points(
     seed: int, steps: str, model: str, calendar: str
 ) -> None:
-    """The property every loader owes the engine, over the spec space."""
+    """The property every loader owes the engine, over the spec space: on the US equity
+    calendar, every step that divides both its sessions."""
+    assume(calendar != "us_equity" or steps != "1h")
     spec = {
         "loader": "synthetic",
         "model": model,
@@ -352,7 +372,7 @@ def test_a_spec_that_generates_nothing_is_refused(
     ),
     types=st.lists(st.sampled_from(["bar", "quote", "trade"]), min_size=1, unique=True),
     theta=st.one_of(st.none(), st.floats(min_value=1.0, max_value=500.0)),
-    calendar=st.sampled_from(["weekdays", "continuous"]),
+    calendar=st.sampled_from(["weekdays", "continuous", "us_equity"]),
 )
 def test_a_spec_survives_the_round_trip_a_ref_makes_it_take(
     seed: int,
@@ -560,9 +580,16 @@ def test_funding_reproduces_byte_for_byte_and_moves_no_other_series(
     assert checksums(spec) == {**GOLDEN_CONTINUOUS, **GOLDEN_FUNDING}
 
 
-def test_funding_on_a_weekday_calendar_is_refused(synthetic_spec: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match="funding is settled round the clock"):
-        LOADER.discover({**synthetic_spec, "types": ["bar", "funding"]})
+@pytest.mark.parametrize("calendar", ["weekdays", "us_equity"])
+def test_funding_off_a_continuous_calendar_is_refused_naming_the_calendar(
+    synthetic_spec: dict[str, Any], calendar: str
+) -> None:
+    spec = {**synthetic_spec, "calendar": calendar, "types": ["bar", "funding"]}
+    with pytest.raises(
+        ValidationError,
+        match=f"funding is settled round the clock .* calendar '{calendar}' has no settlements",
+    ):
+        LOADER.discover(spec)
 
 
 def closes(spec: dict[str, Any]) -> list[float]:
@@ -604,3 +631,146 @@ def test_a_leader_and_a_coupling_come_together(
 ) -> None:
     with pytest.raises(ValidationError, match="stated together, or neither is"):
         SyntheticSpec.model_validate({**synthetic_spec, **changes})
+
+
+# -- the US equity calendar -------------------------------------------------------------
+
+THANKSGIVING_WEEK = {"start": "2024-11-25", "end": "2024-12-03"}
+"""A week holding Thanksgiving, closed, and the Friday after it, an early close."""
+
+GOLDEN_US_EQUITY = {
+    ("DEMO.SIM", "bar"): "d5bcb305bb57541f72f036324f78d7dcd3775c2e17de2eb8c15b8fb784c5467b",
+    ("DEMO.SIM", "quote"): "81143a05952985bab952e8351a40edc901c043656c3a7039b91ace2ed36bb12a",
+    ("DEMO.SIM", "trade"): "f32f41849a4f021e988ac3966ce3875941a5781fffcb2db108c8e63fa9473964",
+    ("OTHER.SIM", "bar"): "2beea3ae1de4877ce59651cfa6fe3e2ac8477a539807b09a2125a95b0dbb794c",
+    ("OTHER.SIM", "quote"): "174d179ffd3949e878c0930ca520ab2d6426cef167d6ae08a569960b58b988cc",
+    ("OTHER.SIM", "trade"): "a0b3cac098e95af90015aab8002f50aa1c6d8f976064eac2ee3e1f3dae44115e",
+}
+
+
+def us_equity(spec: dict[str, Any], **overrides: Any) -> dict[str, Any]:
+    """The fixture spec on the US equity calendar over Thanksgiving week."""
+    return {**spec, "calendar": "us_equity", **THANKSGIVING_WEEK, **overrides}
+
+
+def new_york(stamp: int) -> datetime:
+    return datetime.fromtimestamp(stamp / NS_PER_SECOND, tz=UTC).astimezone(NEW_YORK)
+
+
+def test_a_us_equity_calendar_skips_closed_days_and_ends_an_early_close_at_13_00(
+    synthetic_spec: dict[str, Any],
+) -> None:
+    """Thanksgiving holds no bar, the Friday after it closes at 13:00 and every other
+    session at 16:00, as `kanso.data.closures` states them."""
+    ref = LOADER.discover(us_equity(synthetic_spec, types=["bar"], resolution="30m"))[0]
+    bars = [new_york(bar.ts_init) for bar in LOADER.load(ref, ref.span)]
+    by_day: dict[date, list[datetime]] = {}
+    for stamp in bars:
+        by_day.setdefault(stamp.date(), []).append(stamp)
+
+    assert sorted(by_day) == [
+        date(2024, 11, 25),
+        date(2024, 11, 26),
+        date(2024, 11, 27),
+        date(2024, 11, 29),
+        date(2024, 12, 2),
+        date(2024, 12, 3),
+    ]
+    for day, stamps in by_day.items():
+        assert stamps[0] == datetime.combine(day, time(10), NEW_YORK)
+        assert stamps[-1] == US_EQUITY.close_at(day)
+    assert len(by_day[date(2024, 11, 29)]) == 7
+    assert len(by_day[date(2024, 11, 27)]) == 13
+
+
+def test_a_weekday_spec_over_the_same_week_still_trades_thanksgiving(
+    synthetic_spec: dict[str, Any],
+) -> None:
+    """The default calendar knows no holiday and no early close, and keeps its bytes."""
+    spec = SyntheticSpec.model_validate({**synthetic_spec, **THANKSGIVING_WEEK})
+    assert date(2024, 11, 28) in spec.sessions()
+    assert spec.steps_on(date(2024, 11, 29)) == spec.steps_per_session
+
+
+def test_a_us_equity_calendar_fixes_its_session(synthetic_spec: dict[str, Any]) -> None:
+    spec = SyntheticSpec.model_validate(us_equity(synthetic_spec))
+    assert (spec.timezone, spec.session_start, spec.session_end) == (
+        "America/New_York",
+        "09:30",
+        "16:00",
+    )
+    assert spec == SyntheticSpec.model_validate(
+        us_equity(synthetic_spec, timezone="America/New_York", session_end="16:00")
+    )
+
+
+@pytest.mark.parametrize(
+    ("override", "field"),
+    [
+        ({"timezone": "UTC"}, "timezone"),
+        ({"session_start": "09:00"}, "session_start"),
+        ({"session_end": "13:00"}, "session_end"),
+    ],
+)
+def test_a_us_equity_spec_stating_another_session_is_refused_naming_the_field(
+    synthetic_spec: dict[str, Any], override: dict[str, Any], field: str
+) -> None:
+    with pytest.raises(ValidationError, match=f"{field}: .* conflicts with calendar 'us_equity'"):
+        LOADER.discover(us_equity(synthetic_spec, **override))
+
+
+@pytest.mark.parametrize(
+    ("override", "field"),
+    [({"start": "2003-09-09"}, "start"), ({"end": "2027-09-07"}, "end")],
+)
+def test_a_us_equity_spec_past_the_calendar_s_span_is_refused(
+    synthetic_spec: dict[str, Any], override: dict[str, Any], field: str
+) -> None:
+    """Outside its span the calendar closes nothing, so a weekend there would be a session."""
+    with pytest.raises(ValidationError, match=f"{field}: .* is outside 2003-09-10..2027-09-06"):
+        LOADER.discover(us_equity(synthetic_spec, **override))
+
+
+@pytest.mark.parametrize("resolution", ["4h", "2h", "1h", "45m", "20m", "7m"])
+def test_a_resolution_that_does_not_divide_both_sessions_is_refused(
+    synthetic_spec: dict[str, Any], resolution: str
+) -> None:
+    """Under a step that does not divide 6h30 and 3h30 alike a session's last bar closes short
+    of its close: at 1h an early close's at 12:30 and a full day's at 15:30, at 4h never on an
+    early close."""
+    with pytest.raises(
+        ValidationError,
+        match=f"resolution: {resolution} must divide both the 09:30-16:00 session and an early "
+        "close's 09:30-13:00",
+    ):
+        LOADER.discover(us_equity(synthetic_spec, resolution=resolution))
+
+
+@pytest.mark.parametrize("resolution", ["1s", "1m", "5m", "10m", "15m", "30m"])
+def test_every_session_s_last_bar_closes_at_its_close_at_a_resolution_dividing_30m(
+    synthetic_spec: dict[str, Any], resolution: str
+) -> None:
+    """Thirty minutes divides both sessions, so does anything dividing it, and under each the
+    last bar of every session lands on the close `kanso.data.closures` states."""
+    spec = SyntheticSpec.model_validate(
+        us_equity(synthetic_spec, resolution=resolution, end="2024-11-29")
+    )
+    for day in spec.sessions():
+        opening = datetime.combine(day, time(9, 30), NEW_YORK)
+        assert opening + spec.step * spec.steps_on(day) == US_EQUITY.close_at(day)
+
+
+def test_a_us_equity_spec_round_trips_through_its_manifest(
+    synthetic_spec: dict[str, Any],
+) -> None:
+    ref = LOADER.discover(us_equity(synthetic_spec))[0]
+    assert ref.request_params is not None
+    assert ref.request_params["calendar"] == "us_equity"
+    decoded = SyntheticSpec.model_validate(_decode(ref.request_params))
+    assert decoded == SyntheticSpec.model_validate(us_equity(synthetic_spec))
+    assert _request_params(decoded) == ref.request_params
+
+
+def test_a_us_equity_seed_reproduces_byte_for_byte(synthetic_spec: dict[str, Any]) -> None:
+    """The reproducibility contract holds on the US equity calendar, on both hosts."""
+    assert checksums(us_equity(synthetic_spec)) == GOLDEN_US_EQUITY
