@@ -7,7 +7,10 @@ the quantity exists, every parameter is typed, inside its choices or its range a
 defaulted, a grid lies on the panel's slots, a signal is one the panel declares — derives the
 target's support from its parameters, and refuses a functional no loss of that support is
 consistent for. `digest` is the sha256 of the canonical target: instrument, quantity, every
-parameter as resolved, functional and horizons, so two spellings of one question share it.
+parameter as resolved, functional and horizons, and the decision lead where an outcome reads the
+decision instant — a decision price, or a signal as of it — so two spellings of one question
+share it and two questions never do. A lead that only moves what a forecaster may read leaves
+the question, and so the digest, as it was.
 
 **What the arithmetic reads.** `Bars`: one instrument's regular sessions, slot by slot. Row `s`
 is session `s` of the calendar; slot `k` holds the bars whose `ts_init` lies in
@@ -16,8 +19,9 @@ extremes, its close its last bar's, its volume their sum and its stamp the large
 among them. Placing points is the panel's work; this module reads what the slots hold and never
 a clock, so it cannot see a point the panel did not place. A bar belongs to the session whose
 `(open, close]` holds its `ts_init`, so the closing cross a minute after the close — 16:01 on a
-full day, 13:01 on an early close — is outside the session on every day. `through` is the
-instant up to which points have been sent: the whole window for the parent, the decision
+full day, 13:01 on an early close — is outside the session on every day. Every decision instant
+lies on its session's slot grid, so each slot holds points from one side of it only. `through`
+is the instant up to which points have been sent: the whole window for the parent, the decision
 instant for a forecaster at its origin.
 
 **The session.** `O`, `H`, `L` and `C` are the first open, highest high, lowest low and last
@@ -27,10 +31,14 @@ session that holds no bar has none of them, and nothing that reads it is defined
 
 **Outcomes and their stamps.** `y_{t,h}` is a quantity of session `t+h` (`span: day`) or of
 sessions `t+1..t+h` (`span: through`), and is defined exactly where every point it reads has been
-sent. It is stamped at the largest `ts_init` among those points, which never lies past the close
-of the last session it reads. `C_t`, the origin's close, prints after the decision instant `τ_t`:
-a target may refer to it, as a decision measured from the close does, and the stamp says when it
-became known.
+sent. It is stamped at the instant it became known, which is when the arithmetic over a panel
+cut there first defines it: the scheduled close of the last session it reads, since until then a
+later bar could still move that session's high, low or close; for a gap, the first bar of the
+session it opens; for a signal, the decision instant it is read as of. A stamp is therefore never
+before the largest `ts_init` among the points an outcome reads, and an outcome stamped at or
+before an instant is defined over the panel cut there. `C_t`, the origin's close, prints after
+the decision instant `τ_t`: a target may refer to it, as a decision measured from the close does,
+and the stamp says when it became known.
 
 Each quantity, its outcome, its support and its partial proxy — the same information at `τ_t`:
 
@@ -61,12 +69,12 @@ slot does not divide five minutes.
 
 **Outcomes the loss cannot score.** `check_outcomes` refuses a window whose scored outcomes hold
 a value the objective's loss cannot score — an observed zero of a positive target under QLIKE —
-naming the session and the losses that could.
+naming the session and the objectives, `skill_<loss>`, whose losses could.
 
 **Numpy only at import.** The forecaster's child imports this module to compute a quantity over
-the bars it has been sent, so it imports numpy, the standard library and `kanso.errors` alone;
-the catalogue, `resolve` and `digest` read the schemas when they are called, which only the
-parent does.
+the bars it has been sent, so it imports numpy, the standard library, `kanso.errors` and
+`kanso.forecast.losses`, which is numpy-only too; the catalogue, `resolve` and `digest` read the
+schemas when they are called, which only the parent does.
 """
 
 from __future__ import annotations
@@ -122,10 +130,11 @@ class Bars:
     """One instrument's regular sessions on a slot grid: what every bar quantity reads.
 
     `opens`, `closes` and `decisions` are each session's scheduled open, scheduled close (early
-    closes among them) and decision instant, in nanoseconds; `ohlcv` is sessions × slots ×
-    (open, high, low, close, volume), NaN where a slot holds no bar, and `stamps` the largest
-    `ts_init` in each slot, `NO_STAMP` where it holds none. `through` is the instant up to which
-    points have been sent. The constructor refuses arrays that break any of these statements.
+    closes among them) and decision instant, in nanoseconds, the decision on the session's slot
+    grid; `ohlcv` is sessions × slots × (open, high, low, close, volume), NaN where a slot holds
+    no bar, and `stamps` the largest `ts_init` in each slot, `NO_STAMP` where it holds none.
+    `through` is the instant up to which points have been sent. The constructor refuses arrays
+    that break any of these statements.
     """
 
     opens: Ints
@@ -148,6 +157,11 @@ class Bars:
             raise ValueError(f"slot: {self.slot} ns spans nothing")
         if np.any(self.decisions <= self.opens) or np.any(self.decisions >= self.closes):
             raise ValueError("decisions: each lies after its session's open and before its close")
+        if np.any((self.decisions - self.opens) % self.slot):
+            raise ValueError(
+                "decisions: each lies on its session's slot grid, so that no slot holds points "
+                "from both sides of it"
+            )
         span = self.closes - self.opens
         if np.any(span % self.slot) or np.any(span // self.slot > self.ohlcv.shape[1]):
             raise ValueError("closes: each session is a whole number of the slots ohlcv holds")
@@ -192,8 +206,8 @@ class Signal:
 @dataclass(frozen=True, eq=False)
 class Outcomes:
     """A target over a panel: `y` is origins × horizons, NaN where an outcome is not defined;
-    `stamps` the largest `ts_init` each reads, `NO_STAMP` where it is not defined; `partial`
-    the same-information proxy at each decision instant, or `None` for a quantity with none."""
+    `stamps` the instant each became known, `NO_STAMP` where it is not defined; `partial` the
+    same-information proxy at each decision instant, or `None` for a quantity with none."""
 
     y: Array
     stamps: Ints
@@ -204,7 +218,8 @@ class Outcomes:
 class Target:
     """A target as resolved against the catalogue: what the arithmetic, the digest and a
     refusal read. `params` holds every parameter the quantity declares, typed, with a default
-    filled in and a duration in its shortest spelling."""
+    filled in and a duration in its shortest spelling; `before_close` is the decision lead,
+    spelt the same way."""
 
     instrument: str
     quantity: str
@@ -213,19 +228,21 @@ class Target:
     functional: FunctionalKind
     tau: float | None
     horizons: tuple[int, ...]
+    before_close: str
     impl: str
 
 
 @dataclass(frozen=True)
 class _Days:
-    """Each session's `O`, `H`, `L` and `C`, and the stamps of its first and last bars."""
+    """Each session's `O`, `H`, `L` and `C`; the stamp of its first bar, when `O` became known;
+    and its scheduled close where it has closed, when `H`, `L` and `C` did."""
 
     open: Array
     high: Array
     low: Array
     close: Array
     first: Ints
-    last: Ints
+    settled: Ints
 
 
 def compute(target: Target, bars: Bars, signals: Signals | None = None) -> Outcomes:
@@ -244,9 +261,9 @@ def realised_variance(
     grid = _grid_ns(bars, str(params["grid"]))
     value, partial = _variance(bars, days, grid, bool(params["gap"]))
     if params["span"] == "through":
-        y, stamps = _summed(value, days.last, horizons)
+        y, stamps = _summed(value, days.settled, horizons)
     else:
-        y, stamps = _ahead(value, days.last, horizons)
+        y, stamps = _ahead(value, days.settled, horizons)
     return Outcomes(y, stamps, partial)
 
 
@@ -259,11 +276,11 @@ def log_return(
     y = np.full((bars.sessions, len(horizons)), np.nan)
     stamps = np.full_like(y, NO_STAMP, dtype=np.int64)
     for column, h in enumerate(horizons):
-        end, end_stamp = _shift(days.close, h), _shift_stamps(days.last, h)
+        end, end_stamp = _shift(days.close, h), _shift_stamps(days.settled, h)
         if params["span"] == "through" or h == 1:
             start, start_stamp = base, base_stamp
         else:
-            start, start_stamp = _shift(days.close, h - 1), _shift_stamps(days.last, h - 1)
+            start, start_stamp = _shift(days.close, h - 1), _shift_stamps(days.settled, h - 1)
         with np.errstate(divide="ignore", invalid="ignore"):
             y[:, column] = np.log(end / start)
         stamps[:, column] = np.maximum(end_stamp, start_stamp)
@@ -288,11 +305,11 @@ def session_range(
     days = _days(bars)
     with np.errstate(divide="ignore", invalid="ignore"):
         value = np.log(days.high / days.low) ** 2 / PARKINSON
-    y, stamps = _ahead(value, days.last, horizons)
+    y, stamps = _ahead(value, days.settled, horizons)
     before = _before_decision(bars)
     high = np.max(np.where(before, bars.ohlcv[:, :, HIGH], -np.inf), axis=1)
     low = np.min(np.where(before, bars.ohlcv[:, :, LOW], np.inf), axis=1)
-    covered = ((bars.decisions - bars.opens) // bars.slot) * bars.slot
+    covered = bars.decisions - bars.opens
     with np.errstate(divide="ignore", invalid="ignore"):
         scaled = np.log(high / low) ** 2 / PARKINSON * (bars.closes - bars.opens) / covered
     return Outcomes(y, stamps, np.where(before.any(axis=1) & bars.sent, scaled, np.nan))
@@ -318,7 +335,7 @@ def path_event(
     for column, h in enumerate(horizons):
         for ahead in range(previous + 1, h + 1):
             running = pick(running, _shift(extremes, ahead))
-            latest = np.maximum(latest, _shift_stamps(days.last, ahead))
+            latest = np.maximum(latest, _shift_stamps(days.settled, ahead))
         previous = h
         hit = running <= level if down else running >= level
         y[:, column] = np.where(np.isfinite(running) & np.isfinite(level), hit, np.nan)
@@ -339,7 +356,7 @@ def signal(
     if np.any(held & (read.stamps > bars.decisions)):
         raise ValueError("signal: a value is read as of its decision instant, never after it")
     value = np.where(held, read.values, np.nan)
-    stamp = np.where(held, read.stamps, NO_STAMP)
+    stamp = np.where(held, bars.decisions, NO_STAMP)
     y, stamps = _ahead(value, stamp, horizons)
     return Outcomes(y, stamps, value)
 
@@ -375,7 +392,7 @@ def _days(bars: Bars) -> _Days:
         low=np.where(complete, low, np.nan),
         close=np.where(complete, bars.ohlcv[rows, last, CLOSE], np.nan),
         first=np.where(held, bars.stamps[rows, first], NO_STAMP),
-        last=np.where(complete, bars.stamps[rows, last], NO_STAMP),
+        settled=np.where(complete, bars.closes, NO_STAMP),
     )
 
 
@@ -386,15 +403,16 @@ def _before_decision(bars: Bars) -> NDArray[np.bool_]:
 
 
 def _origin(bars: Bars, days: _Days, start: str) -> tuple[Array, Ints]:
-    """`X_t` and its stamp: the origin's close, or the last close at or before its decision."""
+    """`X_t` and the instant it became known: the origin's close at its scheduled close, or the
+    last close at or before its decision instant at that instant."""
     if start == "origin_close":
-        return days.close, days.last
+        return days.close, days.settled
     before = _before_decision(bars)
-    held = before.any(axis=1)
+    held = before.any(axis=1) & bars.sent
     last = before.shape[1] - 1 - np.argmax(before[:, ::-1], axis=1)
     rows = np.arange(bars.sessions)
     price = np.where(held, bars.ohlcv[rows, last, CLOSE], np.nan)
-    return price, np.where(held, bars.stamps[rows, last], NO_STAMP)
+    return price, np.where(held, bars.decisions, NO_STAMP)
 
 
 def _gaps(days: _Days) -> Array:
@@ -500,6 +518,8 @@ def catalogue() -> dict[str, QuantityItem]:
 
 def resolve(spec: ForecastSpec) -> Target:
     """The `forecast:` block's target, checked against the catalogue, with its support."""
+    from kanso.schemas.duration import parse_duration, render_duration
+
     items = catalogue()
     item = items.get(spec.target.quantity)
     if item is None:
@@ -526,20 +546,26 @@ def resolve(spec: ForecastSpec) -> Target:
         functional=spec.kind,
         tau=spec.tau,
         horizons=tuple(spec.horizons),
+        before_close=render_duration(
+            parse_duration(spec.decision.before_close, "forecast.decision.before_close")
+        ),
         impl=item.impl,
     )
 
 
 def digest(target: Target) -> str:
     """The sha256 of the canonical target: instrument, quantity, parameters, functional and
-    horizons, keys sorted and nothing else in it."""
-    canonical = {
+    horizons, and the decision lead where an outcome reads the decision instant, keys sorted
+    and nothing else in it."""
+    canonical: dict[str, object] = {
         "instrument": target.instrument,
         "quantity": target.quantity,
         "params": dict(sorted(target.params.items())),
         "functional": target.functional if target.tau is None else {"quantile": target.tau},
         "horizons": list(target.horizons),
     }
+    if _reads_decision(target):
+        canonical["decision"] = {"before_close": target.before_close}
     text = json.dumps(canonical, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return sha256(text.encode("utf-8")).hexdigest()
 
@@ -555,7 +581,8 @@ def check_outcomes(
 
     `days` are the sessions' dates and `scored` marks the origins the window scores. An
     outcome that is not defined is not judged here: whether an origin is scored is the
-    window's own rule.
+    window's own rule. The remedy names the objectives that score every observed outcome,
+    each `skill_<loss>` after the loss that scores it.
     """
     rule = LOSSES[loss]
     y = outcomes.y
@@ -573,7 +600,9 @@ def check_outcomes(
     raise PreconditionError(
         f"{target.quantity} is {y[origin, column]:g} at origin {days[origin]}, h = {h}, read "
         f"through the session of {days[origin + h]}; {loss} scores only {rule.outcomes}",
-        remedy=f"score the target with {' or '.join(others)}, which admit it" if others else None,
+        remedy=f"set objective.id to {' or '.join(f'skill_{other}' for other in others)}"
+        if others
+        else None,
     )
 
 
@@ -662,11 +691,22 @@ def _magnitude(value: ParamValue | float) -> float:
 
 
 def _support(item: QuantityItem, params: Mapping[str, ParamValue]) -> Support:
-    """The support a target's parameters give it, among those its entry declares."""
+    """The support a target's parameters give it, which must be among those its entry declares."""
     if item.id == "signal":
         support: Support = params["support"]  # type: ignore[assignment]
     elif item.id == "gap":
         support = "real" if params["power"] == 1 else "nonnegative"
     else:
-        (support,) = item.support
+        support = item.support[0]
+    if support not in item.support:
+        raise ValidationError(
+            f"kanso/forecast/library/quantities/{item.id}.yaml: these params give a {support} "
+            f"target, and the entry declares only {', '.join(item.support)}"
+        )
     return support
+
+
+def _reads_decision(target: Target) -> bool:
+    """Whether the target's outcomes read its decision instant — a price at it, or a signal as
+    of it — so that two leads ask two questions of it."""
+    return target.quantity == "signal" or target.params.get("from") == "decision_price"
