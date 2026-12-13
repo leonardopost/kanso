@@ -211,8 +211,8 @@ FIXED_MEASURES = (
         [1.9700424536531382, 2.0181337724273307, 1.740133778721972, 1.867933489313171],
     ),
 )
-"""The first four rows' estimates and errors of each fixed search, read before a grid carried
-lags."""
+"""The first four rows' estimates and errors of each fixed search, read on main at 87422303,
+before a grid carried lags."""
 
 FIXED_CHECKS = (
     (0.5276381909547738, 3.159288370369233, 4, 9, 21.666842685412217, 1.1598081922003316),
@@ -230,7 +230,7 @@ FIXED_CHECKS = (
 )
 """Each fixed search's check of a subject at t 1.5 with no unstored draw and with forty, at 0.95
 over 199 resamples: its probability, bar, block, tail, independent periods and widest widening,
-read before a check took a block."""
+read on main at 87422303, before a check took a block."""
 
 
 @pytest.mark.parametrize("index", range(6))
@@ -364,7 +364,8 @@ def ladder(periods: int, deepest: int) -> tuple[int, ...]:
     horizon is `deepest` sessions: the larger of the customary lag and twice the deepest
     horizon, the larger of that horizon and four more and the cube root of the origins, and the
     root of the origins, each at most a quarter of them — 10, 15 and 58 over 3,265 origins at a
-    deepest horizon of five, 10, 9 and 14 over 189."""
+    deepest horizon of five, 10, 9 and 14 over 189. Written out, as the rule a forecast's caller
+    is to set a grid's lags by."""
     customary = floor(4 * (periods / 100) ** (2 / 9))
     return tuple(
         min(periods // 4, lag)
@@ -939,9 +940,10 @@ def gate_passes(
 
     The check is drawn at each of `blocks` — the cube root of the periods where one is `None`
     — and judges by the smallest of their probabilities, any block it cannot draw sending the
-    search to the expected maximum, as a forecast's deflation draws its ladder of blocks; and
-    the subject's t is its estimate over its error on `subject_grid`, the grid itself where
-    none is named, as the card reads it."""
+    search to the expected maximum; and the subject's t is its estimate over its error on
+    `subject_grid`, the grid itself where none is named, as the card reads it. That block rule
+    is the one a forecast's deflation gate is to draw its ladder of blocks by, written out
+    here: no gate draws a ladder of blocks yet, so the suite holds the rule, not the gate."""
     estimates, errors = measure(statistic, series, None, grid)
     if subject_grid is not None:
         errors = measure(statistic, series, None, subject_grid)[1]
@@ -1248,17 +1250,43 @@ def test_skill_searches_of_null_forecasters_pass_at_or_under_the_complement() ->
     """Deflated as a forecast's deflation reads it — the reality check at blocks of the cube
     root of the origins, twice and four times it, the smallest probability of the three, the
     grid and the subject read at the ladder of lags — every design of null search passes at or
-    under the complement. At 1,000 searches a cell, independent trials passed 0.044 whose
-    errors persist not at all and 0.044 at 0.95, beside a shared factor 0.045 and 0.062 at two
-    seeds, and clones 0.046; and trials whose errors persist at 0.95 over horizons one to ten
-    0.040, where one check at the cube root's blocks and the customary lag passed 0.081."""
+    under the complement. At 120 searches a cell, `held` bounds each cell at 0.110 and the
+    eight together at 0.066, so these cells catch a deflation that passes noise grossly; the
+    ladder's own design, below, catches one that reads the ladder short."""
     held(SKILLS, SKILL_SEARCHES, min_resampled=0.9)
 
 
 def test_skill_under_every_loss_passes_at_or_under_the_complement() -> None:
-    """At 1,000 searches a cell, errors persisting at 0.9 passed 0.047 scored on a squared gap,
-    0.033 on a quantile and 0.020 on an event's probability by Brier."""
+    """Every other loss, deflated the same way, passes at or under the complement: at 120
+    searches a cell, `held` bounds each cell at 0.110 and the five together at 0.071."""
     held(SKILL_LOSSES, SKILL_SEARCHES, min_resampled=0.9)
+
+
+LADDER_HOLDS = Forecast("qlike", phi=0.95, deepest=10)
+"""Searches of null forecasters scored by QLIKE over 250 origins at horizons one to ten, every
+forecaster's errors and the target's volatility persisting at 0.95: the design whose loss
+differentials persist farthest past the customary lag, where the ladder of lags (20, 14 and 16
+there), and not the blocks, is what holds the level."""
+
+LADDER_SEARCHES = 1_000
+"""Searches of that design: enough to tell a deflation that passes noise about 0.03 from one
+that passes it about 0.07 by the level between them, which lies 3.7 of the first's draws'
+errors above it and 2.5 of the second's below."""
+
+
+def test_where_errors_outlast_the_customary_lag_the_ladder_holds_the_level() -> None:
+    """Deflated as a forecast's deflation reads it, these searches pass at or under the level
+    itself — not within three errors of it, as the cells above may — and the same searches
+    deflated at the customary lag, the grid and the subject alike, pass over it: so the suite
+    fails where the ladder stops reaching an error, or where a deflation reads it short. At
+    seed 3 they passed 29 and 71 of 1,000; one check at the cube root's blocks alone passed 31
+    and 72 of them, so the blocks move the rate little."""
+    count, resampled = skill_passes(LADDER_HOLDS, LADDER_SEARCHES, seed=3)
+    short, _ = skill_passes(
+        replace(LADDER_HOLDS, laddered=False, subject_laddered=False), LADDER_SEARCHES, seed=3
+    )
+    assert resampled >= 0.9 * LADDER_SEARCHES, resampled
+    assert count <= 0.05 * LADDER_SEARCHES < short, (count, short)
 
 
 def test_skill_trials_the_store_never_kept_are_priced_at_or_under_the_complement() -> None:
@@ -1273,8 +1301,8 @@ def test_a_check_that_does_not_carry_the_persistence_fails_the_suite(
     """The suite can fail. Drawn at one block of the cube root of the origins and read at the
     customary lag, with its resampled deviations no longer widened for the persistence the
     blocks do not carry, the check passes searches of null forecasters whose errors persist at
-    0.95 over horizons one to ten more often than any cell above may: one block and the
-    customary lag alone, widened, passed 0.081 of 1,000."""
+    0.95 over horizons one to ten more often than any cell above may; widened, one block at
+    the customary lag passed 72 of the 1,000 searches the ladder's design reads above."""
     monkeypatch.setattr(Persistence, "widened", lambda self, deviations, drawn: deviations)
     cell = Forecast(
         "qlike", phi=0.95, deepest=10, blocks=(1,), laddered=False, subject_laddered=False

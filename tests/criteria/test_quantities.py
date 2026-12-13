@@ -265,7 +265,8 @@ def test_a_ladder_reads_the_largest_factor_of_its_lags(
 
 def test_no_ladder_reads_the_customary_lag_as_before_ladders_existed() -> None:
     """Three hundred and the first forty-four periods of an AR(1)-like series, and 1, 2, 3, 4:
-    the factors and fold variances read before a ladder could be named, to 1e-12."""
+    the factors and fold variances read on main at 87422303, before a ladder could be named, to
+    1e-12."""
     series = np.random.default_rng(5).standard_normal(300)
     series[1:] += 0.7 * series[:-1]
     factors = [
