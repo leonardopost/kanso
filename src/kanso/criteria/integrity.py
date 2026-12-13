@@ -187,10 +187,12 @@ what the rules above refuse when it is spelt directly:
   `nautilus_trader.common.config` and which imports whatever path it is handed as a string;
   `itemgetter`, which `nautilus_trader.model.book` takes from `operator`; and
   `numpy.lib._datasource._open`, which is the builtin `open`;
-* numpy, allowed whole, past its file functions (`DENIED_NUMPY_FILE`): the `open` of
+* numpy, allowed whole, past its file functions (`DENIED_NUMPY_FILE`) and the two test
+  helpers that run a string (`DENIED_NUMPY_EXEC`): the `open` of
   `numpy.lib.npyio.DataSource` opens a path, or downloads a URL and opens that,
-  `numpy.lib.format.open_memmap` maps a file, and `numpy.ctypeslib.load_library` loads a
-  shared library;
+  `numpy.lib.format.open_memmap` maps a file, `numpy.ctypeslib.load_library` loads a
+  shared library, and `numpy.f2py.crackfortran` evaluates a string it is handed
+  (`_eval_scalar`);
 * a class that is no top-level `class` statement of the file — one under an `if` or a `try`,
   one made in a function, one `type()` builds — and a class whose base the scan does not
   resolve to a harness class: one held under an assigned name (`Base = KansoStrategy`) or read
@@ -314,6 +316,13 @@ DENIED_BRIDGE: Final = frozenset({"nautilus_pyo3", "capsule_to_list"})
 DENIED_NUMPY_FILE: Final = frozenset(
     {"load", "save", "savez", "fromfile", "tofile", "loadtxt", "genfromtxt", "savetxt", "memmap"}
 )
+DENIED_NUMPY_EXEC: Final = frozenset({"runstring", "measure"})
+"""`numpy.testing`'s two functions that run a string as code: `runstring` executes it in the
+mapping it is handed and `measure` in the globals of the frame that calls it. Measured on numpy
+2.5.2, loaded as a card's child loads a strategy: each ran `import os` and handed back
+`os.listdir`, as `from numpy.testing import …` and as `np.testing.…` alike, and the scan
+returned no problem for either. Denied by name, as numpy's file functions are."""
+
 DENIED_EVALUATION: Final = frozenset(
     {
         "get_type_hints",
@@ -584,6 +593,11 @@ WHY_EVENTS: Final = (
     "take one back with cancel_order"
 )
 
+WHY_NUMPY_EXEC: Final = (
+    "it runs a string as code, where an import reaches os; numpy's test helpers have no "
+    "place in a strategy"
+)
+
 WHY_EVALUATION: Final = (
     "it evaluates a string as code — a string annotation, or any string a forward reference is "
     "built from — in globals whose builtins reach os; write an annotation as an expression, "
@@ -643,6 +657,7 @@ WHY: Final = {
     **dict.fromkeys(DENIED_EVALUATION, WHY_EVALUATION),
     **dict.fromkeys(DENIED_DECODING | DENIED_FACTORIES, WHY_DECODING),
     **dict.fromkeys(DENIED_MODELS, WHY_MODELS),
+    **dict.fromkeys(DENIED_NUMPY_EXEC, WHY_NUMPY_EXEC),
 }
 """Why each denial that carries a reason exists, said in the refusal so a proposer can act on it."""
 
@@ -651,6 +666,7 @@ DENIED_IDENTIFIERS: Final = (
     | DENIED_DUNDERS
     | DENIED_BRIDGE
     | DENIED_NUMPY_FILE
+    | DENIED_NUMPY_EXEC
     | DENIED_EVALUATION
     | DENIED_FACTORIES
     | DENIED_MODELS

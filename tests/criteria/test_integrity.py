@@ -25,6 +25,7 @@ from kanso.criteria.integrity import (
     DENIED_HISTORY,
     DENIED_MODELS,
     DENIED_MODULES,
+    DENIED_NUMPY_EXEC,
     DENIED_NUMPY_FILE,
     DENIED_SCHEDULE,
     DENIED_SPREAD,
@@ -155,6 +156,46 @@ def test_every_introspection_dunder_is_refused_as_an_attribute(name: str) -> Non
 def test_every_numpy_file_function_is_refused(name: str) -> None:
     assert scan(f"x = np.{name}('f')"), f"np.{name} was allowed"
     assert scan(f"from numpy import {name}"), f"from numpy import {name} was allowed"
+
+
+NUMPY_EXEC = {
+    "runstring imported": (
+        "from numpy.testing import runstring\n"
+        "HELD = {}\n"
+        "runstring('import os\\nREACHED = os.listdir', HELD)\n"
+        "REACHED = HELD['REACHED']\n",
+        "'runstring' is a denied identifier",
+    ),
+    "runstring read off numpy": (
+        "import numpy as np\n"
+        "HELD = {}\n"
+        "np.testing.runstring('import os\\nREACHED = os.listdir', HELD)\n"
+        "REACHED = HELD['REACHED']\n",
+        "attribute '.runstring' is denied",
+    ),
+    "measure imported": (
+        "from numpy.testing import measure\n"
+        "measure('import os\\nglobal REACHED\\nREACHED = os.listdir', 1)\n",
+        "'measure' is a denied identifier",
+    ),
+}
+
+
+@pytest.mark.parametrize(("body", "refused"), NUMPY_EXEC.values(), ids=NUMPY_EXEC.keys())
+def test_numpy_s_test_helpers_run_a_string_and_are_refused(body: str, refused: str) -> None:
+    """Measured first: each ran `import os` and handed back `os.listdir`, with no problem from
+    the scan. Each is refused now, with the reason."""
+    from kanso.nautilus.backtest import _module
+
+    assert _module(body.encode(), "sleeve").REACHED is os.listdir
+    assert any(refused in problem and "runs a string as code" in problem for problem in scan(body))
+
+
+@pytest.mark.parametrize("name", sorted(DENIED_NUMPY_EXEC))
+def test_numpy_s_test_helpers_are_refused_by_any_spelling(name: str) -> None:
+    assert scan(f"from numpy.testing import {name}")
+    assert scan(f"x = np.testing.{name}")
+    assert scan(f"{name} = 1")
 
 
 @pytest.mark.parametrize("name", ["nautilus_pyo3", "capsule_to_list"])
@@ -1697,8 +1738,9 @@ def test_a_string_annotation_evaluated_by_what_holds_no_denied_name_is_refused(
         "import numpy as np\nopened = np.lib.npyio.DataSource(None).open('strategy.py')",
         "import numpy as np\nmapped = np.lib.format.open_memmap('window.npy')",
         "import numpy as np\nlibrary = np.ctypeslib.load_library('libc', '/usr/lib')",
+        "import numpy as np\nrun = np.f2py.crackfortran._eval_scalar('1 + 1', {})",
     ],
-    ids=["a path or a URL opened", "a file mapped", "a shared library loaded"],
+    ids=["a path or a URL opened", "a file mapped", "a shared library loaded", "a string run"],
 )
 def test_numpy_s_other_file_functions_are_refused(source: str) -> None:
     """numpy is allowed whole, and `DENIED_NUMPY_FILE` names only some of what in it reaches a
