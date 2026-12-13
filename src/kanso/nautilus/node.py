@@ -400,7 +400,7 @@ def agree(
     asked: dict[str, dict[str, str]] = {}
     for label, hyp, model in versions:
         book = BOOK in hyp.data_requirements
-        leverage = hyp.risk_limits.max_leverage
+        leverage = hyp.limits().max_leverage
         for venue in venues_of(hyp.universe):
             first = held.get(venue)
             if first is None:

@@ -41,6 +41,11 @@ def test_hypothesis_round_trips(value: Hypothesis) -> None:
     assert parse_yaml(Hypothesis, dump_yaml(value)) == value
 
 
+@given(gen.forecast_hypotheses())
+def test_a_forecast_hypothesis_round_trips(value: Hypothesis) -> None:
+    assert parse_yaml(Hypothesis, dump_yaml(value)) == value
+
+
 @given(gen.run_records())
 def test_run_record_round_trips(value: RunRecord) -> None:
     assert parse_yaml(RunRecord, dump_yaml(value)) == value

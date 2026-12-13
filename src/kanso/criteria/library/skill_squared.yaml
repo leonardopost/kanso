@@ -1,0 +1,11 @@
+id: skill_squared
+kind: objective
+applies:
+  objective_mode: absolute
+  functional: [mean]
+  support: [real, positive, nonnegative]
+priority: 20
+meaningful_when: "The share of the strongest naive's squared error a mean forecast removes, averaged over horizons; 0 is no better than the naive. A few large outcomes dominate it."
+params: {min_delta: float, k_se: float}
+ranges: {min_delta: [0.0, 1.0], k_se: [0.5, 3.0]}
+impl: kanso.criteria.skill.skill_squared

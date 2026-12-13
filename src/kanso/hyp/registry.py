@@ -20,12 +20,12 @@ run begins on the bytes a re-pin replaced.
 The scope a `best` is comparable under is what `SCOPE` names: the universe, the
 resolution, the data the hypothesis is shown — the types it requires, which instrument is
 asked for which of them, and on which sessions a name is delivered at all — the construct,
-the objective a metric is a number of, and the rules that shape what it measures. A card's
-metric means nothing across a change to any of them, so a re-pin that changes one clears
-the hypothesis's `best` and says which in the event log. Clearing the classification counts
-as a change of construct: a draft has none, and the best was earned as something. It is the
-re-pin that clears, whichever command re-pins, so `classify` writing another construct
-clears on the same terms as an operator stating one.
+the objective a metric is a number of, what a forecast forecasts, and the rules that shape
+what it measures. A card's metric means nothing across a change to any of them, so a re-pin
+that changes one clears the hypothesis's `best` and says which in the event log. Clearing the
+classification counts as a change of construct: a draft has none, and the best was earned as
+something. It is the re-pin that clears, whichever command re-pins, so `classify` writing
+another construct clears on the same terms as an operator stating one.
 
 A best is also only as good as the card gates it was kept under, and a re-pin that adds one
 — a gate the held pin did not name, or one it named at other parameters — clears it too,
@@ -105,6 +105,7 @@ SCOPE: Final = (
     "depth",
     "period_target",
     "members",
+    "forecast",
 )
 """What a `best` is comparable under; a change to any of them clears it."""
 
@@ -120,12 +121,13 @@ DEPTH: Final = "depth"
 BAR_RESOLUTION: Final = "bar_resolution"
 PERIOD_TARGET: Final = "period_target"
 MEMBERS: Final = "members"
+FORECAST: Final = "forecast"
 """`sizing` joined the scope in 0.4.0, `warmup`, `benchmark` and `book` in 0.8.0, and `depth`,
-`bar_resolution`, `period_target` and a sleeve book's `members` each with the key itself;
-`objective` in 0.5.0, answering
+`bar_resolution`, `period_target`, a sleeve book's `members` and a `forecast` each with the key
+itself; `objective` in 0.5.0, answering
 from its own column. A row pinned before `sizing`, `warmup`, `benchmark`, `book`, `depth`,
-`bar_resolution` or `period_target` holds no key for it, which reads as `None` — the same
-answer a file without the key gives — so an older pin keeps its best until the file actually
+`bar_resolution`, `period_target` or `forecast` holds no key for it, which reads as `None` — the
+same answer a file without the key gives — so an older pin keeps its best until the file actually
 declares a rule."""
 COSTS: Final = "costs"
 """The scope field that joined in 0.13; a row pinned before it answers from its pinned file."""
@@ -511,7 +513,7 @@ def _pins(held: sqlite3.Row) -> dict[str, Any]:
 
 
 def scope_of(hyp: Hypothesis) -> dict[str, Any]:
-    """The sixteen fields a metric is only comparable within, in a stable order.
+    """The seventeen fields a metric is only comparable within, in a stable order.
 
     The data a strategy is shown is scope, however the file narrows it: the types it
     requires, the bar size a tick sleeve reads its bars at (`bar_resolution`), which of them
@@ -536,7 +538,10 @@ def scope_of(hyp: Hypothesis) -> dict[str, Any]:
     on — measured on a posting hypothesis re-pinned with a maker fee, whose best stayed the
     fee-free number for the rest of its run. The depth a strategy is shown is one because a
     rule that read every change of the book and one that saw it a tenth of a second at a
-    time are different strategies over the same days.
+    time are different strategies over the same days. A forecast is one as a whole, because its
+    skill is a share of the loss of the strongest naive at its target, functional and horizons,
+    read at its decision instant off its panel: a skill against one target's naive compared with
+    a skill against another's is two answers to two questions.
 
     `hyp add` clears a best when they move, and composition refuses a certificate whose
     run pinned a hypothesis of another scope than the one registered now: one definition
@@ -579,6 +584,7 @@ def _scope_fields(hyp: Hypothesis) -> dict[str, Any]:
         DEPTH: hyp.depth.model_dump() if hyp.depth else None,
         PERIOD_TARGET: hyp.period_target.model_dump() if hyp.period_target else None,
         MEMBERS: sorted(hyp.members) if hyp.members is not None else None,
+        FORECAST: hyp.forecast.model_dump(mode="json") if hyp.forecast else None,
     }
 
 
@@ -599,8 +605,8 @@ def _scope_of(store: StateStore, held: sqlite3.Row, now: dict[str, Any]) -> dict
     The construct and the objective were pinned in their own columns before they joined the
     pins, and the columns are written with the pins, so a row from before then answers from its
     column rather than reporting a move that never happened. `sizing`, `warmup`, `benchmark`,
-    `book`, `depth`, `bar_resolution`, `period_target` and `members` joined later still and have
-    no column,
+    `book`, `depth`, `bar_resolution`, `period_target`, `members` and `forecast` joined later
+    still and have no column,
     and each joined with its key, so no file pinned before could state one: a pin without the
     key answers `None`. `costs`, `data_by_instrument` and `session_scope` joined after files
     could state them (`FROM_FILE`), so a pin without one answers from the file it pinned — the
