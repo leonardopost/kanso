@@ -254,6 +254,37 @@ def test_a_decision_follows_the_new_york_clock_across_a_change_of_daylight_savin
     ]
 
 
+def test_each_session_names_the_calendar_s_next_sessions_those_after_the_window_too(
+    tmp_path: Path,
+) -> None:
+    found = made(store(tmp_path, week()))
+
+    # Two horizons: each session names the next two the calendar opens, Thanksgiving and the
+    # weekends skipped, the early close at 13:00, and the window's last two name the sessions
+    # after it, which no read reached.
+    later = [*SESSIONS, date(2024, 12, 4), date(2024, 12, 5)]
+    wanted = [
+        [
+            (day.toordinal(), ny(day, "09:30"), ny(day, "13:00" if day == EARLY else "16:00"))
+            for day in later[t + 1 : t + 3]
+        ]
+        for t in range(len(SESSIONS))
+    ]
+    assert found.schedule.dtype == np.int64
+    assert found.schedule.tolist() == [[list(each) for each in row] for row in wanted]
+    assert found.grid == "30m"
+
+
+def test_a_window_whose_last_session_names_one_past_the_calendar_s_span_is_refused(
+    tmp_path: Path,
+) -> None:
+    # 2027-09-06 is Labor Day, the last day the calendar holds closes for: the window's last
+    # session, Friday 2027-09-03, names two sessions after it, and the calendar can time none.
+    with pytest.raises(PreconditionError, match="only to 2027-09-06, 0 session") as refused:
+        made(store(tmp_path, []), window=(date(2027, 8, 30), date(2027, 9, 3)), warmup=0)
+    assert refused.value.remedy == "end the window 2 sessions or more before 2027-09-06"
+
+
 def test_a_bar_published_after_the_decision_is_in_no_slot_up_to_it(tmp_path: Path) -> None:
     day = date(2024, 11, 26)
     decision = ny(day, "15:30")
@@ -598,6 +629,25 @@ def test_every_price_is_stated_in_the_shares_of_the_panel_s_first_session(tmp_pa
     assert daily.ohlcv[friday, 3] == 100.02 and daily.ohlcv[friday + 1, 3] == 100.08
 
 
+def test_the_basis_divides_a_panel_price_into_the_shares_held_at_each_decision(
+    tmp_path: Path,
+) -> None:
+    found = made(
+        store(tmp_path, split_points(), split_definitions()),
+        spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["AAA.XNAS"]),
+    )
+    after = SESSIONS.index(SPLIT)
+
+    # A panel price of 100.00 is 25.00 in the shares held from the split on: divided by four.
+    # BBB's schedule holds no split, so its prices are already in the shares of every decision.
+    wanted = [1.0] * after + [4.0] * (len(SESSIONS) - after)
+    assert list(found.basis) == ["AAA.XNAS", "BBB.XNAS"]
+    assert found.basis["AAA.XNAS"].tolist() == wanted
+    assert found.basis["BBB.XNAS"].tolist() == [1.0] * len(SESSIONS)
+    bars = found.bars["AAA.XNAS"]
+    assert bars.ohlcv[after, 0, 0] / found.basis["AAA.XNAS"][after] == 25.0
+
+
 def test_a_split_on_the_first_session_s_date_restates_the_daily_bar_printed_before_it(
     tmp_path: Path,
 ) -> None:
@@ -725,6 +775,9 @@ def test_the_rows_a_panel_holds_are_the_same_however_late_its_window_ends(
     for key, read in part.signals.items():
         assert read.values.tobytes() == whole.signals[key].values[:rows].tobytes()
         assert read.stamps.tobytes() == whole.signals[key].stamps[:rows].tobytes()
+    for name, basis in part.basis.items():
+        assert basis.tobytes() == whole.basis[name][:rows].tobytes()
+    assert part.schedule.tobytes() == whole.schedule[:rows].tobytes()
 
 
 # --- daily bars and signals ------------------------------------------------------------
@@ -948,6 +1001,10 @@ def test_the_sha_is_the_panel_s_content_and_its_builder(
     assert made(catalog).sha == first.sha and len(first.sha) == 64
     assert made(catalog, spec(lead="1h")).sha != first.sha
     assert made(catalog, warmup=1).sha != first.sha
+    deeper = spec().model_copy(update={"horizons": [1, 2, 3]})
+    # One more horizon names one more session ahead of every session, and nothing else moves.
+    assert made(catalog, deeper).schedule.shape == (len(SESSIONS), 3, 3)
+    assert made(catalog, deeper).sha != first.sha
     monkeypatch.setattr(panels, "BUILDER", panels.BUILDER + 1)
     assert made(catalog).sha != first.sha
 

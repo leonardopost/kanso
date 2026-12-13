@@ -22,6 +22,13 @@ divide every session in the panel and the lead must be a whole number of slots s
 it, so each decision falls on its session's grid and no slot holds points from both sides of
 it.
 
+**The sessions ahead.** For every session the panel keeps the calendar's next `max(horizons)`
+sessions — each one's date, scheduled open and scheduled close, early closes among them — read
+off the calendar and never off the data (`Panel.schedule`), which a forecaster reads at that
+origin (`kanso.forecast.history.History.schedule`). The last sessions of the window name sessions
+after it, which the calendar states as it states every other: no point of them is read. A window
+whose last session would name one past the span the calendar holds its closes for is refused.
+
 **Slots, by `ts_init` alone.** Every `panel.instruments` member is placed on the target's
 grid: slot `k` of session `t` holds the bars whose `ts_init` lies in `(open + k·slot,
 open + (k+1)·slot]` — its open is the first bar's, its high and low the extremes, its close the
@@ -45,7 +52,12 @@ opened — the daily bar of the session before it, which the reads hold — is d
 `splits.restating(schedule, ts_event, first_open)`, so a split taking effect on the first
 session's date states it in that session's shares too. So a split rescales only the points
 that printed at or after it, a panel read to a later window end holds the earlier rows byte for
-byte, and what a forecaster was handed at an origin never changes with the window's end.
+byte, and what a forecaster was handed at an origin never changes with the window's end. Beside
+the prices the panel keeps each instrument's `basis` at every session — what a panel price is
+divided by to be quoted in the shares held at the session's decision instant,
+`splits.restating(schedule, first_open, τ_t)` — which a forecaster reads at that origin
+(`kanso.forecast.history.History.basis`); it reads only the splits taking effect by `τ_t`, so it
+too is the same whatever the window's end.
 
 A split the store's corporate actions hold for an instrument the panel reads, taking effect
 from the first session's date to the window's end, and the instrument's schedule does not, is
@@ -108,7 +120,8 @@ last midnight, is never needed by it. The panel is the same however the span is 
 
 **`panel_sha`.** The sha256 of the panel's whole content — the builder's version `BUILDER`, the
 target, the instruments, the grid, the bar size, the lead, the window, the warmup, the sessions
-and every array, little-endian — so two panels with one sha hold the same bytes. `BUILDER` moves
+and every array, the bases and the sessions ahead among them, little-endian — so two panels with
+one sha hold the same bytes. `BUILDER` moves
 whenever this module would place one point differently.
 
 NautilusTrader facts relied on (nautilus_trader 1.231.0): a `Bar` read back from the catalog
@@ -190,8 +203,11 @@ class Panel:
     them; `daily` each `panel.daily` instrument; `signals` each declared signal's numeric
     fields, keyed by type and field, as of each decision instant; `missing` the sessions the
     target holds no regular bar in, and the full days its stream ends in as an early close's
-    does; `span` the `[start, end)` every read was clamped to; `sha` the panel's content
-    address.
+    does; `span` the `[start, end)` every read was clamped to; `grid` the slot as the block
+    spells it; `basis` each `panel.instruments` and `panel.daily` member's divisor of a panel
+    price into the shares held at each session's decision instant; `schedule` sessions ×
+    `max(horizons)` × (proleptic ordinal of the date, scheduled open, scheduled close), the
+    calendar's next sessions after each; `sha` the panel's content address.
     """
 
     target: str
@@ -203,6 +219,9 @@ class Panel:
     daily: Mapping[str, Daily]
     signals: Mapping[tuple[str, str], Signal]
     missing: NDArray[np.bool_]
+    grid: str
+    basis: Mapping[str, Array]
+    schedule: Ints
     sha: str
 
     @property
@@ -253,6 +272,7 @@ def build(
     calendar = _calendar(held[target], target)
     days = _sessions(calendar, window, warmup)
     opens, closes, decisions = _instants(calendar, days, slot, lead, spec)
+    schedule = _schedule(calendar, days, opens, closes, max(spec.horizons))
     span = (midnight_ns(days[0]), midnight_ns(window[1] + timedelta(days=1)))
     first = int(opens[0])
     width = int(((closes - opens) // slot).max())
@@ -282,6 +302,7 @@ def build(
     missing = empty | audit.check(target, days, empty)
     found = {name: kept.daily(decisions) for name, kept in daily.items()}
     read = signals.read(decisions)
+    basis = {name: _basis(held[name], first)(decisions) for name in names}
     return Panel(
         target=target,
         window=window,
@@ -292,7 +313,23 @@ def build(
         daily=found,
         signals=read,
         missing=missing,
-        sha=_sha(spec, resolution, window, warmup, days, span, bars, found, read, missing),
+        grid=spec.panel.grid,
+        basis=basis,
+        schedule=schedule,
+        sha=_sha(
+            spec,
+            resolution,
+            window,
+            warmup,
+            days,
+            span,
+            bars,
+            found,
+            read,
+            missing,
+            basis,
+            schedule,
+        ),
     )
 
 
@@ -371,13 +408,7 @@ def _instants(
     calendar: Calendar, days: Sequence[date], slot: int, lead: int, spec: ForecastSpec
 ) -> tuple[Ints, Ints, Ints]:
     """Each session's open, close and decision instant, the decision on the session's grid."""
-    assert calendar.hours is not None
-    zone = ZoneInfo(calendar.zone)
-    opens = np.array([_instant(day, calendar.hours[0], zone) for day in days], dtype=np.int64)
-    closes = np.array(
-        [int(_closing(calendar, day).timestamp()) * NS_PER_SECOND for day in days],
-        dtype=np.int64,
-    )
+    opens, closes = _bounds(calendar, days)
     lengths = closes - opens
     uneven = np.flatnonzero(lengths % slot)
     if uneven.size:
@@ -397,6 +428,47 @@ def _instants(
             remedy="state a before_close shorter than the window's shortest session",
         )
     return opens, closes, closes - lead
+
+
+def _bounds(calendar: Calendar, days: Sequence[date]) -> tuple[Ints, Ints]:
+    """Each session's scheduled open and close, in nanoseconds, off the calendar."""
+    assert calendar.hours is not None
+    zone = ZoneInfo(calendar.zone)
+    opens = np.array([_instant(day, calendar.hours[0], zone) for day in days], dtype=np.int64)
+    closes = np.array(
+        [int(_closing(calendar, day).timestamp()) * NS_PER_SECOND for day in days],
+        dtype=np.int64,
+    )
+    return opens, closes
+
+
+def _schedule(
+    calendar: Calendar, days: Sequence[date], opens: Ints, closes: Ints, reach: int
+) -> Ints:
+    """Sessions × `reach` × (ordinal, open, close): the calendar's next `reach` sessions after
+    each of `days`, those after the last of them read off the calendar alone."""
+    later: list[date] = []
+    day = days[-1]
+    while len(later) < reach:
+        day += timedelta(days=1)
+        if day > calendar.last:
+            raise PreconditionError(
+                f"window: its last session, {days[-1]}, names the {reach} session(s) after it "
+                f"its forecasts are for, and the calendar holds its closes only to "
+                f"{calendar.last}, {len(later)} session(s) after it",
+                remedy=f"end the window {reach} sessions or more before {calendar.last}",
+            )
+        if not calendar.closed(day):
+            later.append(day)
+    after_opens, after_closes = _bounds(calendar, later)
+    ordinals = np.array([one.toordinal() for one in [*days, *later]], dtype=np.int64)
+    every = (
+        ordinals,
+        np.concatenate([opens, after_opens]),
+        np.concatenate([closes, after_closes]),
+    )
+    index = np.arange(len(days))[:, None] + np.arange(1, reach + 1)[None, :]
+    return np.stack([column[index] for column in every], axis=-1)
 
 
 def _closing(calendar: Calendar, day: date) -> datetime:
@@ -703,6 +775,8 @@ def _sha(
     daily: Mapping[str, Daily],
     signals: Mapping[tuple[str, str], Signal],
     missing: NDArray[np.bool_],
+    basis: Mapping[str, Array],
+    schedule: Ints,
 ) -> str:
     """The sha256 of everything the panel holds, the arrays little-endian."""
     header = {
@@ -718,10 +792,12 @@ def _sha(
         "warmup": warmup,
         "days": [day.isoformat() for day in days],
         "span": list(span),
+        "based": list(basis),
     }
     digest = sha256(json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8"))
     first = next(iter(bars.values()))
-    arrays: list[NDArray[Any]] = [first.opens, first.closes, first.decisions, missing]
+    arrays: list[NDArray[Any]] = [first.opens, first.closes, first.decisions, missing, schedule]
+    arrays += list(basis.values())
     for placed in bars.values():
         arrays += [placed.ohlcv, placed.stamps]
     for kept in daily.values():
