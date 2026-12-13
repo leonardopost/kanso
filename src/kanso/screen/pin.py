@@ -10,10 +10,12 @@ declared is availability nobody can rely on. Among the covering snapshots the ne
 instrument checksum is the store's own is the one a screen is pinned to; when one covers and
 none matches, the definitions moved since it was taken, and that is refused by name. When none
 covers because what the catalog holds has not been frozen yet, the screen freezes it.
+`newest` asks the question of any list of series, so a forecast's panel is pinned by it too.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -41,10 +43,10 @@ def covering(
     When the data is held and no snapshot pins it yet, one is taken, as a fetch takes one:
     a screen does its own data step, and freezing what is held is the last of it.
     """
-    found = _newest(ws, screen, window, defined)
+    found = newest(ws, _wanted(screen), window, defined)
     if found is None:
         freeze(ws, store)
-        found = _newest(ws, screen, window, defined)
+        found = newest(ws, _wanted(screen), window, defined)
     if found is None:
         series = ", ".join(_spelled(key) for key in _wanted(screen))
         raise PreconditionError(
@@ -62,12 +64,17 @@ def _wanted(screen: Screen) -> list[tuple[str, str, str | None]]:
     return sorted(legs | signals, key=lambda key: (key[0], key[1], key[2] or ""))
 
 
-def _newest(
-    ws: Workspace, screen: Screen, window: tuple[date, date], defined: dict[str, object]
+def newest(
+    ws: Workspace,
+    wanted: Sequence[tuple[str, str, str | None]],
+    window: tuple[date, date],
+    defined: Mapping[str, object],
+    reader: str = "a screen",
 ) -> Snapshot | None:
-    """The newest snapshot covering the screen whose definitions are the store's, `None` when
-    none covers, and refused by name when one covers and the definitions moved since."""
-    wanted = _wanted(screen)
+    """The newest snapshot covering every series `wanted` — each an instrument, a type and a
+    resolution, as a dataset is filed under them — over `window`, whose definitions are the
+    store's, `None` when none covers, and refused by name when one covers and the definitions
+    moved since, saying that `reader` reads the definitions its snapshot pins."""
     closed = closures.by_instrument(defined.values())
     held = manifests(ws)
     candidates: list[Snapshot] = []
@@ -85,16 +92,16 @@ def _newest(
     assert moved is not None
     raise PreconditionError(
         f"snapshot {moved.snapshot_id} pins instruments {moved.pinned}, and the store now "
-        f"holds {moved.held}; a screen reads the definitions its snapshot pins",
+        f"holds {moved.held}; {reader} reads the definitions its snapshot pins",
         remedy="run `kanso data snapshot` to pin the definitions the store holds now",
     )
 
 
 def _covers(
     picked: list[Manifest],
-    wanted: list[tuple[str, str, str | None]],
+    wanted: Sequence[tuple[str, str, str | None]],
     window: tuple[date, date],
-    closed: dict[str, closures.Closed],
+    closed: Mapping[str, closures.Closed],
 ) -> bool:
     for key in wanted:
         relied = [manifest for manifest in picked if manifest.filed_under == key]

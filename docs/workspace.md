@@ -1390,8 +1390,9 @@ remedy: set horizon to 11d or more
 
 A forecast is asked no venue model, cost, tick cost, funding or risk limit, since it trades
 nothing. What validation does not ask is the data: whether the catalog holds the panel's bars,
-its daily bars and its signals is read where a panel is built, and a file admitted with
-nothing loaded is registered all the same. An admitted file is registered
+its daily bars and its signals is read where a panel is built — by `kanso forecast baseline`
+(`docs/cli.md`, Forecasts), which strikes the strongest naive on the research window — and a
+file admitted with nothing loaded is registered all the same. An admitted file is registered
 as a draft and classified onto the `forecast` construct and a `skill_*` objective whose loss
 scores its functional on its target's support (`docs/constructs.md`); `kanso research begin`
 refuses it, since this version runs no forecast. A file without the block is classified onto

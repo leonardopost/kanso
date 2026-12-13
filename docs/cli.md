@@ -128,6 +128,39 @@ any hypothesis; these two commands are its research.
 | `kanso book card ID` | strike one card of the book from its members' bests, with no backtest: each member's best — the newest keep of the bytes its hypothesis holds as best — and the measurement that card kept are read, the weights are struck from those research runs by the book's `weighting` (`inverse_vol`: the inverse of each member's standard deviation of per-period returns; `equal`: one over the member count; both summing to one), the members' runs are combined at those weights on one capital, `strategy_integrity` scans every member's bytes again and the book's other constraints judge the combined run, and the objective scores it. The composition — each member's bytes, the run, snapshot and measurement they were read from, and its weight — is stored as a blob whose sha is the card's `strategy_sha`, and the card is written as the only card of a run closed as it is written: `keep` when every constraint passes, which moves the best as any keep does, and `discard` otherwise, which exits 0. Its `n_trials` is every card of the book's family — its own and every member's lineage's, through `derived_from` — and one more. Prints the card, the metric and its error, the weighting, one line per member with its weight, sha and snapshot, the trades, the trials and the gates; `--json` carries `card`, `composition`, `composition_sha`, `trials` and `prior_trials`. Refuses (exit 2) a book that is not classified or is over, a member with no best, a best that kept no measurement, a best carded under a file whose windows are not the book's, a measurement scored under another objective or against a host or a hold, members struck over another window, in another currency, at other folds or period ends or under another criteria version, or charged under another venue model — the combination is struck period by period and re-priced by one model — members struck at a capital other than the book states, members no one of whose universes holds every member's names, two members a hypothesis registered since the book has joined into one lineage, a member whose research returns do not vary under `inverse_vol`, each naming the member, and a composition the book already carded under the same pins (its file and this kanso's criteria version), which would be one draw recorded twice. The composition records the criteria version its members' measurements share |
 | `kanso book show ID` | print the composition of the book's best card — the weighting and, per member, its weight, sha and snapshot — or that it has none yet; `--json` carries `members`, `best_sha`, `best_metric` and `composition` (`null` before a card keeps). Refuses (exit 2) a hypothesis that is not a sleeve book |
 
+## Forecasts
+
+A hypothesis that states a `forecast` block (`docs/workspace.md`) is registered with
+`kanso hyp add` and classified with `kanso classify` like any hypothesis, onto the `forecast`
+construct and a `skill_*` objective (`docs/constructs.md`); this version runs none of it, so
+`kanso research begin` refuses it, and this command is what it reads of one.
+
+| command | what it does |
+|---|---|
+| `kanso forecast baseline ID` | strike the bar a forecaster must beat on the research window and print it: the decision panel and the reference of the hypothesis as it is pinned, built as a run builds them — the panel from the catalog over the research window and the warmup sessions before it, never the certification window, and the reference in the loss of the hypothesis's objective on `[research] folds` spans. Per horizon it prints the strongest naive and its loss, how many origins the window scores and the first and last of them, and every naive eligible there with its loss, lowest first; beside them the sessions the catalog leaves missing, the window's early closes, the snapshot, the target's digest, the `panel_sha` and the reference's sha. Stores nothing. `--json` carries `id`, `objective`, `loss`, `window`, `folds`, `warmup`, `snapshot`, `sessions`, `missing`, `early_closes`, `target`, `panel_sha`, `reference` and `horizons`, each `{h, strongest, loss, n, first, last, members}`. Refuses (exit 2) an id not registered, a hypothesis that states no forecast, one that names no objective, with `kanso classify ID` as the remedy, and one no snapshot covers — every `panel.instruments` member's bars at the `resolution` and every `panel.daily` member's 1-DAY bars on each day its market opened from the first warmup session to the window's last, a signal being read from what the catalog holds — with `kanso data snapshot` as the remedy, as it refuses one whose definitions moved since; a panel or reference refusal keeps its own code and remedy. Refuses (exit 3) a pinned block the workspace no longer admits, as `kanso hyp validate` would |
+
+On the synthetic loader's US equity sessions — 30-minute bars of one instrument from
+2020-12-29, a forecast of tomorrow's realised variance under `skill_qlike`, its research window
+2023-01-03 to 2023-07-31:
+
+```
+$ kanso forecast baseline fc_rv
+baseline   fc_rv · skill_qlike · 2023-01-03..2023-07-31
+snapshot   29adc49734a30c4dba814be209204f23832a2da5f4838b8a1ce97b97fec17302
+panel      650 sessions, 506 of them warmup · 4 folds
+missing    none
+early      2023-07-03
+target     e234aff91ad44ac2ec3f11e377f15f553828517528264e895817d809292ba693
+panel_sha  9ed7442598b6615dc9e4f562537d70822352e8e2bfa10a6e7b4461b36153b532
+reference  2300c6784e7dc255a2ef8d15355c5e417af6d4a755fdbcbe865da19eceaf9443
+h 1        trailing_mean_250 qlike 0.0834483 · 143 origins 2023-01-03..2023-07-28
+           trailing_mean_250 0.0834483, expanding_mean 0.083572, trailing_mean_66 0.0840978, ewma_97 0.0848774, ewma_94 0.0863502, trailing_mean_22 0.0869285, partial_mean_22 0.0876236, trailing_mean_5 0.0913187, partial_mean_5 0.101767, last_value 0.192635
+```
+
+`panel` counts the warmup inside the sessions. `h 1` is the bar: `trailing_mean_250` at a
+QLIKE of 0.0834 over 143 origins, the last on 2023-07-28, since the window's last session has
+no next session inside the window to be scored against.
+
 ## The daemon and the queue
 
 | command | what it does |

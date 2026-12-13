@@ -551,7 +551,8 @@ forecast is certified, never composed` — composing with the remedy `kanso cert
 a forecast ends, and a host run with the remedy of dropping `construct.host`. A file stating a
 `forecast` block that validation admits (`docs/workspace.md`) is classified onto it, and
 `kanso research begin` refuses it as a construct this build classifies and cannot run, since
-the runner is its seam. An extension may not provide a construct that evaluates forecasts
+the runner is its seam; `kanso forecast baseline` reads the bar it would be scored against
+(`docs/cli.md`). An extension may not provide a construct that evaluates forecasts
 (`docs/extensions.md`). A forecast's plan is offered the card and cert gates
 whose library file claims forecasts — `forecasts: also` or `forecasts: only` — beside every paper
 and live gate, as a sleeve book's is offered the ones that claim books; a trading hypothesis's
