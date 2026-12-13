@@ -2233,8 +2233,8 @@ cards were answering.
 A re-pin keeps `best` while the file still asks the same question. A change to the
 `universe`, the `resolution`, `bar_resolution`, the `data_requirements`, `data_by_instrument` (an entry that
 narrows an instrument), `session_scope`, `construct.id`, `sizing`, `objective.id`,
-`warmup`, `benchmark`, `book`, `period_target`, `costs`, `depth` or a sleeve book's `members`
-clears it — stripping the classification
+`warmup`, `benchmark`, `book`, `period_target`, `costs`, `depth`, a sleeve book's `members` or a
+`forecast` block, any key of it, clears it — stripping the classification
 counts, since a draft has no construct and the best was earned as one — and the event log
 records `best_cleared` naming the field that moved. So does a re-pin whose card gates —
 `constraints` and `required_constraints` together — name one the held pin did not, or one at
