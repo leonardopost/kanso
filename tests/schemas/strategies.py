@@ -79,6 +79,17 @@ from kanso.schemas import (
     embargo_days,
     parse_duration,
 )
+from kanso.schemas.forecast import (
+    MAX_HORIZON,
+    NUMERIC,
+    Decision,
+    Family,
+    ForecastSpec,
+    PanelSpec,
+    Quantile,
+    QuantityItem,
+    TargetRef,
+)
 from kanso.schemas.hypothesis import WEEKDAYS
 from kanso.schemas.screen import (
     CatchUp,
@@ -1451,3 +1462,118 @@ def screen_results(draw: st.DrawFn) -> ScreenResult:
             best=[cell.key for cell in cells[:1]],
         ),
     )
+
+
+INSTRUMENT_IDS = st.from_regex(r"\A[A-Z]{1,5}\.[A-Z]{4}\Z")
+SUPPORT_NAMES = ("real", "positive", "nonnegative", "binary")
+
+
+@st.composite
+def target_refs(draw: st.DrawFn, instrument: str | None = None) -> TargetRef:
+    return TargetRef(
+        instrument=instrument or draw(INSTRUMENT_IDS),
+        quantity=draw(CATALOGUE_IDS),
+        params=draw(PARAMS),
+    )
+
+
+@st.composite
+def quantiles(draw: st.DrawFn) -> Quantile:
+    level = draw(st.floats(min_value=0, max_value=1, exclude_min=True, exclude_max=True))
+    return Quantile(quantile=level)
+
+
+@st.composite
+def decisions(draw: st.DrawFn) -> Decision:
+    return Decision(before_close=draw(durations()))
+
+
+@st.composite
+def panel_specs(draw: st.DrawFn, instrument: str | None = None) -> PanelSpec:
+    others = draw(st.lists(INSTRUMENT_IDS, max_size=3))
+    instruments = list(dict.fromkeys([instrument, *others] if instrument else others or ["A.XNAS"]))
+    return PanelSpec(
+        grid=draw(durations()),
+        instruments=instruments,
+        daily=draw(st.lists(INSTRUMENT_IDS, max_size=3, unique=True)),
+        signals=draw(st.lists(CATALOGUE_IDS, max_size=3, unique=True)),
+    )
+
+
+@st.composite
+def families(draw: st.DrawFn) -> Family:
+    return Family(id=draw(HYP_IDS), size=draw(st.integers(1, 1000)))
+
+
+@st.composite
+def forecast_specs(draw: st.DrawFn) -> ForecastSpec:
+    instrument = draw(INSTRUMENT_IDS)
+    return ForecastSpec(
+        target=draw(target_refs(instrument)),
+        functional=draw(st.sampled_from(["mean", "probability"]) | quantiles()),
+        horizons=sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1))),
+        decision=draw(decisions()),
+        panel=draw(panel_specs(instrument)),
+        family=draw(st.none() | families()),
+    )
+
+
+@st.composite
+def quantity_items(draw: st.DrawFn) -> QuantityItem:
+    """A catalogue entry of any shape the schema admits: typed choices, ranges and defaults."""
+    names = draw(st.lists(IDENTIFIERS.filter(lambda name: name != "span"), max_size=4, unique=True))
+    params = {
+        name: draw(st.sampled_from(["int", "float", "bool", "duration", "str", "signal"]))
+        for name in names
+    }
+    choices: dict[str, list[bool | int | float | str]] = {}
+    ranges: dict[str, tuple[int | float | str, int | float | str]] = {}
+    defaults: dict[str, bool | int | float | str] = {}
+    for name, kind in params.items():
+        values = _quantity_values(draw, kind)
+        if kind in NUMERIC and draw(st.booleans()):
+            low, high = sorted(values[:2], key=_magnitude)
+            ranges[name] = (low, high)
+            if draw(st.booleans()):
+                defaults[name] = low
+        elif kind != "bool" and draw(st.booleans()):
+            choices[name] = list(dict.fromkeys(values))
+            if draw(st.booleans()):
+                defaults[name] = choices[name][0]
+        elif draw(st.booleans()):
+            defaults[name] = values[0]
+    if draw(st.booleans()):
+        params["span"] = "str"
+        choices["span"] = ["day", "through"]
+        additive = draw(st.booleans())
+    else:
+        additive = False
+    return QuantityItem(
+        id=draw(CATALOGUE_IDS),
+        description=draw(SAFE_TEXT),
+        params=params,
+        choices=choices,
+        ranges=ranges,
+        defaults=defaults,
+        support=draw(st.lists(st.sampled_from(SUPPORT_NAMES), min_size=1, unique=True)),
+        partial=draw(st.booleans()),
+        additive=additive,
+        impl="kanso.forecast.targets." + draw(IDENTIFIERS),
+    )
+
+
+def _quantity_values(draw: st.DrawFn, kind: str) -> list[bool | int | float | str]:
+    """Two or more values a parameter of `kind` admits."""
+    if kind == "int":
+        return draw(st.lists(st.integers(-1000, 1000), min_size=2, max_size=4))
+    if kind == "float":
+        return draw(st.lists(FINITE, min_size=2, max_size=4))
+    if kind == "bool":
+        return [draw(st.booleans())]
+    if kind == "duration":
+        return draw(st.lists(durations(), min_size=2, max_size=4))
+    return draw(st.lists(IDENTIFIERS, min_size=2, max_size=4))
+
+
+def _magnitude(value: bool | int | float | str) -> float:
+    return parse_duration(value).total_seconds() if isinstance(value, str) else float(value)

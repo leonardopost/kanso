@@ -1,0 +1,230 @@
+"""The `forecast:` block and the quantity catalogue's entries: their rules and round trips."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
+
+import pytest
+from hypothesis import given
+
+from kanso.errors import ValidationError
+from kanso.schemas import dump_yaml, parse_yaml
+from kanso.schemas.forecast import (
+    MAX_HORIZON,
+    Decision,
+    Family,
+    ForecastSpec,
+    PanelSpec,
+    Quantile,
+    QuantityItem,
+    TargetRef,
+)
+from tests.schemas import strategies as gen
+
+SPEC: dict[str, Any] = {
+    "target": {
+        "instrument": "AAA.XNAS",
+        "quantity": "realised_variance",
+        "params": {"grid": "5m", "gap": True, "span": "day"},
+    },
+    "functional": "mean",
+    "horizons": [1, 2, 3, 4, 5],
+    "decision": {"before_close": "10m"},
+    "panel": {"grid": "1m", "instruments": ["AAA.XNAS"], "daily": [], "signals": []},
+    "family": {"id": "week_ahead", "size": 5},
+}
+
+QUANTITY: dict[str, Any] = {
+    "id": "path_event",
+    "description": "whether the price trades through a threshold",
+    "params": {"direction": "str", "threshold": "float", "from": "str"},
+    "choices": {"direction": ["down", "up"], "from": ["origin_close", "decision_price"]},
+    "ranges": {"threshold": [0.001, 0.999]},
+    "defaults": {"from": "origin_close"},
+    "support": ["binary"],
+    "partial": False,
+    "additive": False,
+    "impl": "kanso.forecast.targets.path_event",
+}
+
+
+def spec(**changes: Any) -> ForecastSpec:
+    document = deepcopy(SPEC)
+    for key, value in changes.items():
+        if value is None:
+            document.pop(key, None)
+        else:
+            document[key] = value
+    return ForecastSpec.model_validate(document)
+
+
+def quantity(**changes: Any) -> QuantityItem:
+    document = deepcopy(QUANTITY)
+    document.update(changes)
+    return QuantityItem.model_validate(document)
+
+
+@given(gen.forecast_specs())
+def test_a_forecast_block_round_trips(value: ForecastSpec) -> None:
+    assert parse_yaml(ForecastSpec, dump_yaml(value)) == value
+
+
+@given(gen.target_refs())
+def test_a_target_round_trips(value: TargetRef) -> None:
+    assert parse_yaml(TargetRef, dump_yaml(value)) == value
+
+
+@given(gen.quantiles())
+def test_a_quantile_round_trips_and_names_its_level(value: Quantile) -> None:
+    assert parse_yaml(Quantile, dump_yaml(value)) == value
+    assert 0 < value.quantile < 1
+
+
+@given(gen.decisions())
+def test_a_decision_round_trips(value: Decision) -> None:
+    assert parse_yaml(Decision, dump_yaml(value)) == value
+
+
+@given(gen.panel_specs())
+def test_a_panel_round_trips(value: PanelSpec) -> None:
+    assert parse_yaml(PanelSpec, dump_yaml(value)) == value
+
+
+@given(gen.families())
+def test_a_family_round_trips(value: Family) -> None:
+    assert parse_yaml(Family, dump_yaml(value)) == value
+
+
+@given(gen.quantity_items())
+def test_a_quantity_entry_round_trips(value: QuantityItem) -> None:
+    assert parse_yaml(QuantityItem, dump_yaml(value)) == value
+
+
+def test_the_example_reads_its_functional_by_name_and_level() -> None:
+    mean = spec()
+    assert (mean.kind, mean.tau) == ("mean", None)
+    quantile = spec(functional={"quantile": 0.05})
+    assert (quantile.kind, quantile.tau) == ("quantile", 0.05)
+    assert "functional:\n  quantile: 0.05\n" in dump_yaml(quantile)
+    probability = spec(functional="probability")
+    assert (probability.kind, probability.tau) == ("probability", None)
+    assert spec(family=None).family is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"horizons": []}, "horizons"),
+        ({"horizons": [0, 1]}, "0 is outside 1..10 sessions"),
+        ({"horizons": [1, MAX_HORIZON + 1]}, "11 is outside 1..10 sessions"),
+        ({"horizons": [3, 2]}, "is not strictly increasing"),
+        ({"horizons": [1, 1]}, "is not strictly increasing"),
+        ({"functional": {"quantile": 0.0}}, "quantile"),
+        ({"functional": {"quantile": 1.0}}, "quantile"),
+        ({"functional": "quantile"}, "functional"),
+        ({"decision": {"before_close": "0m"}}, "decides at the close"),
+        ({"decision": {"before_close": "10"}}, "before_close"),
+        ({"family": {"id": "week_ahead", "size": 0}}, "family.size"),
+    ],
+)
+def test_a_block_that_breaks_a_rule_is_refused_by_name(
+    changes: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        spec(**changes)
+
+
+def test_a_decision_at_the_close_is_refused_with_a_lead_to_state() -> None:
+    with pytest.raises(ValidationError) as refused:
+        spec(decision={"before_close": "0s"})
+    assert refused.value.remedy == "state a lead above zero, e.g. before_close: 10m"
+
+
+def test_the_target_is_read_from_an_instrument_the_panel_reads_on_its_slots() -> None:
+    panel = {"grid": "1m", "instruments": ["BBB.XNAS"], "daily": ["AAA.XNAS"]}
+    with pytest.raises(ValidationError, match="AAA.XNAS is not among panel.instruments") as caught:
+        spec(panel=panel)
+    assert caught.value.remedy == "add AAA.XNAS to forecast.panel.instruments"
+
+
+@pytest.mark.parametrize(
+    ("panel", "message"),
+    [
+        ({"grid": "0s", "instruments": ["AAA.XNAS"]}, "is no slot"),
+        ({"grid": "1m", "instruments": []}, "instruments"),
+        ({"grid": "1m", "instruments": ["AAA.XNAS", "AAA.XNAS"]}, "instruments: repeats AAA"),
+        ({"grid": "1m", "instruments": ["AAA.XNAS"], "daily": ["X.Y", "X.Y"]}, "daily: repeats"),
+        ({"grid": "1m", "instruments": ["AAA.XNAS"], "signals": ["ab", "ab"]}, "signals: repeats"),
+        ({"grid": "1m", "instruments": ["AAA.XNAS"], "signals": ["Breadth"]}, "signals"),
+    ],
+)
+def test_a_panel_that_breaks_a_rule_is_refused_by_name(panel: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        spec(panel=panel)
+
+
+def test_a_panel_may_read_the_target_s_own_daily_bars_beside_its_slots() -> None:
+    panel = spec(panel={"grid": "1m", "instruments": ["AAA.XNAS"], "daily": ["AAA.XNAS"]}).panel
+    assert panel.daily == ["AAA.XNAS"] and panel.signals == []
+
+
+def test_the_example_quantity_entry_is_admissible() -> None:
+    item = quantity()
+    assert item.defaults == {"from": "origin_close"} and item.support == ["binary"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"choices": {"side": ["a"]}}, "choices: side is not a declared param"),
+        ({"ranges": {"side": [0, 1]}}, "ranges: side is not a declared param"),
+        ({"defaults": {"side": 1}}, "defaults: side is not a declared param"),
+        ({"support": ["binary", "binary"]}, "support: repeats a support"),
+        ({"support": []}, "support"),
+        ({"impl": "kanso.criteria.gates.path_event"}, "is outside kanso.forecast.targets"),
+        ({"additive": True}, "additive: only a quantity whose span may be through"),
+        ({"ranges": {"direction": [0, 1]}}, "ranges.direction: direction is str"),
+        (
+            {"ranges": {"threshold": [0.1, 0.9]}, "choices": {"threshold": [0.1]}},
+            "ranges.threshold: threshold has choices",
+        ),
+        ({"ranges": {"threshold": [0.9, 0.1]}}, "ranges.threshold: 0.1 is below its low end"),
+        ({"ranges": {"threshold": ["1m", "2m"]}}, "ranges.threshold: '1m' is not a number"),
+        ({"choices": {"direction": ["down", 1]}}, "choices.direction: 1 is not a str"),
+        ({"defaults": {"from": "close"}}, "defaults.from: 'close' is not one of its choices"),
+        ({"defaults": {"threshold": True}}, "defaults.threshold: True is not a number"),
+    ],
+)
+def test_a_quantity_entry_that_breaks_a_rule_is_refused_by_name(
+    changes: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        quantity(**changes)
+
+
+@pytest.mark.parametrize(
+    ("params", "ranges", "defaults", "message"),
+    [
+        ({"grid": "duration"}, {"grid": [1, 60]}, {}, "ranges.grid: 1 is not a duration"),
+        ({"power": "int"}, {"power": [0.5, 3]}, {}, "ranges.power: 0.5 is not a whole number"),
+        ({"gap": "bool"}, {}, {"gap": "yes"}, "defaults.gap: 'yes' is not a bool"),
+        ({"name": "signal"}, {}, {"name": 3}, "defaults.name: 3 is not a signal"),
+    ],
+)
+def test_a_parameter_s_range_and_default_are_of_its_type(
+    params: dict[str, str], ranges: dict[str, Any], defaults: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        quantity(params=params, choices={}, ranges=ranges, defaults=defaults)
+
+
+def test_a_quantity_whose_span_may_be_through_may_sum_its_day_values() -> None:
+    item = quantity(
+        params={"span": "str", "grid": "duration"},
+        choices={"span": ["day", "through"]},
+        ranges={"grid": ["1s", "1h"]},
+        defaults={},
+        additive=True,
+    )
+    assert item.additive and item.ranges["grid"] == ("1s", "1h")
