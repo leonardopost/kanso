@@ -4,7 +4,7 @@ The file is the operator's statement of a falsifiable idea plus the classificati
 agent writes back into it. Status, pins and the hypothesis's best card live in the state
 store, never here, so the file's bytes are stable enough to be content-addressed.
 
-Five families of rule are enforced here, all of them local to the file:
+Six families of rule are enforced here, all of them local to the file:
 
 * the windows are ordered, do not overlap, and the certification window opens no earlier
   than the embargo after research closes — `max(5 x horizon, 1d)`, rounded up to whole
@@ -21,8 +21,10 @@ Five families of rule are enforced here, all of them local to the file:
 * a `forecast` stands beside nothing that trades: no sizing, costs, capital, book, members,
   period target, depth, benchmark, session scope, risk limits, bar resolution or per-instrument
   data, and no data requirement but `bar` and the custom types of its panel's signals. Its
-  warmup reaches the naive library's longest window before the deepest horizon, and a
-  hypothesis without one states its risk limits.
+  warmup reaches the naive library's longest window before the deepest horizon, it forecasts
+  a mean — a quantile or a probability is scored only by objectives `forecast_calibration` is
+  `required_for`, which this version does not ship (`CALIBRATION_PENDING`) — and a hypothesis
+  without one states its risk limits.
 
 Whether a universe id resolves to an instrument, whether a construct exists in the
 catalogue and whether an objective applies are checked where those catalogues live.

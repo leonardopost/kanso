@@ -594,12 +594,26 @@ scores at most zero, and the strongest itself exactly zero. Its error is the del
 over the variances of the fold means read at the worst of three lags the window's length and the
 deepest horizon set, so overlapping answers widen it rather than shrink it. Two forecasts are
 differenced origin by origin, and only two scored against the same naive reference are
-(`kanso.criteria.objectives.difference`), so the naive they share cancels. `skill_pinball`,
-`skill_brier` and `skill_log` are in the toolbox and refused for now: a quantile or probability
-forecast is admitted with the calibration gate that ships beside it, and until then its file is
-refused at validation (`docs/workspace.md`). Every skill objective is deflated by
-`deflated_skill`, which a forecast's plan carries from its second draw as a trading plan carries
-its own correction.
+(`kanso.criteria.objectives.difference`), so the naive they share cancels. Every skill objective
+is deflated by `deflated_skill`, which a forecast's plan carries from its second draw as a
+trading plan carries its own correction.
+
+**What the error does not do, measured on 2026-12-13.** It is a first-order error, and two
+readings, each seeded and held by `tests/criteria/test_skill.py`, say where it falls short. A
+forecaster no better than its naive passes a card's one-sided test of a skill above nought at
+0.05 a little more often than 0.05: of 600 readings of 1,500 origins scored by QLIKE at
+horizons one to five, its errors persisting at 0.5, 0.8 and 0.9, it passed 37, 38 and 41 read at
+the three lags, and 51, 52 and 51 read at the customary lag alone, so the lags halve the excess
+over the level without removing it, and a card's t is not read as an exact test. And on a
+heavy-tailed target the error under squared loss runs short of the skill's spread across 300
+draws of 1,000 origins — 0.84 and 0.89 of it, for a forecaster removing part of the naive's loss
+and one adding to it, where under QLIKE it read 0.93 and 0.92 — since a first-order error does
+not carry the tails of squared losses. Neither is claimed beyond those readings.
+
+No file reaches these objectives in this version: validation refuses a `forecast` block
+(`docs/workspace.md`). `skill_pinball`, `skill_brier` and `skill_log` are refused a second time,
+at the schema, since the quantile and probability forecasts they score need
+`forecast_calibration`, which this version does not ship.
 
 A sub-daily holding period gives few return periods and many trades, so the edge per trade
 is the estimate with a sample behind it; a day or longer gives enough return periods for a

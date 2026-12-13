@@ -3153,7 +3153,7 @@ as one without its correction is.
 **A search is corrected for, from its second draw.** Every objective has exactly one
 deflation gate, the one whose library file `deflates` it — `deflated_sharpe` for the
 Sharpes, `deflated_contribution` for the contributions, `deflated_edge` for the per-trade
-edges — and once the hypothesis's `n_trials`, every card it has, and the `prior_trials` its
+edges, `deflated_skill` for a forecast's six `skill_*` objectives — and once the hypothesis's `n_trials`, every card it has, and the `prior_trials` its
 family declares tried outside kanso reach two together, a plan includes it with its
 threshold set: the subject a certificate judges is then the best of a
 search, and nothing else in a plan prices that. A deflation gate named without its threshold
@@ -3937,13 +3937,14 @@ subject travels with the files even where `state.db` does not.
 
 The search correction is one gate per objective. `deflated_contribution` is the
 multiple-testing control for a run scored on a contribution, `deflated_edge` for one scored on
-a per-trade edge, and `deflated_sharpe` for one scored on a Sharpe, each skipping on the
-others: the
-research estimate — in basis points per period or per trade, or the annualised Sharpe — over
-the error its card carried, held against the best the search behind it throws up when none of
+a per-trade edge, `deflated_sharpe` for one scored on a Sharpe, and `deflated_skill` for a
+forecast scored on a skill — which no file reaches in this version, since validation refuses a
+`forecast` block (`docs/workspace.md`) — each skipping on the others: the
+research estimate — in basis points per period or per trade, the annualised Sharpe, or the
+share of the strongest naive's loss a forecast removes — over the error its card carried, held against the best the search behind it throws up when none of
 its trials has an edge, reported as a probability (`dsr` under `deflated_sharpe`) and held to
 the threshold the plan pins — at a stall, on research data before the certification window is
-read (above). Which of the three a plan carries is not the planner's to choose once the
+read (above). Which of the four a plan carries is not the planner's to choose once the
 hypothesis has two draws, cards and declared settings together (above).
 
 **Where the store kept the trials' series, the null is resampled from them: a reality

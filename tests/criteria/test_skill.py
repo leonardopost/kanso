@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from math import fsum, sqrt
+from typing import Final
 
 import numpy as np
 import pytest
@@ -29,6 +30,18 @@ from tests.criteria.forecasts import a_panel, a_reference, a_run, make_forecast_
 
 ONE_SIDED: float = 1.6448536269514722
 """The normal's 95% quantile: a card's one-sided test of a skill above nought at 0.05."""
+
+CARD_TEST_PASSES: Final = {0.5: (37, 51), 0.8: (38, 52), 0.9: (41, 51)}
+"""By the persistence of every forecaster's errors, how many of 600 readings of a forecaster no
+better than its naive passed a card's one-sided test at 0.05, read at the ladder of lags and at
+the customary lag (`test_the_card_test_s_size_where_the_errors_persist`); measured 2026-12-13,
+and stated in docs/constructs.md."""
+
+ERROR_SHARES: Final = {"qlike": (0.93, 0.92), "squared": (0.84, 0.89)}
+"""By loss, the delta-method error's share of the skill's spread across 300 draws, for a
+forecaster removing part of the naive's loss and one adding to it, to two places
+(`test_the_error_is_the_spread_of_the_skill_across_draws`); measured 2026-12-13, and stated in
+docs/constructs.md."""
 
 
 def a_library(loss: str, origins: int = 120, seed: int = 0) -> tuple[Reference, np.ndarray]:
@@ -198,12 +211,17 @@ def test_the_error_is_the_spread_of_the_skill_across_draws() -> None:
     strong, by_u, by_z = spread_of("qlike", 0.6, 0.15, draws=300, origins=1000, seed=8)
     assert strong > 0.3
     assert 0.85 <= by_u <= 1.15 < 1.25 <= by_z
+    assert round(by_u, 2) == ERROR_SHARES["qlike"][0]
     weak, by_u, by_z = spread_of("qlike", 0.3, 0.6, draws=300, origins=1000, seed=9)
     assert weak < -0.3
     assert 0.85 <= by_u <= 1.15
-    for member, trial, seed in ((0.6, 0.15, 10), (0.3, 0.6, 11)):
+    assert round(by_u, 2) == ERROR_SHARES["qlike"][1]
+    for (member, trial, seed), share in zip(
+        ((0.6, 0.15, 10), (0.3, 0.6, 11)), ERROR_SHARES["squared"], strict=True
+    ):
         _, by_u, _ = spread_of("squared", member, trial, draws=300, origins=1000, seed=seed)
         assert 0.75 <= by_u <= 0.95
+        assert round(by_u, 2) == share
 
 
 def test_two_cards_of_one_reference_differ_paired_origin_by_origin() -> None:
@@ -318,7 +336,7 @@ def card_test(phi: float, *, draws: int, origins: int, seed: int) -> tuple[int, 
     return laddered, customary
 
 
-@pytest.mark.parametrize(("phi", "measured"), [(0.5, (37, 51)), (0.8, (38, 52)), (0.9, (41, 51))])
+@pytest.mark.parametrize(("phi", "measured"), sorted(CARD_TEST_PASSES.items()))
 def test_the_card_test_s_size_where_the_errors_persist(
     phi: float, measured: tuple[int, int]
 ) -> None:

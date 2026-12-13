@@ -23,6 +23,7 @@ import yaml
 
 from kanso.classify import catalogue
 from kanso.config import Config, ResearchConfig, render_config
+from kanso.criteria import catalogue as criteria_catalogue
 from kanso.data.closures import US_EQUITY
 from kanso.env.envelope import MIN_DECLARED_MEM_PER_LANE_GB
 from kanso.errors import ValidationError
@@ -1840,6 +1841,68 @@ def test_the_construct_table_attaches_each_construct_where_its_item_says() -> No
         attaches = rows[construct_id][3].strip()
         stated = re.split(r" \(|;", attaches)[0].strip()
         assert stated == ATTACHES[entry.item.needs_host], construct_id
+
+
+def test_the_objectives_table_has_a_row_for_every_objective_in_the_toolbox() -> None:
+    """The page is where an operator reads which objective scores what; the six skill
+    objectives joined the toolbox beside the trading seven."""
+    listed = {
+        line.split("|")[1].strip("` ")
+        for line in section(page("constructs.md"), "Objectives").splitlines()
+        if line.startswith("| `")
+    }
+    held = {item.id for item in criteria_catalogue().values() if item.kind == "objective"}
+    assert held <= listed, sorted(held - listed)
+
+
+def _listed(values: list[object]) -> str:
+    """Values as the pages list them: `a, b and c`."""
+    spelled = [str(value) for value in values]
+    return f"{', '.join(spelled[:-1])} and {spelled[-1]}"
+
+
+def test_the_skill_error_s_limits_are_stated_as_the_suite_measures_them() -> None:
+    """A known limitation is stated beside the behaviour it limits, and pinned: the card test's
+    excess over its level and the squared loss's short error are what `test_skill` holds."""
+    from tests.criteria.test_skill import CARD_TEST_PASSES, ERROR_SHARES
+
+    text = prose(section(page("constructs.md"), "Objectives"))
+    start = text.index("**What the error does not do, measured on 2026-12-13.**")
+    stated = text[start : text.index("Neither is claimed beyond those readings.", start)]
+    persistence = sorted(CARD_TEST_PASSES)
+    assert f"persisting at {_listed(persistence)}" in stated
+    laddered = [CARD_TEST_PASSES[phi][0] for phi in persistence]
+    customary = [CARD_TEST_PASSES[phi][1] for phi in persistence]
+    assert f"it passed {_listed(laddered)} read at the three lags" in stated
+    assert f"and {_listed(customary)} read at the customary lag alone" in stated
+    assert f"{_listed(list(ERROR_SHARES['squared']))} of it" in stated
+    assert f"under QLIKE it read {_listed(list(ERROR_SHARES['qlike']))}" in stated
+
+
+# -- docs/workspace.md: a forecast ------------------------------------------------------
+
+
+def test_the_workspace_page_names_every_field_a_forecast_refuses_and_its_warmup() -> None:
+    """The fields refused beside `forecast` and the warmup a forecast needs are the schema's
+    own: the paragraph and the refusal table name each field, and the sessions are the naive
+    library's history and the deepest horizon's."""
+    from kanso.forecast.naive import NAIVE_HISTORY
+    from kanso.schemas.hypothesis import _NOT_A_FORECAST
+
+    text = prose(page("workspace.md"))
+    start = text.index("**`forecast` is yours, and it makes the file a forecast.**")
+    paragraph = text[start : text.index("`costs` is optional", start)]
+    row = next(
+        line
+        for line in page("workspace.md").splitlines()
+        if line.startswith("| declare `forecast` beside")
+    )
+    for name in _NOT_A_FORECAST:
+        assert f"`{name}`" in paragraph, name
+        assert f"`{name}`" in row, name
+    assert f"at least {NAIVE_HISTORY} sessions" in paragraph
+    assert f"{NAIVE_HISTORY + 5} at horizons to five" in paragraph
+    assert f"warmup: {{sessions: {NAIVE_HISTORY + 5}}}" in paragraph
 
 
 # -- docs/extensions.md and docs/adapters.md -------------------------------------------

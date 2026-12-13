@@ -103,14 +103,14 @@ widened for persistence off the channel itself. Overlapping horizons and a persi
 volatility make the series persist far past the customary lag, and an error read there is
 short, the subject's and every resample's alike. On 1,000 searches of twenty null forecasters
 scored by QLIKE over 250 origins at horizons one to ten, the volatility and every
-forecaster's errors persisting at 0.95, judged at 199 resamples by the smallest probability
-of checks at blocks of the cube root of the origins, twice and four times it, the deflation
-passed noise 0.071 read at the customary lag and 0.029 read at the ladder of lags 20, 14 and
-16; one check at the cube root's blocks alone passed 0.072 and 0.031 of the same searches. So
-the ladder holds the level there and the blocks move it little, and a caller deflating a
-skill names the ladder — the suite fails where these searches pass over the level at the
-ladder, or at or under it at the customary lag — and `long_run_readings` gives a hold-out the
-two readings the widening takes, so that it widens its own error by the same rule.
+forecaster's errors persisting at 0.95, judged through `deflated_skill` at 199 resamples by
+the smallest probability of checks at blocks of the cube root of the origins, twice and four
+times it, the deflation passed noise 0.073 read at the customary lag and 0.029 read at the
+ladder of lags 20, 14 and 16; one check at the cube root's blocks alone passed 0.076 and 0.031
+of the same searches. So the ladder holds the level there and the blocks move it little, and a
+caller deflating a skill names the ladder — the suite fails where these searches pass over the
+level at the ladder, or at or under it at the customary lag — and `long_run_readings` gives a
+hold-out the two readings the widening takes, so that it widens its own error by the same rule.
 
 The draws are seeded from the subject and the rows (`seed_of`), so the lane's precheck, the
 certification child and the certificate read one null to the last bit, and the evidence
