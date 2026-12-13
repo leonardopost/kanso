@@ -5,9 +5,19 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from math import floor, sqrt
 
+import numpy as np
 from hypothesis import strategies as st
 
-from kanso.criteria.run import Adjustment, CardRun, Fill, FundingPayment, Held, Trade
+from kanso.criteria.run import (
+    Adjustment,
+    CardRun,
+    Fill,
+    ForecastRun,
+    FundingPayment,
+    Held,
+    Trade,
+    midnight_ns,
+)
 from kanso.forecast.naive import NAIVE_HISTORY
 from kanso.replay.record import Session
 from kanso.research.records import Measurement
@@ -645,6 +655,36 @@ def card_runs(draw: st.DrawFn) -> CardRun:
                 )
             )
         ),
+    )
+
+
+@st.composite
+def forecast_runs(draw: st.DrawFn) -> ForecastRun:
+    """A forecaster's answers at every origin of a panel that warms before its window: any
+    float32 at all, NaN and the infinities included, since an unscored origin keeps whatever
+    was answered there."""
+    start = draw(st.dates(min_value=date(2000, 1, 3), max_value=date(2030, 1, 1)))
+    sessions = draw(st.integers(1, 40))
+    warm = draw(st.integers(0, min(10, sessions - 1)))
+    window = (start + timedelta(days=warm), start + timedelta(days=sessions - 1))
+    lead = draw(st.integers(9 * 3600, 20 * 3600)) * 1_000_000_000
+    origins = tuple(midnight_ns(start + timedelta(days=i)) + lead for i in range(sessions))
+    scored = tuple(i >= warm and draw(st.booleans()) for i in range(sessions))
+    horizons = tuple(sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1, max_size=4))))
+    values = draw(
+        st.lists(
+            st.floats(width=32, allow_nan=True, allow_infinity=True),
+            min_size=sessions * len(horizons),
+            max_size=sessions * len(horizons),
+        )
+    )
+    return ForecastRun(
+        window=window,
+        origins_ns=origins,
+        scored=scored,
+        horizons=horizons,
+        forecasts=np.array(values, dtype=np.float32).reshape(sessions, len(horizons)),
+        reference_sha=draw(st.from_regex(r"\A[0-9a-f]{64}\Z")),
     )
 
 

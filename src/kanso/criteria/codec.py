@@ -27,19 +27,42 @@ some came before it, and one written without it reads as before them all. A hold
 says its mark was under zero (`Held.below_zero`) only where it was, so every other holding is
 stored as it was, and one stored before holdings said so reads as at or above zero, which
 the same fill path reads it as.
+
+A forecast's run has an arm of its own (`encode_forecast`, `decode_forecast`), stated as one by
+`kind: forecast`, which no card's run carries: its answers are stored as the raw little-endian
+bytes of their float32 values in base64, so every answer — a NaN at an unscored origin
+included — reads back to the bit, and its scored flags as 0 and 1.
 """
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Mapping
 from dataclasses import asdict
 from datetime import date
-from typing import Any
+from typing import Any, Final
 
-from kanso.criteria.run import Adjustment, CardRun, Fill, FundingPayment, Held, Trade
+import numpy as np
+
+from kanso.criteria.run import (
+    Adjustment,
+    CardRun,
+    Fill,
+    ForecastRun,
+    FundingPayment,
+    Held,
+    Trade,
+)
+from kanso.errors import ValidationError
 from kanso.schemas import PeriodStops
 
-__all__ = ["decode_run", "encode_run"]
+__all__ = ["decode_forecast", "decode_run", "encode_forecast", "encode_run"]
+
+FORECAST: Final = "forecast"
+"""The `kind` a forecast's stored run states; a card's run states none."""
+
+ANSWERS: Final = np.dtype("<f4")
+"""A forecaster's answers as stored: little-endian float32."""
 
 
 def encode_run(run: CardRun) -> dict[str, Any]:
@@ -239,4 +262,37 @@ def _decode_trade(payload: Mapping[str, Any]) -> Trade:
         fills=tuple(_decode_fill(fill) for fill in payload["fills"]),
         multiplier=float(payload.get("multiplier", 1.0)),
         funding=float(payload.get("funding", 0.0)),
+    )
+
+
+def encode_forecast(run: ForecastRun) -> dict[str, Any]:
+    """A forecast's run as JSON-shaped data: its answers as the base64 of their little-endian
+    float32 bytes, so they read back to the bit."""
+    return {
+        "kind": FORECAST,
+        "window": [run.window[0].isoformat(), run.window[1].isoformat()],
+        "origins_ns": list(run.origins_ns),
+        "scored": [int(kept) for kept in run.scored],
+        "horizons": list(run.horizons),
+        "forecasts": base64.b64encode(run.forecasts.astype(ANSWERS).tobytes()).decode("ascii"),
+        "reference_sha": run.reference_sha,
+    }
+
+
+def decode_forecast(payload: Mapping[str, Any]) -> ForecastRun:
+    """A forecast's run back from its stored form; a card's run is refused, naming its reader."""
+    if payload.get("kind") != FORECAST:
+        raise ValidationError("run: is a card's, not a forecast's; it is read by `decode_run`")
+    opens, closes = payload["window"]
+    origins = tuple(int(ts) for ts in payload["origins_ns"])
+    horizons = tuple(int(h) for h in payload["horizons"])
+    raw = base64.b64decode(payload["forecasts"])
+    answers = np.frombuffer(raw, dtype=ANSWERS).reshape(len(origins), len(horizons))
+    return ForecastRun(
+        window=(date.fromisoformat(opens), date.fromisoformat(closes)),
+        origins_ns=origins,
+        scored=tuple(bool(kept) for kept in payload["scored"]),
+        horizons=horizons,
+        forecasts=answers.astype(np.float32),
+        reference_sha=str(payload["reference_sha"]),
     )
