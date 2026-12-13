@@ -41,6 +41,14 @@ absolute objective credits a drift held as if it were timed, and the gate that r
 part of what the objective means. The planner is told so in the invariants and refused when it
 forgets; its `max_p` is still the planner's answer.
 
+**A forecast's skill is tested on its hold-out, whatever the planner thinks.** Every skill
+objective is guarded the same way by `holdout_skill`, which tests the skill on the window the
+certificate is judged on at `max_p` over the size of the forecast family the hypothesis
+declares, one where it declares none. The planner is told that level in the invariants, and
+that the gate's p is never under a thousandth, so a `max_p` whose share of the family falls
+under it — which would fail every forecaster — is refused like a missing gate
+(`kanso.criteria.library.plan_complaints`); `max_p` is still the planner's answer.
+
 **A search is corrected for, whatever the planner thinks.** Once a hypothesis's `n_trials`
 — every card it has — and the `prior_trials` its family declares tried outside kanso
 together reach two, a plan includes the gate the toolbox says `deflates` its objective, with
@@ -115,6 +123,7 @@ from kanso.certify.looks import subject_pin, window_of
 from kanso.certify.power import power, window_days, window_params
 from kanso.criteria import plan_complaints, plannable, plannable_for, resolved_ranges
 from kanso.criteria.band import SHARPE_FOLD, to_resolve
+from kanso.criteria.calibration import MIN_ATTAINABLE_P
 from kanso.criteria.gates import realised
 from kanso.criteria.library import SEARCH_TRIALS, as_pinned, deflation_gate, required_cert_gates
 from kanso.criteria.objectives import REGISTRY
@@ -552,8 +561,9 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
 
 def _guards(hyp: Hypothesis) -> str:
     """What the cert gate guarding the hypothesis's objective is there for, in the words the
-    planner is shown: a forecast's hold-out test, and the level the family it declares divides
-    `max_p` by; or an absolute objective's timing."""
+    planner is shown: a forecast's hold-out test, the level the family it declares divides
+    `max_p` by, and the smallest `max_p` that level leaves passable; or an absolute objective's
+    timing."""
     if hyp.forecast is None:
         return (
             "an absolute objective credits a drift held as if it were timed, and this gate tells "
@@ -566,10 +576,13 @@ def _guards(hyp: Hypothesis) -> str:
         else f"it declares the forecast family {family.id} of {family.size}, so it judges at "
         f"max_p / {family.size}, the level the family's forecasts share on one hold-out"
     )
+    smallest = (1 if family is None else family.size) * MIN_ATTAINABLE_P
     return (
         "a forecast's skill is certified only where the certification window reads it, by the "
         f"worst widened p of a ladder of tests of its loss differentials, at max_p over the size "
-        f"of the family the hypothesis declares — {shared} — at every look the lineage takes"
+        f"of the family the hypothesis declares — {shared} — at every look the lineage takes. "
+        f"That p is never under {MIN_ATTAINABLE_P!r}, the smallest its bootstrap reads, so a "
+        f"max_p under {smallest!r} would fail every forecaster and is refused"
     )
 
 

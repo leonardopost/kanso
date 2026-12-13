@@ -1466,9 +1466,12 @@ def test_a_forecast_s_invariants_require_its_hold_out_at_its_family_s_level() ->
     assert "holdout_skill" in stated["required_gates"]
     assert "skill_qlike" in rule and "may not be excluded" in rule
     assert "declares no forecast family, so it judges at max_p itself" in rule
+    assert "That p is never under 0.001, the smallest its bootstrap reads" in rule
+    assert "a max_p under 0.001 would fail every forecaster and is refused" in rule
     assert "drift" not in rule, "an absolute objective's reason is not a forecast's"
     (told,) = [rule for rule in plan_module._invariants(shared)["rules"] if "holdout_skill" in rule]
     assert "the forecast family rv_family of 4, so it judges at max_p / 4" in told
+    assert "a max_p under 0.004 would fail every forecaster and is refused" in told
 
 
 def test_a_forecast_plan_pinned_without_its_hold_out_is_refused_with_the_way_out() -> None:
@@ -1501,6 +1504,23 @@ def test_a_forecast_plan_pinned_without_its_hold_out_is_refused_with_the_way_out
             == f"run `kanso cert plan {plan_pinned.hyp_id} --replan` to plan again"
         )
     plan_module._refuse_unusable(pinned(FORECAST_PLAN["gates"]), forecasting(), 4, 40)
+
+
+def test_a_forecast_plan_pinned_at_a_hold_out_level_no_forecaster_can_pass_is_refused() -> None:
+    """A `max_p` of 0.004 pinned for one of a family of five judges at 0.0008, under the smallest
+    p the hold-out reads: `cert plan` and `cert run` refuse it as a plan this kanso cannot run,
+    naming the smallest `max_p` the family admits, and the way out is to plan again."""
+    from tests.criteria.test_library import family_of, holding_out
+
+    pinned = CertificationPlan.model_validate(holding_out(0.004))
+    with pytest.raises(ValidationError) as refused:
+        plan_module._refuse_unusable(pinned, family_of(5), 4, 40)
+    assert "is not one this kanso can run" in refused.value.message
+    assert refused.value.message.endswith(
+        "so the gate judges at 0.0008, under 0.001, the smallest p its test reads, and would "
+        "fail every forecaster; a max_p of 0.005 or more can pass"
+    )
+    assert refused.value.remedy == f"run `kanso cert plan {pinned.hyp_id} --replan` to plan again"
 
 
 def test_paper_forward_without_a_parameter_is_retried_and_one_pinned_so_refused(

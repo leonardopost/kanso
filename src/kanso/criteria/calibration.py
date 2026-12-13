@@ -37,12 +37,11 @@ alone:
   at lag ten, 2.6%, 4.9% and 3.8%, and 0.6%, 1.5% and 1.7%;
 * one calibrated only on average, whose `V` persists as the latent does, failed 2.25%, 4.75% and
   2.75% of 400 windows at 0.05 with the latent at 0.5 (3.0%, 5.5% and 3.25% at lag ten), and at
-  0.9 3.25%, 5.75% and 5.25% of 400 — 3.9%, 4.8% and 4.0% of 1,000 more — where lag ten failed
-  7.25%, 10.25% and 11.25% (10.7%, 8.6% and 9.5%), past what a Bartlett window there recovers.
-  At 0.01 and 0.9 the ladder failed 1.75%, 2.0% and 2.5% of the 400 (2.2%, 3.4% and 1.8% of the
-  1,000), and lag ten 4.75%, 6.0% and 6.5% (6.2%, 4.8% and 4.6%): the ladder holds 0.05, within
-  three of the draws' errors, where one lag does not, and at 0.01 it still fails such a
-  forecaster more often than the level says.
+  0.9 3.25%, 5.75% and 5.25% of 400, where lag ten failed 7.25%, 10.25% and 11.25%, past what a
+  Bartlett window there recovers. At 0.01 and 0.9 the ladder failed 1.75%, 2.0% and 2.5% of
+  them, and lag ten 4.75%, 6.0% and 6.5%: the ladder holds 0.05, within three of the draws'
+  errors, where one lag does not, and at 0.01 it still fails such a forecaster more often than
+  the level says. Nothing is measured at a `min_p` other than these two.
 
 Miscalibrated by a relative gap of 0.2 under a `max_gap` of 0.1, the three passed 0%, 50% and
 10.75% of 400 windows read at the ladder (0%, 47.25% and 5% at lag ten), and by 0.1 under 0.05,
@@ -103,8 +102,10 @@ flat-top window and the Kendall-corrected AR(1).
   `t` is its skill over the error it reads at that lag, and `p_β = (1 + #{t* ≥ t}) / (RESAMPLES
   + 1)`, never under `1 / (RESAMPLES + 1)`.
 
-The p is the largest of every entry. The lags, the blocks and the seed are the caller's; dividing
-the level by the family's size is the gate's.
+The p is the largest of every entry, so it is never under a thousandth (`MIN_ATTAINABLE_P`), and
+a level under that passes nothing whatever the skill. The lags, the blocks and the seed are the
+caller's; dividing the level by the family's size is the gate's, and refusing a plan whose level
+falls under the thousandth is the toolbox's (`kanso.criteria.library.plan_complaints`).
 
 Its size is what the suite measures and nothing more, on forecasters no better than their naive —
 one trial exchangeable with a library of one — at horizons one to five, the target's volatility a
@@ -148,6 +149,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "EVENT_FLOOR",
+    "MIN_ATTAINABLE_P",
     "Calibration",
     "Decile",
     "Entry",
@@ -167,6 +169,11 @@ Array = NDArray[np.float64]
 EVENT_FLOOR: Final = 15
 """The fewest of the rarer outcome — hits or misses for a quantile, events or non-events for a
 probability — a horizon's calibration is judged on (module docstring)."""
+
+MIN_ATTAINABLE_P: Final = 1 / (RESAMPLES + 1)
+"""The smallest p a hold-out reads at the default resamples, a thousandth: a bootstrap entry's p
+is never under it, and the hold-out's is the largest of its entries', so a level under it passes
+nothing, whatever the skill."""
 
 DECILES: Final = 10
 """How many groups of the forecast's rank the reliability table holds."""
@@ -496,8 +503,9 @@ def holdout(
 
     A lag below nought is refused, and so is a block below one, as the reality check refuses
     one; a block beyond a quarter of the origins is drawn at a quarter, or at one where the
-    origins are fewer than four. A bootstrap p is never under `1 / (resamples + 1)`, a
-    thousandth at the default, so neither is the hold-out's: a level under it passes nothing.
+    origins are fewer than four. A bootstrap p is never under `1 / (resamples + 1)`,
+    `MIN_ATTAINABLE_P` at the default, so neither is the hold-out's: a level under it passes
+    nothing.
     An atom that does not vary has no error, judges nothing and reads a p of one at every entry.
     """
     a = np.asarray(atom, dtype=np.float64)

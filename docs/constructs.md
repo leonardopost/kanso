@@ -618,13 +618,15 @@ operator's `required_constraints`, and `kanso classify` sends an answer back wit
 reads the card's answers through the functional's identification function, at the ladder of
 lags the skill's error is read at — one lag read short failed a calibrated forecaster whose
 errors persist past it up to 11.25% of windows at a `min_p` of 0.05, where the ladder failed at
-most 5.75% — and it has little power against a five per cent quantile's miscalibration: off by
-a relative 0.2 under a `max_gap` of 0.1, such a quantile passed half the time
-(`kanso.criteria.calibration`). `horizon_floor`, a card gate the planner or the classifier may
-name, holds each horizon's skill, less `k_se` of its own errors, to `min_skill`. And every plan
-for a forecast carries `holdout_skill` with `max_p` set, which tests the skill on the window it
-is judged on and passes at `max_p` over the size of the forecast family the hypothesis declares,
-one where it declares none (`docs/concepts.md`).
+most 5.75%, and at most 2.5% at a `min_p` of 0.01, still more often than that level says — and
+it has little power against a five per cent quantile's miscalibration: off by a relative 0.2
+under a `max_gap` of 0.1, such a quantile passed half the time (`kanso.criteria.calibration`).
+`horizon_floor`, a card gate the classifier may name or the operator require in
+`required_constraints`, holds each horizon's skill, less `k_se` of its own errors, to
+`min_skill`. And every plan for a forecast carries `holdout_skill` with `max_p` set, which tests
+the skill on the window it is judged on and passes at `max_p` over the size of the forecast
+family the hypothesis declares, one where it declares none, and is refused at a `max_p` under a
+thousandth of that size, which no forecaster could pass (`docs/concepts.md`).
 
 No file reaches these objectives in this version: validation refuses a `forecast` block
 (`docs/workspace.md`).

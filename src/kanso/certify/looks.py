@@ -12,8 +12,8 @@ judges a look by none and passes, so how high the bar sits at a later look stays
 planner's, at a replan. A certificate whose correction skipped is a look like any other. A
 forecast's hold-out test, `holdout_skill`, is a gate that judges so: at every look it judges at
 the plan's `max_p` over the size of the forecast family its hypothesis declares, one where it
-declares none (`kanso.criteria.gates.forecast`), copies the look into its evidence, and what
-that level bounds across the lineage's looks is shown beside them and never applied.
+declares none (`kanso.criteria.gates.forecast`), and copies the look into its evidence where
+its caller counted one; nothing strikes a bound across the lineage's looks from that level.
 
 **A look is a certificate of the lineage that read a window intersecting this one.** The
 lineage is the connected component of `derived_from` among registered hypotheses

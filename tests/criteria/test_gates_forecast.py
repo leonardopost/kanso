@@ -745,6 +745,26 @@ def test_a_declared_family_divides_max_p_by_its_size(between: Search) -> None:
         assert result.evidence["level"] == 0.05 / size
 
 
+def test_the_hold_out_reads_no_p_under_a_thousandth_so_a_level_under_it_passes_nothing(
+    skilled: Search,
+) -> None:
+    """The skilled forecaster's hold-out p is the smallest its bootstrap reads, recorded as
+    `min_attainable_p`: at a `max_p` of 0.004 it passes alone, and shared by a family of five,
+    judged at 0.0008, the same p fails — as it would whatever the skill, which is why the
+    toolbox refuses a plan whose level falls under it."""
+    floor = {"max_p": 0.004}
+    alone = forecast_gates.holdout_skill.evaluate(judged(skilled, params=floor))
+    block = {**FORECAST_BLOCK, "family": {"id": "rv_family", "size": 5}}
+    hyp = make_forecast_hyp(objective=OBJECTIVE, forecast=block)
+    shared = forecast_gates.holdout_skill.evaluate(judged(skilled, params=floor, hyp=hyp))
+
+    assert calibration.MIN_ATTAINABLE_P == 1 / (RESAMPLES + 1)
+    assert alone.evidence["min_attainable_p"] == calibration.MIN_ATTAINABLE_P
+    assert alone.evidence["p"] == shared.evidence["p"] == calibration.MIN_ATTAINABLE_P
+    assert alone.passed and shared.passed is False
+    assert shared.evidence["level"] == pytest.approx(0.0008, rel=1e-12)
+
+
 def test_the_hold_out_records_the_look_its_caller_counted(skilled: Search) -> None:
     """The look is copied into the evidence and judges nothing: the level is the plan's at
     every look."""

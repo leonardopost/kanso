@@ -11,6 +11,7 @@ import pytest
 from kanso import criteria
 from kanso.criteria import catalogue, check_params, criteria_version, gates, validate_plan
 from kanso.criteria import library as lib
+from kanso.criteria.calibration import MIN_ATTAINABLE_P
 from kanso.criteria.context import DatasetFacts, TrialFolds
 from kanso.criteria.gates import PENDING
 from kanso.criteria.library import resolve_bound
@@ -1310,7 +1311,8 @@ def test_every_skill_is_certified_on_its_hold_out() -> None:
     assert held.ranges == {"max_p": (0.001, 0.1)}
 
 
-def test_the_floor_under_each_horizon_is_the_planner_s_to_ask_for() -> None:
+def test_the_floor_under_each_horizon_is_asked_for_and_never_required() -> None:
+    """A card gate, so the classifier's or the operator's to name, and required of nothing."""
     floor = catalogue()["horizon_floor"]
     assert (floor.stage, floor.forecasts, floor.together, floor.required_for) == (
         "card",
@@ -1372,6 +1374,86 @@ def test_a_forecast_plan_naming_its_hold_out_without_max_p_is_refused() -> None:
     )
     with pytest.raises(ValidationError, match=r"gates\.holdout_skill\.max_p"):
         validate_plan(half, forecasting(), FOLDS)
+
+
+def family_of(size: int) -> Any:
+    """The forecast hypothesis as one of a declared family of `size`."""
+    from tests.criteria.forecasts import FORECAST_HYPOTHESIS
+
+    family = {"id": "rv_family", "size": size}
+    return forecasting(forecast={**FORECAST_HYPOTHESIS["forecast"], "family": family})
+
+
+def holding_out(max_p: float) -> dict[str, Any]:
+    """The forecast's demo plan with `holdout_skill` at `max_p`."""
+    return plan(
+        gates=[
+            {**gate, "params": {"max_p": max_p}} if gate["id"] == "holdout_skill" else gate
+            for gate in FORECAST_PLAN["gates"]
+        ],
+        excluded=FORECAST_PLAN["excluded"],
+    )
+
+
+def complaints_of(planned: dict[str, Any], hyp: Any) -> list[str]:
+    """What the toolbox says of a plan for `hyp`, to the planner who chose its values."""
+    pinned = CertificationPlan.model_validate(planned)
+    return lib.plan_complaints(pinned.gates, pinned.excluded, hyp, FOLDS, 40)
+
+
+def test_a_hold_out_level_under_the_smallest_p_its_test_reads_is_refused() -> None:
+    """The hold-out's p is never under a thousandth, so a `max_p` of 0.004 shared by a family
+    of five, judged at 0.0008, would fail every forecaster, as if none had skill, and spend a
+    look at the hold-out doing it. The planner is sent back with the smallest `max_p` the
+    family admits, and a plan pinned so is refused without being told the value is its
+    reader's; 0.005 passes, as does 0.004 for a hypothesis that declares no family."""
+    five = family_of(5)
+    (complaint,) = complaints_of(holding_out(0.004), five)
+    assert complaint == (
+        "gates.holdout_skill.max_p: is 0.004, and rv_forecast declares the forecast family "
+        "rv_family of 5, so the gate judges at 0.0008, under 0.001, the smallest p its test "
+        "reads, and would fail every forecaster; a max_p of 0.005 or more can pass; the value "
+        "is yours, inside its range"
+    )
+    with pytest.raises(ValidationError) as refused:
+        validate_plan(holding_out(0.004), five, FOLDS)
+    assert refused.value.message.endswith("a max_p of 0.005 or more can pass")
+    validate_plan(holding_out(0.005), five, FOLDS)
+    validate_plan(holding_out(0.004), forecasting(), FOLDS)
+
+
+def test_the_smallest_max_p_a_family_is_told_of_is_one_the_gate_can_pass() -> None:
+    """Named as it round-trips: 0.071 over a family of 71 strikes a level a hair under the
+    thousandth, so the complaint names the bits above it, which pass the same arithmetic."""
+    seventy_one = family_of(71)
+    (complaint,) = complaints_of(holding_out(0.071), seventy_one)
+    smallest = 71 * MIN_ATTAINABLE_P
+    assert f"a max_p of {smallest!r} or more can pass" in complaint
+    assert smallest / 71 >= MIN_ATTAINABLE_P > 0.071 / 71
+    validate_plan(holding_out(smallest), seventy_one, FOLDS)
+
+
+def test_a_family_too_large_for_any_max_p_is_told_none_can_pass() -> None:
+    (complaint,) = complaints_of(holding_out(0.1), family_of(101))
+    assert complaint.endswith(
+        "and no max_p in [0.001, 0.1] can pass: a family of 101 asks more of one hold-out than "
+        "its test resolves"
+    )
+
+
+def test_a_max_p_outside_its_range_is_refused_for_its_range_alone() -> None:
+    """One fault, one complaint: the range says what is wrong with a value outside it."""
+    (complaint,) = complaints_of(holding_out(0.0005), family_of(5))
+    assert complaint == "gates.holdout_skill.max_p: 0.0005 is outside the range [0.001, 0.1]"
+
+
+def test_the_hold_out_s_file_states_the_floor_its_range_starts_at() -> None:
+    """The floor the toolbox refuses a plan under is the one the gate's file tells the planner,
+    and its range starts no lower, so a hypothesis declaring no family can pass at any value."""
+    held = catalogue()["holdout_skill"]
+    assert held.meaningful_when is not None
+    assert f"p >= {MIN_ATTAINABLE_P:g}, so max_p >= m/1000" in held.meaningful_when
+    assert MIN_ATTAINABLE_P == 1 / 1000 and held.ranges["max_p"][0] >= MIN_ATTAINABLE_P
 
 
 def a_forecast_context(params: dict[str, Any], lane: Path) -> Any:

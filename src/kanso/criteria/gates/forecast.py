@@ -40,11 +40,12 @@ What its `min_p` bounds, and how little power it has against a five per cent qua
 miscalibration, is what `kanso.criteria.calibration` states as measured; a reading that skipped
 every horizon fails, since a required gate that judged nothing must not pass.
 
-**`horizon_floor`**, a card gate the planner may ask for, holds each horizon's own skill to a
-floor: `S_h − k_se · SE_h ≥ min_skill` at every horizon, `SE_h` read off that horizon's
-influence `(d_th − S_h L(y_th, b_th)) / c_h` (`skill.Scored.influences`) under the objective's
-fold weights and over the same ladder of lags. The objective averages its horizons with equal
-weights, and this is the guard against the average hiding a horizon worse than its naive.
+**`horizon_floor`**, a card gate the classifier may name or the operator require, never required
+by the toolbox, holds each horizon's own skill to a floor: `S_h − k_se · SE_h ≥ min_skill` at
+every horizon, `SE_h` read off that horizon's influence `(d_th − S_h L(y_th, b_th)) / c_h`
+(`skill.Scored.influences`) under the objective's fold weights and over the same ladder of lags.
+The objective averages its horizons with equal weights, and this is the guard against the
+average hiding a horizon worse than its naive.
 
 **`holdout_skill`**, a cert gate, tests the skill on the window it is judged on — the
 certification window, whose answers and reference certification hands it (`GateContext.forecast`)
@@ -57,9 +58,11 @@ It passes where that p is at most `max_p / m`, `m` the size of the forecast fami
 hypothesis declares, one where it declares none: a family of forecasts is judged at a level the
 family shares, the operator's statement of how many questions it asks of one hold-out. It is
 declared `required_for` every skill objective, so every forecast plan carries it with `max_p`
-set (`kanso.criteria.library.plan_complaints`). It judges at that level at every look the
-lineage takes at the window (`kanso.certify.looks`), and copies the look into its evidence where
-its caller counted one; the bound across looks is shown beside them and never applied. Its size
+set (`kanso.criteria.library.plan_complaints`). Its p is never under a thousandth
+(`calibration.MIN_ATTAINABLE_P`, recorded as `min_attainable_p`), so a `max_p` whose share of the
+family falls under it would pass nothing, and the toolbox refuses such a plan. It judges at that
+level at every look the lineage takes at the window (`kanso.certify.looks`), and copies the look
+into its evidence where its caller counted one; it strikes no bound across the looks. Its size
 is what `kanso.criteria.calibration` states the suite measures, and nothing more.
 """
 
@@ -426,6 +429,7 @@ class _HoldoutSkill:
                 "family": None if family is None else family.id,
                 "family_size": size,
                 "level": level,
+                "min_attainable_p": calibration.MIN_ATTAINABLE_P,
                 "origins": len(scored.z),
                 "lags": list(lags),
                 "blocks": list(drawn),
