@@ -26,7 +26,10 @@ The configuration is stored as plain data, so the manifest is legible and a node
 nothing but this directory to build the components. It is applied to the configuration
 class directly rather than through the engine's own JSON decoder, because `venue_model` is
 a free-form mapping and that decoder refuses one; the sequence fields a configuration
-declares as tuples are restored as tuples on the way in, since YAML has only lists.
+declares as tuples are restored as tuples on the way in, since YAML has only lists. Which
+those are is read off every annotation of the class as written, and off a string as the
+expression it spells, never evaluated: a string annotation is code, and so is any name the
+string reads in a module a stage has imported a strategy into, which the strategy can rebind.
 
 Importing from the directory leaves a `__pycache__` in it, which is a transient artefact
 of the interpreter rather than part of the version, in the same way a lane directory's is.
@@ -41,6 +44,8 @@ without conversion, so a list handed to a tuple field stays a list unless it is 
 
 from __future__ import annotations
 
+import ast
+import inspect
 import shutil
 import sys
 from dataclasses import dataclass
@@ -49,7 +54,7 @@ from hashlib import sha256
 from importlib import import_module, invalidate_caches
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Final, get_args, get_origin, get_type_hints
+from typing import TYPE_CHECKING, Any, Final, get_args, get_origin
 
 from pydantic import Field
 
@@ -536,13 +541,77 @@ def _typed(config_cls: type, config: Mapping[str, Any]) -> dict[str, Any]:
     fields the class itself annotates as tuples, or as a tuple or nothing, are converted,
     so a field an author declared as a list stays one.
     """
-    hints = get_type_hints(config_cls)
+    hints = _hints(config_cls)
     return {
         name: tuple(value) if isinstance(value, list) and _a_tuple(hints.get(name)) else value
         for name, value in config.items()
     }
 
 
+def _hints(config_cls: type) -> dict[str, object]:
+    """Each field's annotation as its class wrote it, the nearest class's winning.
+
+    Nothing is resolved, because resolving an annotation evaluates it. A string an author
+    wrote is code, and so is a string kanso or the engine wrote — every annotation of
+    `KansoConfig` and of the engine's configurations is one — since it is evaluated in the
+    globals of the module that holds its class, where a strategy a stage has imported can have
+    rebound any name the string reads: `nautilus_trader.trading.config.PositiveInt`, made a
+    generic holding a forward reference, had `get_type_hints(KansoConfig)` evaluate the
+    reference's string. An annotation written as an expression is the type it names, since a
+    stage imports the file as a module and evaluates it as the class is made; one written as a
+    string is read by `_a_tuple` as the expression it spells.
+    """
+    hints: dict[str, object] = {}
+    for klass in reversed(config_cls.__mro__):
+        hints.update(inspect.get_annotations(klass))
+    return hints
+
+
+TUPLES: Final = frozenset({"tuple", "Tuple"})
+"""The spellings of a tuple type an annotation written as a string is read for: the builtin
+and `typing`'s, bare or read off a module (`typing.Tuple`)."""
+
+
 def _a_tuple(hint: object) -> bool:
-    """Whether a field is annotated as a tuple, alone or beside `None`."""
+    """Whether a field is annotated as a tuple, alone, beside `None` or among the arguments
+    its type is subscripted with.
+
+    A string is read as the expression it spells and never evaluated: `tuple[…]` subscripted,
+    alone, as a member of a `|` union or as an argument of a subscript — `Optional[tuple[…]]` —
+    as `get_args` would hand it back. A name bound to a tuple type elsewhere is not followed.
+    """
+    if isinstance(hint, str):
+        return _spells_a_tuple(hint)
     return get_origin(hint) is tuple or any(get_origin(arg) is tuple for arg in get_args(hint))
+
+
+def _spells_a_tuple(text: str) -> bool:
+    try:
+        node = ast.parse(text, mode="eval").body
+    except (SyntaxError, MemoryError):  # a string that does not parse names no tuple
+        return False
+    return _subscripts_a_tuple(node) or any(_subscripts_a_tuple(arg) for arg in _args(node))
+
+
+def _subscripts_a_tuple(node: ast.expr) -> bool:
+    if not isinstance(node, ast.Subscript):
+        return False
+    base = node.value
+    return (isinstance(base, ast.Name) and base.id in TUPLES) or (
+        isinstance(base, ast.Attribute) and base.attr in TUPLES
+    )
+
+
+def _args(node: ast.expr) -> list[ast.expr]:
+    """What `get_args` hands back for the type `node` spells: a union's members, every `|`
+    flattened, or the arguments a subscript is given."""
+    if isinstance(node, ast.Subscript):
+        return list(node.slice.elts) if isinstance(node.slice, ast.Tuple) else [node.slice]
+    members = _members(node)
+    return members if len(members) > 1 else []
+
+
+def _members(node: ast.expr) -> list[ast.expr]:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return [*_members(node.left), *_members(node.right)]
+    return [node]
