@@ -38,6 +38,7 @@ from kanso.data.snapshot import Snapshot
 from kanso.errors import PreconditionError
 from kanso.forecast import panel as panels
 from kanso.forecast import reference as references
+from kanso.forecast import runner
 from kanso.forecast.panel import DAILY, Panel
 from kanso.forecast.reference import Reference
 from kanso.hyp import registry
@@ -79,7 +80,7 @@ def research(ws: Workspace, store: StateStore, hyp_id: str) -> Baseline:
         raise PreconditionError(
             f"{hyp_id} states no forecast block, so no naive is a bar for it to beat"
         )
-    window = (hyp.windows.research.start, hyp.windows.research.end)
+    window = runner.research(hyp)
     instruments = resolve_universe(ws, hyp.universe, window[0], record=False)
     check_forecast(ws, hyp, instruments)
     if hyp.objective is None:
@@ -111,7 +112,9 @@ def research(ws: Workspace, store: StateStore, hyp_id: str) -> Baseline:
             "publication covers nothing, and `kanso data show` names each one's",
         )
     loss = forecast_objectives()[hyp.objective.id].loss
-    built = panels.build(open_catalog(ws), spec, window, resolution=hyp.resolution, warmup=warmup)
+    built = panels.build(
+        open_catalog(ws), spec, runner.research(hyp), resolution=hyp.resolution, warmup=warmup
+    )
     struck = references.build(built, spec, loss=loss, folds=ws.config.research.folds)
     early = tuple(
         day for day in built.days if window[0] <= day <= window[1] and day in calendar.early_closes

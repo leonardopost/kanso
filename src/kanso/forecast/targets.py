@@ -630,20 +630,11 @@ def catalogue() -> dict[str, QuantityItem]:
 
 def _unscored(support: str) -> str:
     """What to state instead of a functional no loss scores on `support`: a probability of a
-    binary target, unless this version refuses every probability (`CALIBRATION_PENDING`), when
-    a mean of a target that is not binary is the forecast it scores."""
-    from kanso.schemas.hypothesis import CALIBRATION_PENDING
-
+    binary target, and a binary target or a mean otherwise."""
     if support != "binary":
         return (
             "forecast a binary target, a path_event or a signal stated binary, or state "
             "functional: mean"
-        )
-    if "probability" in CALIBRATION_PENDING:
-        return (
-            "forecast the mean of a target that is not binary: a binary target's one "
-            "functional is a probability, which this version refuses until it ships "
-            "forecast_calibration"
         )
     return "state functional: probability"
 

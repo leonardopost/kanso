@@ -111,6 +111,8 @@ def test_a_forecast_s_file_is_offered_the_forecast_construct_alone(
     assert {gate["id"] for gate in computed["card_gates"]} == {
         "strategy_integrity",
         "positive_folds",
+        "forecast_calibration",
+        "horizon_floor",
     }
     assert applicable_ids(computed["objectives"], "absolute") == [
         "skill_qlike",
@@ -215,3 +217,60 @@ def test_a_file_that_trades_classified_as_a_forecast_is_sent_back() -> None:
 def test_a_file_that_trades_scored_on_a_skill_is_sent_back() -> None:
     complaints = read(hypothesis(), construct={"id": "sleeve"})
     assert any("skill_qlike" in complaint for complaint in complaints), complaints
+
+
+CALIBRATED = {"id": "forecast_calibration", "params": {"min_p": 0.05, "max_gap": 0.1}}
+
+QUANTILE_TARGET = {"instrument": "DEMO", "quantity": "log_return", "params": {"span": "day"}}
+EVENT_TARGET = {
+    "instrument": "DEMO",
+    "quantity": "path_event",
+    "params": {"direction": "down", "threshold": 0.02},
+}
+
+
+def a_functional(functional: Any, target: dict[str, Any]) -> Any:
+    """A forecast of `target`'s `functional`, unclassified."""
+    block = make_forecast_hyp().forecast
+    assert block is not None
+    stated = block.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return make_forecast_hyp(forecast={**stated, "target": target, "functional": functional})
+
+
+@pytest.mark.parametrize(
+    ("functional", "target", "objective"),
+    [
+        ({"quantile": 0.05}, QUANTILE_TARGET, "skill_pinball"),
+        ("probability", EVENT_TARGET, "skill_brier"),
+        ("probability", EVENT_TARGET, "skill_log"),
+    ],
+)
+def test_a_quantile_or_a_probability_is_classified_only_beside_its_calibration(
+    functional: Any, target: dict[str, Any], objective: str
+) -> None:
+    """A quantile's or a probability's skill rewards a forecaster that reads its own law wrongly
+    unless its calibration is checked: an answer leaving `forecast_calibration` out, or naming it
+    with one of its thresholds, is sent back; one carrying it with both is read whole."""
+    hyp = a_functional(functional, target)
+    assert objective in applicable_ids(objectives(hyp, FOLDS), "absolute")
+    integrity = {"id": "strategy_integrity", "params": {}}
+
+    bare = read(hyp, objective=objective, constraints=[integrity])
+    half = read(
+        hyp,
+        objective=objective,
+        constraints=[integrity, {"id": "forecast_calibration", "params": {"min_p": 0.05}}],
+    )
+
+    assert bare == [
+        f"constraints: forecast_calibration is required of a hypothesis scored on {objective}, "
+        "with min_p, max_gap set; the values are yours, inside their ranges"
+    ]
+    assert any(complaint.startswith("constraints.forecast_calibration") for complaint in half)
+    assert any("max_gap" in complaint for complaint in half), half
+    assert read(hyp, objective=objective, constraints=[integrity, CALIBRATED]) == []
+
+
+def test_a_mean_is_not_held_to_its_calibration() -> None:
+    assert read(make_forecast_hyp()) == []
+    assert "forecast_calibration" in {gate["id"] for gate in card_gates(make_forecast_hyp(), 4)}

@@ -20,8 +20,8 @@ from kanso import hyp
 from kanso.config import CONFIG_NAME, load_config
 from kanso.data.instruments import resolve_universe
 from kanso.errors import Exit, KansoError, ValidationError
-from kanso.hyp.validate import _check_constraints, venue_models
-from kanso.schemas import ConstraintRef
+from kanso.hyp.validate import _check_constraints, _check_guarded, venue_models
+from kanso.schemas import ConstraintRef, ObjectiveRef
 from kanso.state import StateStore
 from kanso.workspace import Workspace
 from tests.criteria.builders import make_hyp
@@ -2054,8 +2054,8 @@ def test_a_forecast_whose_target_grid_is_no_whole_number_of_slots_is_refused(
 
 
 def test_a_mean_of_a_binary_target_is_refused(held: Workspace) -> None:
-    """Only a probability scores a binary target, and nothing else admits one; this version
-    refuses every probability, so the remedy names a forecast it does score."""
+    """Only a probability scores a binary target, and nothing else admits one, so the remedy
+    names the probability."""
     target = {
         "instrument": "DEMO.SIM",
         "quantity": "path_event",
@@ -2065,10 +2065,7 @@ def test_a_mean_of_a_binary_target_is_refused(held: Workspace) -> None:
     failure = refused(held, forecast({"target": target}))
 
     assert failure.message == "forecast.functional: no loss scores a mean of a binary target"
-    assert failure.remedy == (
-        "forecast the mean of a target that is not binary: a binary target's one functional "
-        "is a probability, which this version refuses until it ships forecast_calibration"
-    )
+    assert failure.remedy == "state functional: probability"
 
 
 def test_a_target_no_objective_of_the_toolbox_scores_is_refused(
@@ -2413,6 +2410,69 @@ def test_a_forecast_s_constraints_name_only_gates_that_claim_a_forecast(
     )
     _check_constraints(ws, forecast, named[:1], where=where)
     _check_constraints(ws, make_hyp(), named[:2], where=where)
+
+
+QUANTILE_BLOCK = {
+    **FORECAST_HYPOTHESIS["forecast"],
+    "target": {"instrument": "DEMO", "quantity": "log_return", "params": {"span": "day"}},
+    "functional": {"quantile": 0.05},
+}
+EVENT_BLOCK = {
+    **FORECAST_HYPOTHESIS["forecast"],
+    "target": {
+        "instrument": "DEMO",
+        "quantity": "path_event",
+        "params": {"direction": "down", "threshold": 0.02},
+    },
+    "functional": "probability",
+}
+
+
+@pytest.mark.parametrize(
+    ("block", "objective"),
+    [
+        (QUANTILE_BLOCK, "skill_pinball"),
+        (EVENT_BLOCK, "skill_brier"),
+        (EVENT_BLOCK, "skill_log"),
+    ],
+)
+@pytest.mark.parametrize("where", ["required_constraints", "constraints"])
+def test_a_quantile_or_a_probability_is_refused_without_its_calibration(
+    ws: Workspace, block: dict[str, Any], objective: str, where: str
+) -> None:
+    """A quantile's or a probability's skill rewards a forecaster that reads its own law wrongly
+    unless its calibration is checked, so a file scored on one carries `forecast_calibration`
+    in either list, with both thresholds: missing, it is refused naming the gate and its
+    ranges; with one threshold, its parameters are refused; with both, it is admitted. Asked
+    of the checks themselves here; `tests/cli/test_forecast.py` asks it of `kanso hyp validate`,
+    `hyp add` and `classify` on whole files."""
+    ref = ObjectiveRef.model_validate({"id": objective, "params": {"min_delta": 0, "k_se": 1}})
+    bare = make_forecast_hyp(forecast=block, objective=ref.model_dump())
+
+    with pytest.raises(ValidationError) as failure:
+        _check_guarded(bare, ref)
+
+    assert failure.value.message == (
+        f"constraints: forecast_calibration is required of a hypothesis scored on {objective}, "
+        "whose skill rewards a forecaster that reads its own law wrongly unless its calibration "
+        "is checked"
+    )
+    assert failure.value.remedy is not None
+    assert "{id: forecast_calibration, params: {min_p: <0.001..0.2>, max_gap: <0.0..0.5>}}" in (
+        failure.value.remedy
+    )
+    half = [ConstraintRef(id="forecast_calibration", params={"min_p": 0.05})]
+    with pytest.raises(ValidationError, match=rf"{where}\.forecast_calibration\.max_gap"):
+        _check_constraints(ws, bare, half, where=where)
+    both = [ConstraintRef(id="forecast_calibration", params={"min_p": 0.05, "max_gap": 0.1})]
+    _check_constraints(ws, bare, both, where=where)
+    integrity = [ConstraintRef(id="strategy_integrity")] if where == "constraints" else []
+    carried = make_forecast_hyp(
+        forecast=block,
+        objective=ref.model_dump(),
+        **{where: [gate.model_dump() for gate in (*integrity, *both)]},
+    )
+    _check_guarded(carried, ref)
 
 
 # -- the classification --------------------------------------------------------

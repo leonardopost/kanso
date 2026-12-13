@@ -1533,7 +1533,7 @@ count, and `prior_trials`, the declared part of it, and a plan records `inputs.n
 
 Card-stage gates, and they are the only judgement that reaches a strategy while it is being
 researched: everything else in the toolbox runs at certification or later, when the search is
-already over. There are twelve.
+already over. There are fourteen.
 
 | gate | what it refuses |
 |---|---|
@@ -1548,6 +1548,8 @@ already over. There are twelve.
 | `leg_edge` | a card whose named leg did not earn its place: in a fold that closed one of that leg's spells, the annualised Sharpe of their returns — `pnl_net / notional`, net of the leg's own fill costs — below `min_sharpe`. A spell belongs to the fold that closed it; one still open at the window's close counts nowhere; a fold whose spells cannot vary — one spell, or spells that returned the same, or the same but for the last bits of the arithmetic — scores zero; a leg that never closed one is skipped, not failed, and every skip says so in its evidence |
 | `positive_folds` | a card whose objective was positive in fewer of its `[research] folds` than `min_positive_folds`: the arithmetic and the evidence of `walk_forward_consistency`, which certification judges on the research window, taken of the card's own run — against its host's run for an attached construct and its hold's where it is measured against one — so an edge one fold earned and the others did not is a discard and never a keep, at no engine run beyond the card's. Never carried unasked: the classifier may name it among the constraints, or you state it in `required_constraints`, with its count set from one to the fold count — every fold positive is the count equal to `[research] folds`, a value you state and never a default. `[research] folds` lowered beneath a registered count is refused wherever a run or a card is set up under it (exit 3), naming the count, since no card could meet it: set the folds back, or change the count and re-pin |
 | `edge_per_trade` | a card whose trades do not pay on average: its mean net edge per closed trade, in basis points of the position opened, less a margin of that mean's errors, at or below `min_bps`. The margin starts as a number of normal errors, `normal_margin`: the larger of `k_se` and the expected maximum of `trials` standard normals — 0 at 1 trial, 0.52 at 2, 2.28 at 50, 3.05 at 500 — where `trials` is the card, every card of the hypothesis before it that ran to a result and traded, under any objective, and the `prior_trials` its family declares tried outside kanso (*Card* above), so a hypothesis's first card is held to 0 only where no grid is declared. It is then struck on the error's own degrees of freedom: over `p` periods that closed a trade the edge over its error is a Student's t of `p − 1` degrees of freedom and the error reads low by `√((p − 1)/p)`, so `margin` is that t's quantile at the normal's chance of clearing `normal_margin`, times `√(p/(p − 1))` — at `k_se` 1, 2.60 errors over two periods, 1.15 over eight, 1.02 over sixty; as the fiftieth card, 39 over two, 3.1 over eight, 2.36 over sixty. The evidence carries `trials`, `prior_trials` — the declared part of it — `expected_maximum`, `normal_margin` and `margin`. The edge and its error are the per-trade objective's arithmetic over the whole window as one fold — the error read period by period, so a session's clips that move together count as one session's worth — and they are the `net_bps_per_trade` and `net_bps_per_trade_se` the card's digest records. The periods are the run's `[research] return_period`, not its sessions: under a period shorter than a day, one session's clips spread over its hours are read as that many periods, clearing the two-period floor with the margin's degrees of freedom counting hours, so a session's clips count as one session's worth at `return_period = "1d"` alone. A card that closed no trade has no edge and fails, and so does one whose trades all closed in one period — one trade, or one session's clips — at any `k_se`: its error would read zero whatever its trades did, so it has none, and its evidence says how many periods held a trade (`periods_with_trades`) |
+| `forecast_calibration` | a forecast whose answers do not report the functional its block declares: at each horizon the mean of its identification function — `y − f` for a mean on real support, `y/f − 1` on positive, `1{y < f} − τ` for a τ-quantile, `y − p` for a probability — over a Newey–West error read at the worst long-run factor over the ladder of lags the card's skill is read at, Holm's step-down across the horizons at `min_p`, and a horizon failing only where it is rejected *and* its relative gap exceeds `max_gap`; a horizon whose rarer outcome, hit or miss, is under fifteen is skipped, and a card whose every horizon skipped fails. A forecast only; required, both thresholds set, of every hypothesis scored on `skill_pinball`, `skill_brier` or `skill_log`, and for a mean never carried unasked: the classifier may name it among the constraints, or you state it in `required_constraints`. At the ladder it failed calibrated forecasters at most 5.75% of windows at a `min_p` of 0.05 where their errors persist at 0.9, where lag ten alone failed up to 11.25%, and at most 2.5% at a `min_p` of 0.01, more often than that level says; no other `min_p` is measured. It passed a five per cent quantile miscalibrated by a relative 0.2 half the time at a `max_gap` of 0.1, so it has little power against a quantile's miscalibration (`kanso.criteria.calibration`). The evidence carries each horizon's reading, its reliability bins and its Mincer–Zarnowitz line, which are reported and never judged |
+| `horizon_floor` | a forecast that trails its naive at some horizon though its average over the horizons leads: each horizon's skill `S_h`, less `k_se` of its own errors — read off that horizon's influence at the same ladder of lags — under `min_skill`. A forecast only, and never required: the classifier may name it among the constraints, or you state it in `required_constraints` |
 | `sizing` | an order the harness refused at the boundary — one a `sizing` rule forbids, or an entry built by hand that the book cannot fund: the rule, the instrument, the instant and the book held. Recorded by the runner, chosen by no one |
 
 **A session is a clock in a zone, read date by date.** `trading_hours {session: "09:30-16:00",
@@ -1863,9 +1865,10 @@ classification. `required_constraints` is yours: classification never writes it,
 classifying model is shown it with the rest of the file.
 Both are evaluated, yours first, and a gate you require is not reprised by a model that names
 it too. A card gate the toolbox declares `required_for` the objective — `edge_per_trade` on a
-contribution — must be in one of them with every parameter set, and either list satisfies
-it. A cert gate declared `required_for` it — `entry_timing` on a contribution or a Sharpe — is
-in neither: every certification plan for the hypothesis carries it (*Certification*). See
+contribution, `forecast_calibration` on a quantile's or a probability's skill — must be in one
+of them with every parameter set, and either list satisfies it. A cert gate declared
+`required_for` it — `entry_timing` on a contribution or a Sharpe, `holdout_skill` on every skill
+— is in neither: every certification plan for the hypothesis carries it (*Certification*). See
 `docs/workspace.md`.
 
 **A gate added clears the best.** A best is only as good as the gates it was kept under, so a
@@ -3230,6 +3233,34 @@ The `cert run --sha` route is closed the same way. A card scored on `wf_contribu
 `wf_sharpe_net` before a re-pin to an objective the gate does not guard is judged on its own
 objective, so a plan made for the new one, which rightly leaves the gate out, is refused for it
 (exit 2), naming the gate, at any number of cards, with certifying the best as the remedy.
+
+**A forecast's skill is tested on its hold-out, from the first plan.** A skill's search
+correction reads the research window; nothing in it says the skill is there on the window the
+certificate is judged on. So `holdout_skill` is declared `required_for` all six `skill_*`
+objectives, and every plan for a forecast includes it with `max_p` set — refused by the planner's
+own check, and again by `cert plan` and `cert run` on a plan already pinned, with `kanso cert
+plan ID --replan` as the way out — while `max_p`, in `[0.001, 0.1]`, is the planner's. It reads
+the certification window's answers and the reference they are scored against, takes the atom
+`z` — at each scored origin the mean over the horizons of the loss differential against the
+strongest naive over that naive's window loss, a Diebold–Mariano reading, never the linearised
+atom a deflation resamples, which passes more noise on a short window — and judges it by the
+worst of a ladder of p's: a Newey–West p at each lag of the skill's ladder and a stationary
+bootstrap-t p at blocks of the cube root of the origins, twice and four times it, every entry
+widened for persistence (`kanso.criteria.calibration`). It passes where that p is at most
+`max_p / m`, `m` the `size` of the forecast `family` the hypothesis declares and one where it
+declares none: a family's forecasts share one level on one hold-out, and how many questions it
+asks is the operator's statement. Over 150 to 250 hold-out origins at horizons one to five,
+through the gate, forecasters no better than their naive passed 3.1% of 1,000 windows at a
+`max_p` of 0.05 and 0.8% over a family of five, judged at 0.01. Its p is never under a
+thousandth, the smallest its bootstrap of 999 draws reads, recorded as `min_attainable_p`, so a
+`max_p` under a thousandth of the family's size would fail every forecaster as if none had
+skill, and spend a look doing it: the planner is told so, and a plan naming one is sent back,
+or refused pinned (exit 3, `kanso cert plan ID --replan`), naming the smallest `max_p` the
+family admits — `0.005` for a family of five, and none in the range past a family of a
+hundred. It judges at its level at every look the lineage takes at the window
+(`kanso.certify.looks`), and nothing strikes a bound across the looks from it. A card gate,
+`horizon_floor`, holds each horizon's skill to a floor where the classifier names it or you
+require it.
 
 **A stall certifies only a best whose research gates pass on research data.** Seven cert gates
 say `reads: research` in their library files: the four corrections — `deflated_skill`, which

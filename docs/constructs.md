@@ -614,12 +614,29 @@ draws of 1,000 origins — 0.84 and 0.89 of it, for a forecaster removing part o
 and one adding to it, where under QLIKE it read 0.93 and 0.92 — since a first-order error does
 not carry the tails of squared losses. Neither is claimed beyond those readings.
 
-A mean forecast validation admits (`docs/workspace.md`) is classified onto `skill_squared`,
-`skill_qlike` or `skill_poisson`, whichever the model names of those whose loss scores its
-target's support, and no card of one is struck in this version, since the forecast runner is
-not shipped. `skill_pinball`, `skill_brier` and `skill_log` are reached by no file: the schema
-refuses the quantile and probability forecasts they score, which need `forecast_calibration`,
-a gate this version does not ship.
+A forecast validation admits (`docs/workspace.md`) is classified onto a skill objective whose
+loss scores its functional on its target's support, whichever the model names of those:
+`skill_squared`, `skill_qlike` or `skill_poisson` for a mean, `skill_pinball` for a quantile, and
+`skill_brier` or `skill_log` for a probability. No card of one is struck in this version, since
+no lane runs the forecast runner.
+
+Scored without the check of its calibration, a quantile's or a probability's skill rewards a
+forecaster that reads its own law wrongly, so `forecast_calibration`, a card gate, is declared
+`required_for` `skill_pinball`, `skill_brier` and `skill_log`: a hypothesis scored on one
+carries it, with `min_p` and `max_gap` both set, from the classifier's `constraints` or the
+operator's `required_constraints`, and `kanso classify` sends an answer back without it. It
+reads the card's answers through the functional's identification function, at the ladder of
+lags the skill's error is read at — one lag read short failed a calibrated forecaster whose
+errors persist past it up to 11.25% of windows at a `min_p` of 0.05, where the ladder failed at
+most 5.75%, and at most 2.5% at a `min_p` of 0.01, still more often than that level says — and
+it has little power against a five per cent quantile's miscalibration: off by a relative 0.2
+under a `max_gap` of 0.1, such a quantile passed half the time (`kanso.criteria.calibration`).
+`horizon_floor`, a card gate the classifier may name or the operator require in
+`required_constraints`, holds each horizon's skill, less `k_se` of its own errors, to
+`min_skill`. And every plan for a forecast carries `holdout_skill` with `max_p` set, which tests
+the skill on the window it is judged on and passes at `max_p` over the size of the forecast
+family the hypothesis declares, one where it declares none, and is refused at a `max_p` under a
+thousandth of that size, which no forecaster could pass (`docs/concepts.md`).
 
 A sub-daily holding period gives few return periods and many trades, so the edge per trade
 is the estimate with a sample behind it; a day or longer gives enough return periods for a

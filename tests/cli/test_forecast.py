@@ -86,17 +86,28 @@ CLASSIFICATION: dict[str, Any] = {
 }
 """The `classify` answer a forecast of a positive target's mean expects."""
 
+HOLDOUT: dict[str, Any] = {
+    "id": "holdout_skill",
+    "stage": "cert",
+    "params": pairs({"max_p": 0.05}),
+    "rationale": "required of every skill objective: the hold-out's skill beats noise",
+}
+
 PLAN: dict[str, Any] = {
     "gates": [
-        gate
-        for gate in mocked.PLAN["gates"]
-        if gate["id"] not in ("parity_replay", "book_correlation", "deflated_edge")
+        HOLDOUT,
+        *(
+            gate
+            for gate in mocked.PLAN["gates"]
+            if gate["id"] not in ("parity_replay", "book_correlation", "deflated_edge")
+        ),
     ],
     "excluded": [],
 }
 """A forecast's plan: the slice's own, less the gates whose library files claim no forecast —
-which a forecast's plan neither names nor excludes — so every cert gate it names claims one
-and the paper and live gates stand beside them."""
+which a forecast's plan neither names nor excludes — and with `holdout_skill`, which every plan
+for a skill objective carries, so every cert gate it names claims one and the paper and live
+gates stand beside them."""
 
 
 def write_forecast(root: Path, **changes: Any) -> Path:

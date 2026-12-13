@@ -147,7 +147,7 @@ that is wrong; exit 4 is an operator act that is missing rather than a fault.
 | declare `period_target` under a `[research] return_period` of whole weeks with a window that opens on another weekday, or on an attached construct that does not state its host's | 3 · at `hyp validate`, naming the window or the host: the objective's weeks would be cut across the target's, or a construct's cards would run its host under another rule than its version |
 | run a version that declares `period_target` as a member of a shared book | 2 · naming the member; leave it out of the book |
 | declare a `forecast` whose target names a quantity the catalogue does not hold, a parameter its quantity does not declare, of another type, outside its choices or range, or missing with no default, a grid that is no whole number of `panel.grid`, or a signal the panel does not declare | 3 · at `hyp validate`, `hyp add` and `classify`, and wherever the block is checked again, naming the parameter and the remedy — the quantities to name, the type, the choices, the range in `kanso/forecast/library/quantities/<id>.yaml`, or a grid that is a whole multiple of `forecast.panel.grid` |
-| declare a functional no loss scores on its target's support — a mean or a quantile of a binary target | 3 · as above, naming the functional and the support; the remedy is to forecast the mean of a target that is not binary, since a binary target's one functional is a probability, which this version refuses (below) until it ships `forecast_calibration` |
+| declare a functional no loss scores on its target's support — a mean or a quantile of a binary target | 3 · as above, naming the functional and the support; the remedy is to state `functional: probability`, a binary target's one functional |
 | declare a `forecast` naming, in `panel.instruments` or `panel.daily`, an instrument outside the universe, or one under a universe key the instrument store holds by another id | 3 · as above, naming the field and the instrument: add it to `universe` or drop it from the block, or name the id the store holds in both, since the panel reads the store by an instrument's own id |
 | declare a `forecast` whose `panel.grid` is no whole number of the hypothesis's `resolution` | 3 · as above; remedy: a grid that is a whole multiple of the resolution, or a resolution that divides the grid |
 | name a market type (`bar`, `quote`, `trade`, `book`) or a type the workspace does not register in `forecast.panel.signals`, or leave `bar` or a signal's type out of `data_requirements` | 3 · as above, naming the type: a signal is a custom series an extension registers, and `data_requirements` names `bar` and every signal's type |
@@ -159,7 +159,6 @@ that is wrong; exit 4 is an operator act that is missing rather than a fault.
 | declare a `forecast.family` whose `size` differs from a registered member's, or is below the members registered with this file | 3 · as above, naming the member and its size: state that size, or name another family id; a size is fixed once two members are registered |
 | declare `forecast` beside `sizing`, `costs`, `capital`, `book`, `members`, `period_target`, `depth`, `benchmark`, `session_scope`, `risk_limits`, `bar_resolution` or `data_by_instrument`, or with a `data_requirements` entry other than `bar` and its panel's signals | 3 · at `hyp validate` and wherever the file is read, naming every such field and the remedy of dropping it: a forecaster places no order, and nothing but its answers reaches its score |
 | declare `forecast` with a `warmup` under 505 sessions plus its deepest horizon, or none | 3 · at `hyp validate` and wherever the file is read, naming the sessions to write: below them a naive is undefined at a scored origin |
-| declare a `{quantile: τ}` or `probability` forecast | 3 · at `hyp validate` and wherever the file is read: its objectives need `forecast_calibration`, which this version does not ship; forecast the mean |
 | leave out `risk_limits` on a hypothesis without `forecast` | 3 · at `hyp validate` and wherever the file is read, naming the three limits to state |
 | declare `depth` on a hypothesis whose `data_requirements` does not list `book`, or lists `quote` | 3 · at `hyp validate`: depth is a view of a book the hypothesis holds, and level one reaches `on_quote_tick` from it alone |
 | bind a name the strategy's base class owns in `strategy.py` — `self._close = 3`, `def _fund(...)`, `size = 10` in the class body | 3 · at `hyp validate`, naming the name and the line; a warning in `doctor`'s `base names`; the baseline refused at `research begin` (2), and any card that carries it a `discard` by `strategy_integrity` |
@@ -1329,7 +1328,7 @@ forecast:                          # scope: adding or changing it clears `best`
     instrument: SOXL.ARCX          # in the universe; its bars are what every target is computed from
     quantity: realised_variance    # an id of the quantity catalogue, kanso/forecast/library/quantities/
     params: {grid: 5m, gap: true, span: day}
-  functional: mean                 # mean; a {quantile: τ} or a probability is refused in this version
+  functional: mean                 # mean, {quantile: τ} or probability
   horizons: [1, 2, 3, 4, 5]        # strictly increasing whole sessions, 1 to 10
   decision: {before_close: 10m}    # each origin's decision instant: the calendar's close less this
   panel:
@@ -1351,9 +1350,12 @@ is required of every file without the block and refused beside it. The warmup ho
 505 sessions — the naive library's longest window, 500 known values and the five sessions its
 scale reads — before the deepest horizon, so every naive is defined at every scored origin:
 510 at horizons to five, refused below that with the number to write. A `{quantile: τ}` or a
-`probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, which need
-`forecast_calibration`, a gate this version does not ship, so either is refused with the remedy
-of forecasting the mean.
+`probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, and a file scored
+on one carries `forecast_calibration` with `min_p` and `max_gap` both set, in `constraints` or
+`required_constraints`: `kanso classify` sends an answer back without it, and validation
+refuses it missing (`docs/constructs.md`). The `family`, where stated, is the forecast family
+the hypothesis is one of and how many it holds, and `holdout_skill` judges its hold-out at the
+plan's `max_p` divided by that size (`docs/concepts.md`).
 
 Those rules are the file's own, and the schema asks them of every command that reads it.
 The rest is the workspace's to answer, and `kanso hyp validate` asks it of a file that states
