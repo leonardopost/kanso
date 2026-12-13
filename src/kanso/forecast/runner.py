@@ -11,10 +11,10 @@ research window's end. A reference that is not of the hypothesis's target, of th
 window or of the panel streamed is a caller's mistake and is refused as one.
 
 **`stream(panel, reference, source, config, span)`** runs one lock-step stream: `card` calls it,
-and certification calls it over the panel it builds to the certification window's end, and no
-other module does (`tests/forecast/test_isolation.py`). The span must start at the panel's first
-session and end inside the panel's reads; the sessions up to its last are streamed, and only
-those are answered.
+and besides `card` only certification may, over a panel it builds to the certification window's
+end — nothing does yet — and no other module names it (`tests/forecast/test_isolation.py`).
+The span must start at the panel's first session and end inside the panel's reads; the sessions
+up to its last are streamed, and only those are answered.
 
 **Lock-step.** The child (`kanso.forecast.child`) is handed the header, the forecaster's file
 and then one row per origin on its standard input (`kanso.forecast.wire`), and writes each
@@ -61,10 +61,12 @@ defect and never the forecaster's, so it is raised rather than recorded.
 
 **`tunable(source, config)`** reads the numeric fields a forecaster's `Config` declares, at the
 values a card with those overrides runs them at, off the file's syntax tree and never by running
-it, for the plateau gates to move; `rerun(request)` is the
-re-run they move them through — `card` again with the moved `Config`, a crash of the
-forecaster's own (`exception`, `answer`) raised as `MovedRunError`, a move that kept nothing,
-and any other crash refused as no verdict on the move.
+it, for the plateau gates to move; `rerun(request)` is the re-run `research_plateau` moves them
+through — `card` again with the moved `Config`, a crash of the forecaster's own (`exception`,
+`answer`) raised as `MovedRunError`, a move that kept nothing, and any other crash refused as no
+verdict on the move. It answers the research window alone, so it is no re-run for
+`param_plateau`, which scores the certification window: that one streams the certification
+panel, and nothing builds it yet.
 
 NautilusTrader facts relied on (nautilus_trader 1.231.0): none of the engine's API. This module
 imports `kanso.nautilus.backtest` for its supervision alone — the watch, the descriptors it
@@ -503,7 +505,7 @@ def _number(item: ast.stmt) -> tuple[str, float] | None:
 
 
 def rerun(request: ForecastRequest) -> Callable[[Mapping[str, float]], ForecastRun]:
-    """The plateau gates' re-run of a card: the research panel answered again with the moved
+    """`research_plateau`'s re-run of a card: the research panel answered again with the moved
     fields over `request.config`. A move at which the forecaster raised or answered outside the
     loss's domain raises `MovedRunError`, a move that kept nothing; a child killed or ended
     short is no verdict on the move, and refuses."""

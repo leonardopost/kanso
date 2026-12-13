@@ -28,7 +28,6 @@ import pytest
 
 from kanso.criteria import skill
 from kanso.criteria.context import ForecastReading, MovedRunError
-from kanso.criteria.gates.param_plateau import gate as param_plateau
 from kanso.criteria.gates.param_plateau import research as research_plateau
 from kanso.errors import PreconditionError
 from kanso.forecast import naive, reference, runner, targets, wire
@@ -941,21 +940,20 @@ def plateau_context(card: Card, source: str, **overrides: Any) -> Any:
         construct="forecast",
         stage="cert",
         params=PLATEAU,
-        forecast=reading,
         research_forecast=reading,
         tunable=runner.tunable(carded.source, carded.config),
         rerun=runner.rerun(carded),
     )
 
 
-@pytest.mark.parametrize("gate", [research_plateau, param_plateau])
-def test_a_plateau_moves_a_forecaster_s_config_through_real_cards(card: Card, gate: Any) -> None:
+def test_the_research_plateau_moves_a_forecaster_s_config_through_real_cards(card: Card) -> None:
     """Each move is a card of its own, the child answering with the moved `Config` and the
     answers scored against the reference the window's are; the move at which the forecaster
-    raises kept nothing."""
+    raises kept nothing. `param_plateau` scores the certification window, which a card's
+    re-run never answers, so the runner's re-run is `research_plateau`'s alone."""
     ctx = plateau_context(card, ORACLE)
 
-    result = gate.evaluate(ctx)
+    result = research_plateau.evaluate(ctx)
 
     evidence = result.evidence
     moves = {(one["field"], one["direction"]): one for one in evidence["perturbations"]}
@@ -964,7 +962,10 @@ def test_a_plateau_moves_a_forecaster_s_config_through_real_cards(card: Card, ga
     assert moves[("span", "up")]["raised"] == "exception: ValueError: span 22 is past 21"
     assert moves[("span", "down")]["value"] == 18
     unperturbed = evidence["unperturbed"]
-    assert unperturbed == skill.REGISTRY["skill_qlike"].compute(ctx.forecast.run, card.reference)[0]
+    assert (
+        unperturbed
+        == skill.REGISTRY["skill_qlike"].compute(ctx.research_forecast.run, card.reference)[0]
+    )
     for key in [("high", "up"), ("high", "down"), ("low", "up"), ("low", "down")]:
         assert moves[key]["metric"] >= evidence["floor"]
     assert moves[("span", "down")]["metric"] == unperturbed, "span moves no answer"
