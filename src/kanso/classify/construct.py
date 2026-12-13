@@ -14,7 +14,9 @@ Each catalogue item is a YAML file beside this module; its `impl` names a module
 item, so the file the classifier reads and the object the runner uses cannot drift apart. A
 workspace extension adds constructs by exposing the same item shape as a `CONSTRUCTS`
 sequence; an extension id that is also a built-in id is reported and the built-in wins,
-since an operator package must not silently redefine what a sleeve is.
+since an operator package must not silently redefine what a sleeve is. An extension's construct
+that declares `evaluates: forecast` is refused where it is declared, since a forecast is scored
+by the package's own libraries.
 
 Three things a construct owes the rest of the system:
 
@@ -74,6 +76,16 @@ MODIFIER_TEMPLATE: Final = "strategy_modifier.py"
 
 PACKAGE: Final = "kanso"
 """The source recorded on a construct this package ships."""
+
+FORECAST: Final = "forecast"
+"""What a construct evaluates when a card of it is a forecast's answers, not a backtest."""
+
+FORECAST_REFUSAL: Final = (
+    "evaluates forecasts, which only the package's own constructs do: a forecast is scored "
+    "on the package's quantity catalogue, naive library and skill objectives, so a construct "
+    "that evaluates one is written in the package (docs/extensions.md)"
+)
+"""Why an extension's construct declaring `evaluates: forecast` is refused where declared."""
 
 CONSTRUCTS_PACKAGE: Final = "kanso.classify.constructs"
 CONSTRUCT_ATTR: Final = "CONSTRUCT"
@@ -622,7 +634,9 @@ def _merge(
         try:
             item = ConstructItem.model_validate(raw)
             held = entries.get(item.id)
-            if held is not None and held.source == PACKAGE:
+            if item.evaluates == FORECAST:
+                errors.append(f"{extension.name}: the construct {item.id!r} {FORECAST_REFUSAL}")
+            elif held is not None and held.source == PACKAGE:
                 shadowed.append(Shadow(extension.name, item.id))
             elif held is not None:
                 errors.append(
