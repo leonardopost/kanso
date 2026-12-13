@@ -15,3 +15,5 @@ Every instant this package reads is a `ts_init`, and an outcome is defined only 
 it reads had been sent, so the arithmetic run over a panel cut at any instant agrees with the same
 arithmetic over the whole panel wherever the cut holds what it reads.
 """
+
+from __future__ import annotations
