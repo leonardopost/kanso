@@ -29,13 +29,14 @@ import numpy as np
 from numpy.typing import NDArray
 
 from kanso.criteria.reality import Layout
-from kanso.criteria.run import CardRun
+from kanso.criteria.run import CardRun, ForecastRun
 from kanso.errors import PreconditionError
 from kanso.schemas import GateResult, Hypothesis, ParamValue
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.criteria.book import SelectionNull
     from kanso.criteria.timing import PriceKey, SessionPrices
+    from kanso.forecast.reference import Reference
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,16 @@ class TrialFolds:
     subject: int
     excluded: Mapping[str, int]
     periods: int
+
+
+@dataclass(frozen=True)
+class ForecastReading:
+    """A forecast over one window as a gate reads it: the forecaster's answers and the reference
+    they are scored against (`kanso.criteria.skill`), which the hypothesis's skill objective
+    scores. Plain data, so a gate reads it without reaching the store or the catalog."""
+
+    run: ForecastRun
+    reference: Reference
 
 
 @dataclass(frozen=True, order=True)
@@ -204,6 +215,12 @@ class GateContext:
     * `looks` is how many looks the subject's lineage has taken at the hold-out window the gate
       reads, counted by its caller (`kanso.certify.looks`) and copied into the evidence of the
       gate that reads that window; it judges nothing, and is `None` wherever no caller counted;
+    * `forecast` and `research_forecast` are, for a forecast hypothesis alone, the forecaster's
+      answers over `window` and over the research window, each with the reference it is scored
+      against (`ForecastReading`): what a gate claiming forecasts scores in place of `run` and
+      `research_run`. For a forecast, `run` is the empty run that stands for its window
+      (`ForecastRun.card`), which no gate claiming forecasts reads, and `rerun` returns the
+      forecaster's moved answers;
     * `selection` is, for a sleeve book alone, the joint selection null its search is priced by
       (`kanso.criteria.book.selection_null`), struck by its caller from the measurements every
       member's lineage kept, once and only when a deflation gate asks: a book is no draw of its
@@ -244,11 +261,13 @@ class GateContext:
         default_factory=lambda: MappingProxyType({})
     )
     tunable: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
-    rerun: Callable[[Mapping[str, float]], CardRun] | None = None
+    rerun: Callable[[Mapping[str, float]], CardRun | ForecastRun] | None = None
     rerun_costs: Callable[[Mapping[str, float]], CardRun] | None = None
     session_prices: Callable[[Sequence[PriceKey]], SessionPrices] | None = None
     looks: LookCount | None = None
     selection: Callable[[], SelectionNull] | None = None
+    forecast: ForecastReading | None = None
+    research_forecast: ForecastReading | None = None
 
 
 class MovedRunError(PreconditionError):

@@ -7,7 +7,7 @@ one, and that assignment decides what the hypothesis attaches to, what its objec
 measures, and what class the lane's `strategy.py` has to define. `docs/concepts.md` covers
 the surrounding vocabulary; this page is the catalogue.
 
-**The catalogue is the domain, not a menu of what this version implements.** Three of the
+**The catalogue is the domain, not a menu of what this version implements.** Four of the
 constructs below cannot be run in this version, and they are in the catalogue anyway. A
 taxonomy that names only what is built teaches an operator to misclassify their own idea —
 a forecast that does not trade by itself gets written up as a sleeve, and the thing that
@@ -37,8 +37,9 @@ not the refusal are elided as `…`.*
 | `execution` | How a host's orders are worked: order types, passive or aggressive tactics, slicing — implementation shortfall. | a sleeve | relative | classification only |
 | `allocation` | Capital or risk allocation across sleeves: risk parity, regime switching, a strategy of strategies. | the portfolio | relative | classification only |
 | `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; no stage runs one yet |
+| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | a seam that no file reaches: a `forecast` block is refused at validation; never composed |
 
-Three declarations carry all of that, and each one refuses something.
+Four declarations carry all of that, and each one refuses something.
 
 - **`needs_host`** — `none`, `sleeve` or `portfolio`. A hypothesis whose construct needs a
   host and names none is refused at validation, and so is one that names a host the
@@ -47,6 +48,12 @@ Three declarations carry all of that, and each one refuses something.
 - **`objective_mode`** — `absolute` or `relative`. This chooses the objective, together with
   the horizon; an objective that does not apply is refused by name, with the applicable ones
   listed.
+- **`evaluates`** — `backtest` or `forecast`: whether a card of it is a backtest of the
+  orders it places or a forecast's answers scored against a naive. A file that states no
+  `forecast` block is classified onto a construct that does not evaluate a forecast, and
+  `kanso classify` sends the crossing back to the model with the complaint. A file that states
+  one (`docs/workspace.md`) is refused at validation in this version (exit 3), before any
+  construct is chosen for it.
 - **`runnable`** — whether this build can execute it. `false` means classifiable and
   nothing more.
 
@@ -437,12 +444,13 @@ queue add` refuses it the same way. A plan that names a gate without `books: tru
 with the complaint, as one naming a gate that does not exist is; a pinned one is refused (exit
 3) with `--replan`.
 
-## The three that classify but do not run
+## The four that classify but do not run
 
 Each declares the seam that would make it runnable and refuses every entry point with it,
-so an operator reads what is missing rather than a stack trace. The one exception is a
-construct hosted on the portfolio, where an earlier refusal about the missing host arrives
-first — see `allocation` below.
+so an operator reads what is missing rather than a stack trace. There are two exceptions. A
+construct hosted on the portfolio meets an earlier refusal about the missing host first — see
+`allocation` below. And `forecast` refuses only a harness with its seam: composing it and a
+host run beside it refuse as never composed, whatever the version — see `forecast` below.
 
 ### `alpha`
 
@@ -527,6 +535,27 @@ error: construct.host: 'portfolio' is not a certified strategy of this workspace
 remedy: certify and compose the host sleeve first, or name another host
 ```
 
+### `forecast`
+
+A forecast of a declared target — a session's realised variance, a log return, a quantile or
+a probability of one — answered at each origin of its panel for the horizons the file declares,
+and scored by its skill against the strongest member of a library of naive forecasts (the
+`skill_*` objectives below). It is what a file stating a `forecast` block is, and nothing else
+is: the construct declares `evaluates: forecast`, attaches to nothing and is measured
+absolutely, since the naive it is set against is already inside its skill. Its seam is the
+forecast runner, which answers the forecaster at each origin in lock step with the panel.
+
+It places no order, so it is **certified, never composed**: no strategy version is made of it
+and no host run is read beside it, and both entry points refuse whatever the version with `a
+forecast is certified, never composed` — composing with the remedy `kanso cert show ID`, where
+a forecast ends, and a host run with the remedy of dropping `construct.host`. No file reaches
+the construct in this version: one stating a `forecast` block is refused at validation, before
+classification (`docs/workspace.md`). A forecast's plan is offered the card and cert gates
+whose library file claims forecasts — `forecasts: also` or `forecasts: only` — beside every paper
+and live gate, as a sleeve book's is offered the ones that claim books; a trading hypothesis's
+plan is offered every card and cert gate but the `only` ones, and a plan naming a gate across
+that line is sent back with the complaint.
+
 ## Objectives
 
 Which objectives can score a construct follows from its `objective_mode`, the hypothesis's
@@ -546,6 +575,45 @@ file instead. Each mode admits two on either side of a day, and the set is never
 | `wf_sharpe_vs_hold` | absolute, with a `benchmark` | 1d or more | the fold-wise Sharpe of returns on the room an entry is sized off, minus that of holding the universe's first leg on its equity, differenced fold by fold |
 | `wf_contribution_bps` | absolute | any | fold-wise mean net return per return period, in basis points of the capital; carries `edge_per_trade` |
 | `marginal_wf_contribution_bps` | relative | any | what the construct adds to its host's return per period on the capital, differenced fold by fold; carries `edge_per_trade` |
+| `skill_qlike` | absolute, a forecast of a mean | any, on a positive target | the forecast's skill against the strongest naive under the QLIKE loss |
+| `skill_squared` | absolute, a forecast of a mean | any | the same skill under the squared error |
+| `skill_poisson` | absolute, a forecast of a mean | any, on a nonnegative target | the same skill under the Poisson deviance |
+| `skill_pinball` | absolute, a forecast of a quantile | any | the same skill under the pinball loss at the declared level |
+| `skill_brier` | absolute, a forecast of a probability | any, on a binary target | the same skill under the Brier score |
+| `skill_log` | absolute, a forecast of a probability | any, on a binary target | the same skill under the log score |
+
+**A forecast is scored apart.** The six `skill_*` objectives apply to a hypothesis that states a
+`forecast` block and to no other, and the seven above to no hypothesis that states one: an
+objective's `applies` names the functionals it scores — `mean`, `quantile` or `probability` —
+and the target supports it is defined on, read off the block's `kind` and its target's quantity,
+and a trading objective names none. Each scores one loss, so naming the objective names the
+loss, and the strongest naive is the library member with the least weighted loss over the window
+its reference is struck on. Per horizon the skill is one minus the forecast's weighted loss over
+that naive's, and the objective is its mean over the horizons; a copy of any library member
+scores at most zero, and the strongest itself exactly zero. Its error is the delta method's,
+over the variances of the fold means read at the worst of three lags the window's length and the
+deepest horizon set, so overlapping answers widen it rather than shrink it. Two forecasts are
+differenced origin by origin, and only two scored against the same naive reference are
+(`kanso.criteria.objectives.difference`), so the naive they share cancels. Every skill objective
+is deflated by `deflated_skill`, which a forecast's plan carries from its second draw as a
+trading plan carries its own correction.
+
+**What the error does not do, measured on 2026-12-13.** It is a first-order error, and two
+readings, each seeded and held by `tests/criteria/test_skill.py`, say where it falls short. A
+forecaster no better than its naive passes a card's one-sided test of a skill above nought at
+0.05 a little more often than 0.05: of 600 readings of 1,500 origins scored by QLIKE at
+horizons one to five, its errors persisting at 0.5, 0.8 and 0.9, it passed 37, 38 and 41 read at
+the three lags, and 51, 52 and 51 read at the customary lag alone, so the lags halve the excess
+over the level without removing it, and a card's t is not read as an exact test. And on a
+heavy-tailed target the error under squared loss runs short of the skill's spread across 300
+draws of 1,000 origins — 0.84 and 0.89 of it, for a forecaster removing part of the naive's loss
+and one adding to it, where under QLIKE it read 0.93 and 0.92 — since a first-order error does
+not carry the tails of squared losses. Neither is claimed beyond those readings.
+
+No file reaches these objectives in this version: validation refuses a `forecast` block
+(`docs/workspace.md`). `skill_pinball`, `skill_brier` and `skill_log` are refused a second time,
+at the schema, since the quantile and probability forecasts they score need
+`forecast_calibration`, which this version does not ship.
 
 A sub-daily holding period gives few return periods and many trades, so the edge per trade
 is the estimate with a sample behind it; a day or longer gives enough return periods for a

@@ -9,12 +9,17 @@ decoded run is the card's metric only if decoding loses nothing.
 
 from __future__ import annotations
 
+import base64
 import json
 
+import numpy as np
+import pytest
 from hypothesis import given
+from hypothesis import strategies as st
 
-from kanso.criteria.codec import decode_run, encode_run
-from kanso.criteria.run import CardRun
+from kanso.criteria.codec import decode_forecast, decode_run, encode_forecast, encode_run
+from kanso.criteria.run import CardRun, ForecastRun
+from kanso.errors import ValidationError
 from kanso.portfolio import records as portfolio_records
 from tests.schemas import strategies as gen
 
@@ -113,3 +118,64 @@ def test_a_holding_says_its_mark_was_under_zero_only_where_it_was() -> None:
         },
     ]
     assert decode_run(stored).held == (above, under)
+
+
+# --- a forecast's run ------------------------------------------------------------------------
+
+
+@given(gen.forecast_runs())
+def test_any_forecast_survives_the_round_trip_through_json_to_the_bit(run: ForecastRun) -> None:
+    """Every answer, a NaN at an unscored origin among them, reads back to the bit: the
+    answers are their float32 bytes in base64, never a float JSON writes and reads again."""
+    text = json.dumps(encode_forecast(run), sort_keys=True, separators=(",", ":"))
+
+    back = decode_forecast(json.loads(text))
+
+    assert back == run
+    assert back.forecasts.tobytes() == run.forecasts.tobytes()
+    assert back.forecasts.dtype == np.float32
+
+
+@given(gen.forecast_runs())
+def test_a_forecast_is_stored_as_its_kind_and_its_answers_little_endian(run: ForecastRun) -> None:
+    stored = encode_forecast(run)
+    assert stored["kind"] == "forecast"
+    raw = base64.b64decode(stored["forecasts"])
+    assert raw == run.forecasts.astype("<f4").tobytes()
+    assert set(stored["scored"]) <= {0, 1}
+
+
+@given(gen.forecast_runs(), st.integers(min_value=1, max_value=12))
+def test_a_forecast_whose_answers_are_cut_short_is_refused_naming_the_bytes(
+    run: ForecastRun, cut: int
+) -> None:
+    """A stored run whose answers lost any bytes is refused as a validation failure that says
+    how many it holds and how many its origins and horizons need — never numpy's own error."""
+    stored = encode_forecast(run)
+    raw = base64.b64decode(stored["forecasts"])
+    damaged = {**stored, "forecasts": base64.b64encode(raw[:-cut]).decode("ascii")}
+    with pytest.raises(ValidationError, match=r"^forecasts: hold \d+ bytes, and ") as caught:
+        decode_forecast(damaged)
+    assert f"are {len(raw)} bytes of float32 answers" in caught.value.message
+
+
+def test_a_forecast_whose_answers_are_not_base64_is_refused() -> None:
+    stored = {
+        "kind": "forecast",
+        "window": ["2024-01-01", "2024-01-31"],
+        "origins_ns": [],
+        "scored": [],
+        "horizons": [1],
+        "forecasts": "not base64!",
+        "reference_sha": "a" * 64,
+    }
+    with pytest.raises(ValidationError, match="^forecasts: are not base64: "):
+        decode_forecast(stored)
+
+
+@given(gen.card_runs())
+def test_a_card_s_run_is_not_read_as_a_forecast_s(card: CardRun) -> None:
+    with pytest.raises(ValidationError, match="is a card's, not a forecast's") as caught:
+        decode_forecast(encode_run(card))
+    assert "decode_run" in caught.value.message
+    assert "kind" not in encode_run(card), "a card's stored run is stored as it was"

@@ -16,6 +16,10 @@ document is parsed. Everything else needs the workspace, and that is this module
   workspace, rather than at the seam where the two meanings collide;
 * every data requirement names a type the workspace knows — the three market-data types,
   or one an extension registered;
+* the file states no `forecast`. This version checks a forecast's block only as far as the
+  file answers, and none of what needs the workspace — its target's quantity and parameters,
+  its panel's instruments, grids and signals, the calendar across its windows — so it admits
+  no forecast rather than one half-checked (`_check_forecast`);
 * every universe id resolves to an instrument as of the research window's first day. A
   manual entry answers on its own, a cached resolution answers when it was made as of
   that date, and anything else needs the configured reference adapter. An id that is
@@ -116,6 +120,7 @@ from kanso.classify.construct import catalogue as construct_catalogue
 from kanso.criteria import applicable_objectives, check_params, required_card_gates
 from kanso.criteria import catalogue as criteria_catalogue
 from kanso.criteria.integrity import clashes
+from kanso.criteria.library import forecast_refusal
 from kanso.criteria.objectives import measures_a_hold_over, measures_benchmark
 from kanso.data import registry
 from kanso.data.instruments import resolve_universe
@@ -229,6 +234,7 @@ def admit(ws: Workspace, path: Path, source: bytes | None = None) -> Admitted:
     _check_id(hyp)
     _check_location(ws, path, hyp)
     _check_data_requirements(ws, hyp)
+    _check_forecast(hyp)
     instruments = resolve_universe(ws, hyp.universe, hyp.windows.research.start, record=False)
     # A sleeve book runs nothing, so no venue model is resolved for it: its members' were,
     # when each was registered, and each runs under its own.
@@ -586,7 +592,7 @@ def _resolved(
             declaration=adapters.venue_declaration(broker, venue),
             override=overrides.get(venue),
             hypothesis_costs=hyp.costs,
-            max_leverage=hyp.risk_limits.max_leverage,
+            max_leverage=hyp.limits().max_leverage,
             quotes_available=quotes,
             default_limit_fill=rule,
         )
@@ -718,6 +724,24 @@ def _check_data_requirements(ws: Workspace, hyp: Hypothesis) -> None:
         )
 
 
+def _check_forecast(hyp: Hypothesis) -> None:
+    """A file that states a `forecast` is refused whole, since this version checks the block
+    only as far as the file answers (`kanso.schemas.Hypothesis`): not whether its target's
+    quantity exists with typed parameters in range, whether its instrument carries bars on the
+    grids its panel names, whether its daily instruments and signals are what the workspace
+    holds, nor whether the calendar holds its windows' sessions and early closes. Admitted, it
+    would be registered half-checked; and every venue, sizing and cost check below asks the
+    risk limits a forecast does not state. So `add` and `classify`, which validate the file
+    they pin, register and classify no forecast either. There is no remedy in this version:
+    the refusal names what it does not check."""
+    if hyp.forecast is not None:
+        raise ValidationError(
+            "forecast: this version checks a forecast only as far as the file itself answers, "
+            "not its target, panel, signals or calendar against the workspace, so it "
+            "validates, registers and classifies no forecast hypothesis"
+        )
+
+
 def _known_types(ws: Workspace) -> dict[str, type]:
     """Every type a `data_requirements` entry may name here.
 
@@ -771,7 +795,7 @@ def _check_sizing(ws: Workspace, hyp: Hypothesis) -> None:
             remedy="remove `sizing`, or attach the rule to the host sleeve",
         )
     capital, source = _capital(ws, hyp)
-    limits = hyp.risk_limits
+    limits = hyp.limits()
     ceiling = capital * limits.max_position_pct / PERCENT
     if ceiling < sizing.budget:
         raise ValidationError(
@@ -1419,7 +1443,7 @@ def _check_host_pairing(
     if hyp.sizing is None or host_hyp.sizing is None:
         return
     capital, source = _capital(ws, hyp)
-    limits = hyp.risk_limits
+    limits = hyp.limits()
     together = host_hyp.sizing.budget + hyp.sizing.budget
     funded = capital * limits.max_leverage
     if funded < together:
@@ -1568,7 +1592,9 @@ def _objective_remedy(hyp: Hypothesis, ref: ObjectiveRef, mode: str, applicable:
 def _check_constraints(
     ws: Workspace, hyp: Hypothesis, constraints: Sequence[ConstraintRef], where: str = "constraints"
 ) -> None:
-    """Every named gate is a card-stage gate of the toolbox and its parameters fit.
+    """Every named gate is a card-stage gate of the toolbox that judges this hypothesis, and
+    its parameters fit: a forecast's gate claims forecasts in its library file, and a gate
+    that claims forecasts alone constrains no hypothesis that trades (`forecast_refusal`).
 
     `where` names the list being checked, because a hypothesis has two: `constraints`,
     which classification writes, and `required_constraints`, which only the operator does.
@@ -1585,6 +1611,10 @@ def _check_constraints(
             problems.append(
                 f"{where}.{constraint.id}: runs at the {item.stage} stage, and a "
                 f"hypothesis constrains only the {CARD_STAGE} stage"
+            )
+        elif (why := forecast_refusal(item, hyp)) is not None:
+            problems.append(
+                f"{where}.{constraint.id}: {why}, so no card of this hypothesis is held to it"
             )
         else:
             problems.extend(

@@ -5,10 +5,12 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 
 from kanso.criteria import Adjustment, CardRun, FundingPayment
-from kanso.criteria.run import NS_PER_DAY, day_of, midnight_ns
+from kanso.criteria.reality import layout
+from kanso.criteria.run import NS_PER_DAY, ForecastRun, day_of, midnight_ns
 from kanso.errors import ValidationError
 from kanso.schemas import PeriodStops
 from tests.criteria.builders import at, build_run, fill, trade
@@ -276,3 +278,72 @@ def test_a_week_that_opened_before_the_window_belongs_to_the_first_fold() -> Non
 
 def test_a_trade_that_paid_no_funding_says_so() -> None:
     assert trade(date(2024, 1, 1), 10.0).funding == 0.0
+
+
+# --- a forecast's run ------------------------------------------------------------------------
+
+DECIDED = 19 * 3_600 * 1_000_000_000 + 50 * 60 * 1_000_000_000
+"""15:50 New York in winter, as nanoseconds after a UTC midnight."""
+
+
+def a_forecast(**changes: object) -> ForecastRun:
+    """Six sessions from 2024-01-01, the first two warmup, the window scoring three."""
+    days = [date(2024, 1, 1) + timedelta(days=i) for i in range(6)]
+    fields: dict[str, object] = {
+        "window": (date(2024, 1, 3), date(2024, 1, 6)),
+        "origins_ns": tuple(midnight_ns(day) + DECIDED for day in days),
+        "scored": (False, False, True, True, True, False),
+        "horizons": (1, 2),
+        "forecasts": np.arange(12, dtype=np.float32).reshape(6, 2),
+        "reference_sha": "ab" * 32,
+    }
+    return ForecastRun(**{**fields, **changes})  # type: ignore[arg-type]
+
+
+def test_a_forecast_s_periods_are_its_scored_origins_inside_its_window() -> None:
+    run = a_forecast()
+    assert run.bounds == (midnight_ns(date(2024, 1, 3)), midnight_ns(date(2024, 1, 7)))
+    assert run.period_ends_ns == run.origins_ns[2:5]
+    grid = layout(run, 3)
+    assert grid is not None and grid.counts == (1, 1, 1)
+
+
+def test_a_forecast_s_answers_are_held_read_only_and_compared_byte_for_byte() -> None:
+    answers = np.arange(12, dtype=np.float32).reshape(6, 2)
+    run = a_forecast(forecasts=answers)
+    answers[0, 0] = 99.0
+    assert run.forecasts[0, 0] == 0.0, "the run holds its own copy"
+    with pytest.raises(ValueError, match="read-only"):
+        run.forecasts[0, 0] = 1.0
+    nan = answers.copy()
+    nan[0, 0] = np.nan
+    assert a_forecast(forecasts=nan) == a_forecast(forecasts=nan.copy()), "a NaN is its bytes"
+    assert hash(a_forecast()) == hash(a_forecast())
+    assert a_forecast() != a_forecast(reference_sha="cd" * 32)
+    assert a_forecast() != a_forecast(forecasts=np.ones((6, 2), dtype=np.float32))
+    assert a_forecast().__eq__("a run") is NotImplemented
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"window": (date(2024, 1, 6), date(2024, 1, 3))}, "is before"),
+        ({"horizons": ()}, "strictly increasing sessions"),
+        ({"horizons": (2, 1)}, "strictly increasing sessions"),
+        ({"forecasts": np.zeros((6, 2), dtype=np.float64)}, "float64"),
+        ({"forecasts": np.zeros((5, 2), dtype=np.float32)}, "answers shaped"),
+        ({"scored": (True,) * 5}, "5 scored flags"),
+        ({"origins_ns": (5, 4, 6, 7, 8, 9)}, "not strictly increasing"),
+        ({"scored": (True, False, True, True, True, False)}, "decided outside it"),
+    ],
+)
+def test_a_forecast_refuses_an_impossible_field(changes: dict[str, object], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        a_forecast(**changes)
+
+
+def test_a_forecast_stands_in_a_gate_s_context_as_an_empty_card_run() -> None:
+    card = a_forecast().card()
+    assert card.window == (date(2024, 1, 3), date(2024, 1, 6))
+    assert (card.period_ends_ns, card.trades, card.fills) == ((), (), ())
+    assert (card.currency, dict(card.venue_model), card.capital) == ("", {}, 1.0)

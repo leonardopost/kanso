@@ -1,6 +1,7 @@
 id: positive_folds
 kind: gate
 stage: card
+forecasts: also
 books: true
 required: false
 together: true

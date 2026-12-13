@@ -1,0 +1,11 @@
+id: deflated_skill
+kind: gate
+stage: cert
+forecasts: only
+required: false
+reads: research
+deflates: [skill_squared, skill_qlike, skill_poisson, skill_pinball, skill_brier, skill_log]
+meaningful_when: "The search correction for a forecast's skill: its research t against the trials' resampled maximum t, worst of three block lengths, each later reading at threshold^(1/S). Required from card two."
+params: {min_probability: float}
+ranges: {min_probability: [0.9, 0.999]}
+impl: kanso.criteria.gates.forecast.deflated_skill

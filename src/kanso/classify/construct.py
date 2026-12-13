@@ -3,7 +3,8 @@
 The taxonomy is the domain, not a menu of what this version happens to implement, so every
 construct practice uses is in the catalogue and classifiable. A construct declares what it
 attaches to (`needs_host`), whether its objective is measured on its own or against its
-host (`objective_mode`), and whether this version can run it (`runnable`). A construct that
+host (`objective_mode`), what it is evaluated on — a backtest of its orders, or a forecast's
+answers (`evaluates`) — and whether this version can run it (`runnable`). A construct that
 is classifiable but not runnable is accepted by classification and refused only when a run
 is begun, naming the seam that would make it runnable — the refusal is late on purpose, so
 the taxonomy stays honest about what an idea is even where the loop cannot yet test it.
@@ -196,6 +197,7 @@ class Construct(Protocol):
     id: ClassVar[str]
     needs_host: ClassVar[str]
     objective_mode: ClassVar[str]
+    evaluates: ClassVar[str]
     runnable: ClassVar[bool]
     params: ClassVar[Mapping[str, tuple[str, ...]]]
 
@@ -239,6 +241,7 @@ class Base:
     id: ClassVar[str]
     needs_host: ClassVar[str] = "sleeve"
     objective_mode: ClassVar[str] = "relative"
+    evaluates: ClassVar[str] = "backtest"
     runnable: ClassVar[bool] = True
     params: ClassVar[Mapping[str, tuple[str, ...]]] = {}
 
@@ -564,6 +567,7 @@ def implementation(item: ConstructItem) -> Construct:
         "id": construct.id,
         "needs_host": construct.needs_host,
         "objective_mode": construct.objective_mode,
+        "evaluates": construct.evaluates,
         "runnable": construct.runnable,
         "params": {name: list(values) for name, values in construct.params.items()} or None,
     }
@@ -571,6 +575,7 @@ def implementation(item: ConstructItem) -> Construct:
         "id": item.id,
         "needs_host": item.needs_host,
         "objective_mode": item.objective_mode,
+        "evaluates": item.evaluates,
         "runnable": item.runnable,
         "params": item.params,
     }
