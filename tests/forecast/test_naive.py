@@ -139,8 +139,31 @@ def test_the_library_ships_its_members_each_with_its_arithmetic_in_id_order() ->
 
 
 def test_the_history_every_member_needs_is_held_by_naive_history() -> None:
+    # The longest window of known values, each an origin's whose σ̂ is defined, behind the
+    # sessions before σ̂ first is: the completed variances it averages, and the first session,
+    # whose variance has no previous close for its gap.
     longest = max(item.window or 0 for item in CATALOGUE.values())
     assert longest + SCALE_SESSIONS + 1 <= naive.NAIVE_HISTORY
+
+
+def test_naive_history_and_the_horizon_define_every_member_and_one_session_fewer_does_not() -> None:
+    from tests.forecast.test_reference import walk
+
+    bars = walk(naive.NAIVE_HISTORY + max(HORIZONS) + 2)
+    rng = np.random.default_rng(5)
+    signal = targets.Signal(rng.integers(0, 2, bars.sessions).astype(float), bars.opens + 1)
+    assert int(np.argmax(np.isfinite(targets.scale(bars)))) == SCALE_SESSIONS + 1
+    first: dict[int, int] = dict.fromkeys(HORIZONS, 0)
+    for index in range(len(CASES)):
+        tg = case_target(index)
+        read = naive.inputs(tg, bars, targets.compute(tg, bars, {SIGNAL: signal}))
+        for name, values in naive.forecasts(read).items():
+            for column, h in enumerate(HORIZONS):
+                defined = np.isfinite(values[:, column])
+                assert defined[naive.NAIVE_HISTORY + h :].all(), (CASES[index], name, h)
+                first[h] = max(first[h], int(np.argmax(defined)))
+    # The slowest member — a scaled quantile, an empirical reflection — is defined exactly there.
+    assert first == {h: naive.NAIVE_HISTORY + h for h in HORIZONS}
 
 
 def test_a_member_filed_under_another_id_is_refused(

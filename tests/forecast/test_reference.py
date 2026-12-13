@@ -3,7 +3,9 @@ refusal, and the bytes it is stored as.
 
 The panels here are built by hand — one session a calendar day of six five-minute slots on a
 seeded random walk, decided ten minutes before each close — except the last test's, which is read
-from a catalog on the US equity calendar.
+from a catalog on the US equity calendar. Each holds `HISTORY` sessions before its window, the
+fewest a reference is struck on at the horizons 1 and 2, so every member of the library is defined
+from the window's first origin.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import numpy as np
 import pytest
 
 from kanso.criteria.run import day_of, midnight_ns
+from kanso.data.closures import US_EQUITY
 from kanso.errors import PreconditionError, ValidationError
 from kanso.forecast import naive, reference, targets
 from kanso.forecast.losses import LOSSES
@@ -81,12 +84,12 @@ def made(bars: Bars, first: int, missing: tuple[int, ...] = (), target: str = IN
 
 
 def test_a_reference_scores_the_window_against_its_strongest_eligible_member() -> None:
-    bars = walk(30)
-    found = reference.build(made(bars, 10), RV, loss="qlike", folds=3)
+    bars = walk(HISTORY + 20)
+    found = reference.build(made(bars, HISTORY), RV, loss="qlike", folds=3)
     resolved = targets.resolve(RV)
     outcomes = targets.compute(resolved, bars)
 
-    assert found.scored.tolist() == [10 <= t <= 27 for t in range(30)]
+    assert found.scored.tolist() == [HISTORY <= t <= HISTORY + 17 for t in range(HISTORY + 20)]
     assert found.weights.sum() == pytest.approx(1.0)
     assert (found.weights[~found.scored] == 0).all()
     assert list(found.naives) == list(naive.offered(resolved))
@@ -104,8 +107,7 @@ def test_a_reference_scores_the_window_against_its_strongest_eligible_member() -
         (1, 2),
     )
     assert (found.panel_sha, found.builder, found.folds) == ("5" * 64, BUILDER, 3)
-    assert found.reasons["trailing_mean_22"][0] is not None
-    assert found.reasons["trailing_mean_5"] == (None, None)
+    assert all(why == (None, None) for why in found.reasons.values())
     for column in range(2):
         eligible = {
             name: losses[column]
@@ -120,7 +122,7 @@ def test_a_reference_scores_the_window_against_its_strongest_eligible_member() -
 
 
 def test_a_copy_of_any_stored_member_scores_at_most_zero_under_the_reference_s_weights() -> None:
-    found = reference.build(made(walk(40, seed=11), 12), RV, loss="squared", folds=4)
+    found = reference.build(made(walk(HISTORY + 30, seed=11), HISTORY), RV, loss="squared", folds=4)
     origins = np.flatnonzero(found.scored)
     rule = LOSSES["squared"]
     for column in range(len(found.horizons)):
@@ -191,11 +193,11 @@ def test_a_missing_session_that_keeps_its_bars_is_unscored_and_still_history() -
 
 
 def test_only_origins_dated_in_the_window_whose_last_target_session_is_in_it_are_scored() -> None:
-    bars = walk(30)
-    held = made(bars, 5)
-    window = (held.days[10], held.days[20])
+    count = HISTORY + 20
+    held = made(walk(count), HISTORY)
+    window = (held.days[HISTORY + 5], held.days[HISTORY + 15])
     found = reference.build(held, RV, loss="qlike", folds=1, window=window)
-    assert found.scored.tolist() == [10 <= t <= 18 for t in range(30)]
+    assert found.scored.tolist() == [HISTORY + 5 <= t <= HISTORY + 13 for t in range(count)]
     assert found.window == window
     np.testing.assert_allclose(found.weights[found.scored], 1 / 9)
 
@@ -234,14 +236,18 @@ def test_a_fold_that_scores_no_origin_is_refused() -> None:
         ({"target": "BBB.XNAS"}, ValueError, "the panel is of BBB.XNAS"),
         ({"window": "outside"}, ValueError, "is not inside the panel's"),
         ({"window": "last"}, PreconditionError, "scores no origin of AAA.XNAS"),
-        ({"first": 0}, PreconditionError, "no naive member is eligible at h = 1"),
+        (
+            {"first": HISTORY - 1},
+            PreconditionError,
+            f"has {HISTORY - 1} session\\(s\\) of AAA.XNAS before it",
+        ),
     ],
 )
 def test_a_reference_that_cannot_be_struck_is_refused_by_name(
     change: dict[str, Any], error: type[Exception], message: str
 ) -> None:
-    bars = walk(20)
-    held = made(bars, change.get("first", 5), target=change.get("target", INSTRUMENT))
+    bars = walk(HISTORY + 15)
+    held = made(bars, change.get("first", HISTORY), target=change.get("target", INSTRUMENT))
     windows = {
         "outside": (held.days[0], held.days[-1] + timedelta(days=1)),
         "last": (held.days[-1], held.days[-1]),
@@ -257,29 +263,55 @@ def test_a_reference_that_cannot_be_struck_is_refused_by_name(
     remedy = getattr(refused.value, "remedy", None)
     if change.get("loss"):
         assert remedy == "set objective.id to skill_squared or skill_qlike or skill_poisson"
-    if change.get("first") == 0:
-        assert remedy is not None and "warmup.sessions to at least 507" in remedy
+    if change.get("first"):
+        assert remedy == (
+            f"raise warmup.sessions to at least {HISTORY} in hypotheses/ID/hypothesis.yaml, "
+            "then re-pin it with `kanso hyp add hypotheses/ID/hypothesis.yaml`"
+        )
+    if change.get("window") == "last":
+        assert remedy is not None and remedy.endswith(f"`kanso hyp add {reference.HYPOTHESIS}`")
+
+
+def test_a_horizon_no_member_is_eligible_at_is_refused_naming_each_member_s_reason() -> None:
+    # The catalog holds nothing before the window: the first origin is unscored, since the gap of
+    # its session reads a missing close, and the next has no defined value behind it.
+    count = HISTORY + 15
+    held = made(walk(count, empty=tuple(range(HISTORY))), HISTORY, missing=tuple(range(HISTORY)))
+    first = held.days[HISTORY + 1]
+    with pytest.raises(
+        PreconditionError, match=f"no naive member is eligible at h = 1 from {first}: ewma_94 "
+    ) as refused:
+        reference.build(held, RV, loss="qlike", folds=1)
+    assert f"undefined at 1 of 12 scored origins, the first {first}" in refused.value.message
+    assert refused.value.remedy is not None
+    assert refused.value.remedy.startswith("fill the missing sessions with `kanso data backfill")
 
 
 def test_an_observed_outcome_the_loss_cannot_score_is_refused_naming_the_session() -> None:
     plain = spec("realised_variance", {"grid": "5m", "gap": False, "span": "day"})
-    held = made(walk(20, flat=(12,)), 5)
+    held = made(walk(HISTORY + 15, flat=(HISTORY + 2,)), HISTORY)
     with pytest.raises(
-        PreconditionError, match=f"realised_variance is 0 at origin {held.days[10]}, h = 2"
+        PreconditionError, match=f"realised_variance is 0 at origin {held.days[HISTORY]}, h = 2"
     ):
         reference.build(held, plain, loss="qlike", folds=1)
-    assert reference.build(held, plain, loss="squared", folds=1).scored[11]
+    assert reference.build(held, plain, loss="squared", folds=1).scored[HISTORY + 1]
 
 
 def test_a_horizon_a_member_forecasts_exactly_is_refused() -> None:
     still = spec("log_return", {"span": "day"})
-    flat = tuple(range(20))
-    with pytest.raises(PreconditionError, match="forecasts every scored outcome at h = 1 exactly"):
-        reference.build(made(walk(20, flat=flat), 5), still, loss="squared", folds=1)
+    count = HISTORY + 15
+    with pytest.raises(
+        PreconditionError, match="forecasts every scored outcome at h = 1 exactly"
+    ) as refused:
+        reference.build(
+            made(walk(count, flat=tuple(range(count))), HISTORY), still, loss="squared", folds=1
+        )
+    assert refused.value.remedy is not None
+    assert refused.value.remedy.endswith(f"`kanso hyp add {reference.HYPOTHESIS}`")
 
 
 def test_a_reference_round_trips_through_its_bytes_and_its_sha_pins_them() -> None:
-    held = made(walk(30), 10)
+    held = made(walk(HISTORY + 20), HISTORY)
     found = reference.build(held, RV, loss="qlike", folds=3)
     payload = reference.encode(found)
     back = reference.decode(payload)
@@ -301,19 +333,31 @@ def test_a_reference_round_trips_through_its_bytes_and_its_sha_pins_them() -> No
 
 
 def test_a_reference_in_a_format_this_version_does_not_read_is_refused() -> None:
-    payload = reference.encode(reference.build(made(walk(30), 10), RV, loss="qlike", folds=1))
+    held = made(walk(HISTORY + 20), HISTORY)
+    payload = reference.encode(reference.build(held, RV, loss="qlike", folds=1))
     document = json.loads(payload)
     document["format"] = reference.FORMAT + 1
-    with pytest.raises(ValidationError, match="format 2 is not the 1 this version reads"):
+    with pytest.raises(
+        ValidationError, match="format 2 is not the 1 this version reads"
+    ) as refused:
         reference.decode(json.dumps(document).encode())
+    assert refused.value.remedy is not None
+    assert refused.value.remedy.endswith("`kanso research begin ID`")
 
 
 def test_a_reference_read_from_a_catalog_leaves_out_the_origins_a_missing_session_touches(
     tmp_path: Path,
 ) -> None:
     gone = date(2024, 12, 2)
-    days = [day for day in test_panel.SESSIONS if day != gone]
-    held = test_panel.made(test_panel.store(tmp_path, test_panel.week(days=days)))
+    before: list[date] = []
+    day = test_panel.WINDOW[0]
+    while len(before) < HISTORY:
+        day -= timedelta(days=1)
+        if not US_EQUITY.closed(day):
+            before.append(day)
+    inside = [day for day in test_panel.SESSIONS if day >= test_panel.WINDOW[0] and day != gone]
+    points = test_panel.week(days=[*reversed(before), *inside])
+    held = test_panel.made(test_panel.store(tmp_path, points), warmup=HISTORY)
     assert held.missing_days == (gone,)
     found = reference.build(held, test_panel.spec(), loss="qlike", folds=1)
     # The origins of 2024-11-25 and 2024-11-26 reach their second session before the missing one;

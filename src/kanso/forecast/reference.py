@@ -2,13 +2,18 @@
 beat there.
 
 `build` reads a decision panel once and computes, in package arithmetic, everything a forecast
-card is scored against: the outcomes `Y` and their stamps, the target's partial proxy, every
-offered naive member's forecasts `N`, the scored set `T`, each scored origin's weight, and per
-horizon the strongest eligible member `k*_h` with its weighted loss `c_h`. Every card of a run is
-scored against one reference, so every card shares `k*_h` and `c_h`; certification builds its own
-over the hold-out and keeps it in memory. `encode` and `decode` turn a reference into canonical
-bytes and back, losing nothing, and `Reference.sha` is the sha256 of those bytes, the address it is
-stored under.
+is scored against on one window by one loss: the outcomes `Y` and their stamps, the target's
+partial proxy, every offered naive member's forecasts `N`, the scored set `T`, each scored
+origin's weight, and per horizon the strongest eligible member `k*_h` with its weighted loss
+`c_h`, which every forecast scored against the reference shares. `encode` and `decode` turn a
+reference into canonical bytes and back, losing nothing, and `Reference.sha` is the sha256 of
+those bytes, the address it is stored under.
+
+**The history before the window.** A reference is struck only on a window with
+`kanso.forecast.naive.NAIVE_HISTORY + h_m` sessions of the panel before it, the history that
+defines every member of the library at every horizon from the window's first origin. On less, the
+members it leaves undefined would be ineligible and the bar set among the rest, lower than the
+library's; so `build` refuses it, naming the warmup that would hold it.
 
 **The scored set.** Origin `t` is scored where all of these hold:
 
@@ -45,9 +50,15 @@ no origin is refused: it would carry a weight nothing holds.
 **The bar.** Each member's forecasts are kept as float32, the width a forecaster's answers are
 stored at, and eligibility, the selection and `c_h` all read those float32 values, so a forecaster
 that answers a stored member's forecast scores exactly that member's loss, which is never below
-`c_h` (`kanso.forecast.naive.strongest`). A horizon with no eligible member is refused, and so is
-one whose strongest member's loss is zero: the bar is exact there, and there is nothing to
-forecast.
+`c_h` (`kanso.forecast.naive.strongest`). A horizon with no eligible member is refused, naming why
+each is not — with the history the window has, it takes the catalog's holes before an origin to
+leave every member undefined there — and so is one whose strongest member's loss is zero: the bar
+is exact there, and there is nothing to forecast.
+
+**The caller's mistakes.** A panel of another instrument than the target's, a window outside the
+panel's, and a scored origin decided outside its window raise `ValueError`, as a malformed `Bars`
+does: the caller builds the panel from the same block, over the window it scores, and every
+session the calendar holds hours for lies inside its own UTC date, so no hypothesis reaches them.
 
 **What the bytes pin.** The target's digest, the loss and its level, the window, the folds, the
 panel's sha — which pins every session's date, open, close and decision instant, and the
@@ -59,6 +70,7 @@ from __future__ import annotations
 
 import base64
 import json
+from bisect import bisect_left
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -81,6 +93,12 @@ Mask = NDArray[np.bool_]
 
 FORMAT: Final = 1
 """The layout of a reference's bytes; it moves whenever `encode` would write one differently."""
+
+HYPOTHESIS: Final = "hypotheses/ID/hypothesis.yaml"
+"""The file a remedy edits, `ID` the hypothesis's id: a reference is built from its block."""
+
+REPIN: Final = f"re-pin it with `kanso hyp add {HYPOTHESIS}`"
+"""What follows an edit of that file, so that the next run reads it."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -159,6 +177,16 @@ def build(
     read = panel.window if window is None else window
     if not panel.window[0] <= read[0] <= read[1] <= panel.window[1]:
         raise ValueError(f"reference: the window {read} is not inside the panel's {panel.window}")
+    before = bisect_left(panel.days, read[0])
+    needed = naive.NAIVE_HISTORY + max(target.horizons)
+    if before < needed:
+        raise PreconditionError(
+            f"{read[0]} to {read[1]} has {before} session(s) of {target.instrument} before it, "
+            "and every naive member is defined at every horizon from the first origin only "
+            f"behind {needed}: the library's longest history, {naive.NAIVE_HISTORY} sessions, "
+            f"and the longest horizon, {max(target.horizons)}",
+            remedy=f"raise warmup.sessions to at least {needed} in {HYPOTHESIS}, then {REPIN}",
+        )
     bars = panel.bars[panel.target]
     outcomes = targets.compute(target, bars, panel.signals)
     scored = scored_set(panel, outcomes.y, target.horizons, read)
@@ -167,7 +195,8 @@ def build(
             f"{read[0]} to {read[1]} scores no origin of {target.instrument}: none has every "
             "horizon's outcome defined inside the window, a bar by its decision and no missing "
             f"session from the one before it, among {_listed(panel.missing_days)}",
-            remedy="declare a window that holds more sessions than the longest horizon",
+            remedy=f"declare a window that holds more sessions than the longest horizon, clear "
+            f"of the missing ones, in {HYPOTHESIS}, then {REPIN}",
         )
     targets.check_outcomes(target, loss, outcomes, panel.days, scored)
     weights = fold_weights(bars.decisions, scored, read, folds)
@@ -244,7 +273,7 @@ def fold_weights(decisions: Ints, scored: Mask, window: tuple[date, date], folds
             f"fold {', '.join(empty)} of the {folds} equal spans of {window[0]} to {window[1]} "
             "scores no origin, so it would carry a weight no origin holds",
             remedy="set `[research] folds` in kanso.toml to fewer folds, or declare a longer "
-            "window",
+            f"window in {HYPOTHESIS}, then {REPIN}",
         )
     return np.where(scored, 1.0 / (folds * counts[np.clip(fold, 0, folds - 1)]), 0.0)
 
@@ -287,7 +316,7 @@ def decode(payload: bytes) -> Reference:
         raise ValidationError(
             f"reference: format {document.get('format')!r} is not the {FORMAT} this version reads",
             remedy="run kanso at the version that wrote it, or begin a new run with "
-            "`kanso research begin`",
+            "`kanso research begin ID`",
         )
     return Reference(
         target=document["target"],
@@ -326,15 +355,17 @@ def _check(chosen: naive.Strongest, horizons: tuple[int, ...], panel: Panel, sco
         if name is None:
             reasons = "; ".join(f"{member} {why[column]}" for member, why in chosen.reasons.items())
             raise PreconditionError(
-                f"no naive member is eligible at h = {h} from {first}: {reasons or 'none offered'}",
-                remedy=f"raise warmup.sessions to at least {naive.NAIVE_HISTORY + max(horizons)} "
-                "in the hypothesis, so every member is defined by the first origin",
+                f"no naive member is eligible at h = {h} from {first}: {reasons or 'none offered'}"
+                f"; the sessions of {panel.target} missing: {_listed(panel.missing_days)}",
+                remedy="fill the missing sessions with `kanso data backfill --loader ID --spec "
+                f"FILE`, or start the window after them in {HYPOTHESIS}, then {REPIN}",
             )
         if chosen.normaliser[column] == 0.0:
             raise PreconditionError(
                 f"{name} forecasts every scored outcome at h = {h} exactly, so there is "
                 "nothing to forecast there",
-                remedy="forecast another target, or drop this horizon from forecast.horizons",
+                remedy=f"forecast another target, or drop this horizon from forecast.horizons, "
+                f"in {HYPOTHESIS}, then {REPIN}",
             )
 
 

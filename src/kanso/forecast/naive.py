@@ -69,12 +69,15 @@ score it, and a member the strongest would have been is lost to it.
 **Causal by construction.** A member's forecast at `t` reads history known by `τ_t`, today's
 partial and `σ̂_t` and nothing else, so over a panel cut at `τ_t` it is the same as over the whole
 (a property test holds every member to it). `NAIVE_HISTORY + h` sessions before an origin, none of
-them missing, define every member there at horizon `h`: the library's longest window, 500 known
-values, the five sessions `σ̂` reads, and the `h` sessions an outcome takes to become known.
+them missing, define every member there at horizon `h`, and one fewer leaves the slowest
+undefined: the library's longest window is 500 known values of origins whose `σ̂` is defined;
+`σ̂` is first defined at the panel's sixth session, once four completed realised variances precede
+it and the first session, whose variance has no previous close for its gap, is not among them;
+and an outcome takes `h` sessions to become known.
 
 **Structural and scored eligibility.** `offered` is what a member's file admits of a target — its
 functional, support, quantity and shape, and a partial where it needs one — the same set on any
-window, which is all a forecaster is told. `eligibility` is what a window admits: a member is
+window, since it reads nothing of one. `eligibility` is what a window admits: a member is
 eligible at `h` only where it is defined, finite and inside the objective's loss domain at every
 scored origin, and a member that is not is listed with the reason.
 
@@ -120,9 +123,11 @@ LIBRARY: Final = Path(__file__).resolve().parent / "library" / "naive"
 
 NAIVE_HISTORY: Final = 505
 """With the `h` sessions an outcome takes to become known, the sessions before an origin that
-define every member there at horizon `h`: the library's longest window, 500 known values, beside
-the five sessions `σ̂` reads, four completed and today's. A forecast hypothesis warms on at least
-`NAIVE_HISTORY + h_m` sessions."""
+define every member there at horizon `h`, and no fewer do: the library's longest window, 500
+known values of origins whose `σ̂` is defined, behind the five sessions before `σ̂` is first
+defined — the four completed realised variances it averages, and the first session, which has no
+previous close for its gap and so no variance. A reference is struck only on a window with
+`NAIVE_HISTORY + h_m` sessions before it (`kanso.forecast.reference.build`)."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -299,7 +304,11 @@ def strongest(
     days: Sequence[date],
 ) -> Strongest:
     """The eligible member of least weighted loss at each horizon, ties to the first in the
-    order `naives` lists them; a horizon no member is eligible at has none, and `c_h` NaN."""
+    order `naives` lists them; a horizon no member is eligible at has none, and `c_h` NaN.
+
+    A scored outcome the loss cannot score raises `ValueError`: it is the caller's to refuse
+    first, as `kanso.forecast.reference.build` does by name (`targets.check_outcomes`), so no
+    hypothesis reaches it."""
     rule = LOSSES[loss]
     reasons = eligibility(naives, scored, loss, days)
     origins = np.flatnonzero(scored)
