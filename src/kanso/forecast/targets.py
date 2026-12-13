@@ -65,7 +65,15 @@ none depends on which basis that is.
 **The scale.** `scale` is `σ̂_t`, which the scaled naive forecasters read:
 `σ̂²_t = (the last four completed realised variances before t + today's partial) / 5`, each taken
 with the gap on a grid of five minutes, or the smallest whole number of slots above it where the
-slot does not divide five minutes.
+slot does not divide five minutes; `scale_variance` is that realised variance, each session's
+and its partial.
+
+**What else the naive forecasters read.** `daily` says whether a target's outcomes are each one
+session's value of a daily series, or the sum of those values over the sessions ahead — the
+catalogue's `additive` says which quantities' `through` values are — and `day_values` is that
+series, each value defined exactly where the outcomes that read it are. `excursion` is a path
+event's `ln(extreme / X_t)` over the path it reads, the quantity the event thresholds. `decided`
+says which sessions hold a bar by their decision instant, the point a partial and `σ̂` read.
 
 **Outcomes the loss cannot score.** `check_outcomes` refuses a window whose scored outcomes hold
 a value the objective's loss cannot score — an observed zero of a positive target under QLIKE —
@@ -73,8 +81,9 @@ naming the session and the objectives, `skill_<loss>`, whose losses could.
 
 **Numpy only at import.** The forecaster's child imports this module to compute a quantity over
 the bars it has been sent, so it imports numpy, the standard library, `kanso.errors` and
-`kanso.forecast.losses`, which is numpy-only too; the catalogue, `resolve` and `digest` read the
-schemas when they are called, which only the parent does.
+`kanso.forecast.losses`, which is numpy-only too; the catalogue, and `resolve`, `digest`, `daily`
+and `day_values`, which read it, read the schemas when they are called, which only the parent
+does.
 """
 
 from __future__ import annotations
@@ -118,6 +127,9 @@ SCALE_GRID_NS: Final = 300_000_000_000
 
 SCALE_SESSIONS: Final = 4
 """How many completed sessions `σ̂` reads beside today's partial."""
+
+DAY_SERIES: Final = ("realised_variance", "log_return", "gap", "range")
+"""The quantities whose outcomes read one daily series, the series `day_values` computes."""
 
 PARKINSON: Final = 4.0 * math.log(2.0)
 """The divisor that makes `ln(H/L)²` a variance under a driftless random walk."""
@@ -303,9 +315,7 @@ def session_range(
 ) -> Outcomes:
     """The Parkinson variance of each target session's high and low."""
     days = _days(bars)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        value = np.log(days.high / days.low) ** 2 / PARKINSON
-    y, stamps = _ahead(value, days.settled, horizons)
+    y, stamps = _ahead(_parkinson(days), days.settled, horizons)
     before = _before_decision(bars)
     high = np.max(np.where(before, bars.ohlcv[:, :, HIGH], -np.inf), axis=1)
     low = np.min(np.where(before, bars.ohlcv[:, :, LOW], np.inf), axis=1)
@@ -319,28 +329,64 @@ def path_event(
     bars: Bars, params: Mapping[str, ParamValue], horizons: Sequence[int], signals: Signals
 ) -> Outcomes:
     """Whether the price trades through `threshold` from the origin by each target session."""
-    days = _days(bars)
     down = params["direction"] == "down"
     threshold = float(params["threshold"])
-    base, base_stamp = _origin(bars, days, str(params["from"]))
-    level = base * (1.0 - threshold if down else 1.0 + threshold)
-    extremes, pick, field = (days.low, np.minimum, LOW) if down else (days.high, np.maximum, HIGH)
-    running = np.full(bars.sessions, np.inf if down else -np.inf)
-    if params["from"] == "decision_price":
-        after = ~_before_decision(bars) & (bars.stamps != NO_STAMP)
-        running = pick.reduce(np.where(after, bars.ohlcv[:, :, field], running[:, None]), axis=1)
-    y = np.full((bars.sessions, len(horizons)), np.nan)
-    stamps = np.full_like(y, NO_STAMP, dtype=np.int64)
-    latest, previous = base_stamp, 0
-    for column, h in enumerate(horizons):
-        for ahead in range(previous + 1, h + 1):
-            running = pick(running, _shift(extremes, ahead))
-            latest = np.maximum(latest, _shift_stamps(days.settled, ahead))
-        previous = h
-        hit = running <= level if down else running >= level
-        y[:, column] = np.where(np.isfinite(running) & np.isfinite(level), hit, np.nan)
-        stamps[:, column] = latest
+    extreme, base, stamps = _path(bars, params, horizons)
+    level = (base * (1.0 - threshold if down else 1.0 + threshold))[:, None]
+    hit = extreme <= level if down else extreme >= level
+    y = np.where(np.isfinite(extreme) & np.isfinite(level), hit, np.nan)
     return Outcomes(y, _defined(y, stamps), None)
+
+
+def excursion(target: Target, bars: Bars) -> Outcomes:
+    """A path event's excursion: `ln(min L / X_t)` for a fall, `ln(max H / X_t)` for a rise,
+    over the path the event reads at each horizon, stamped as the event is. The event is the
+    excursion at or below `ln(1 − threshold)`, or at or above `ln(1 + threshold)`; the empirical
+    reflection forecaster reads the excursion itself."""
+    if target.quantity != "path_event":
+        raise ValueError(f"excursion: {target.quantity} reads no path")
+    extreme, base, stamps = _path(bars, target.params, target.horizons)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        value = np.log(extreme / base[:, None])
+    return Outcomes(value, _defined(value, stamps), None)
+
+
+def daily(target: Target) -> bool:
+    """Whether every outcome of `target` is one session's value of a daily series (`span: day`,
+    or a quantity with no span) or the sum of those values over the sessions ahead (`span:
+    through`, where the catalogue declares the quantity `additive`). Only the quantities of
+    `DAY_SERIES` have such a series. A target that reads its decision instant — a log return from
+    the decision price, whose first session is read from `P_t` and not from the close before it —
+    has none, whatever its quantity, and neither has a path event, which reads its origin."""
+    if target.quantity not in DAY_SERIES or _reads_decision(target):
+        return False
+    return target.params.get("span") != "through" or catalogue()[target.quantity].additive
+
+
+def decided(bars: Bars) -> NDArray[np.bool_]:
+    """Which sessions hold a bar at or before their decision instant: where whatever reads a
+    session up to its decision — a partial, `σ̂`, a decision price — has a point to read."""
+    return _before_decision(bars).any(axis=1) & bars.sent
+
+
+def day_values(target: Target, bars: Bars) -> Array:
+    """Each session's own value of a daily target's series, NaN where it is not defined: the
+    value `y_{t,h}` is of session `t+h` for `span: day`, and the sum over sessions `t+1..t+h`
+    for `span: through`. Each is defined once every point it reads has been sent, exactly as
+    the outcomes that read it are."""
+    if not daily(target):
+        raise ValueError(f"day_values: {target.quantity}'s outcomes are no daily series")
+    days = _days(bars)
+    params = target.params
+    if target.quantity == "realised_variance":
+        grid = _grid_ns(bars, str(params["grid"]))
+        return _variance(bars, days, grid, bool(params["gap"]))[0]
+    if target.quantity == "gap":
+        return _gaps(days) ** int(params["power"])
+    if target.quantity == "range":
+        return _parkinson(days)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.log(days.close / _shift(days.close, -1))
 
 
 def signal(
@@ -361,11 +407,17 @@ def signal(
     return Outcomes(y, stamps, value)
 
 
+def scale_variance(bars: Bars) -> tuple[Array, Array]:
+    """The realised variance `σ̂` reads: each session's, with the gap, on `σ̂`'s grid, and its
+    partial at the session's decision instant."""
+    grid = -(-SCALE_GRID_NS // bars.slot) * bars.slot
+    return _variance(bars, _days(bars), grid, True)
+
+
 def scale(bars: Bars) -> Array:
     """`σ̂_t` at every session: the root of the mean of the last four completed realised
     variances before it and its own partial, with the gap; NaN where any is missing."""
-    grid = -(-SCALE_GRID_NS // bars.slot) * bars.slot
-    value, partial = _variance(bars, _days(bars), grid, True)
+    value, partial = scale_variance(bars)
     defined = np.flatnonzero(np.isfinite(value))
     sigma = np.full(bars.sessions, np.nan)
     if len(defined) < SCALE_SESSIONS:
@@ -419,6 +471,38 @@ def _gaps(days: _Days) -> Array:
     """`g_s = ln(O_s / C_{s−1})`, the calendar's previous session's close."""
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.log(days.open / _shift(days.close, -1))
+
+
+def _parkinson(days: _Days) -> Array:
+    """`ln(H_s / L_s)² / (4 ln 2)` of each session."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.log(days.high / days.low) ** 2 / PARKINSON
+
+
+def _path(
+    bars: Bars, params: Mapping[str, ParamValue], horizons: Sequence[int]
+) -> tuple[Array, Array, Ints]:
+    """A path event's extreme at each horizon — the lowest low for a fall, the highest high for
+    a rise, over sessions `t+1..t+h` and, from the decision price, session `t`'s slots after
+    `τ_t` — its base `X_t`, and the instant each extreme became known with its base."""
+    days = _days(bars)
+    down = params["direction"] == "down"
+    base, base_stamp = _origin(bars, days, str(params["from"]))
+    extremes, pick, field = (days.low, np.minimum, LOW) if down else (days.high, np.maximum, HIGH)
+    running = np.full(bars.sessions, np.inf if down else -np.inf)
+    if params["from"] == "decision_price":
+        after = ~_before_decision(bars) & (bars.stamps != NO_STAMP)
+        running = pick.reduce(np.where(after, bars.ohlcv[:, :, field], running[:, None]), axis=1)
+    extreme = np.full((bars.sessions, len(horizons)), np.nan)
+    stamps = np.full_like(extreme, NO_STAMP, dtype=np.int64)
+    latest, previous = base_stamp, 0
+    for column, h in enumerate(horizons):
+        for ahead in range(previous + 1, h + 1):
+            running = pick(running, _shift(extremes, ahead))
+            latest = np.maximum(latest, _shift_stamps(days.settled, ahead))
+        previous = h
+        extreme[:, column], stamps[:, column] = running, latest
+    return extreme, base, stamps
 
 
 def _variance(bars: Bars, days: _Days, grid: int, with_gap: bool) -> tuple[Array, Array]:

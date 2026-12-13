@@ -1,0 +1,9 @@
+id: reflection_gauss
+description: "The reflection principle for a driftless continuous path at today's scale: 2 Phi(ln(1 - threshold) / (scale sqrt(h))) for a fall, 2 Phi(-ln(1 + threshold) / (scale sqrt(h))) for a rise, clipped into the range a rate smoothed over 500 counts spans."
+functionals: [probability]
+supports: [binary]
+quantities: [path_event]
+reads: [scale]
+params:
+  count: 500
+impl: kanso.forecast.naive.reflection_gauss

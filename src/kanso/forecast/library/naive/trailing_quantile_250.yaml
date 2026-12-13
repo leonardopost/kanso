@@ -1,0 +1,7 @@
+id: trailing_quantile_250
+description: "The empirical tau-quantile, linearly interpolated, of the last 250 realised values known at the decision instant."
+functionals: [quantile]
+supports: [real, positive, nonnegative]
+reads: [history]
+window: 250
+impl: kanso.forecast.naive.trailing_quantile
