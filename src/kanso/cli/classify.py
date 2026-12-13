@@ -9,7 +9,9 @@ What it reports is what changed: the construct it chose and whether that constru
 run by this version, the objective and its keep rule, the constraints every card will be
 judged by, and whether a strategy stub was rendered. A stub is rendered only when the
 hypothesis's `strategy.py` is still one kanso wrote, so the line is a fact about the file
-rather than a promise about it.
+rather than a promise about it. The `next` line names what to run next: `research begin` for
+a construct this build runs, `forecast baseline` for a forecast, whose runner this build does
+not ship, and `ext show` for any other construct it cannot run.
 
 An objective the file already named is reported either way: kept, because the construct
 chosen is measured in its mode, or replaced — the `replaced` line names it and says why, and
@@ -74,12 +76,20 @@ def _classify(ws: Workspace, hyp_id: str) -> Report:
     lines.append(field("gates", ", ".join(item.id for item in hyp.constraints or []) or "none"))
     if hyp.construct is not None and hyp.construct.rationale:
         lines.append(indent(hyp.construct.rationale))
-    lines.append(
-        field("next", f"kanso research begin {hyp.id}")
-        if runnable
-        else field("next", f"this build cannot run a {_construct(hyp)}; see `kanso ext show`")
-    )
+    lines.append(field("next", _next(hyp, runnable)))
     return Report(data=data, lines=tuple(lines))
+
+
+def _next(hyp: Hypothesis, runnable: bool) -> str:
+    """What to run next: research it, read a forecast's baseline, or see what this build runs.
+
+    A forecast this build cannot run still has a bar it would be scored against, and that is
+    what can be read of it; an extension cannot supply its construct (`docs/extensions.md`)."""
+    if runnable:
+        return f"kanso research begin {hyp.id}"
+    if hyp.forecast is not None:
+        return f"kanso forecast baseline {hyp.id}"
+    return f"this build cannot run a {_construct(hyp)}; see `kanso ext show`"
 
 
 def _construct(hyp: Hypothesis) -> str:

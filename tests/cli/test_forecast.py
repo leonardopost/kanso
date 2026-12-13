@@ -2,28 +2,37 @@
 
 The workspace is the synthetic loader's US equity sessions: 30-minute bars of one instrument
 on the days the calendar opens, an early close's last bar ending at 13:00, from the first of
-the warmup's sessions to the research window's last day. The certification window is never
-loaded, because nothing here reads it.
+the warmup's sessions to the research window's last day. The certification window is loaded
+only by the test that shows the baseline reads nothing of it; the daily bars and the signal a
+panel can read beside the bars are written by the tests that read them.
 """
 
 from __future__ import annotations
 
 import re
 import shutil
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import yaml
 from typer.testing import CliRunner
 
+from kanso.data import catalog
+from kanso.data.closures import US_EQUITY
+from kanso.data.loader import DatasetRef
+from kanso.data.loaders.points import bar_type, instrument_id, make_bar
+from kanso.data.manifest import manifests
 from kanso.errors import Exit
 from kanso.forecast.naive import NAIVE_HISTORY
+from kanso.workspace import find
 from tests.params import pairs
+from tests.screen.conftest import TAPE, TAPE_ID, tape_type
 
 from . import mocked
-from .conftest import INSTRUMENT, SPEC, at, payload, run, write_instruments
+from .conftest import INSTRUMENT, SPEC, SYMBOL, VENUE, at, payload, run, write_instruments
 
 FORECAST_ID = "fc_rv"
 
@@ -76,6 +85,18 @@ CLASSIFICATION: dict[str, Any] = {
     "rationale": "A forecast of a declared target, scored on its answers: a forecast.",
 }
 """The `classify` answer a forecast of a positive target's mean expects."""
+
+PLAN: dict[str, Any] = {
+    "gates": [
+        gate
+        for gate in mocked.PLAN["gates"]
+        if gate["id"] not in ("parity_replay", "book_correlation", "deflated_edge")
+    ],
+    "excluded": [],
+}
+"""A forecast's plan: the slice's own, less the gates whose library files claim no forecast —
+which a forecast's plan neither names nor excludes — so every cert gate it names claims one
+and the paper and live gates stand beside them."""
 
 
 def write_forecast(root: Path, **changes: Any) -> Path:
@@ -134,7 +155,7 @@ def test_a_forecast_is_added_classified_and_its_baseline_struck(
     onto the forecast construct and a skill by the model, refused a run, since no forecast
     runs in this version, and its research baseline struck, with one object under `--json`."""
     added(runner, sessions)
-    mocked.scripted(sessions, classify=[CLASSIFICATION])
+    mocked.scripted(sessions, classify=[CLASSIFICATION, CLASSIFICATION])
 
     classified = at(runner, sessions, "classify", FORECAST_ID, "--json")
 
@@ -142,6 +163,9 @@ def test_a_forecast_is_added_classified_and_its_baseline_struck(
     answer = payload(classified)
     assert (answer["construct"]["id"], answer["runnable"]) == ("forecast", False)
     assert answer["objective"]["id"] == "skill_qlike"
+    human = at(runner, sessions, "classify", FORECAST_ID)
+    assert "construct  forecast (not runnable in this build)" in human.stdout.splitlines()
+    assert human.stdout.splitlines()[-1] == f"next       kanso forecast baseline {FORECAST_ID}"
     begun = at(runner, sessions, "research", "begin", FORECAST_ID, "--json")
     assert begun.exit_code == Exit.PRECONDITION
     assert payload(begun)["error"].startswith("forecast is classifiable but not runnable")
@@ -203,9 +227,13 @@ def test_the_baseline_reads_as_the_bar_per_horizon(runner: CliRunner, sessions: 
 
 
 def test_the_baseline_reads_as_the_cli_page_shows_it(runner: CliRunner, sessions: Path) -> None:
-    """The page shows this workspace's baseline under `skill_qlike`, line for line. A sha is
-    read as a sha: the reference's bytes hold its losses, whose last bits may differ between
-    the hosts CI runs on, while every printed figure is rounded well above them."""
+    """The page shows this workspace's baseline under `skill_qlike`, line for line, the target's
+    digest and the `panel_sha` exactly: the one is the digest of canonical text, the other of
+    the values the synthetic loader generates alike on every host, which is what reproducing a
+    panel at zero tolerance rests on. Two shas are read as shas: the snapshot's digests the
+    parquet bytes the engine's writer produced, which nothing holds equal across hosts, and the
+    reference's bytes hold its losses, whose last bits may differ between the hosts CI runs on,
+    while every figure printed from them is rounded well above those bits."""
     added(
         runner,
         sessions,
@@ -217,8 +245,9 @@ def test_the_baseline_reads_as_the_cli_page_shows_it(runner: CliRunner, sessions
     assert result.exit_code == Exit.OK, result.stdout
     shown = "\n".join([f"$ kanso forecast baseline {FORECAST_ID}", *result.stdout.splitlines()])
     page = (Path(__file__).resolve().parents[2] / "docs" / "cli.md").read_text("utf-8")
-    sha = re.compile(r"[0-9a-f]{64}")
-    assert f"{sha.sub('<sha>', shown)}\n" in sha.sub("<sha>", page)
+    read = re.compile(r"(?m)^(snapshot   |reference  )[0-9a-f]{64}$")
+    marked = read.sub(r"\1<sha>", shown)
+    assert f"{marked}\n" in read.sub(r"\1<sha>", page)
 
 
 def test_a_hypothesis_that_states_no_forecast_has_no_baseline(
@@ -280,7 +309,8 @@ def test_a_forecast_no_snapshot_covers_is_refused_naming_what_it_reads(
         "error": f"no snapshot covers {INSTRUMENT} bar 30m over 2020-12-28..2023-07-31, the "
         "warmup sessions and the research window",
         "code": 2,
-        "remedy": "load the data and run `kanso data snapshot`",
+        "remedy": "load the data and run `kanso data snapshot`; a dataset of unknown "
+        "publication covers nothing, and `kanso data show` names each one's",
     }
 
 
@@ -338,4 +368,240 @@ def test_a_pinned_forecast_the_workspace_no_longer_admits_is_refused(
     assert result.exit_code == Exit.VALIDATION
     assert payload(result)["error"] == (
         "forecast.panel.signals: breadth_daily is not a data type this workspace registers"
+    )
+
+
+NEW_YORK = ZoneInfo("America/New_York")
+
+
+def sessions_of(first: date, last: date) -> list[date]:
+    """The days the US equity calendar opens from `first` to `last`."""
+    days = (first + timedelta(days=n) for n in range((last - first).days + 1))
+    return [day for day in days if not US_EQUITY.closed(day)]
+
+
+def daily_bars(days: list[date]) -> list[Any]:
+    """DEMO's 1-DAY bar of each session, stamped at the New York midnight after it, as every
+    daily bar is stamped at its window's close."""
+    kind = bar_type(instrument_id(SYMBOL, VENUE), "1d")
+    found = []
+    for n, day in enumerate(days):
+        midnight = datetime.combine(day + timedelta(days=1), time(), tzinfo=NEW_YORK)
+        stamp = int(midnight.timestamp()) * 10**9
+        cents = 10_000 + n
+        found.append(
+            make_bar(kind, (cents, cents + 5, cents - 5, cents + 2), 100, 2, 0, stamp, stamp)
+        )
+    return found
+
+
+def daily_dataset(days: list[date]) -> DatasetRef:
+    """The dataset of those sessions' daily bars, asked for over the dates they are stamped on."""
+    return DatasetRef(
+        dataset_id="",
+        instrument=INSTRUMENT,
+        type="bar",
+        resolution="1d",
+        span=(days[0] + timedelta(days=1), days[-1] + timedelta(days=1)),
+        adjusted=False,
+        publication="realtime",
+    )
+
+
+def test_daily_bars_filed_in_two_datasets_across_a_new_year_cover_the_panel(
+    runner: CliRunner, sessions: Path
+) -> None:
+    """Daily bars span the dates they are stamped on, each the day after its session: the
+    first warmup session's on 2020-12-30, and across the New Year a dataset ending on
+    Saturday 2022-12-31 beside one starting on Wednesday 2023-01-04, which leaves Tuesday
+    2023-01-03 open with no stamp of its own. Counted on the sessions the bars close, from
+    2020-12-29 to 2022-12-30 and from 2023-01-03, they cover every session of the panel."""
+    ws = find(sessions)
+    before, after = sessions_of(FIRST, date(2022, 12, 31)), sessions_of(RESEARCH[0], RESEARCH[1])
+    for days in (before, after):
+        catalog.write(ws, daily_bars(days), ref=daily_dataset(days), source="synthetic")
+    assert at(runner, sessions, "data", "snapshot").exit_code == Exit.OK
+    spans = sorted(held.span for held in manifests(ws).values() if held.resolution == "1d")
+    assert spans == [
+        (date(2020, 12, 30), date(2022, 12, 31)),
+        (date(2023, 1, 4), date(2023, 8, 1)),
+    ]
+    panel = {**FORECAST_FILE["forecast"]["panel"], "daily": [INSTRUMENT]}
+    added(
+        runner,
+        sessions,
+        forecast={**FORECAST_FILE["forecast"], "panel": panel},
+        objective={"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}},
+    )
+
+    result = at(runner, sessions, "forecast", "baseline", FORECAST_ID, "--json")
+
+    assert result.exit_code == Exit.OK, result.stdout
+    assert payload(result)["sessions"] == WARMUP + 144
+
+
+def with_tape(runner: CliRunner, root: Path, *, publication: str = "realtime") -> None:
+    """The suite's custom type, registered by a workspace extension, loaded from a file filed
+    under DEMO with a point at 13:00 UTC every calendar day of the panel, published as stated,
+    and frozen in a snapshot."""
+    (root / "kanso_ext").mkdir(exist_ok=True)
+    (root / "kanso_ext" / f"{TAPE_ID}.py").write_text(TAPE, encoding="utf-8")
+    days = [FIRST + timedelta(days=n) for n in range((RESEARCH[1] - FIRST).days + 1)]
+    rows = ["t,level,flag,switch,label", *(f"{day} 13:00:00,0.5,1,true,x" for day in days)]
+    (root / "tape.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    entry = {
+        "path": str(root / "tape.csv"),
+        "instrument": SYMBOL,
+        "venue": VENUE,
+        "type": TAPE_ID,
+        "columns": {name: name for name in ("level", "flag", "switch", "label")}
+        | {"ts_event": "t"},
+    }
+    spec = root / "tape.yaml"
+    document = {"loader": "csv_parquet", "timezone": "UTC", "files": [entry]}
+    spec.write_text(yaml.safe_dump(document), encoding="utf-8")
+    loaded = at(runner, root, "data", "load", "--loader", "csv_parquet", "--spec", spec)
+    assert loaded.exit_code == Exit.OK, loaded.stdout
+    for path in (root / "catalog" / "manifests").glob(f"*-{TAPE_ID}-*.yaml"):
+        held = yaml.safe_load(path.read_text(encoding="utf-8"))
+        path.write_text(yaml.safe_dump({**held, "publication": publication}), encoding="utf-8")
+    assert at(runner, root, "data", "snapshot").exit_code == Exit.OK
+
+
+def with_signal(runner: CliRunner, root: Path) -> None:
+    """The forecast, reading the tape as its signal."""
+    panel = {**FORECAST_FILE["forecast"]["panel"], "signals": [TAPE_ID]}
+    added(
+        runner,
+        root,
+        data_requirements=["bar", TAPE_ID],
+        forecast={**FORECAST_FILE["forecast"], "panel": panel},
+        objective={"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}},
+    )
+
+
+def test_a_signal_s_series_is_read_where_a_snapshot_covers_it(
+    runner: CliRunner, sessions: Path
+) -> None:
+    with_tape(runner, sessions)
+    with_signal(runner, sessions)
+
+    result = at(runner, sessions, "forecast", "baseline", FORECAST_ID, "--json")
+
+    assert result.exit_code == Exit.OK, result.stdout
+
+
+def test_a_signal_of_unknown_publication_is_refused_by_name(
+    runner: CliRunner, sessions: Path
+) -> None:
+    """Availability nobody declared covers nothing, so the panel never reads it."""
+    with_tape(runner, sessions, publication="unknown")
+    with_signal(runner, sessions)
+
+    result = at(runner, sessions, "forecast", "baseline", FORECAST_ID, "--json")
+
+    assert result.exit_code == Exit.PRECONDITION
+    assert payload(result)["error"] == (
+        f"no snapshot covers {INSTRUMENT} bar 30m, {INSTRUMENT} {TAPE_ID} over "
+        "2020-12-29..2023-07-31, the warmup sessions and the research window"
+    )
+
+
+def test_a_signal_the_workspace_holds_none_of_is_asked_under_the_target(
+    runner: CliRunner, sessions: Path
+) -> None:
+    """A registered type with no dataset filed under any instrument is asked for under the
+    target, where no snapshot covers it, rather than read as a series of nothing."""
+    tape_type(sessions / "kanso_ext")
+    with_signal(runner, sessions)
+
+    result = at(runner, sessions, "forecast", "baseline", FORECAST_ID, "--json")
+
+    assert result.exit_code == Exit.PRECONDITION
+    assert payload(result)["error"] == (
+        f"no snapshot covers {INSTRUMENT} bar 30m, {INSTRUMENT} {TAPE_ID} over "
+        "2020-12-29..2023-07-31, the warmup sessions and the research window"
+    )
+
+
+def state_rows(root: Path) -> dict[str, list[tuple[Any, ...]]]:
+    """Every row of every table of the workspace's state store."""
+    from kanso.state import StateStore
+
+    with StateStore(root / "state.db") as store:
+        tables = [
+            str(row[0])
+            for row in store.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+            )
+        ]
+        return {
+            table: [tuple(row) for row in store.connection.execute(f"SELECT * FROM {table}")]
+            for table in tables
+        }
+
+
+def held_files(root: Path) -> dict[str, bytes]:
+    """Every file of the workspace but the state store's, with its bytes."""
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and not path.name.startswith("state.db")
+    }
+
+
+def test_the_baseline_reads_nothing_past_the_research_window_and_stores_nothing(
+    runner: CliRunner, sessions: Path
+) -> None:
+    """With the certification window's bars loaded and frozen beside the research window's,
+    the panel and the reference are byte for byte what they were without them, and neither
+    the state store nor any file of the workspace moves for a baseline."""
+    added(
+        runner,
+        sessions,
+        objective={"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}},
+    )
+    alone = payload(at(runner, sessions, "forecast", "baseline", FORECAST_ID, "--json"))
+    spec = sessions / "certification.yaml"
+    later = {**SPEC, "calendar": "us_equity", "resolution": "30m"}
+    later |= {"start": str(RESEARCH[1] + timedelta(days=1)), "end": "2023-10-31"}
+    spec.write_text(yaml.safe_dump(later, sort_keys=False), encoding="utf-8")
+    loaded = at(runner, sessions, "data", "load", "--loader", "synthetic", "--spec", spec)
+    assert loaded.exit_code == Exit.OK, loaded.stdout
+    assert at(runner, sessions, "data", "snapshot").exit_code == Exit.OK
+    rows, files = state_rows(sessions), held_files(sessions)
+
+    beside = payload(at(runner, sessions, "forecast", "baseline", FORECAST_ID, "--json"))
+
+    assert beside["snapshot"] != alone["snapshot"]
+    assert {key: value for key, value in beside.items() if key != "snapshot"} == {
+        key: value for key, value in alone.items() if key != "snapshot"
+    }
+    assert state_rows(sessions) == rows
+    assert held_files(sessions) == files
+
+
+def test_a_forecast_s_plan_is_pinned_and_its_certification_finds_no_card(
+    runner: CliRunner, sessions: Path
+) -> None:
+    """A classified forecast's plan names the gates that claim forecasts beside the paper and
+    live gates, and is pinned; with no card of it struck in this version, `cert run` has
+    nothing to judge."""
+    added(runner, sessions)
+    mocked.scripted(sessions, classify=[CLASSIFICATION], certify_plan=[PLAN])
+    assert at(runner, sessions, "classify", FORECAST_ID).exit_code == Exit.OK
+
+    planned = at(runner, sessions, "cert", "plan", FORECAST_ID, "--json")
+
+    assert planned.exit_code == Exit.OK, planned.stdout
+    pinned = payload(planned)
+    assert pinned["inputs"]["construct"]["id"] == "forecast"
+    assert [(gate["id"], gate["stage"]) for gate in pinned["gates"]] == [
+        (gate["id"], gate["stage"]) for gate in PLAN["gates"]
+    ]
+    assert (sessions / "certificates" / FORECAST_ID / "plan.yaml").is_file()
+    certified = at(runner, sessions, "cert", "run", FORECAST_ID, "--json")
+    assert certified.exit_code == Exit.PRECONDITION
+    assert payload(certified)["error"] == (
+        f"{FORECAST_ID} has no best card, so there is nothing to certify"
     )

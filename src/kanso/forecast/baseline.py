@@ -3,20 +3,24 @@ must beat there.
 
 `research` reads a registered forecast as it is pinned, checks its block against the
 workspace as `kanso hyp validate` does (`kanso.hyp.validate.check_forecast`), and builds the
-decision panel and the reference of its research window — the window `stage_of` names
-research, and no other, so the certification window is never read here — under the loss of
-its objective, on `[research] folds` spans (`kanso.forecast.panel`,
+decision panel and the reference of its research window — built from `hyp.windows.research`
+and from no other window, so the certification window is never read here — under the loss
+of its objective, on `[research] folds` spans (`kanso.forecast.panel`,
 `kanso.forecast.reference`). Nothing is stored: the reference a run is scored against is the
 one `research begin` builds, and this is the same arithmetic read ahead of it.
 
-The panel is read from the catalog only where a snapshot covers what it reads: every
-`panel.instruments` member's bars at the hypothesis's `resolution` and every `panel.daily`
-member's 1-DAY bars, over each day the market opened from the first warmup session to the
-research window's last, read as a screen's series are (`kanso.screen.pin.newest`). A dataset
-of unknown publication covers nothing, and a snapshot whose instrument definitions the store
-no longer holds is refused by name. A signal is one series filed under any of the panel's
-instruments or the market, so no snapshot is asked for it by name; the panel reads it as of
-each decision from what the catalog holds, and none before its first point.
+The panel is read from the catalog only where a snapshot covers what it reads, over each day
+the market opened from the first warmup session to the research window's last, read as a
+screen's series are (`kanso.screen.pin.newest`): every `panel.instruments` member's bars at
+the hypothesis's `resolution`; every `panel.daily` member's 1-DAY bars, each stamped at the
+close of the session it covers, on the next date, so a dataset of them spans the dates after
+its sessions and is read a day earlier; and every signal's series — its custom type filed
+under each of the panel's instruments the workspace holds it under, or under the target where
+it holds it under none, so a signal nothing covers is refused by name. A market-wide series is
+filed under the instrument its load named, so one is covered here when that is the panel's.
+A dataset of unknown publication covers nothing, so a series whose availability nobody
+declared is never read into a panel, and a snapshot whose instrument definitions the store no
+longer holds is refused by name.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from kanso.criteria.library import forecast_objectives
 from kanso.data.catalog import open_catalog
 from kanso.data.closures import calendar_of
 from kanso.data.instruments import current_definitions, resolve_universe
+from kanso.data.manifest import manifests
 from kanso.data.snapshot import Snapshot
 from kanso.errors import PreconditionError
 from kanso.forecast import panel as panels
@@ -36,16 +41,17 @@ from kanso.forecast import reference as references
 from kanso.forecast.panel import DAILY, Panel
 from kanso.forecast.reference import Reference
 from kanso.hyp import registry
-from kanso.hyp.validate import check_forecast, warmup_start
-from kanso.nautilus import backtest
+from kanso.hyp.validate import BAR_TYPE, check_forecast, warmup_start
 from kanso.schemas import Hypothesis
+from kanso.schemas.forecast import ForecastSpec
 from kanso.screen.pin import newest
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.state import StateStore
     from kanso.workspace import Workspace
 
-BAR_TYPE = "bar"
+Series = tuple[str, str, str | None]
+"""A series as a dataset is filed under it: an instrument, a type and a resolution."""
 
 
 @dataclass(frozen=True)
@@ -74,7 +80,6 @@ def research(ws: Workspace, store: StateStore, hyp_id: str) -> Baseline:
             f"{hyp_id} states no forecast block, so no naive is a bar for it to beat"
         )
     window = (hyp.windows.research.start, hyp.windows.research.end)
-    assert backtest.stage_of(hyp, window) == backtest.RESEARCH  # noqa: S101 - the embargo
     instruments = resolve_universe(ws, hyp.universe, window[0], record=False)
     check_forecast(ws, hyp, instruments)
     if hyp.objective is None:
@@ -87,18 +92,23 @@ def research(ws: Workspace, store: StateStore, hyp_id: str) -> Baseline:
     assert calendar is not None  # noqa: S101 - `check_forecast` refused a market without one
     warmup = hyp.warmup.sessions if hyp.warmup is not None else 0
     first, _ = warmup_start(calendar, window[0], warmup)
+    daily: list[Series] = [(name, BAR_TYPE, DAILY) for name in spec.panel.daily]
     wanted = [
         *((name, BAR_TYPE, hyp.resolution) for name in spec.panel.instruments),
-        *((name, BAR_TYPE, DAILY) for name in spec.panel.daily),
+        *daily,
+        *_signals(ws, spec),
     ]
     defined = current_definitions(ws)
-    snapshot = newest(ws, wanted, (first, window[1]), defined, reader="a forecast's panel")
+    snapshot = newest(
+        ws, wanted, (first, window[1]), defined, reader="a forecast's panel", stamped=daily
+    )
     if snapshot is None:
-        series = ", ".join(f"{name} {kind} {grain}" for name, kind, grain in wanted)
+        series = ", ".join(" ".join(part for part in key if part) for key in wanted)
         raise PreconditionError(
             f"no snapshot covers {series} over {first}..{window[1]}, the warmup sessions and "
             "the research window",
-            remedy="load the data and run `kanso data snapshot`",
+            remedy="load the data and run `kanso data snapshot`; a dataset of unknown "
+            "publication covers nothing, and `kanso data show` names each one's",
         )
     loss = forecast_objectives()[hyp.objective.id].loss
     built = panels.build(open_catalog(ws), spec, window, resolution=hyp.resolution, warmup=warmup)
@@ -107,3 +117,16 @@ def research(ws: Workspace, store: StateStore, hyp_id: str) -> Baseline:
         day for day in built.days if window[0] <= day <= window[1] and day in calendar.early_closes
     )
     return Baseline(hyp, hyp.objective.id, snapshot, built, struck, early)
+
+
+def _signals(ws: Workspace, spec: ForecastSpec) -> list[Series]:
+    """Each signal's series: its type filed under each of the panel's instruments the
+    workspace holds a dataset of it under, or under the target instrument where it holds
+    none, so a signal nothing covers is refused by name rather than read as nothing."""
+    names = {*spec.panel.instruments, *spec.panel.daily}
+    filed = {(held.instrument, held.type) for held in manifests(ws).values()}
+    found: list[Series] = []
+    for type_id in spec.panel.signals:
+        under = sorted(name for name in names if (name, type_id) in filed)
+        found += [(name, type_id, None) for name in under or [spec.target.instrument]]
+    return found
