@@ -28,19 +28,22 @@ either side of the threshold, so the fixture keeps every entry off the tie and o
 package against the reference on it.
 
 The naive library is held to the study's baselines on a longer fixture of 300 sessions, under the
-package's conventions, from the study's first origin (the 24th session): its B0 and B1 of realised
-variance, the squared gap and the log return as `expanding_mean` and `trailing_mean_22`, of the log
-return's 5% quantile as `expanding_quantile` and `trailing_quantile_250`, `zero` as the return's
-B0, and its event rates as `expanding_mean` and `trailing_rate_250`; its EWMA of realised variance
-meeting the partial (M1c) as `ewma_94`; and its reflection formula (M5a) as `reflection_gauss`.
+package's conventions, from the study's first origin (the 24th session): its expanding mean and its
+mean of the last 22 sessions of realised variance, the squared gap and the log return as
+`expanding_mean` and `trailing_mean_22`; its expanding and 250-session 5% quantiles of the log
+return as `expanding_quantile` and `trailing_quantile_250`; its zero-drift forecast of the return
+as `zero`; its event rates, the share of every known outcome and of the known outcomes of the last
+250 origins, as `expanding_mean` and `trailing_rate_250`; its EWMA of realised variance updated
+with today's partial as `ewma_94`; and its Gaussian reflection formula as `reflection_gauss`.
 Each is equal to rounding but for four named differences:
 
 * the first session's gap is undefined, so the study's expanding means of realised variance and
   its EWMA start at the second session, the first whose value is defined;
 * the study's event rates are raw shares, and the package's are smoothed to
   `(events + ½) / (count + 1)`, so the comparison smooths the study's counts;
-* the study's reflection reads a fitted HAR's mean variance over the horizon, and the package's
-  reads the scale `σ̂_t`, so the formula is compared at `σ̂²`;
+* the study's reflection reads the mean variance over the horizon forecast by its regression of
+  realised variance on its own daily, weekly and monthly means, and the package's reads the scale
+  `σ̂_t`, so the formula is compared at `σ̂²`;
 * the package clips the reflection into `[1/1002, 1 − 1/1002]`.
 """
 
@@ -432,7 +435,7 @@ def test_the_rate_members_are_the_study_s_event_baselines_smoothed(
         for t in range(h + 30, count):
             known = e[: t - h]
             known = known[np.isfinite(known)]
-            b0 = known.mean()  # the study's B0, a raw share
+            b0 = known.mean()  # the study's share of every known outcome, unsmoothed
             assert found["expanding_mean"][t, column] == pytest.approx(
                 (b0 * len(known) + 0.5) / (len(known) + 1), rel=1e-12
             )
@@ -441,7 +444,7 @@ def test_the_rate_members_are_the_study_s_event_baselines_smoothed(
             if len(recent) < 50:
                 assert np.isnan(found["trailing_rate_250"][t, column])
                 continue
-            b1 = recent.mean()  # the study's B1
+            b1 = recent.mean()  # the study's share over the last 250 origins, unsmoothed
             assert found["trailing_rate_250"][t, column] == pytest.approx(
                 (b1 * len(recent) + 0.5) / (len(recent) + 1), rel=1e-12
             )
@@ -459,7 +462,7 @@ def test_the_gaussian_reflection_is_the_study_s_formula_at_the_scale(
         sigma[t] = math.sqrt((rv[t - 4 : t].sum() + rvd[t]) / 5)
     bound = 0.5 / 501
     for column, h in enumerate(HORIZONS):
-        # M5a: min(2Φ(ln(1 − thr) / √(h F̄)), 1), with σ̂² for the fitted F̄.
+        # The study's reflection, min(2Φ(ln(1 − thr) / √(h F̄)), 1), with σ̂² for its forecast F̄.
         z = math.log(1 - THRESHOLD) / np.sqrt(h * sigma**2)
         study = np.minimum(2 * 0.5 * (1.0 + np.vectorize(math.erf)(z / math.sqrt(2.0))), 1.0)
         np.testing.assert_allclose(
