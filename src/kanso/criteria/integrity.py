@@ -50,7 +50,8 @@ evaluates, passes. Every annotation of a file a card loads is such a string, sin
 loader compiles it under the postponed annotations of the module that loads it, and an engine
 config's own decoders evaluate them: `parse`, `validate` and `json_schema` are denied as
 attributes (`DENIED_DECODING`), and the engine's factories, which decode a config by its
-`parse` after importing a module by a dotted path, as identifiers (`DENIED_FACTORIES`).
+`parse` after importing a module by a dotted path, as identifiers (`DENIED_FACTORIES`), with
+the `msgspec` module an engine leaf holds.
 A class that subclasses a pydantic model has its string annotations evaluated as it is
 created, so the models `kanso.nautilus.strategy` holds are denied as identifiers
 (`DENIED_MODELS`).
@@ -555,14 +556,22 @@ denied as attributes; kanso builds the config from the hypothesis, and a strateg
 as `self.config`."""
 
 DENIED_FACTORIES: Final = frozenset(
-    {"StrategyFactory", "ActorFactory", "create_strategy_from_config", "create_actor_from_config"}
+    {
+        "StrategyFactory",
+        "ActorFactory",
+        "create_strategy_from_config",
+        "create_actor_from_config",
+        "msgspec",
+    }
 )
 """The engine's factories, which `nautilus_trader.trading` hands out: `StrategyFactory`,
 `ActorFactory` (held by `nautilus_trader.trading.controller`) and a `Controller`'s
 `create_strategy_from_config` and `create_actor_from_config`. Each imports a module by the
 dotted path its importable config names and decodes the config by its class's `parse`;
 measured as `DENIED_DECODING`, each reached `os.listdir` through a `Config` field's string
-annotation."""
+annotation. With them the `msgspec` module, which the allow-list refuses to import and
+`nautilus_trader.trading.config` holds: its `convert`, `json.decode` and `structs.fields`
+each evaluated a `Config` field's string annotation to `os.listdir` the same way."""
 
 DENIED_MODELS: Final = frozenset({"FlattenFill", "OpenPeriod", "PeriodStop", "PeriodStops"})
 """The pydantic models `kanso.nautilus.strategy` holds, the records of what a period target

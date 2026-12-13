@@ -649,6 +649,17 @@ DECODING = {
         ),
         "attribute '.create_strategy_from_config' is denied",
     ),
+    **{
+        f"msgspec's {call.split('(')[0]}, held by an engine leaf": (
+            f"from nautilus_trader.trading.config import msgspec\n{call}\n",
+            "'msgspec' is a denied identifier",
+        )
+        for call in (
+            "msgspec.convert({}, Config)",
+            "msgspec.json.decode(b'{}', type=Config)",
+            "msgspec.structs.fields(Config)",
+        )
+    },
     "a controller's actor": (
         "from nautilus_trader.trading.controller import Controller, ImportableActorConfig\n"
         + _guarded(

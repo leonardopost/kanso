@@ -2333,7 +2333,8 @@ factories, which decode a config by its `parse` after importing a module by a do
 `parse`, `validate` and `json_schema` are denied as attributes, the only way to reach them, so
 a name of your own spelt the same passes; `StrategyFactory`, `ActorFactory`,
 `create_strategy_from_config` and `create_actor_from_config` as names, attributes and import
-aliases. kanso builds the config from the hypothesis; a strategy reads it as `self.config`.
+aliases, with the `msgspec` module `nautilus_trader.trading.config` holds, whose `convert`,
+`json.decode` and `structs.fields` reached `os.listdir` the same way. kanso builds the config from the hypothesis; a strategy reads it as `self.config`.
 
 pydantic evaluates the string annotations of a class that subclasses one of its models as it
 creates the class, and `kanso.nautilus.strategy` holds four, the records of what a period
