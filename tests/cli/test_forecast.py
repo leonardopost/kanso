@@ -206,6 +206,119 @@ def test_a_forecast_is_added_classified_and_its_baseline_struck(
     assert horizon["n"] == 143
 
 
+CALIBRATION: dict[str, Any] = {
+    "id": "forecast_calibration",
+    "params": {"min_p": 0.05, "max_gap": 0.1},
+}
+"""`forecast_calibration` with both its thresholds, as a file or an answer states it."""
+
+CALIBRATED = [
+    (
+        {"quantile": 0.05},
+        {"instrument": INSTRUMENT, "quantity": "log_return", "params": {"span": "day"}},
+        "skill_pinball",
+    ),
+    (
+        "probability",
+        {
+            "instrument": INSTRUMENT,
+            "quantity": "path_event",
+            "params": {"direction": "down", "threshold": 0.02},
+        },
+        "skill_brier",
+    ),
+]
+"""A quantile of tomorrow's return and the probability of a fall through two per cent, each with
+an objective whose skill rewards a forecaster that reads its own law wrongly unless its
+calibration is checked."""
+
+
+def calibrated_block(functional: Any, target: dict[str, Any]) -> dict[str, Any]:
+    """The forecast block of `FORECAST_FILE` forecasting `target`'s `functional` instead."""
+    return {**FORECAST_FILE["forecast"], "target": target, "functional": functional}
+
+
+@pytest.mark.parametrize(("functional", "target", "objective"), CALIBRATED)
+def test_a_quantile_or_a_probability_file_is_refused_without_its_calibration(
+    runner: CliRunner, sessions: Path, functional: Any, target: dict[str, Any], objective: str
+) -> None:
+    """`hyp validate` and `hyp add` refuse a whole quantile or probability file classified onto
+    its skill until it carries `forecast_calibration` with both thresholds, in its constraints
+    or the operator's `required_constraints`, and admit it once it does: the refusal
+    `required_for` makes, read end to end on a file of this workspace."""
+    integrity = {"id": "strategy_integrity", "params": {}}
+    classified = {
+        "forecast": calibrated_block(functional, target),
+        "construct": {"id": "forecast"},
+        "objective": {"id": objective, "params": {"min_delta": 0.0, "k_se": 1.0}},
+    }
+    bare = write_forecast(sessions, **classified, constraints=[integrity])
+
+    for command in ("validate", "add"):
+        refused = at(runner, sessions, "hyp", command, bare, "--json")
+        assert refused.exit_code == Exit.VALIDATION, refused.stdout
+        assert payload(refused)["error"] == (
+            f"constraints: forecast_calibration is required of a hypothesis scored on "
+            f"{objective}, whose skill rewards a forecaster that reads its own law wrongly unless "
+            "its calibration is checked"
+        )
+    half = {"id": "forecast_calibration", "params": {"min_p": 0.05}}
+    halved = write_forecast(sessions, **classified, constraints=[integrity, half])
+    refused = at(runner, sessions, "hyp", "validate", halved, "--json")
+    assert refused.exit_code == Exit.VALIDATION
+    assert "constraints.forecast_calibration.max_gap" in payload(refused)["error"]
+    for carried in (
+        write_forecast(sessions, **classified, constraints=[integrity, CALIBRATION]),
+        write_forecast(
+            sessions, **classified, constraints=[integrity], required_constraints=[CALIBRATION]
+        ),
+    ):
+        assert at(runner, sessions, "hyp", "validate", carried).exit_code == Exit.OK
+        assert at(runner, sessions, "hyp", "add", carried).exit_code == Exit.OK
+
+
+@pytest.mark.parametrize(("functional", "target", "objective"), CALIBRATED)
+def test_a_quantile_or_a_probability_is_classified_only_with_its_calibration(
+    runner: CliRunner, sessions: Path, functional: Any, target: dict[str, Any], objective: str
+) -> None:
+    """`classify` sends back an answer that scores a quantile or a probability without
+    `forecast_calibration`, so a model that never names it classifies nothing (exit 2) and the
+    file is left as it was; an answer that carries it, both thresholds set, is written."""
+    added(runner, sessions, forecast=calibrated_block(functional, target))
+    bare = {
+        **CLASSIFICATION,
+        "objective": objective,
+        "objective_params": {"min_delta": 0.0, "k_se": 1.0},
+    }
+    calibrated = {
+        **bare,
+        "constraints": [
+            *bare["constraints"],
+            {**CALIBRATION, "params": pairs(CALIBRATION["params"])},
+        ],
+    }
+    mocked.scripted(sessions, classify=[bare])
+
+    refused = at(runner, sessions, "classify", FORECAST_ID, "--json")
+
+    assert refused.exit_code == Exit.PRECONDITION
+    assert "no model answered in a usable shape" in payload(refused)["error"]
+    path = sessions / "hypotheses" / FORECAST_ID / "hypothesis.yaml"
+    assert "construct" not in yaml.safe_load(path.read_text(encoding="utf-8"))
+    mocked.scripted(sessions, classify=[bare, calibrated])
+
+    classified = at(runner, sessions, "classify", FORECAST_ID, "--json")
+
+    assert classified.exit_code == Exit.OK, classified.stdout
+    assert payload(classified)["objective"]["id"] == objective
+    written = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert [gate["id"] for gate in written["constraints"]] == [
+        "strategy_integrity",
+        "forecast_calibration",
+    ]
+    assert written["constraints"][1]["params"] == CALIBRATION["params"]
+
+
 def test_the_baseline_reads_as_the_bar_per_horizon(runner: CliRunner, sessions: Path) -> None:
     """Without `--json`, a few lines: the window, the snapshot, the panel, its holes and early
     closes, the three shas, and per horizon the strongest naive and every eligible member."""
