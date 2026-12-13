@@ -1,0 +1,6 @@
+id: expanding_quantile
+description: "The empirical tau-quantile, linearly interpolated, of every realised value known at the decision instant."
+functionals: [quantile]
+supports: [real, positive, nonnegative]
+reads: [history]
+impl: kanso.forecast.naive.expanding_quantile

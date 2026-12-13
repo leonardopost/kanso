@@ -1,0 +1,6 @@
+id: expanding_mean
+description: "The mean of every realised value known at the decision instant; for a probability, the event share smoothed as (events + 1/2) / (count + 1)."
+functionals: [mean, probability]
+supports: [real, positive, nonnegative, binary]
+reads: [history]
+impl: kanso.forecast.naive.expanding_mean

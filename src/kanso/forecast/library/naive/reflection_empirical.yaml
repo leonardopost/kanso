@@ -1,0 +1,8 @@
+id: reflection_empirical
+description: "The share of the last 500 known standardised excursions, ln(min L / X(o)) / (scale(o) sqrt(h)), at or below today's standardised border ln(1 - threshold) / (scale sqrt(h)) for a fall, and of ln(max H / X(o)) at or above ln(1 + threshold) for a rise, clipped into the range a rate smoothed over 500 counts spans."
+functionals: [probability]
+supports: [binary]
+quantities: [path_event]
+reads: [history, scale]
+window: 500
+impl: kanso.forecast.naive.reflection_empirical

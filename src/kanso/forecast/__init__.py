@@ -13,7 +13,11 @@ extension's:
 * `panel` — the decision panel a forecaster reads: the sessions and their decision instants off
   the target's calendar, every instrument placed on the target's slots by `ts_init` in the share
   basis of the panel's first session, the daily bars and signals as of each decision instant, and
-  the target's stream checked against the calendar.
+  the target's stream checked against the calendar;
+* `naive` — the naive library (`library/naive/`): the same-information forecasters every forecast
+  is scored against, each member's arithmetic, which members a target admits and which a window
+  makes eligible, and the strongest-naive rule that picks the bar per horizon after the fact under
+  the objective's own weights.
 
 Every point is placed, and every outcome stamped, by its `ts_init`: a bar's `ts_event` is read only
 to state its price in the panel's share basis and to check the calendar against the stream, and
