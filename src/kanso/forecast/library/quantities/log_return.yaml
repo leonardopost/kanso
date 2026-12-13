@@ -1,0 +1,14 @@
+id: log_return
+description: "ln(C_{t+h} / C_{t+h-1}), or ln(C_{t+h} / C_t) with span: through; with from: decision_price the base for through and for h = 1 is P_t, the last close at or before the origin's decision instant, in place of C_t."
+params:
+  span: str
+  from: str
+choices:
+  span: [day, through]
+  from: [origin_close, decision_price]
+defaults:
+  from: origin_close
+support: [real]
+partial: false
+additive: true
+impl: kanso.forecast.targets.log_return

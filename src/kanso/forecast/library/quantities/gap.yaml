@@ -1,0 +1,10 @@
+id: gap
+description: "ln(O_{t+h} / C_{t+h-1}) to the power stated: the overnight gap into session t+h, known at that session's first bar."
+params:
+  power: int
+choices:
+  power: [1, 2]
+support: [real, nonnegative]
+partial: true
+additive: false
+impl: kanso.forecast.targets.gap
