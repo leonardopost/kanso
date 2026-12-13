@@ -37,7 +37,7 @@ not the refusal are elided as `…`.*
 | `execution` | How a host's orders are worked: order types, passive or aggressive tactics, slicing — implementation shortfall. | a sleeve | relative | classification only |
 | `allocation` | Capital or risk allocation across sleeves: risk parity, regime switching, a strategy of strategies. | the portfolio | relative | classification only |
 | `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; no stage runs one yet |
-| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | a seam that no file reaches: a `forecast` block is refused at validation; never composed |
+| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | a seam, the forecast runner, which this version does not ship: classified, refused at `research begin`; never composed |
 
 Four declarations carry all of that, and each one refuses something.
 
@@ -548,9 +548,10 @@ forecast runner, which answers the forecaster at each origin in lock step with t
 It places no order, so it is **certified, never composed**: no strategy version is made of it
 and no host run is read beside it, and both entry points refuse whatever the version with `a
 forecast is certified, never composed` — composing with the remedy `kanso cert show ID`, where
-a forecast ends, and a host run with the remedy of dropping `construct.host`. No file reaches
-the construct in this version: one stating a `forecast` block is refused at validation, before
-classification (`docs/workspace.md`). A forecast's plan is offered the card and cert gates
+a forecast ends, and a host run with the remedy of dropping `construct.host`. A file stating a
+`forecast` block that validation admits (`docs/workspace.md`) is classified onto it, and
+`kanso research begin` refuses it as a construct this build classifies and cannot run, since
+the runner is its seam. A forecast's plan is offered the card and cert gates
 whose library file claims forecasts — `forecasts: also` or `forecasts: only` — beside every paper
 and live gate, as a sleeve book's is offered the ones that claim books; a trading hypothesis's
 plan is offered every card and cert gate but the `only` ones, and a plan naming a gate across
@@ -610,10 +611,12 @@ draws of 1,000 origins — 0.84 and 0.89 of it, for a forecaster removing part o
 and one adding to it, where under QLIKE it read 0.93 and 0.92 — since a first-order error does
 not carry the tails of squared losses. Neither is claimed beyond those readings.
 
-No file reaches these objectives in this version: validation refuses a `forecast` block
-(`docs/workspace.md`). `skill_pinball`, `skill_brier` and `skill_log` are refused a second time,
-at the schema, since the quantile and probability forecasts they score need
-`forecast_calibration`, which this version does not ship.
+A mean forecast validation admits (`docs/workspace.md`) is classified onto `skill_squared`,
+`skill_qlike` or `skill_poisson`, whichever the model names of those whose loss scores its
+target's support, and no card of one is struck in this version, since the forecast runner is
+not shipped. `skill_pinball`, `skill_brier` and `skill_log` are reached by no file: the schema
+refuses the quantile and probability forecasts they score, which need `forecast_calibration`,
+a gate this version does not ship.
 
 A sub-daily holding period gives few return periods and many trades, so the edge per trade
 is the estimate with a sample behind it; a day or longer gives enough return periods for a

@@ -10,6 +10,7 @@ import os
 import re
 from datetime import date
 from hashlib import sha256
+from importlib import import_module
 from typing import Any
 
 import pytest
@@ -28,6 +29,7 @@ from tests.criteria.forecasts import FORECAST_HYPOTHESIS, make_forecast_hyp
 from tests.hyp.conftest import (
     DEMO_ENTRY,
     DOCUMENT,
+    EURO_ENTRY,
     FILTER_CLASSIFICATION,
     HOST_ID,
     PERP_ENTRY,
@@ -1967,21 +1969,417 @@ def test_a_file_that_is_not_utf8_is_a_validation_failure(ws: Workspace) -> None:
 
 # -- a forecast ----------------------------------------------------------------
 
+FORECAST_TARGET: dict[str, Any] = {
+    **FORECAST_HYPOTHESIS["forecast"]["target"],
+    "instrument": "DEMO.SIM",
+}
 
-def test_a_forecast_file_is_refused_whole_saying_what_this_version_does_not_check(
-    ws: Workspace,
+FORECAST: dict[str, Any] = {
+    **FORECAST_HYPOTHESIS,
+    "universe": ["DEMO.SIM"],
+    "horizon": "11d",
+    "forecast": {
+        **FORECAST_HYPOTHESIS["forecast"],
+        "target": FORECAST_TARGET,
+        "panel": {"grid": "1m", "instruments": ["DEMO.SIM"]},
+    },
+}
+"""A mean forecast of DEMO.SIM's realised variance, named as the store names it, whose
+horizon spans the eleven calendar days from a Christmas session to the fifth after it."""
+
+CLASSIFIED_FORECAST: dict[str, Any] = {
+    "construct": {"id": "forecast", "rationale": "a forecast, scored on its answers"},
+    "objective": {"id": "skill_qlike", "params": {"min_delta": 0.002, "k_se": 1.0}},
+    "constraints": [{"id": "strategy_integrity"}],
+}
+
+
+def forecast(block: dict[str, Any] | None = None, **changes: Any) -> dict[str, Any]:
+    """The admissible forecast with these keys of its block, and these fields, replaced."""
+    return {**FORECAST, **changes, "forecast": {**FORECAST["forecast"], **(block or {})}}
+
+
+def panel(**changes: Any) -> dict[str, Any]:
+    """The forecast's panel with these keys replaced."""
+    return {**FORECAST["forecast"]["panel"], **changes}
+
+
+@pytest.fixture
+def held(ws: Workspace) -> Workspace:
+    """The workspace with its instruments keyed as the store names them, and two to refuse:
+    one under a key that is not its id, and a perpetual, whose market keeps no hours."""
+    entries = {
+        "DEMO.SIM": DEMO_ENTRY,
+        "EURO.XETR": EURO_ENTRY,
+        "LOCAL": {**DEMO_ENTRY, "nautilus_id": "LOCAL.SIM"},
+        "BTCUSDT-PERP.SIM": PERP_ENTRY,
+    }
+    ws.path("instruments.yaml").write_text(yaml.safe_dump(entries, sort_keys=False))
+    return ws
+
+
+def test_a_mean_forecast_the_workspace_answers_for_is_admissible(held: Workspace) -> None:
+    """Nothing it would hold is asked of it — no venue model, cost or risk limit — and it is
+    admissible as a draft and classified onto the forecast construct and a skill."""
+    assert accepted(held, FORECAST).forecast is not None
+    classified = accepted(held, {**FORECAST, **CLASSIFIED_FORECAST})
+
+    assert classified.construct is not None and classified.construct.id == "forecast"
+
+
+def test_a_forecast_whose_quantity_the_catalogue_does_not_hold_is_refused(
+    held: Workspace,
 ) -> None:
-    """The block parses, and nothing of it the workspace answers is checked here — its target's
-    quantity, its panel, its signals, the calendar — so the file is refused rather than admitted
-    half-checked, before any check that would ask it for risk limits, and with no remedy."""
-    failure = refused(ws, FORECAST_HYPOTHESIS)
+    failure = refused(held, forecast({"target": {**FORECAST_TARGET, "quantity": "variance"}}))
 
     assert failure.message == (
-        "forecast: this version checks a forecast only as far as the file itself answers, "
-        "not its target, panel, signals or calendar against the workspace, so it validates, "
-        "registers and classifies no forecast hypothesis"
+        "forecast.target.quantity: 'variance' is not a quantity this version computes"
     )
-    assert failure.remedy is None
+    assert failure.remedy == (
+        "name one of gap, log_return, path_event, range, realised_variance, signal"
+    )
+
+
+def test_a_forecast_whose_target_grid_is_no_whole_number_of_slots_is_refused(
+    held: Workspace,
+) -> None:
+    target = {**FORECAST_TARGET, "params": {**FORECAST_TARGET["params"], "grid": "90s"}}
+
+    failure = refused(held, forecast({"target": target}))
+
+    assert failure.message == (
+        "forecast.target.params.grid: 90s is not a whole number of the panel's 1m slots"
+    )
+    assert failure.remedy == "state a grid that is a whole multiple of forecast.panel.grid"
+
+
+def test_a_mean_of_a_binary_target_is_refused(held: Workspace) -> None:
+    """Only a probability scores a binary target, and nothing else admits one."""
+    target = {
+        "instrument": "DEMO.SIM",
+        "quantity": "path_event",
+        "params": {"direction": "down", "threshold": 0.1},
+    }
+
+    failure = refused(held, forecast({"target": target}))
+
+    assert failure.message == "forecast.functional: no loss scores a mean of a binary target"
+    assert failure.remedy == "state functional: probability"
+
+
+def test_a_target_no_objective_of_the_toolbox_scores_is_refused(
+    held: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(import_module("kanso.hyp.validate"), "forecast_objectives", lambda: {})
+
+    failure = refused(held, FORECAST)
+
+    assert failure.message == (
+        "forecast.functional: no objective of the toolbox scores a mean of a positive target"
+    )
+    assert failure.remedy == "forecast another target, or state another functional"
+
+
+def test_an_instrument_the_block_names_outside_the_universe_is_refused(held: Workspace) -> None:
+    failure = refused(held, forecast({"panel": panel(daily=["EURO.XETR"])}))
+
+    assert failure.message == (
+        "forecast.panel.daily.EURO.XETR: not in the universe, and a forecast reads only the "
+        "universe's instruments"
+    )
+    assert failure.remedy == "add EURO.XETR to universe, or drop it from the forecast block"
+
+
+def test_an_instrument_named_by_a_key_that_resolves_to_another_id_is_refused(
+    held: Workspace,
+) -> None:
+    """The panel reads the store by the instrument's own id, which `LOCAL` is not."""
+    doc = forecast(
+        {
+            "target": {**FORECAST_TARGET, "instrument": "LOCAL"},
+            "panel": panel(instruments=["LOCAL"]),
+        },
+        universe=["LOCAL"],
+    )
+
+    failure = refused(held, doc)
+
+    assert failure.message == (
+        "forecast.panel.instruments.LOCAL: resolves to LOCAL.SIM, and the panel reads the store "
+        "under an instrument's own id"
+    )
+    assert failure.remedy == (
+        "name LOCAL.SIM in universe and in the forecast block, as the store does"
+    )
+
+
+def test_a_panel_grid_that_is_no_whole_number_of_the_bars_read_is_refused(
+    held: Workspace,
+) -> None:
+    failure = refused(held, forecast(resolution="2m"))
+
+    assert (
+        failure.message
+        == "forecast.panel.grid: 1m is not a whole number of the 2m bars the panel reads"
+    )
+    assert failure.remedy == (
+        "state a grid that is a whole multiple of resolution 2m, or a resolution that divides "
+        "the grid"
+    )
+
+
+def test_a_market_type_named_as_a_signal_is_refused(held: Workspace) -> None:
+    failure = refused(held, forecast({"panel": panel(signals=["quote"])}))
+
+    assert failure.message == (
+        "forecast.panel.signals: quote is a market type, and a signal is a custom series read "
+        "as of each decision"
+    )
+    assert failure.remedy == (
+        "drop quote from forecast.panel.signals: the panel reads the market as bars of its "
+        "instruments"
+    )
+
+
+def test_a_signal_no_type_the_workspace_registers_is_refused(held: Workspace) -> None:
+    failure = refused(held, forecast({"panel": panel(signals=["breadth_daily"])}))
+
+    assert failure.message == (
+        "forecast.panel.signals: breadth_daily is not a data type this workspace registers"
+    )
+    assert failure.remedy == (
+        "name a custom type the workspace registers, or install the extension that registers it"
+    )
+
+
+def test_a_signal_the_data_requirements_do_not_name_is_refused(held: Workspace) -> None:
+    """`funding` is a custom type every workspace registers, so it may be a signal."""
+    assert (
+        accepted(
+            held,
+            forecast({"panel": panel(signals=["funding"])}, data_requirements=["bar", "funding"]),
+        ).forecast
+        is not None
+    )
+
+    failure = refused(held, forecast({"panel": panel(signals=["funding"])}))
+
+    assert failure.message == (
+        "data_requirements: funding is not required, and a forecast's panel reads its "
+        "instruments' bars and the custom types of its signals"
+    )
+    assert failure.remedy == "add funding to data_requirements"
+
+
+def test_a_market_with_no_hours_on_file_is_refused(held: Workspace) -> None:
+    doc = forecast(
+        {
+            "target": {**FORECAST_TARGET, "instrument": "BTCUSDT-PERP.SIM"},
+            "panel": panel(instruments=["BTCUSDT-PERP.SIM"]),
+        },
+        universe=["BTCUSDT-PERP.SIM"],
+    )
+
+    failure = refused(held, doc)
+
+    assert failure.message == (
+        "forecast.target.instrument: kanso holds no calendar with session hours for "
+        "BTCUSDT-PERP.SIM's market, so no session of it has a close to decide before"
+    )
+    assert failure.remedy == "forecast an instrument of a market kanso holds hours for: a US equity"
+
+
+def test_windows_past_the_span_the_calendar_holds_are_refused(held: Workspace) -> None:
+    """The forward window is open and never read, so a certification window to the
+    calendar's last day is admissible and one past it is not."""
+    windows = {
+        **FORECAST["windows"],
+        "certification": {"start": "2025-03-03", "end": "2027-09-07"},
+        "forward": {"start": "2027-09-08"},
+    }
+
+    failure = refused(held, forecast(windows=windows))
+
+    assert failure.message == (
+        "windows: 2022-01-03..2027-09-07 reaches past 2003-09-10..2027-09-06, the span the "
+        "calendar of DEMO.SIM holds its closures and early closes for, and a close is never "
+        "guessed"
+    )
+    assert failure.remedy == (
+        "declare research and certification windows inside 2003-09-10..2027-09-06"
+    )
+
+
+def test_a_warmup_reaching_past_the_calendar_s_first_day_is_refused(held: Workspace) -> None:
+    windows = {**FORECAST["windows"], "research": {"start": "2005-06-01", "end": "2024-12-31"}}
+
+    failure = refused(held, forecast(windows=windows, warmup={"sessions": 600}))
+
+    assert failure.message == (
+        "warmup: 600 session(s) before 2005-06-01 reach past 2003-09-10, the first day the "
+        "calendar holds closures and early closes for; it holds 434 before the research window"
+    )
+    assert failure.remedy == (
+        "start windows.research later, so 600 sessions of the calendar lie before it"
+    )
+
+
+def test_a_grid_that_does_not_divide_a_full_session_is_refused(held: Workspace) -> None:
+    """511 warmup sessions open on 2019-12-23, a full day, the first session the span holds."""
+    target = {**FORECAST_TARGET, "params": {**FORECAST_TARGET["params"], "grid": "1h"}}
+    doc = forecast(
+        {"target": target, "panel": panel(grid="1h"), "decision": {"before_close": "1h"}},
+        warmup={"sessions": 511},
+    )
+
+    failure = refused(held, doc)
+
+    assert failure.message == (
+        "forecast.panel.grid: 1h does not divide the session of 2019-12-23, 390 minutes long, "
+        "so its close would fall inside a slot"
+    )
+    assert failure.remedy == (
+        "state a grid that divides every session the windows hold, e.g. 30m, which divides a "
+        "full day's 6h30 and an early close's 3h30"
+    )
+
+
+def test_a_grid_that_divides_a_full_session_and_not_an_early_close_is_refused(
+    held: Workspace,
+) -> None:
+    """Thirteen minutes divide a full day's 390 and not an early close's 210; the first early
+    close of the span the warmup and both windows hold, 2019-12-24, is the one named."""
+    target = {**FORECAST_TARGET, "params": {**FORECAST_TARGET["params"], "grid": "13m"}}
+    doc = forecast(
+        {"target": target, "panel": panel(grid="13m"), "decision": {"before_close": "13m"}}
+    )
+
+    failure = refused(held, doc)
+
+    assert failure.message == (
+        "forecast.panel.grid: 13m does not divide the session of 2019-12-24, 210 minutes "
+        "long, so its close would fall inside a slot"
+    )
+
+
+def test_a_decision_lead_as_long_as_an_early_close_is_refused(held: Workspace) -> None:
+    target = {**FORECAST_TARGET, "params": {**FORECAST_TARGET["params"], "grid": "30m"}}
+    doc = forecast(
+        {"target": target, "panel": panel(grid="30m"), "decision": {"before_close": "210m"}}
+    )
+
+    failure = refused(held, doc)
+
+    assert failure.message == (
+        "forecast.decision.before_close: 210m decides at or before the open of the session "
+        "of 2019-12-24, 210 minutes long"
+    )
+    assert (
+        failure.remedy == "state a before_close shorter than the shortest session the windows hold"
+    )
+
+
+def test_a_horizon_shorter_than_the_calendar_days_its_deepest_outcome_spans_is_refused(
+    held: Workspace,
+) -> None:
+    """Five sessions from the Friday before Christmas 2022 read through 2023-01-03, the first
+    of the windows' longest stretches."""
+    failure = refused(held, forecast(horizon="1w"))
+
+    assert failure.message == (
+        "horizon: 1w is shorter than the 11 calendar days from the session of 2022-12-23 to "
+        "the session 5 later, 2023-01-03, which an origin's deepest outcome reads, so the "
+        "embargo it sets would not cover it"
+    )
+    assert failure.remedy == "set horizon to 11d or more"
+
+
+def test_windows_too_short_for_the_deepest_horizon_set_no_span_to_reach(
+    held: Workspace,
+) -> None:
+    """Five sessions a window cannot score from leave the horizon nothing to span; the
+    reference refuses a window that scores no origin, where it is struck."""
+    windows = {
+        "research": {"start": "2024-01-02", "end": "2024-01-08"},
+        "certification": {"start": "2024-03-04", "end": "2024-03-08"},
+        "forward": {"start": "2024-03-11"},
+    }
+
+    assert accepted(held, forecast(windows=windows, horizon="1d")).horizon == "1d"
+
+
+def registered(ws: Workspace, doc: dict[str, Any]) -> None:
+    """Register a forecast the workspace admits, as `kanso hyp add` does."""
+    with StateStore(ws.path("state.db")) as store:
+        store.migrate()
+        hyp.add(ws, store, write_hypothesis(ws, doc))
+
+
+def test_a_second_forecast_of_one_target_must_derive_from_the_first(held: Workspace) -> None:
+    """One question is one priced search: the later file names the earlier, and the earlier,
+    re-pinned, is joined to it as its descendant's ancestor."""
+    registered(held, FORECAST)
+
+    failure = refused(held, {**FORECAST, "id": "rv_again"})
+
+    assert failure.message == (
+        "forecast: rv_forecast is registered forecasting the same target, and derived_from "
+        "does not join it to this one, so one question would be searched twice and each "
+        "search priced alone"
+    )
+    assert failure.remedy == "add rv_forecast to derived_from"
+    registered(held, {**FORECAST, "id": "rv_again", "derived_from": ["rv_forecast"]})
+    registered(held, {**FORECAST, "title": "Re-pinned"})
+    assert accepted(held, forecast({"horizons": [1, 2, 3]}, id="rv_three")).id == "rv_three"
+
+
+def test_a_family_s_size_is_one_number_and_holds_its_registered_members(
+    held: Workspace,
+) -> None:
+    family = {"id": "rv_week", "size": 2}
+    registered(held, forecast({"family": family}))
+
+    failure = refused(
+        held, forecast({"family": {**family, "size": 3}, "horizons": [1]}, id="rv_one")
+    )
+
+    assert failure.message == (
+        "forecast.family.size: 3, and rv_forecast declares family rv_week with size 2; a "
+        "family's size is one number, the divisor every member's hold-out test reads"
+    )
+    assert failure.remedy == "state size 2, as rv_forecast does"
+    registered(held, forecast({"family": family, "horizons": [1]}, id="rv_one"))
+
+    failure = refused(held, forecast({"family": family, "horizons": [1, 2]}, id="rv_two"))
+
+    assert failure.message == (
+        "forecast.family: rv_week declares 2 members, and rv_forecast, rv_one and this file "
+        "would make 3 registered"
+    )
+    assert (
+        failure.remedy == "name another family id: a family's size is fixed by its members' files"
+    )
+
+
+def test_a_pinned_forecast_this_version_cannot_read_is_compared_with_nothing(
+    held: Workspace,
+) -> None:
+    """A pin whose block no longer parses states no forecast, and one whose target no longer
+    resolves forecasts no target a file could repeat; neither refuses another file."""
+    registered(held, forecast(id="rv_gone"))
+    registered(held, forecast({"horizons": [1, 2]}, id="rv_odd"))
+    with StateStore(held.path("state.db")) as store:
+        for hyp_id, block in (
+            ("rv_gone", {"target": "nothing"}),
+            ("rv_odd", {**FORECAST["forecast"], "target": {**FORECAST_TARGET, "quantity": "nope"}}),
+        ):
+            source = yaml.safe_dump({**forecast(id=hyp_id), "forecast": block}).encode()
+            store.connection.execute(
+                "UPDATE hypotheses SET hypothesis_sha = ? WHERE hyp_id = ?",
+                (store.put_blob(source), hyp_id),
+            )
+
+    assert accepted(held, FORECAST).id == "rv_forecast"
 
 
 @pytest.mark.parametrize("where", ["required_constraints", "constraints"])
@@ -1990,8 +2388,7 @@ def test_a_forecast_s_constraints_name_only_gates_that_claim_a_forecast(
 ) -> None:
     """A card gate whose library file does not claim forecasts judges trades, fills or
     holdings a forecaster has none of, so neither list may hold a forecast to one; a gate that
-    claims them is checked as any other. Asked of the constraints themselves, since the file is
-    refused before them in this version."""
+    claims them is checked as any other. Asked of the constraints themselves."""
     forecast = make_forecast_hyp()
     named = [
         ConstraintRef(id="strategy_integrity"),

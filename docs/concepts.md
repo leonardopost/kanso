@@ -3938,8 +3938,8 @@ subject travels with the files even where `state.db` does not.
 The search correction is one gate per objective. `deflated_contribution` is the
 multiple-testing control for a run scored on a contribution, `deflated_edge` for one scored on
 a per-trade edge, `deflated_sharpe` for one scored on a Sharpe, and `deflated_skill` for a
-forecast scored on a skill — which no file reaches in this version, since validation refuses a
-`forecast` block (`docs/workspace.md`) — each skipping on the others: the
+forecast scored on a skill — which no certificate reaches in this version, since no card of a
+forecast is struck (`docs/constructs.md`) — each skipping on the others: the
 research estimate — in basis points per period or per trade, the annualised Sharpe, or the
 share of the strongest naive's loss a forecast removes — over the error its card carried, held against the best the search behind it throws up when none of
 its trials has an edge, reported as a probability (`dsr` under `deflated_sharpe`) and held to
