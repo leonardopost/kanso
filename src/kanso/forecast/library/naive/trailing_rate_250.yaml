@@ -1,0 +1,9 @@
+id: trailing_rate_250
+description: "The event share over origins s from t-250 to t-h-1 whose outcome is known at the decision instant, defined where at least 50 are, smoothed as (events + 1/2) / (count + 1)."
+functionals: [probability]
+supports: [binary]
+reads: [history]
+window: 250
+params:
+  minimum: 50
+impl: kanso.forecast.naive.trailing_rate
