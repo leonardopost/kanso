@@ -23,6 +23,7 @@ from kanso.criteria.integrity import (
     DENIED_EVALUATION,
     DENIED_FACTORIES,
     DENIED_HISTORY,
+    DENIED_MODELS,
     DENIED_MODULES,
     DENIED_NUMPY_FILE,
     DENIED_SCHEDULE,
@@ -660,6 +661,44 @@ def test_every_config_decoder_is_refused_as_an_attribute_and_left_as_a_name(name
     (problem,) = scan(f"x = self.config.{name}")
     assert f"attribute '.{name}' is denied, because it decodes a config through msgspec" in problem
     assert scan(f"{name} = 1\ndef {name}(held): return held") == []
+
+
+@pytest.mark.parametrize("name", sorted(DENIED_MODELS))
+def test_a_held_model_subclassed_evaluates_its_string_annotation_and_is_refused(name: str) -> None:
+    """Measured first: pydantic evaluates a model subclass's string annotation as the class is
+    created, and each model `kanso.nautilus.strategy` holds reached `os.listdir` that way with
+    no problem from the scan. Each is refused now, by name and as an attribute."""
+    from kanso.nautilus.backtest import _module
+
+    source = (
+        f"from kanso.nautilus.strategy import {name}\n"
+        "SEEN = []\n"
+        f"class Probe({name}):\n"
+        f"    probe: {'SEEN.append(' + REACH_OS + ') or int'!r} = 1\n"
+    )
+    module = _module(source.encode(), "sleeve")
+
+    assert os.listdir in module.SEEN
+    assert any(
+        f"'{name}' is a denied identifier, used as an imported name, because it is a pydantic "
+        "model" in problem
+        for problem in scan(source)
+    )
+    assert scan(f"x = harness.{name}")
+
+
+def test_every_pydantic_model_the_harness_module_holds_is_denied() -> None:
+    """Read off the installed module, so a model the harness comes to hold is denied with it."""
+    from pydantic import BaseModel
+
+    import kanso.nautilus.strategy as harness
+
+    held = {
+        name
+        for name, value in vars(harness).items()
+        if isinstance(value, type) and issubclass(value, BaseModel)
+    }
+    assert held == DENIED_MODELS
 
 
 def test_the_program_template_names_only_what_the_scan_refuses_as_evaluating_a_string() -> None:
@@ -1590,6 +1629,14 @@ def test_what_an_allowed_import_hands_out_is_refused_when_it_is_out_of_reach(sou
 
 
 UNDENIED_EVALUATION = {
+    "a held model's class read off an instance": (
+        "from kanso.nautilus.strategy import _Stopped\n"
+        "SEEN = []\n"
+        "HELD = type(_Stopped(1, 2, 1.0, 0.5, 1, 'rth', 2.0).record())\n"
+        "class Probe(HELD):\n"
+        f"    probe: {'SEEN.append(' + REACH_OS + ') or int'!r} = 1\n"
+        "REACHED = SEEN[0]\n"
+    ),
     "inspect's signature through dataclasses": (
         "from dataclasses import inspect\n"
         "def probe(x): pass\n"
@@ -1613,12 +1660,12 @@ UNDENIED_EVALUATION = {
 
 
 @pytest.mark.parametrize("body", UNDENIED_EVALUATION.values(), ids=UNDENIED_EVALUATION.keys())
-def test_a_string_annotation_evaluated_through_a_module_an_allowed_leaf_holds_reaches_os(
+def test_a_string_annotation_evaluated_by_what_the_scan_does_not_follow_reaches_os(
     body: str,
 ) -> None:
     """What the docstring lists among the spellings the scan does not follow is measured, not
-    supposed: each evaluates a string annotation through a module an allowed leaf holds,
-    naming nothing denied, and reaches `os.listdir`."""
+    supposed: each evaluates a string annotation through a module an allowed leaf holds, or
+    a model's class read off an instance, naming nothing denied, and reaches `os.listdir`."""
     from kanso.nautilus.backtest import _module
 
     assert _module(body.encode(), "sleeve").REACHED is os.listdir
@@ -1636,9 +1683,10 @@ def test_a_string_annotation_evaluated_through_a_module_an_allowed_leaf_holds_re
 def test_a_string_annotation_evaluated_by_what_holds_no_denied_name_is_refused(
     source: str,
 ) -> None:
-    """These evaluate a string annotation and pass the scan today: two through a module an
-    allowed leaf holds, and on Python 3.14 a forward reference's `evaluate`, which shares its
-    name with the hook a modifier's author writes."""
+    """These evaluate a string annotation and pass the scan today: one through a model's class
+    read off an instance, two through a module an allowed leaf holds, and on Python 3.14 a
+    forward reference's `evaluate`, which shares its name with the hook a modifier's author
+    writes."""
     assert scan(source) != []
 
 

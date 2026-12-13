@@ -51,6 +51,9 @@ loader compiles it under the postponed annotations of the module that loads it, 
 config's own decoders evaluate them: `parse`, `validate` and `json_schema` are denied as
 attributes (`DENIED_DECODING`), and the engine's factories, which decode a config by its
 `parse` after importing a module by a dotted path, as identifiers (`DENIED_FACTORIES`).
+A class that subclasses a pydantic model has its string annotations evaluated as it is
+created, so the models `kanso.nautilus.strategy` holds are denied as identifiers
+(`DENIED_MODELS`).
 
 Two attribute sets are refused for reasons that are about corporate actions rather than
 about capability, and both carry the reason in the refusal, because a discarded card whose
@@ -166,6 +169,9 @@ what the rules above refuse when it is spelt directly:
   annotation is evaluated by what holds no denied name — `inspect.signature(f,
   eval_str=True)`, and the `register` of a `functools.singledispatch` that `typing.functools`
   reaches, which evaluates the annotation of the function it is handed;
+* a class read off an instance: `type(record)` of a period target's record, which a held
+  helper builds — `_Stopped(…).record()` — is the `PeriodStop` model under no name the scan
+  denies, and a class that subclasses it has its string annotations evaluated;
 * on Python 3.14, a forward reference's `evaluate`, which evaluates its string as `_evaluate`
   does and is not denied because a modifier's author writes a hook of that name: a forward
   reference a generic holds — `typing.List["…"].__args__[0]` — reaches it without naming
@@ -547,6 +553,16 @@ dotted path its importable config names and decodes the config by its class's `p
 measured as `DENIED_DECODING`, each reached `os.listdir` through a `Config` field's string
 annotation."""
 
+DENIED_MODELS: Final = frozenset({"FlattenFill", "OpenPeriod", "PeriodStop", "PeriodStops"})
+"""The pydantic models `kanso.nautilus.strategy` holds, the records of what a period target
+stopped. pydantic evaluates every string annotation of a class that subclasses a model as it
+creates the class. Measured with pydantic 2.13.5, loaded as a card's child loads a strategy:
+`class Probe(PeriodStop)` with a string annotation evaluated it to `os.listdir`, and so did a
+subclass of each of the other three, with no problem from the scan. A strategy reads none of
+them by name. Of the 751 classes measured the same way — every class an allowed import or a
+submodule of one holds, numpy's top level alone among numpy's — these four were the only ones
+that evaluate a subclass's string annotation."""
+
 WHY_DECODING: Final = (
     "it decodes a config through msgspec, which evaluates each string annotation of the class "
     "as code in globals whose builtins reach os, and a factory imports a module by a dotted "
@@ -572,6 +588,12 @@ WHY_EVALUATION: Final = (
     "it evaluates a string as code — a string annotation, or any string a forward reference is "
     "built from — in globals whose builtins reach os; write an annotation as an expression, "
     "and read the type you mean where you wrote it"
+)
+
+WHY_MODELS: Final = (
+    "it is a pydantic model, which evaluates each string annotation of a class that "
+    "subclasses it as code in globals whose builtins reach os; a period target's records are "
+    "kanso's to keep, and a strategy reads none of them by name"
 )
 
 WHY_DEPTH: Final = (
@@ -620,6 +642,7 @@ WHY: Final = {
     **dict.fromkeys(DENIED_EVENTS, WHY_EVENTS),
     **dict.fromkeys(DENIED_EVALUATION, WHY_EVALUATION),
     **dict.fromkeys(DENIED_DECODING | DENIED_FACTORIES, WHY_DECODING),
+    **dict.fromkeys(DENIED_MODELS, WHY_MODELS),
 }
 """Why each denial that carries a reason exists, said in the refusal so a proposer can act on it."""
 
@@ -630,6 +653,7 @@ DENIED_IDENTIFIERS: Final = (
     | DENIED_NUMPY_FILE
     | DENIED_EVALUATION
     | DENIED_FACTORIES
+    | DENIED_MODELS
 )
 """Refused as a name, an attribute or an import alias alike."""
 

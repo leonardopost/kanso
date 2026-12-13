@@ -2333,6 +2333,11 @@ factories, which decode a config by its `parse` after importing a module by a do
 a name of your own spelt the same passes; `StrategyFactory`, `ActorFactory`,
 `create_strategy_from_config` and `create_actor_from_config` as names, attributes and import
 aliases. kanso builds the config from the hypothesis; a strategy reads it as `self.config`.
+pydantic evaluates the string annotations of a class that subclasses one of its models as it
+creates the class, and `kanso.nautilus.strategy` holds four, the records of what a period
+target stopped: `FlattenFill`, `OpenPeriod`, `PeriodStop` and `PeriodStops` are denied as
+names, attributes and import aliases. Of the 751 classes the allowed imports hold, measured
+the same way, they were the only four.
 
 Two further denials are about corporate actions rather than about capability, both are
 listed in the same gate's output, and both name their reason there so a proposer can act on
@@ -2426,7 +2431,9 @@ nothing the gate denies: `inspect.signature(f, eval_str=True)`, and the `registe
 `functools.singledispatch` reached as `typing.functools`. On Python 3.14 a forward reference's
 `evaluate` evaluates its string as `_evaluate` does, and is not denied, because a modifier's
 author writes a hook of that name; a forward reference a generic holds,
-`typing.List["…"].__args__[0]`, reaches it without naming `ForwardRef`. A dotted read off an imported module is not followed:
+`typing.List["…"].__args__[0]`, reaches it without naming `ForwardRef`. Nor does it see a
+model's class read off an instance: `type(record)` of a period target's record, which a helper
+`kanso.nautilus.strategy` holds builds, is `PeriodStop` under no name the gate denies. A dotted read off an imported module is not followed:
 `import nautilus_trader.model` binds the package `nautilus_trader`, through which
 `nautilus_trader.execution` reads a package the allow-list refuses, and
 `nautilus_trader.persistence.catalog` the engine's data catalog, which the engine has imported
