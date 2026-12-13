@@ -1,0 +1,565 @@
+"""A forecast's calibration reading, on samples with known answers and on seeded simulated
+windows.
+
+What is under test first is the arithmetic: each functional's identification function, its
+`z` at the declared lag and its relative gap; Holm's step-down, by hand; the fail rule, which
+needs a horizon both rejected and material; the event floor, which counts the rarer outcome; a
+reading that skipped every horizon, which fails; and the readings reported and never judged.
+
+Then the rates, on seeded windows at the size the design reads: how often the reading fails a
+calibrated forecaster whose horizons overlap, at 3,265 origins, and how often it passes one
+miscalibrated by twice its `max_gap`; and that a calibrated mean of a positive target is not
+refused as the sample grows, which a log-scale test would refuse. Each rate is held to the count
+the suite measured at its seed, within three of its draws' errors, so a change that moves one
+moves what the documentation states.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import erfc, sqrt
+from statistics import NormalDist
+from typing import Any
+
+import numpy as np
+import pytest
+
+from kanso.criteria.calibration import (
+    EVENT_FLOOR,
+    Decile,
+    holm,
+    mincer_zarnowitz,
+    reading,
+    recalibration,
+    reliability,
+)
+from kanso.criteria.quantities import long_run_factor, mean, variance
+from kanso.errors import ValidationError
+from tests.criteria.test_reality import ladder
+
+_NORMAL = NormalDist()
+
+# --- Holm -------------------------------------------------------------------------------------
+
+
+def test_holm_steps_down_from_the_smallest_p() -> None:
+    """At 0.05 over four horizons the smallest p is held to 0.0125, the next to 0.0167, the next
+    to 0.025: 0.001 and 0.012 are rejected and 0.04 is not — though it is under 0.05 — so 0.3 is
+    not either; three ps of 0.02 are each under 0.05 and none is under 0.0167, so none is; ties
+    at a bound are rejected in the order given; and an empty family rejects nothing."""
+    assert holm([0.001, 0.04, 0.012, 0.3], 0.05) == (True, False, True, False)
+    assert holm([0.04, 0.001, 0.02], 0.05) == (True, True, True)
+    assert holm([0.02, 0.02, 0.02], 0.05) == (False, False, False)
+    assert holm([0.0125] * 4, 0.05) == (True, True, True, True)
+    assert holm([0.5, 0.0125, 0.0125, 0.0125], 0.05) == (False, True, True, True)
+    assert holm([], 0.05) == ()
+
+
+# --- the reading, by hand ---------------------------------------------------------------------
+
+
+def by_hand(v: Any, lag: int) -> tuple[float, float]:
+    """`z` and its two-sided `p` for an identification series `v` at `lag`, written out."""
+    values = [float(x) for x in v]
+    z = mean(values) / sqrt(variance(values) * long_run_factor(values, (lag,)) / len(values))
+    return z, erfc(abs(z) / sqrt(2))
+
+
+def test_each_functional_is_read_by_its_identification_and_its_gap() -> None:
+    """A mean on real support reads `y − f` over the mean absolute outcome, a mean on positive
+    support `y/f − 1` as it is, a quantile `1{y < f} − τ` over the lesser of τ and its complement,
+    and a probability `y − p` over the lesser of the event rate and its complement; each `z` is
+    the mean over its error at the declared lag, and each `p` two-sided."""
+    rng = np.random.default_rng(1)
+    y = rng.standard_normal((400, 2)) + 1.0
+    f = np.full((400, 2), 0.9)
+    real = reading(y, f, (1, 2), "mean", "real", None, 6, 0.05, 0.1)
+    for at, horizon in enumerate(real.horizons):
+        v = y[:, at] - f[:, at]
+        assert (horizon.horizon, horizon.origins) == ((1, 2)[at], 400)
+        assert horizon.mean == pytest.approx(v.mean(), rel=1e-12)
+        assert (horizon.z, horizon.p) == pytest.approx(by_hand(v, 6), rel=1e-12)
+        assert horizon.gap == pytest.approx(abs(v.mean()) / np.abs(y[:, at]).mean(), rel=1e-12)
+        assert horizon.rarer is None and horizon.skipped is None and horizon.outside == 0
+
+    y = np.exp(rng.standard_normal((400, 1)) * 0.5)
+    f = np.full((400, 1), 1.2)
+    (positive,) = reading(y, f, (3,), "mean", "positive", None, 4, 0.05, 0.1).horizons
+    v = y[:, 0] / 1.2 - 1.0
+    assert (positive.z, positive.p) == pytest.approx(by_hand(v, 4), rel=1e-12)
+    assert positive.gap == pytest.approx(abs(v.mean()), rel=1e-12)
+
+    y = rng.standard_normal((400, 1))
+    f = np.full((400, 1), -1.5)
+    (quantile,) = reading(y, f, (1,), "quantile", "real", 0.95, 4, 0.05, 0.1).horizons
+    hits = int((y[:, 0] < -1.5).sum())
+    v = (y[:, 0] < -1.5) - 0.95
+    assert quantile.rarer == min(hits, 400 - hits)
+    assert (quantile.z, quantile.p) == pytest.approx(by_hand(v, 4), rel=1e-12)
+    assert quantile.gap == pytest.approx(abs(v.mean()) / 0.05, rel=1e-12)
+
+    y = (rng.random((400, 1)) < 0.8).astype(float)
+    f = np.full((400, 1), 0.7)
+    (probability,) = reading(y, f, (1,), "probability", "binary", None, 4, 0.05, 0.1).horizons
+    events = int(y.sum())
+    assert probability.rarer == 400 - events
+    assert (probability.z, probability.p) == pytest.approx(by_hand(y[:, 0] - 0.7, 4), rel=1e-12)
+    assert probability.gap == pytest.approx(abs(events / 400 - 0.7) / (1 - events / 400))
+
+
+def test_an_identification_that_does_not_vary_reads_a_certain_answer() -> None:
+    """A forecast equal to its outcome everywhere reads `z` nought and `p` one; one off it by a
+    constant reads an infinite `z` and `p` nought; and outcomes that are all nought give the gap of
+    a mean on real support nought where the forecast is right and infinity where it is not."""
+    y = np.zeros((50, 1))
+    (exact,) = reading(y, y, (1,), "mean", "real", None, 4, 0.05, 0.1).horizons
+    assert (exact.z, exact.p, exact.gap) == (0.0, 1.0, 0.0)
+    off = reading(y, y + 0.5, (1,), "mean", "real", None, 4, 0.05, 0.1)
+    assert (off.horizons[0].z, off.horizons[0].p, off.horizons[0].gap) == (
+        -float("inf"),
+        0.0,
+        float("inf"),
+    )
+    assert not off.passed
+
+
+def test_a_horizon_fails_only_where_it_is_rejected_and_its_gap_is_material() -> None:
+    """A forecast 0.2 under outcomes near ten is rejected at any level, with a gap of 0.02, and
+    passes under a `max_gap` of 0.05; outcomes alternating 3 and −1 against a forecast of nought
+    have a gap of 0.5 and a `p` of 0.13 over ten origins, and pass; and a forecast of a positive
+    mean 1.3 times under its outcomes is rejected with a gap of 0.3, and fails, the reason naming
+    the horizon, its p and its gap."""
+    y = np.random.default_rng(2).standard_normal((200, 1)) + 10.0
+    immaterial = reading(y, y - 0.2, (1,), "mean", "real", None, 4, 0.05, 0.05)
+    assert immaterial.horizons[0].rejected and not immaterial.horizons[0].failed
+    assert immaterial.horizons[0].gap == pytest.approx(0.2 / np.abs(y).mean())
+    assert immaterial.passed
+    y = np.asarray([[3.0], [-1.0]] * 5)
+    unread = reading(y, np.zeros_like(y), (2,), "mean", "real", None, 2, 0.05, 0.05)
+    assert unread.horizons[0].gap == 0.5 and unread.horizons[0].p == pytest.approx(0.134, abs=1e-3)
+    assert not unread.horizons[0].rejected and unread.passed
+    y = np.exp(np.random.default_rng(3).standard_normal((200, 1)) * 0.3)
+    failing = reading(y, y / 1.3, (4,), "mean", "positive", None, 4, 0.05, 0.05)
+    (horizon,) = failing.horizons
+    assert horizon.rejected and horizon.failed and not failing.passed
+    assert horizon.gap == pytest.approx(0.3)
+    assert (
+        failing.reason
+        == "horizon 4: rejected under Holm at 0.05 (p 0) with a relative gap of 0.3, above 0.05"
+    )
+
+
+def a_quantile_window(hits: int, origins: int = 200) -> tuple[Any, Any]:
+    """`origins` outcomes 0, 1, 2, … against a forecast `hits` above the first, so exactly `hits`
+    outcomes fall under it."""
+    y = np.arange(origins, dtype=np.float64)[:, None]
+    return y, np.full_like(y, hits - 0.5)
+
+
+def test_the_event_floor_counts_the_rarer_outcome() -> None:
+    """A quantile horizon is skipped with fewer than fifteen of the rarer of its hits and its
+    misses — the misses at τ 0.95, the hits at τ 0.05 — and a probability horizon with fewer
+    than fifteen of the rarer of its events and non-events; at fifteen each is judged. A skipped
+    horizon names itself and the count, passes, and is no member of Holm's family."""
+    assert EVENT_FLOOR == 15
+    for hits, tau, rarer in ((186, 0.95, 14), (185, 0.95, 15), (14, 0.05, 14), (15, 0.05, 15)):
+        y, f = a_quantile_window(hits)
+        (horizon,) = reading(y, f, (3,), "quantile", "real", tau, 4, 0.05, 0.1).horizons
+        assert horizon.rarer == rarer
+        assert (horizon.skipped is None) == (rarer >= EVENT_FLOOR)
+    (skipped,) = reading(
+        *a_quantile_window(186), (3,), "quantile", "real", 0.95, 4, 0.05, 0.1
+    ).horizons
+    assert (
+        skipped.skipped
+        == "horizon 3: 14 of the rarer of its hits and misses, under the floor of 15"
+    )
+    for events, rarer in ((14, 14), (186, 14), (15, 15), (185, 15)):
+        y = (np.arange(200) < events).astype(np.float64)[:, None]
+        (horizon,) = reading(
+            y, np.full_like(y, 0.5), (2,), "probability", "binary", None, 4, 0.05, 0.1
+        ).horizons
+        assert horizon.rarer == rarer
+        assert horizon.skipped == (
+            None
+            if rarer >= EVENT_FLOOR
+            else f"horizon 2: {rarer} of the rarer of its events and non-events, under the floor "
+            "of 15"
+        )
+
+
+def test_a_skipped_horizon_passes_and_holm_judges_the_rest_alone() -> None:
+    """Beside a skipped horizon whose forecast is far off, a horizon whose `z` is 2.1 at lag
+    nought, so whose `p` lies between half the level and the level, is rejected — Holm's family
+    is the one horizon judged — and fails, its gap being material; the skipped horizon is neither
+    rejected nor failed."""
+    y = (np.random.default_rng(4).random((3000, 1)) < 0.1).astype(np.float64)
+    judged = np.full_like(y, y.mean() - 2.1 * y.std(ddof=1) / sqrt(3000))
+    rare = (np.arange(3000) < 10).astype(np.float64)[:, None]
+    found = reading(
+        np.hstack([y, rare]),
+        np.hstack([judged, np.full_like(rare, 0.9)]),
+        (1, 2),
+        "probability",
+        "binary",
+        None,
+        0,
+        0.05,
+        0.01,
+    )
+    first, second = found.horizons
+    assert 0.025 < first.p < 0.05 and first.rejected and first.failed
+    assert second.skipped is not None and second.p < 1e-6
+    assert not second.rejected and not second.failed
+    assert not found.passed and found.reason.startswith("horizon 1: rejected under Holm at 0.05")
+
+
+def test_a_reading_that_skipped_every_horizon_fails() -> None:
+    """A required reading that judged nothing does not pass: every horizon's rarer outcome under
+    the floor, the reading fails and names each skip."""
+    y, f = a_quantile_window(3)
+    found = reading(
+        np.hstack([y, y]), np.hstack([f, f]), (1, 5), "quantile", "real", 0.05, 4, 0.05, 0.1
+    )
+    assert [horizon.skipped is not None for horizon in found.horizons] == [True, True]
+    assert not found.passed
+    assert found.reason == (
+        "every horizon was skipped, and a reading that judged nothing does not pass: "
+        "horizon 1: 3 of the rarer of its hits and misses, under the floor of 15; "
+        "horizon 5: 3 of the rarer of its hits and misses, under the floor of 15"
+    )
+    passing = reading(
+        np.hstack([y, y + 100.0]),
+        np.hstack([f, np.full_like(f, 150.0)]),
+        (1, 5),
+        "quantile",
+        "real",
+        0.25,
+        4,
+        0.05,
+        0.1,
+    )
+    assert passing.passed and passing.reason == (
+        "no horizon's calibration was rejected under Holm at 0.05 with a relative gap above 0.1; "
+        "horizon 1: 3 of the rarer of its hits and misses, under the floor of 15"
+    )
+
+
+def test_a_forecast_at_or_below_zero_of_a_positive_mean_fails_its_horizon() -> None:
+    """A mean on positive support is above nought, so a forecast at or below it identifies no
+    mean of it: its horizon fails, reads no test, and is no member of Holm's family; a mean on
+    real support reads a forecast of any sign."""
+    y = np.exp(np.random.default_rng(5).standard_normal((100, 2)))
+    f = y.copy()
+    f[:3, 1] = [0.0, -1.0, -2.0]
+    found = reading(y, f, (1, 2), "mean", "nonnegative", None, 4, 0.05, 0.1)
+    kept, outside = found.horizons
+    assert kept.p == 1.0 and not kept.failed
+    assert outside.outside == 3 and outside.failed and not outside.rejected
+    assert (outside.mean, outside.z, outside.p, outside.gap) == (None, None, None, None)
+    assert not found.passed
+    assert found.reason == (
+        "horizon 2: 3 forecast(s) at or below zero, which identify no mean of a target on "
+        "positive support"
+    )
+    assert reading(y, f, (1, 2), "mean", "real", None, 4, 0.05, 0.1).horizons[1].outside == 0
+
+
+def test_a_reading_refuses_arrays_it_cannot_read() -> None:
+    """Outcomes and forecasts are origins by horizons, one column a horizon, at least one
+    origin, and finite."""
+    y = np.ones((10, 2))
+    for outcomes, forecasts, horizons in (
+        (y, y, (1,)),
+        (y, y[:, :1], (1, 2)),
+        (y[:, 0], y[:, 0], (1,)),
+        (y[:0], y[:0], (1, 2)),
+    ):
+        with pytest.raises(ValidationError, match="calibration reads origins by horizons"):
+            reading(outcomes, forecasts, horizons, "mean", "real", None, 4, 0.05, 0.1)
+    with pytest.raises(ValidationError, match="finite outcomes and forecasts only"):
+        reading(
+            y, np.where(np.eye(10, 2) > 0, np.nan, y), (1, 2), "mean", "real", None, 4, 0.05, 0.1
+        )
+
+
+# --- the readings reported and never judged --------------------------------------------------
+
+
+def test_the_mincer_zarnowitz_regression_is_read_in_levels() -> None:
+    """Outcomes on a line `2 + 3f` read intercept 2 and slope 3; a forecast that does not vary
+    has no regression."""
+    f = np.linspace(0.0, 1.0, 11)
+    assert mincer_zarnowitz(2.0 + 3.0 * f, f) == pytest.approx((2.0, 3.0))
+    assert mincer_zarnowitz(f, np.ones(11)) is None
+
+
+def test_the_reliability_table_groups_origins_by_the_forecast_s_rank() -> None:
+    """Twenty-five origins fall in ten groups of three and two by the forecast's rank, ties in
+    origin order, each group's mean forecast beside its mean outcome — its share of hits for a
+    quantile — and seven origins in seven groups."""
+    f = np.asarray([5.0 - i % 5 for i in range(25)])
+    y = np.arange(25, dtype=np.float64)
+    table = reliability(y, f, "mean")
+    assert [group.origins for group in table] == [3] * 5 + [2] * 5
+    order = np.argsort(f, kind="stable")
+    assert table[0] == Decile(3, 1.0, float(y[order[:3]].mean()))
+    assert table[-1] == Decile(2, 5.0, float(y[order[-2:]].mean()))
+    hits = reliability(y, np.full(25, 12.5), "quantile")
+    assert [group.observed for group in hits] == [1.0] * 4 + [1 / 3] + [0.0] * 5
+    assert len(reliability(y[:7], f[:7], "probability")) == 7
+
+
+def test_the_logistic_recalibration_finds_the_slope_it_was_drawn_with() -> None:
+    """Outcomes drawn at log-odds `0.3 + 0.5 logit(p)` over 200,000 origins read an intercept
+    near 0.3 and a slope near 0.5, and outcomes drawn at the forecast read near nought and one.
+    No fit exists, and none is reported, where the log-odds separate the events, where there is
+    no event, where every origin is one, where a forecast is 0 or 1, or where the forecast does
+    not vary."""
+    rng = np.random.default_rng(6)
+    p = rng.uniform(0.05, 0.95, 200_000)
+    odds = np.log(p / (1 - p))
+    drawn = (rng.random(200_000) < 1 / (1 + np.exp(-(0.3 + 0.5 * odds)))).astype(np.float64)
+    assert recalibration(drawn, p) == pytest.approx((0.3, 0.5), abs=0.02)
+    honest = (rng.random(200_000) < p).astype(np.float64)
+    assert recalibration(honest, p) == pytest.approx((0.0, 1.0), abs=0.02)
+    few = p[:200]
+    assert recalibration((few > 0.5).astype(np.float64), few) is None
+    assert recalibration(np.zeros(200), few) is None
+    assert recalibration(np.ones(200), few) is None
+    assert recalibration(honest[:3], [0.0, 0.5, 0.7]) is None
+    assert recalibration(honest[:3], [1.0, 0.5, 0.7]) is None
+    assert recalibration(honest[:200], np.full(200, 0.3)) is None
+
+
+def test_the_descriptive_readings_are_reported_and_never_judged() -> None:
+    """A mean forecast that is the outcome's mean plus noise of its own is calibrated, with a
+    Mincer–Zarnowitz slope near nought, and passes; a probability forecast twice as extreme as
+    the truth, calibrated on average, has a recalibration slope near a half and passes. Each
+    reading carries its descriptive readings — a quantile's no regression and no recalibration,
+    a mean's no recalibration — and the table."""
+    rng = np.random.default_rng(7)
+    y = rng.standard_normal((5_000, 1)) + 3.0
+    f = 3.0 + rng.standard_normal((5_000, 1))
+    found = reading(y, f, (1,), "mean", "real", None, 4, 0.05, 0.01)
+    (horizon,) = found.horizons
+    assert found.passed and horizon.mincer_zarnowitz is not None
+    assert abs(horizon.mincer_zarnowitz[1]) < 0.05
+    assert horizon.recalibration is None and len(horizon.reliability) == 10
+    truth = rng.uniform(-1.5, 1.5, (20_000, 1))
+    events = (rng.random((20_000, 1)) < 1 / (1 + np.exp(-truth))).astype(np.float64)
+    extreme = 1 / (1 + np.exp(-2.0 * truth))
+    found = reading(events, extreme, (1,), "probability", "binary", None, 4, 0.05, 0.1)
+    (horizon,) = found.horizons
+    assert found.passed and horizon.recalibration is not None
+    assert horizon.recalibration[1] == pytest.approx(0.5, abs=0.05)
+    assert horizon.mincer_zarnowitz is not None
+    (quantile,) = reading(
+        *a_quantile_window(20), (1,), "quantile", "real", 0.1, 4, 0.05, 0.1
+    ).horizons
+    assert quantile.mincer_zarnowitz is None and quantile.recalibration is None
+
+
+# --- the rates: calibration at 3,265 origins --------------------------------------------------
+
+
+TAU = 0.05
+"""The quantile level the simulated quantile forecasters report."""
+
+RATE = 0.1
+"""The share of origins whose event the simulated probability forecasters forecast."""
+
+
+@dataclass(frozen=True)
+class Window:
+    """One design of forecaster over `origins` scored origins at horizons one to `deepest`: the
+    functional it reports — a mean of a positive target, a quantile at `TAU` or the probability of
+    an event at `RATE` — whether it is informed, how far the latent its targets are read off
+    persists (`phi`), and the relative gap it is miscalibrated by (`distort`)."""
+
+    functional: str
+    informed: bool = True
+    phi: float = 0.9
+    distort: float = 0.0
+    origins: int = 3265
+    deepest: int = 5
+
+
+def windows(rng: np.random.Generator, design: Window, count: int) -> tuple[Any, Any]:
+    """`count` windows of `design`'s outcomes and forecasts, windows by origins by horizons.
+
+    A latent persists as a Gaussian AR(1) at `phi` of variance one, and the outcome at origin `t`
+    and horizon `h` is read off `X = x_(t+1) + … + x_(t+h)`, of variance `v_h`, so each origin's
+    horizons overlap the next origins' — a positive mean target `exp(0.9 X / √v_h)`, lognormal;
+    a quantile target `X / √v_h`; the event `X / √v_h ≤ Φ⁻¹(RATE)`. An informed forecaster knows
+    `x_t` and reports the functional of `X`'s law given it — normal, of mean `x_t Σ_j φ^j` and the
+    rest of the variance — so its identification function is the noise of the `h` sessions to
+    come, overlapping across `h − 1` origins and no more. An uninformed one reports the functional
+    of `X`'s whole law: calibrated as well, its identification function persists as the latent
+    does. Miscalibrated by `distort`, a forecaster's mean is that share under, its quantile's
+    level that share over, and its probability that share under the true one, so the relative
+    gap of each is `distort`."""
+    sessions = design.origins + design.deepest
+    x = np.empty((count, sessions))
+    shocks = rng.standard_normal((count, sessions))
+    x[:, 0] = shocks[:, 0]
+    for session in range(1, sessions):
+        x[:, session] = (
+            design.phi * x[:, session - 1] + sqrt(1 - design.phi**2) * shocks[:, session]
+        )
+    summed = np.concatenate([np.zeros((count, 1)), np.cumsum(x, axis=1)], axis=1)
+    t = np.arange(design.origins)
+    shape = (count, design.origins, design.deepest)
+    outcomes, forecasts = np.empty(shape), np.empty(shape)
+    for at, h in enumerate(range(1, design.deepest + 1)):
+        moved = summed[:, t + h + 1] - summed[:, t + 1]
+        whole = h + 2 * sum((h - lag) * design.phi**lag for lag in range(1, h))
+        loading = sum(design.phi**lag for lag in range(1, h + 1))
+        centre = x[:, t] * loading if design.informed else np.zeros((count, design.origins))
+        spread = sqrt(whole - loading**2) if design.informed else sqrt(whole)
+        if design.functional == "mean":
+            scale = 0.9 / sqrt(whole)
+            outcomes[..., at] = np.exp(scale * moved)
+            truth = np.exp(scale * centre + (scale * spread) ** 2 / 2)
+            forecasts[..., at] = truth / (1 + design.distort)
+        elif design.functional == "quantile":
+            outcomes[..., at] = moved / sqrt(whole)
+            level = _NORMAL.inv_cdf(TAU * (1 + design.distort))
+            forecasts[..., at] = (centre + spread * level) / sqrt(whole)
+        else:
+            bar = _NORMAL.inv_cdf(RATE) * sqrt(whole)
+            outcomes[..., at] = (moved <= bar).astype(np.float64)
+            scaled = ((centre - bar) / (spread * sqrt(2))).ravel().tolist()
+            truth = 0.5 * np.asarray([erfc(value) for value in scaled]).reshape(centre.shape)
+            forecasts[..., at] = truth * (1 - design.distort)
+    return outcomes, forecasts
+
+
+def failures(design: Window, count: int, seed: int, max_gap: float) -> tuple[int, int]:
+    """How many of `count` seeded windows of `design` the reading fails at `min_p` 0.05 under
+    `max_gap`, read at the lag a deepest horizon of five gives 3,265 origins — ten, twice the
+    deepest horizon, above the customary eight — and how many it fails at 0.01."""
+    rng = np.random.default_rng(seed)
+    support = {"mean": "positive", "quantile": "real", "probability": "binary"}[design.functional]
+    tau = TAU if design.functional == "quantile" else None
+    horizons = tuple(range(1, design.deepest + 1))
+    at_five = at_one = 0
+    for start in range(0, count, 100):
+        outcomes, forecasts = windows(rng, design, min(100, count - start))
+        for y, f in zip(outcomes, forecasts, strict=True):
+            found = reading(y, f, horizons, design.functional, support, tau, 10, 0.05, max_gap)  # type: ignore[arg-type]
+            at_five += not found.passed
+            p = [horizon.p for horizon in found.horizons if horizon.p is not None]
+            at_one += max_gap == 0.0 and any(holm(p, 0.01))
+    return at_five, at_one
+
+
+def near(count: int, stated: int, searches: int) -> bool:
+    """Whether `count` of `searches` is within three of its draws' errors of the `stated` count the
+    suite measured at its seed — the error at the stated rate, and never under one count — so a
+    count moves off what the documentation states only where the arithmetic moved."""
+    rate = stated / searches
+    return abs(count - stated) <= max(3 * sqrt(searches * rate * (1 - rate)), 1.0)
+
+
+OVERLAPPING = {
+    Window("mean"): (26, 6),
+    Window("quantile"): (49, 15),
+    Window("probability"): (38, 17),
+}
+"""Informed forecasters at 3,265 origins and horizons one to five, the latent persisting at 0.9,
+whose identification functions overlap across the horizons and persist no further: how many of
+1,000 windows each the reading failed at `min_p` 0.05 and 0.01, `max_gap` nought, at seeds 0, 1
+and 2."""
+
+OVERLAPPING_WINDOWS = 1_000
+
+
+def test_the_reading_fails_a_calibrated_forecaster_whose_horizons_overlap_about_min_p() -> None:
+    """Holm at `min_p` over five horizons whose identification functions overlap, each read at
+    lag ten, fails a calibrated forecaster at about `min_p`: 2.6%, 4.9% and 3.8% of windows at
+    0.05 for a mean of a positive target, a five per cent quantile and a probability, and 0.6%,
+    1.5% and 1.7% at 0.01. With `max_gap` nought nothing but the test stands between such a
+    forecaster and a failure, so this is the rate the gate's `min_p` bounds."""
+    for index, (design, stated) in enumerate(OVERLAPPING.items()):
+        found = failures(design, OVERLAPPING_WINDOWS, seed=index, max_gap=0.0)
+        assert all(
+            near(count, expected, OVERLAPPING_WINDOWS)
+            for count, expected in zip(found, stated, strict=True)
+        ), (design, found)
+        assert found[0] <= 0.05 * OVERLAPPING_WINDOWS + 3 * sqrt(0.05 * 0.95 * OVERLAPPING_WINDOWS)
+
+
+PERSISTING = {
+    Window("mean", informed=False, phi=0.5): (12, 5),
+    Window("quantile", informed=False, phi=0.5): (22, 6),
+    Window("probability", informed=False, phi=0.5): (13, 2),
+    Window("mean", informed=False, phi=0.9): (29, 19),
+    Window("quantile", informed=False, phi=0.9): (41, 24),
+    Window("probability", informed=False, phi=0.9): (45, 26),
+}
+"""Uninformed forecasters, calibrated as well, whose identification functions persist as the
+latent does, at 0.5 and at 0.9: how many of 400 windows each the reading failed at `min_p` 0.05
+and 0.01, `max_gap` nought, at seeds 3 to 8."""
+
+PERSISTING_WINDOWS = 400
+
+
+def test_where_a_calibrated_forecaster_s_errors_persist_the_reading_fails_it_as_stated() -> None:
+    """The bound holds only as far as lag ten carries the persistence: with the latent at 0.5,
+    3.0%, 5.5% and 3.3% of windows failed at 0.05, and at 0.9 — past what a Bartlett window at
+    lag ten recovers — 7.2%, 10.3% and 11.3%, and 4.8%, 6.0% and 6.5% at 0.01."""
+    for index, (design, stated) in enumerate(PERSISTING.items(), start=3):
+        found = failures(design, PERSISTING_WINDOWS, seed=index, max_gap=0.0)
+        assert all(
+            near(count, expected, PERSISTING_WINDOWS)
+            for count, expected in zip(found, stated, strict=True)
+        ), (design, found)
+
+
+MISCALIBRATED = {
+    Window("mean", distort=0.2): 0,
+    Window("quantile", distort=0.2): 189,
+    Window("probability", distort=0.2): 20,
+}
+"""Informed forecasters miscalibrated by a relative gap of 0.2 — twice a `max_gap` of 0.1 — at
+3,265 origins: how many of 400 windows each the reading passed at `min_p` 0.05, at seeds 20, 21
+and 22."""
+
+
+def test_a_forecaster_miscalibrated_by_twice_max_gap_passes_as_often_as_stated() -> None:
+    """The power `max_gap` trades: at `min_p` 0.05 and `max_gap` 0.1, a forecaster whose mean is
+    a sixth under a positive target's, whose five per cent quantile is hit six per cent of the
+    time, or whose probability is a fifth under the truth passes 0%, 47% and 5% of windows. A
+    five per cent quantile's identification function is an indicator of a rare outcome, and a
+    gap of a fifth of five per cent moves its mean by a hundredth over a spread of 0.24."""
+    for index, (design, stated) in enumerate(MISCALIBRATED.items(), start=20):
+        passed = (
+            PERSISTING_WINDOWS - failures(design, PERSISTING_WINDOWS, seed=index, max_gap=0.1)[0]
+        )
+        assert near(passed, stated, PERSISTING_WINDOWS), (design, passed)
+
+
+def test_a_calibrated_mean_of_a_positive_target_is_not_refused_as_the_sample_grows() -> None:
+    """Jensen's inequality, as a regression: a forecast of one of an outcome `exp(0.1 g −
+    0.005)`, `g` standard normal, is its mean, and the reading — at the ladder's first lag for one
+    horizon, 4, 6, 11 and 18 — refuses it in at most six of forty windows at each of 100, 1,000,
+    10,000 and 100,000 origins (5, 3, 3 and 2 at this seed); the log of the same outcome has mean
+    −0.005, so a test of the log of `y/f`, the one a log-scale Mincer–Zarnowitz regression makes,
+    refuses the same forecaster more often as the sample grows (6, 12, 40 and 40), and every time
+    from 10,000 origins."""
+    rng = np.random.default_rng(14)
+    refused_by_log = []
+    for origins_n in (100, 1_000, 10_000, 100_000):
+        lag = ladder(origins_n, 1)[0]
+        refused = by_log = 0
+        for _ in range(40):
+            y = np.exp(0.1 * rng.standard_normal((origins_n, 1)) - 0.005)
+            found = reading(y, np.ones_like(y), (1,), "mean", "positive", None, lag, 0.05, 0.0)
+            refused += not found.passed
+            by_log += by_hand(np.log(y[:, 0]), lag)[1] <= 0.05
+        assert refused <= 6, (origins_n, refused)
+        refused_by_log.append(by_log)
+    assert [ladder(n, 1)[0] for n in (100, 1_000, 10_000, 100_000)] == [4, 6, 11, 18]
+    assert refused_by_log == sorted(refused_by_log) and refused_by_log[2:] == [40, 40]
+    assert refused_by_log[0] < 20, refused_by_log
