@@ -20,6 +20,8 @@ import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
+from importlib import import_module
 from math import ceil, floor, sqrt
 from statistics import NormalDist, variance
 from typing import Any
@@ -27,13 +29,16 @@ from typing import Any
 import numpy as np
 import pytest
 
-from kanso.criteria.context import TrialSeries
+from kanso.criteria import skill as skill_objectives
+from kanso.criteria.context import ForecastReading, TrialSeries
 from kanso.criteria.gates import (
     deflated_contribution,
     deflated_sharpe,
     expected_maximum,
     robust_variance,
 )
+from kanso.criteria.gates import forecast as forecast_gates
+from kanso.criteria.gates.forecast import deflated_skill
 from kanso.criteria.objectives import REGISTRY
 from kanso.criteria.quantities import variances_of_means
 from kanso.criteria.reality import (
@@ -53,10 +58,13 @@ from kanso.criteria.reality import (
     seed_of,
     stationary,
 )
-from kanso.criteria.run import CardRun, midnight_ns
+from kanso.criteria.run import CardRun, ForecastRun, midnight_ns
 from kanso.errors import ValidationError
 from kanso.forecast.losses import LOSSES
+from kanso.forecast.reference import Reference
 from tests.criteria.builders import START, at, build_run, context, make_hyp, trade
+from tests.criteria.forecasts import a_reference, make_forecast_hyp
+from tests.criteria.forecasts import a_run as answered
 
 # --- the objective's arithmetic ------------------------------------------------------------
 
@@ -359,24 +367,6 @@ def test_a_check_refuses_a_block_it_could_not_draw_a_null_from() -> None:
 # --- a forecast's skill ---------------------------------------------------------------------
 
 
-def ladder(periods: int, deepest: int) -> tuple[int, ...]:
-    """The lags a forecast's error is read at over `periods` scored origins whose deepest
-    horizon is `deepest` sessions: the larger of the customary lag and twice the deepest
-    horizon, the larger of that horizon and four more and the cube root of the origins, and the
-    root of the origins, each at most a quarter of them — 10, 15 and 58 over 3,265 origins at a
-    deepest horizon of five, 10, 9 and 14 over 189. Written out, as the rule a forecast's caller
-    is to set a grid's lags by."""
-    customary = floor(4 * (periods / 100) ** (2 / 9))
-    return tuple(
-        min(periods // 4, lag)
-        for lag in (
-            max(customary, 2 * deepest),
-            max(deepest + 4, ceil(periods ** (1 / 3))),
-            ceil(sqrt(periods)),
-        )
-    )
-
-
 T4_FIVE_PERCENT = -2.131846786326649 / sqrt(2.0)
 """The five per cent quantile of a Student's t of four degrees of freedom scaled to spread one."""
 
@@ -511,59 +501,83 @@ def a_reading(rng: np.random.Generator, cell: Forecast) -> tuple[Any, Any, Any, 
     return outcome[target], forecast(naive), forecasts, tau
 
 
-def skill_of(
-    y: Any, naive: Any, forecasts: Any, loss: str, tau: float | None, grid: Layout
-) -> tuple[Any, Any, Any]:
-    """Each forecaster's skill, its first-order influence and its linearised atom, written out.
+@dataclass(frozen=True)
+class Scored:
+    """One reading of a forecast search as the product scores it: the reference the trials'
+    answers are scored against, their runs, each trial's skill and error and its linearised
+    atom (`kanso.criteria.skill`), on the reference's grid read at the ladder of lags."""
 
-    Every origin weighs `1 / (F · n_k)` for the `n_k` origins of its fold. At each horizon the
-    baseline is the library member whose weighted loss is least on the window, ties to the
-    first, and `c_h` its weighted loss; `d` is the baseline's loss less the forecaster's, `S_h`
-    its weighted sum over `c_h`, and the skill the mean of `S_h` over the horizons. The
-    influence is `u_t = (1/m) Σ_h (d_th − S_h · L(y, b)_th) / c_h`, which the weights sum to
-    nought, and the atom is `a = skill + u`."""
-    scoring = LOSSES[loss]
-    counts = np.asarray(grid.counts, dtype=np.float64)
-    weights = 1.0 / (len(counts) * counts[np.asarray(grid.folds)])
-    theirs = scoring(y[None], naive, tau)
-    chosen = np.einsum("t,kth->kh", weights, theirs).argmin(axis=0)
-    baseline = theirs[chosen, :, np.arange(y.shape[1])].T
-    scale = weights @ baseline
-    d = baseline[None] - scoring(y[None], forecasts, tau)
-    each = np.einsum("t,jth->jh", weights, d) / scale
-    influence = ((d - each[:, None, :] * baseline[None]) / scale).mean(axis=-1)
-    skill = each.mean(axis=-1)
-    return skill, influence, skill[:, None] + influence
+    reference: Reference
+    runs: tuple[ForecastRun, ...]
+    skill: np.ndarray
+    error: np.ndarray
+    atoms: np.ndarray
+    grid: Layout
+
+
+SKILLS_BY_LOSS = {found.loss: found for found in skill_objectives.REGISTRY.values()}
+"""The skill objective of each loss."""
+
+
+def scored(cell: Forecast, y: Any, naive: Any, forecasts: Any, tau: float | None) -> Scored:
+    """A reading of `cell`'s search scored as a forecast is scored: the library's answers
+    struck into a reference after the fact (`naive.strongest`, `fold_weights`), each trial's
+    answers a run against it, its skill and error the objective's, its atom `skill.atoms`."""
+    reference = a_reference(
+        y,
+        {f"m{index}": member for index, member in enumerate(naive)},
+        loss=cell.loss,
+        tau=tau,
+        folds=cell.folds,
+        short=cell.short,
+    )
+    runs = tuple(answered(reference, answers) for answers in forecasts)
+    grid = skill_objectives.grid(runs[0], cell.folds)
+    assert grid is not None
+    objective = SKILLS_BY_LOSS[cell.loss]
+    computed = np.asarray([objective.compute(run, reference) for run in runs])
+    found = [skill_objectives.atoms(run, reference, grid) for run in runs]
+    assert all(row is not None for row in found)
+    return Scored(
+        reference,
+        runs,
+        computed[:, 0],
+        computed[:, 1],
+        np.vstack([row for row in found if row is not None]),
+        grid,
+    )
 
 
 def a_forecast_grid(cell: Forecast) -> Layout:
-    """`cell`'s grid of origins, read at its ladder of lags."""
+    """`cell`'s grid of origins, read at its ladder of lags (`skill.ladder`)."""
     grid = layout(origins(cell.periods, cell.folds, cell.short), cell.folds)
     assert grid is not None
-    return replace(grid, lags=ladder(cell.periods, cell.deepest))
+    return replace(grid, lags=skill_objectives.ladder(cell.periods, cell.deepest))
 
 
-@pytest.mark.parametrize("loss", ["qlike", "squared", "pinball", "brier", "log"])
+@pytest.mark.parametrize("loss", sorted(LOSSES))
 def test_a_resample_reads_a_forecast_s_skill_as_its_computation_does(loss: str) -> None:
-    """On the identity resample, the skill statistic on each trial's linearised atom is its
-    skill, the weighted mean of its per-horizon shares, and its error is the computation's —
-    the variance of the influence times its long-run factor at the worst of the ladder, over
-    each fold's count, `sqrt(Σ_k s² λ / n_k) / F` — on folds of 89, 36, 89 and 86 origins, the
-    baseline chosen after the fact from a library of four."""
+    """On the identity resample, the skill statistic on each trial's linearised atom is the
+    skill objective's computation — the skill, the mean of its per-horizon shares, and its
+    error, the variance of the influence times its long-run factor at the worst of the ladder,
+    over each fold's count, `sqrt(Σ_k s² λ / n_k) / F` — on folds of 89, 36, 89 and 86 origins,
+    the baseline chosen after the fact from a library of four."""
     cell = Forecast(loss, library=4, periods=300, short=0.6, trials=6)
-    grid = a_forecast_grid(cell)
-    assert grid.counts == (89, 36, 89, 86) and grid.lags == (10, 9, 18)
     y, naive, forecasts, tau = a_reading(np.random.default_rng(11), cell)
-    skill, influence, atom = skill_of(y, naive, forecasts, loss, tau, grid)
-    counts = np.asarray(grid.counts, dtype=np.float64)
-    weights = 1.0 / (len(counts) * counts[np.asarray(grid.folds)])
+    read = scored(cell, y, naive, forecasts, tau)
+    assert read.grid.counts == (89, 36, 89, 86) and read.grid.lags == (10, 9, 18)
+    assert read.grid == a_forecast_grid(cell), "a forecast's grid is a card's, at the ladder"
+    weights = read.reference.weights[read.reference.scored]
+    influence = read.atoms - read.skill[:, None]
     assert np.abs(influence @ weights).max() < 1e-12, "the weights sum the influence to nought"
 
-    estimate, error = measure("skill", atom[:, None, :], None, grid)
+    estimate, error = measure("skill", read.atoms[:, None, :], None, read.grid)
 
-    assert estimate.tolist() == pytest.approx(skill.tolist(), rel=1e-12, abs=1e-12)
+    assert estimate.tolist() == pytest.approx(read.skill.tolist(), rel=1e-12, abs=1e-12)
+    assert error.tolist() == pytest.approx(read.error.tolist(), rel=1e-12)
     expected = [
-        sqrt(sum(variances_of_means(row.tolist(), grid.counts, grid.lags))) / len(counts)
+        sqrt(sum(variances_of_means(row.tolist(), read.grid.counts, read.grid.lags)))
+        / len(read.grid.counts)
         for row in influence
     ]
     assert error.tolist() == pytest.approx(expected, rel=1e-12)
@@ -927,26 +941,16 @@ def gate_passes(
     stored: int,
     seed: int,
     resamples: int,
-    blocks: Sequence[int | None] = (None,),
-    subject_grid: Layout | None = None,
 ) -> tuple[bool, bool]:
     """Whether the correction passes the best of a search at 0.95, and whether it judged by
     the reality check rather than the fallback, decided as the gate decides it: every trial of
     `series` a draw of the search, `stored` of them — the best among them — the rows the store
-    kept and the rest priced by their count; the reality check, or, where the rows' windows
-    hold too few independent periods or cannot price the rest, the expected maximum of the
-    search from the spread of every trial's estimate (`variance` for a Sharpe,
-    `robust_variance` else).
-
-    The check is drawn at each of `blocks` — the cube root of the periods where one is `None`
-    — and judges by the smallest of their probabilities, any block it cannot draw sending the
-    search to the expected maximum; and the subject's t is its estimate over its error on
-    `subject_grid`, the grid itself where none is named, as the card reads it. That block rule
-    is the one a forecast's deflation gate is to draw its ladder of blocks by, written out
-    here: no gate draws a ladder of blocks yet, so the suite holds the rule, not the gate."""
+    kept and the rest priced by their count; the reality check at blocks of the cube root of
+    the periods, or, where the rows' windows hold too few independent periods or cannot price
+    the rest, the expected maximum of the search from the spread of every trial's estimate
+    (`variance` for a Sharpe, `robust_variance` else). A forecast's search is judged by the
+    gate itself (`skill_passes`)."""
     estimates, errors = measure(statistic, series, None, grid)
-    if subject_grid is not None:
-        errors = measure(statistic, series, None, subject_grid)[1]
     best = int(np.argmax(estimates))
     if not errors[best] > 0:
         return False, False
@@ -960,24 +964,20 @@ def gate_passes(
 
     if unstored and stored < UNSTORED_ROWS:
         return expected()
-    probabilities = []
-    for block in blocks:
-        found = reality_check(
-            statistic,
-            series[order[:stored]],
-            None,
-            grid,
-            float(estimates[best] / errors[best]),
-            unstored,
-            0.95,
-            seed=seed if block is None else seed * 64 + block,
-            resamples=resamples,
-            block=block,
-        )
-        if found.effective < EFFECTIVE or (unstored and found.tail < TAIL):
-            return expected()
-        probabilities.append(found.probability)
-    return min(probabilities) >= 0.95, True
+    found = reality_check(
+        statistic,
+        series[order[:stored]],
+        None,
+        grid,
+        float(estimates[best] / errors[best]),
+        unstored,
+        0.95,
+        seed=seed,
+        resamples=resamples,
+    )
+    if found.effective < EFFECTIVE or (unstored and found.tail < TAIL):
+        return expected()
+    return found.probability >= 0.95, True
 
 
 @dataclass(frozen=True)
@@ -1023,31 +1023,65 @@ def passes(cell: Cell, searches: int, seed: int) -> tuple[int, int]:
 
 
 def skill_passes(cell: Forecast, searches: int, seed: int) -> tuple[int, int]:
-    """How many of `searches` seeded searches of null forecasters shaped as `cell` a deflation
-    of the skill passes, and how many of them the reality check judged rather than the
-    fallback: each search's linearised atoms on its grid, the best by skill its subject."""
+    """How many of `searches` seeded searches of null forecasters shaped as `cell` the
+    product's `deflated_skill` passes at 0.95, and how many of them it judged by the reality
+    check rather than the fallback: each search's answers scored against its reference, its
+    best by skill the subject, every trial a draw and `stored` of them — the best among them —
+    the rows the store kept, read at `resamples` per block.
+
+    A cell departing from the product says so and is read through the product's own seams:
+    `blocks` other than the ladder's multiples (`forecast.MULTIPLES`), a null read at the
+    customary lag (`laddered`, the rows' grid), or a subject whose error is read there
+    (`subject_laddered`, `skill.ladder`)."""
     rng = np.random.default_rng(seed)
-    laddered = a_forecast_grid(cell)
-    customary = replace(laddered, lags=())
-    grid = laddered if cell.laddered else customary
-    cube = block_length(cell.periods)
-    blocks = [min(cell.periods // 4, multiple * cube) for multiple in cell.blocks]
+    hyp = make_forecast_hyp(
+        objective={"id": SKILLS_BY_LOSS[cell.loss].id, "params": {"min_delta": 0.0, "k_se": 1.0}}
+    )
+    toolbox = import_module("kanso.criteria.gates")
     hits = resampled = 0
-    for search in range(searches):
-        y, naive, forecasts, tau = a_reading(rng, cell)
-        atom = skill_of(y, naive, forecasts, cell.loss, tau, grid)[2]
-        passed, by_rows = gate_passes(
-            "skill",
-            atom[:, None, :],
-            grid,
-            stored=cell.stored or cell.trials,
-            seed=search,
-            resamples=cell.resamples,
-            blocks=blocks,
-            subject_grid=laddered if cell.subject_laddered else customary,
-        )
-        hits += passed
-        resampled += by_rows
+    with pytest.MonkeyPatch.context() as patch:
+        if cell.resamples != toolbox.RESAMPLES:
+            patch.setattr(toolbox, "RESAMPLES", cell.resamples)
+            patch.setattr(
+                toolbox, "reality_check", partial(reality_check, resamples=cell.resamples)
+            )
+        patch.setattr(forecast_gates, "MULTIPLES", cell.blocks)
+        for search in range(searches):
+            y, naive, forecasts, tau = a_reading(rng, cell)
+            with pytest.MonkeyPatch.context() as laddering:
+                read = scored(cell, y, naive, forecasts, tau)
+                rows = read.grid if cell.laddered else replace(read.grid, lags=())
+                if not cell.subject_laddered:
+                    laddering.setattr(skill_objectives, "ladder", lambda _periods, _deepest: ())
+                best = int(np.argmax(read.skill))
+                order = [best, *(row for row in range(cell.trials) if row != best)]
+                kept = order[: cell.stored or cell.trials]
+                series = TrialSeries(
+                    statistic=skill_objectives.STATISTIC,
+                    own=read.atoms[kept][:, None, :],
+                    against=None,
+                    layout=rows,
+                    subject=0,
+                    keys=tuple(f"{seed}:{search}:{row}" for row in kept),
+                    covered=len(kept),
+                    excluded={},
+                )
+                result = deflated_skill.evaluate(
+                    context(
+                        read.runs[best].card(),
+                        hyp=hyp,
+                        construct="forecast",
+                        stage="cert",
+                        params={"min_probability": 0.95},
+                        research_folds=cell.folds,
+                        research_forecast=ForecastReading(read.runs[best], read.reference),
+                        trial_metrics=tuple(read.skill.tolist()),
+                        trials=cell.trials,
+                        trial_series=lambda _folds, held=series: held,
+                    )
+                )
+            hits += bool(result.passed)
+            resampled += result.evidence["method"] == "reality_check"
     return hits, resampled
 
 
@@ -1279,8 +1313,8 @@ def test_where_errors_outlast_the_customary_lag_the_ladder_holds_the_level() -> 
     itself — not within three errors of it, as the cells above may — and the same searches
     deflated at the customary lag, the grid and the subject alike, pass over it: so the suite
     fails where the ladder stops reaching an error, or where a deflation reads it short. At
-    seed 3 they passed 29 and 71 of 1,000; one check at the cube root's blocks alone passed 31
-    and 72 of them, so the blocks move the rate little."""
+    seed 3, through the gate, they passed 29 and 73 of 1,000; one check at the cube root's blocks
+    alone passed 31 and 76 of them, so the blocks move the rate little."""
     count, resampled = skill_passes(LADDER_HOLDS, LADDER_SEARCHES, seed=3)
     short, _ = skill_passes(
         replace(LADDER_HOLDS, laddered=False, subject_laddered=False), LADDER_SEARCHES, seed=3
@@ -1302,7 +1336,7 @@ def test_a_check_that_does_not_carry_the_persistence_fails_the_suite(
     customary lag, with its resampled deviations no longer widened for the persistence the
     blocks do not carry, the check passes searches of null forecasters whose errors persist at
     0.95 over horizons one to ten more often than any cell above may; widened, one block at
-    the customary lag passed 72 of the 1,000 searches the ladder's design reads above."""
+    the customary lag passed 76 of the 1,000 searches the ladder's design reads above."""
     monkeypatch.setattr(Persistence, "widened", lambda self, deviations, drawn: deviations)
     cell = Forecast(
         "qlike", phi=0.95, deepest=10, blocks=(1,), laddered=False, subject_laddered=False

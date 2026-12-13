@@ -3231,8 +3231,9 @@ The `cert run --sha` route is closed the same way. A card scored on `wf_contribu
 objective, so a plan made for the new one, which rightly leaves the gate out, is refused for it
 (exit 2), naming the gate, at any number of cards, with certifying the best as the remedy.
 
-**A stall certifies only a best whose research gates pass on research data.** Six cert gates
-say `reads: research` in their library files: the three corrections, `walk_forward_consistency`,
+**A stall certifies only a best whose research gates pass on research data.** Seven cert gates
+say `reads: research` in their library files: the four corrections — `deflated_skill`, which
+judges a forecast and no lane's best in this version, among them — `walk_forward_consistency`,
 `overfit_probability` and `research_plateau`. Each reads the research window's runs, the trials
 and the measurements their cards kept, and nothing of the certification window — `tests/criteria/test_library.py` judges every one of them on a context
 whose certification slots hold an unrelated run and holds it to the same verdict — and a

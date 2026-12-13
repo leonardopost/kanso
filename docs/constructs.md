@@ -546,6 +546,31 @@ file instead. Each mode admits two on either side of a day, and the set is never
 | `wf_sharpe_vs_hold` | absolute, with a `benchmark` | 1d or more | the fold-wise Sharpe of returns on the room an entry is sized off, minus that of holding the universe's first leg on its equity, differenced fold by fold |
 | `wf_contribution_bps` | absolute | any | fold-wise mean net return per return period, in basis points of the capital; carries `edge_per_trade` |
 | `marginal_wf_contribution_bps` | relative | any | what the construct adds to its host's return per period on the capital, differenced fold by fold; carries `edge_per_trade` |
+| `skill_qlike` | absolute, a forecast of a mean | any, on a positive target | the forecast's skill against the strongest naive under the QLIKE loss |
+| `skill_squared` | absolute, a forecast of a mean | any | the same skill under the squared error |
+| `skill_poisson` | absolute, a forecast of a mean | any, on a nonnegative target | the same skill under the Poisson deviance |
+| `skill_pinball` | absolute, a forecast of a quantile | any | the same skill under the pinball loss at the declared level |
+| `skill_brier` | absolute, a forecast of a probability | any, on a binary target | the same skill under the Brier score |
+| `skill_log` | absolute, a forecast of a probability | any, on a binary target | the same skill under the log score |
+
+**A forecast is scored apart.** The six `skill_*` objectives apply to a hypothesis that states a
+`forecast` block and to no other, and the seven above to no hypothesis that states one: an
+objective's `applies` names the functionals it scores — `mean`, `quantile` or `probability` —
+and the target supports it is defined on, read off the block's `kind` and its target's quantity,
+and a trading objective names none. Each scores one loss, so naming the objective names the
+loss, and the strongest naive is the library member with the least weighted loss over the window
+its reference is struck on. Per horizon the skill is one minus the forecast's weighted loss over
+that naive's, and the objective is its mean over the horizons; a copy of any library member
+scores at most zero, and the strongest itself exactly zero. Its error is the delta method's,
+over the variances of the fold means read at the worst of three lags the window's length and the
+deepest horizon set, so overlapping answers widen it rather than shrink it. Two forecasts are
+differenced origin by origin, and only two scored against the same naive reference are
+(`kanso.criteria.objectives.difference`), so the naive they share cancels. `skill_pinball`,
+`skill_brier` and `skill_log` are in the toolbox and refused for now: a quantile or probability
+forecast is admitted with the calibration gate that ships beside it, and until then its file is
+refused at validation (`docs/workspace.md`). Every skill objective is deflated by
+`deflated_skill`, which a forecast's plan carries from its second draw as a trading plan carries
+its own correction.
 
 A sub-daily holding period gives few return periods and many trades, so the edge per trade
 is the estimate with a sample behind it; a day or longer gives enough return periods for a
