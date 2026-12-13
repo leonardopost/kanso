@@ -115,6 +115,10 @@ from 2003-09-10 to 2010-10-14, INTC from 2010-11-01 to 2023-12-29, SPY from 2011
   shut contradict it and are refused; bars absent are listed, as a session with none is. A
   calendar that holds no early close states no such hour, and its full days are not read so.
 
+**Every price of the target is above zero.** `σ̂` and every price quantity take the log of
+the target's prices, and the log of a price at or below zero is no number a forecast can be
+scored against: a session whose target bar states one is refused, naming the day.
+
 **Reads.** Every bar is read through `kanso.screen.sessions.span_series`, the reader screens
 and, through `market_points`, cards share, and every custom point — a signal's, a corporate
 action's — through `kanso.nautilus.backtest._custom_points`, the reader a card's custom series
@@ -306,6 +310,7 @@ def build(
     bars = {
         name: placed.bars(opens, closes, decisions, span[1] - 1) for name, placed in slots.items()
     }
+    _priced(target, days, bars[target])
     empty = ~np.any(bars[target].stamps != NO_STAMP, axis=1)
     missing = empty | audit.check(target, days, empty)
     found = {name: kept.daily(decisions) for name, kept in daily.items()}
@@ -442,6 +447,19 @@ def _instants(
             remedy="state a before_close shorter than the window's shortest session",
         )
     return opens, closes, closes - lead
+
+
+def _priced(target: str, days: Sequence[date], bars: Bars) -> None:
+    """Refuse a session whose target bar states a price at or below zero."""
+    unpriced = np.flatnonzero(np.any(bars.ohlcv[..., :4] <= 0, axis=(1, 2)))
+    if unpriced.size:
+        day = days[int(unpriced[0])]
+        raise PreconditionError(
+            f"{target}: a bar of {day} states a price at or below zero, and the target's prices "
+            "are read by their log",
+            remedy=_RELOAD.format(target=target, day=day)
+            + "; if the source stands by it, forecast another instrument",
+        )
 
 
 def _schedule(calendar: Calendar, days: Sequence[date], reach: int) -> Ints:
@@ -719,10 +737,13 @@ class _Audit:
         return quiet & ~empty if self.reads_full_days else np.zeros(len(days), dtype=bool)
 
 
-_REMEDY: Final = (
+_RELOAD: Final = (
     "reload {target}'s bars over {day} from their source with `kanso data load --loader ID "
-    "--spec FILE --supersedes DATASET`, then `kanso data snapshot`; if the source stands by "
-    "them, the {which} kanso holds are wrong for that day, which a kanso release corrects"
+    "--spec FILE --supersedes DATASET`, then `kanso data snapshot`"
+)
+_REMEDY: Final = (
+    _RELOAD + "; if the source stands by them, the {which} kanso holds are wrong for that day, "
+    "which a kanso release corrects"
 )
 
 

@@ -365,6 +365,29 @@ def test_an_early_close_by_order_is_named_ahead_as_a_full_day(tmp_path: Path) ->
     assert found.bars["AAA.XNAS"].closes[2] == ny(friday, "13:00")
 
 
+def test_a_target_price_at_or_below_zero_is_refused_naming_the_day(tmp_path: Path) -> None:
+    """The target's prices are read by their log, so a bar of the target at zero is refused;
+    another instrument's is read as it is."""
+    day = date(2024, 11, 26)
+    others = [one for one in SESSIONS if one != day]
+    # A bar of five cents states a low of nothing.
+    zero = day_bars("BBB", day, cents=5)
+    both = spec(instruments=["AAA.XNAS", "BBB.XNAS"])
+    found = made(store(tmp_path / "other", [*week(), *week("BBB", others), *zero]), both)
+    assert np.nanmin(found.bars["BBB.XNAS"].ohlcv[..., :4]) == 0
+
+    points = [*week(days=others), *day_bars("AAA", day, cents=5)]
+    with pytest.raises(
+        PreconditionError, match="AAA.XNAS: a bar of 2024-11-26 states a price at or below zero"
+    ) as refused:
+        made(store(tmp_path / "target", points))
+    assert refused.value.remedy == (
+        "reload AAA.XNAS's bars over 2024-11-26 from their source with `kanso data load "
+        "--loader ID --spec FILE --supersedes DATASET`, then `kanso data snapshot`; if the source "
+        "stands by it, forecast another instrument"
+    )
+
+
 def test_a_bar_published_after_the_decision_is_in_no_slot_up_to_it(tmp_path: Path) -> None:
     day = date(2024, 11, 26)
     decision = ny(day, "15:30")
@@ -535,7 +558,7 @@ def test_a_full_day_with_one_bar_in_its_afternoon_is_read(tmp_path: Path) -> Non
     points = [
         *week(days=days),
         *day_bars("AAA", day, until="13:00"),
-        bar("AAA", ny(day, "15:30"), 1),
+        bar("AAA", ny(day, "15:30"), 10_000),
     ]
 
     found = made(store(tmp_path, points))
