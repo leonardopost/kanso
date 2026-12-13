@@ -38,10 +38,11 @@ the other OHLC attributes are ordinary data, and the ban is on the builtin, not 
 A denied attribute named in a string's format field is refused as well, since
 `"{0.cache}".format(self)` reads it by that name.
 
-**A string is never run as code.** The scan reads a string for its format fields alone, so a
-string annotation — `def f(x: "…")`, or one a generic is subscripted with, `List["…"]`, which
-`typing` keeps as a forward reference — is data to it. What would evaluate one is refused as
-an identifier (`DENIED_EVALUATION`): `typing`'s `get_type_hints`, `_eval_type` and, on Python
+**What runs a string as code is refused.** The scan reads a string for its format fields
+alone, so a string annotation — `def f(x: "…")`, or one a generic is subscripted with,
+`List["…"]`, which `typing` keeps as a forward reference — is data to it, and so is any string
+handed to what would run it; what is refused is what runs it. What evaluates a string
+annotation (`DENIED_EVALUATION`): `typing`'s `get_type_hints`, `_eval_type` and, on Python
 3.14, `evaluate_forward_ref`; `ForwardRef` with a forward reference's `_evaluate`, and its
 `__forward_code__`, the string compiled, which a function built on it runs; and
 `get_annotations`, which `inspect` and `annotationlib` evaluate a string with. Each evaluates
@@ -49,12 +50,22 @@ in globals whose builtins reach `os`. A string annotation alone, which nothing t
 evaluates, passes. Every annotation of a file a card loads is such a string, since the
 loader compiles it under the postponed annotations of the module that loads it, and an engine
 config's own decoders evaluate them: `parse`, `validate` and `json_schema` are denied as
-attributes (`DENIED_DECODING`), and the engine's factories, which decode a config by its
-`parse` after importing a module by a dotted path, as identifiers (`DENIED_FACTORIES`), with
-the `msgspec` module an engine leaf holds.
-A class that subclasses a pydantic model has its string annotations evaluated as it is
-created, so the models `kanso.nautilus.strategy` holds are denied as identifiers
-(`DENIED_MODELS`).
+attributes (`DENIED_DECODING`), and so are the engine's factories, which decode a config by
+its `parse` after importing a module by a dotted path (`DENIED_FACTORIES`), with the `msgspec`
+module an engine leaf holds. A class that subclasses a pydantic model has its string
+annotations evaluated as it is created, so the models `kanso.nautilus.strategy` holds are
+denied (`DENIED_MODELS`). `dataclasses` writes Python source and runs it: its own code
+generators, which write into it the strings and the fields they are handed, are denied
+(`DENIED_DATACLASS_EXEC`), and so are `__annotations__` and `__annotate__`, by which a class
+statement hands `dataclass` a field's name that is no identifier (`DENIED_ANNOTATIONS`). A
+code object read off a generator, a coroutine or a frame is denied (`DENIED_CODE`), since its
+`replace` turns a call of the author's own into a call of `eval`; and numpy's two test helpers
+that run a string are denied (`DENIED_NUMPY_EXEC`). What the engine, kanso, numpy, `typing`
+and `dataclasses` hold among these is refused as an attribute and as a name a `from` import
+binds, the only ways one reaches a strategy, and never as a name of the author's own spelt the
+same (`DENIED_HELD`); `__annotations__` and `__annotate__` are identifiers, as the other
+dunders are, and a `def`, a `class` or a pattern's capture that binds either is refused as an
+assignment is. What runs a string by a spelling the scan does not follow is listed below.
 
 Two attribute sets are refused for reasons that are about corporate actions rather than
 about capability, and both carry the reason in the refusal, because a discarded card whose
@@ -168,8 +179,9 @@ what the rules above refuse when it is spelt directly:
   nautilus_trader.model.data import pickle` the `pickle` module, and `from
   kanso.nautilus.strategy import actions` kanso's `actions`; and through those a string
   annotation is evaluated by what holds no denied name — `inspect.signature(f,
-  eval_str=True)`, and the `register` of a `functools.singledispatch` that `typing.functools`
-  reaches, which evaluates the annotation of the function it is handed;
+  eval_str=True)` on a stage, which imports the file with its annotations as written, and the
+  `register` of a `functools.singledispatch` that `typing.functools` reaches, which evaluates
+  the annotation of the function it is handed;
 * a class read off an instance: `type(record)` of a period target's record, which a held
   helper builds — `_Stopped(…).record()` — is the `PeriodStop` model under no name the scan
   denies, and a class that subclasses it has its string annotations evaluated;
@@ -177,6 +189,11 @@ what the rules above refuse when it is spelt directly:
   does and is not denied because a modifier's author writes a hook of that name: a forward
   reference a generic holds — `typing.List["…"].__args__[0]` — reaches it without naming
   `ForwardRef`;
+* a field's name that is no identifier, which `dataclass` writes into the source it generates
+  for a method and runs there: a key of the `__annotations__` mapping a `type()` call is
+  handed in a string, and a field's `name` set by hand on one `dataclasses.fields` hands back,
+  which a dataclass deriving from its class reads — `fields(Base)[0].name = "a,…"` — so that
+  `==` of the class `dataclass` builds runs what follows the comma;
 * a dotted read off an imported module, which is not followed: `import nautilus_trader.model`
   binds the package `nautilus_trader`, so `nautilus_trader.execution` and
   `nautilus_trader.core.rust` read packages the allow-list refuses to import, which the
@@ -313,6 +330,15 @@ DENIED_FRAMES: Final = frozenset(
 )
 """A generator's, a coroutine's or a traceback's frame, and what a frame reaches: the frames
 that called it, the harness's among them, with their locals, and the module's globals."""
+DENIED_CODE: Final = frozenset({"gi_code", "cr_code", "ag_code", "f_code"})
+"""A generator's, a coroutine's, an async generator's and a frame's code object. Its `replace`
+rewrites the names the code reads, so a call of a function of the author's own becomes a call
+of `eval`, and the function type, `type(lambda: 0)`, builds a function on it whose builtins
+are the interpreter's even in an empty mapping. Measured loaded as a card's child loads a
+strategy on Python 3.12.13 and 3.13.12, and with the standard library alone on 3.14.6:
+`(foo(s) for _ in [0]).gi_code.replace(co_names=("eval",))`, run that way, evaluated `s` to
+`os.listdir`, and the scan returned no problem. A function's own, `__code__`, is a denied
+dunder. Denied as attributes, the only way to reach one."""
 DENIED_BRIDGE: Final = frozenset({"nautilus_pyo3", "capsule_to_list"})
 DENIED_NUMPY_FILE: Final = frozenset(
     {"load", "save", "savez", "fromfile", "tofile", "loadtxt", "genfromtxt", "savetxt", "memmap"}
@@ -322,7 +348,7 @@ DENIED_NUMPY_EXEC: Final = frozenset({"runstring", "measure"})
 mapping it is handed and `measure` in the globals of the frame that calls it. Measured on numpy
 2.5.2, loaded as a card's child loads a strategy: each ran `import os` and handed back
 `os.listdir`, as `from numpy.testing import …` and as `np.testing.…` alike, and the scan
-returned no problem for either. Denied by name, as numpy's file functions are."""
+returned no problem for either. Denied as attributes and as names imported (`DENIED_HELD`)."""
 
 DENIED_EVALUATION: Final = frozenset(
     {
@@ -345,7 +371,44 @@ annotation was written in, or in an empty mapping, where the builtins reach `__i
 Measured loaded as a card's child loads a strategy on Python 3.12.13, and with the standard
 library alone, executed into a fresh module, on 3.13.12 and 3.14.6: each reached `os.listdir`
 (`evaluate_forward_ref` on 3.14 alone, where it exists), and the scan returned no problem for
-any."""
+any. Denied as attributes and as names imported (`DENIED_HELD`)."""
+
+DENIED_DATACLASS_EXEC: Final = frozenset(
+    {
+        "_create_fn",
+        "_FuncBuilder",
+        "_cmp_fn",
+        "_init_fn",
+        "_repr_fn",
+        "_frozen_get_del_attr",
+        "_frozen_set_del_attr",
+        "_hash_fn",
+        "_hash_add",
+        "_hash_action",
+    }
+)
+"""`dataclasses`' own code generators: every function and class of the module that writes
+Python source and runs it, or hands what it writes to one that does, but `_process_class`, the
+body of `dataclass` itself; the table that holds one (`_hash_action`); and
+`_frozen_set_del_attr`, which 3.14 calls `_frozen_get_del_attr`. Each writes the strings it is
+handed, or the names of the fields it is handed, into the source it runs — on Python 3.12
+through `_create_fn`, and from 3.13 through a `_FuncBuilder`, which the rest are handed.
+Measured loaded as a card's child loads a strategy: on 3.12.13 each of the eight the module
+holds there reached `os.listdir` through a string or a field's name, and on 3.13.12 a
+`_FuncBuilder`'s `add_fn` with `add_fns_to_class` did, the scan returning no problem for any.
+`dataclass` is the author's: it writes only the names of a class's fields, which a class
+statement declares as identifiers. Denied as attributes and as names imported (`DENIED_HELD`)."""
+
+DENIED_ANNOTATIONS: Final = frozenset({"__annotations__", "__annotate__"})
+"""A class's or a function's annotations set or read by hand: the mapping — and from Python
+3.14 the function that builds it — whose keys `dataclass` writes into the source it generates
+as the names of the class's fields, and whose string values an evaluator reads as code. A class
+statement's own annotations are keyed by identifiers; a mapping assigned by hand is not.
+Measured loaded as a card's child loads a strategy on 3.12.13 and 3.13.12, and with the
+standard library alone on 3.14.6: `__annotations__ = {"a,EXPR": int}` in the body of a class
+`dataclass(init=False)` decorates ran `EXPR` at the first `==` of two instances, and on 3.14.6
+a body's `def __annotate__(format)` that returns the mapping did the same, the scan returning
+no problem for either. Denied as identifiers, as the other dunders are."""
 DENIED_CLOCK: Final = frozenset(
     {
         "clock",
@@ -606,19 +669,36 @@ WHY_EVENTS: Final = (
 
 WHY_NUMPY_EXEC: Final = (
     "it runs a string as code, where an import reaches os; numpy's test helpers have no "
-    "place in a strategy"
+    "place in a strategy, so give a name of your own another spelling"
 )
 
 WHY_EVALUATION: Final = (
     "it evaluates a string as code — a string annotation, or any string a forward reference is "
     "built from — in globals whose builtins reach os; write an annotation as an expression, "
-    "and read the type you mean where you wrote it"
+    "read the type you mean where you wrote it, and give a name of your own another spelling"
 )
 
 WHY_MODELS: Final = (
     "it is a pydantic model, which evaluates each string annotation of a class that "
     "subclasses it as code in globals whose builtins reach os; a period target's records are "
     "kanso's to keep, and a strategy reads none of them by name"
+)
+
+WHY_DATACLASS_EXEC: Final = (
+    "it is one of dataclasses' own code generators, which writes the strings and the field "
+    "names it is handed into Python source and runs it where the builtins reach os; declare "
+    "a dataclass with @dataclass, and give a name of your own another spelling"
+)
+
+WHY_ANNOTATIONS: Final = (
+    "dataclass writes its keys into the source it generates as the names of fields, and an "
+    "evaluator runs its string values, as code where the builtins reach os; declare a field "
+    "or a parameter in a class or a def, with its annotation written as an expression"
+)
+
+WHY_CODE: Final = (
+    "it is a code object, which replace rewrites so that a call of your own runs eval, and "
+    "which the function type runs where the builtins reach os; a strategy has no use for one"
 )
 
 WHY_DEPTH: Final = (
@@ -669,23 +749,30 @@ WHY: Final = {
     **dict.fromkeys(DENIED_DECODING | DENIED_FACTORIES, WHY_DECODING),
     **dict.fromkeys(DENIED_MODELS, WHY_MODELS),
     **dict.fromkeys(DENIED_NUMPY_EXEC, WHY_NUMPY_EXEC),
+    **dict.fromkeys(DENIED_DATACLASS_EXEC, WHY_DATACLASS_EXEC),
+    **dict.fromkeys(DENIED_ANNOTATIONS, WHY_ANNOTATIONS),
+    **dict.fromkeys(DENIED_CODE, WHY_CODE),
 }
 """Why each denial that carries a reason exists, said in the refusal so a proposer can act on it."""
 
 DENIED_IDENTIFIERS: Final = (
-    DENIED_MODULES
-    | DENIED_DUNDERS
-    | DENIED_BRIDGE
-    | DENIED_NUMPY_FILE
-    | DENIED_NUMPY_EXEC
-    | DENIED_EVALUATION
-    | DENIED_FACTORIES
-    | DENIED_MODELS
+    DENIED_MODULES | DENIED_DUNDERS | DENIED_BRIDGE | DENIED_NUMPY_FILE | DENIED_ANNOTATIONS
 )
 """Refused as a name, an attribute or an import alias alike."""
 
+DENIED_HELD: Final = (
+    DENIED_NUMPY_EXEC | DENIED_EVALUATION | DENIED_FACTORIES | DENIED_MODELS | DENIED_DATACLASS_EXEC
+)
+"""What a module a strategy may import holds that runs a string as code: refused as an
+attribute and as a name a `from` import binds, and nowhere else. None is a builtin, so each
+reaches a strategy only off the module or the object that holds it, or imported from one; a
+name, a parameter, a `def` or an import alias of the author's own spelt the same — `measure =
+np.mean(closes)` — is the author's, and passes."""
+
 DENIED_ATTRIBUTES: Final = (
     DENIED_IDENTIFIERS
+    | DENIED_HELD
+    | DENIED_CODE
     | DENIED_FRAMES
     | DENIED_CLOCK
     | DENIED_SCHEDULE
@@ -834,8 +921,9 @@ def _import_problem(path: str, line: int) -> str | None:
     return f"line {line}: import of '{path}' is not on the allow-list"
 
 
-def _identifier_problem(name: str, line: int, what: str) -> str | None:
-    if name in DENIED_IDENTIFIERS or name in DENIED_BUILTINS:
+def _identifier_problem(name: str, line: int, what: str, *, held: bool = False) -> str | None:
+    """A denied identifier, or with `held` a name a module holds that runs a string as code."""
+    if name in DENIED_IDENTIFIERS or name in DENIED_BUILTINS or (held and name in DENIED_HELD):
         why = WHY.get(name)
         return f"line {line}: '{name}' is a denied identifier, used as {what}" + (
             "" if why is None else f", because {why}"
@@ -866,9 +954,12 @@ def _visit_import_from(node: ast.ImportFrom) -> Iterable[str]:
         problem = _import_problem(f"{module}.{alias.name}", node.lineno)
         if problem is not None:
             yield problem
-        for used, what in ((alias.name, "an imported name"), (alias.asname, "an import alias")):
+        for used, what, held in (
+            (alias.name, "an imported name", True),
+            (alias.asname, "an import alias", False),
+        ):
             if used is not None:
-                named = _identifier_problem(used, node.lineno, what)
+                named = _identifier_problem(used, node.lineno, what, held=held)
                 if named is not None:
                     yield named
 
@@ -914,7 +1005,35 @@ def scan(
                 problems.extend(_attribute_problems(attribute, node.lineno, depth=depth))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             problems.extend(_format_problems(node.value, node.lineno, depth=depth))
+        elif isinstance(node, BINDERS):
+            problem = _binding_problem(node)
+            if problem is not None:
+                problems.append(problem)
     return sorted(set(problems), key=problems.index)
+
+
+BINDERS: Final = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.MatchAs,
+    ast.MatchStar,
+    ast.MatchMapping,
+)
+"""What binds a name the name and alias checks do not read: a `def`, a `class` and a pattern's
+capture."""
+
+
+def _binding_problem(node: ast.AST) -> str | None:
+    """`__annotations__` or `__annotate__` bound by a `def`, a `class` or a pattern's capture.
+
+    A class body's `def __annotate__(format)` is the function Python 3.14 builds the class's
+    annotations with, and a capture in its body binds the mapping as an assignment does.
+    """
+    bound = _bound(node)
+    if bound is None or bound[1] not in DENIED_ANNOTATIONS:
+        return None
+    return _identifier_problem(bound[1], bound[0], "a name a def, a class or a pattern binds")
 
 
 def _attribute_problems(attribute: str, lineno: int, *, depth: bool) -> Iterator[str]:
