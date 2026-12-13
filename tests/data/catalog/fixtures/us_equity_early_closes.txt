@@ -1,0 +1,165 @@
+# The US equity market's early closes, as 1m bars measured them and as the exchanges published them.
+#
+# Measured on 2026-12-13. A session closed early when its regular trading ended by 13:00 New
+# York, and the bars say so: the trading of the afternoon is missing. Each session from
+# 2003-09-10 to 2026-12-11 was read from one series of 1m aggregates from Massive's REST API,
+# GET /v2/aggs/ticker/T/range/1/minute/A/B?adjusted=false&sort=asc&limit=50000 with every
+# `next_url` followed as served. A row's `t` is the instant its minute opened, in milliseconds,
+# and is read on the New York clock. For each session:
+#
+#   volume_0930_1300   the volume of the bars opening 09:30 to 12:59
+#   volume_1315_1600   the volume of the bars opening 13:15 to 15:59
+#   late_share         volume_1315_1600 / (volume_0930_1300 + volume_1315_1600)
+#
+# The 13:00 bar holds an early close's closing cross, and a print reported in the minutes
+# after it is no trading, so neither counts. A liquid series (SPY, INTC, SOXL) calls a session
+# early when its late_share is under 0.10. IGW, the only series held for 2003-2010, trades too
+# thinly for that: a full day's late_share fell to 0.0142 there, so IGW calls a session early
+# when no bar of it opened from 13:15 to 15:59. The [spans] block gives, for each span, the
+# rule, the sessions read, and how far apart the two kinds of session fell: the largest
+# late_share and the latest last bar of an early close beside the smallest and earliest of a
+# full day. last_bar_before_1300 is when the last bar opening before 13:00 ended, and
+# last_bar_0930_1600 when the last bar opening from 09:30 to 15:59 ended.
+#
+# The series, the requests that served them and when they were answered:
+#
+#   SPY  2024-12-13..2026-12-11  three requests, 2024-12-13/2024-12-31, 2025-01-01/2025-12-31
+#                                and 2026-01-01/2026-12-11: 11 pages, answered 2026-12-13
+#   SPY  2011-01-03..2023-12-29  one request a calendar month, 2011-01-01/2011-01-31 to
+#                                2023-12-01/2023-12-29: 156 pages, answered 2026-11-24
+#   SOXL 2024-01-02..2024-12-12  one request a calendar month, 2024-01-01/2024-01-31 to
+#                                2024-12-01/2024-12-31: 12 pages, answered 2026-11-30
+#   INTC 2010-11-01..2010-12-31  1288584000000/1291179599999 and 1291179600000/1293857999999,
+#                                each a New York month in milliseconds: 2 pages, answered
+#                                2026-11-16
+#   IGW  2003-09-10..2010-10-14  one request a year, 2003-09-10/2003-12-31 to
+#                                2010-01-01/2010-10-14: 9 pages, answered 2026-11-24
+#
+# SPY is the series wherever its minutes were held. On 2026-12-13 the key reached none before
+# 2024-12-13: GET /v2/aggs/ticker/SPY/range/1/minute/2003-09-10/2003-12-31 answered HTTP 403,
+# NOT_AUTHORIZED, "Your plan doesn't include this data timeframe", and the daily request from
+# 2003-01-01 to 2026-12-11 was served from 2024-12-13. The earlier spans are the answers the
+# same endpoint gave on the dates above, kept as served — SOXL's as the rows it served, field
+# for field, none dropped. Every series traded in the morning of every session the closure
+# calendar holds open in its span and of no day it holds closed.
+#
+# Two more series cross-check the record where they overlap it, each by the late_share rule:
+# INTC from 2010-11-01 to 2023-12-29 (one request a calendar month, 158 pages, answered
+# 2026-11-16) and SOXL from 2022-11-01 to 2026-11-25 (one request a calendar month, 49 pages,
+# answered 2026-11-30). Each calls exactly the sessions below early over the days it holds.
+# Read by IGW's rule instead, every liquid series calls the same sessions early but one:
+# 2026-11-27, on which SPY printed 1,457,961 shares in bars opening 13:15 to 15:59, 4.6% of the
+# session's, where no early close before it printed any. The exchanges' list recorded on
+# 2026-09-26 (us_equity_sessions.txt, [upcoming]) named 2026-11-27 an early close.
+#
+# No series was held for the sessions in [unmeasured]: IGW's minutes end on 2010-10-14 and
+# INTC's begin on 2010-11-01. They are read as full days, and no published rule names one.
+#
+# [upcoming] is the vendor's list of the closures and early closes the exchanges have
+# published and not yet reached, GET /v1/marketstatus/upcoming, answered 2026-12-13, each row
+# as served. Its early closes close at 18:00Z, 13:00 New York.
+#
+# No row below is edited: [spans], [measured] and [unmeasured] are the measurement's output,
+# [upcoming] the endpoint's.
+
+[spans]
+first,last,series,rule,sessions,early,early_late_share_max,early_last_bar_max,full_late_share_min,full_last_bar_min
+2003-09-10,2010-10-14,IGW,no_late_bar,1788,15,0.0000,13:10,0.0142,15:27
+2010-11-01,2010-12-31,INTC,late_share,43,1,0.0000,13:01,0.2808,16:00
+2011-01-03,2023-12-29,SPY,late_share,3270,27,0.0000,13:04,0.2752,16:00
+2024-01-02,2024-12-12,SOXL,late_share,240,2,0.0000,13:01,0.1976,16:00
+2024-12-13,2026-12-11,SPY,late_share,500,5,0.0460,16:00,0.2630,16:00
+
+[measured]
+date,series,last_bar_before_1300,last_bar_0930_1600,volume_0930_1300,volume_1315_1600,late_share
+2003-11-28,IGW,12:59,12:59,22300,0,0.0000
+2003-12-24,IGW,12:57,12:57,14400,0,0.0000
+2003-12-26,IGW,13:00,13:00,16600,0,0.0000
+2004-11-26,IGW,12:56,12:56,16700,0,0.0000
+2005-11-25,IGW,12:58,12:58,112600,0,0.0000
+2006-07-03,IGW,13:00,13:01,30200,0,0.0000
+2006-11-24,IGW,12:59,13:10,56000,0,0.0000
+2007-07-03,IGW,13:00,13:00,112200,0,0.0000
+2007-11-23,IGW,13:00,13:00,30900,0,0.0000
+2007-12-24,IGW,12:59,12:59,40648,0,0.0000
+2008-07-03,IGW,12:59,12:59,344393,0,0.0000
+2008-11-28,IGW,13:00,13:00,60978,0,0.0000
+2008-12-24,IGW,12:58,12:58,47384,0,0.0000
+2009-11-27,IGW,13:00,13:00,71765,0,0.0000
+2009-12-24,IGW,13:00,13:01,18953,0,0.0000
+2010-11-26,INTC,13:00,13:01,18007721,0,0.0000
+2011-11-25,SPY,13:00,13:01,86602033,0,0.0000
+2012-07-03,SPY,13:00,13:01,72018998,0,0.0000
+2012-11-23,SPY,13:00,13:01,53915448,0,0.0000
+2012-12-24,SPY,13:00,13:01,38426099,0,0.0000
+2013-07-03,SPY,13:00,13:01,59838376,0,0.0000
+2013-11-29,SPY,13:00,13:01,41723846,0,0.0000
+2013-12-24,SPY,13:00,13:01,37998801,0,0.0000
+2014-07-03,SPY,13:00,13:04,37909664,0,0.0000
+2014-11-28,SPY,13:00,13:01,44275809,0,0.0000
+2014-12-24,SPY,13:00,13:01,34124814,0,0.0000
+2015-11-27,SPY,13:00,13:01,30257806,0,0.0000
+2015-12-24,SPY,13:00,13:01,35165418,0,0.0000
+2016-11-25,SPY,13:00,13:01,28946394,0,0.0000
+2017-07-03,SPY,13:00,13:01,31274655,0,0.0000
+2017-11-24,SPY,13:00,13:01,19632498,0,0.0000
+2018-07-03,SPY,13:00,13:01,33692395,0,0.0000
+2018-11-23,SPY,13:00,13:01,35964017,0,0.0000
+2018-12-24,SPY,13:00,13:01,122933455,0,0.0000
+2019-07-03,SPY,13:00,13:01,29860546,0,0.0000
+2019-11-29,SPY,13:00,13:01,24695999,0,0.0000
+2019-12-24,SPY,13:00,13:01,15907489,0,0.0000
+2020-11-27,SPY,13:00,13:01,23305428,0,0.0000
+2020-12-24,SPY,13:00,13:01,20302285,0,0.0000
+2021-11-26,SPY,13:00,13:01,93992333,0,0.0000
+2022-11-25,SPY,13:00,13:01,23654326,0,0.0000
+2023-07-03,SPY,13:00,13:01,29857568,0,0.0000
+2023-11-24,SPY,13:00,13:01,24444938,0,0.0000
+2024-07-03,SOXL,13:00,13:01,36745796,0,0.0000
+2024-11-29,SOXL,13:00,13:01,48013215,0,0.0000
+2024-12-24,SPY,13:00,13:01,22271614,0,0.0000
+2025-07-03,SPY,13:00,13:01,43261027,0,0.0000
+2025-11-28,SPY,13:00,13:01,36854327,0,0.0000
+2025-12-24,SPY,13:00,13:01,33994510,0,0.0000
+2026-11-27,SPY,13:00,16:00,30221797,1457961,0.0460
+
+[unmeasured]
+date
+2010-10-15
+2010-10-18
+2010-10-19
+2010-10-20
+2010-10-21
+2010-10-22
+2010-10-25
+2010-10-26
+2010-10-27
+2010-10-28
+2010-10-29
+
+[upcoming]
+date,exchange,name,status,close,open
+2026-12-24,NYSE,Christmas,early-close,2026-12-24T18:00:00.000Z,2026-12-24T14:30:00.000Z
+2026-12-24,NASDAQ,Christmas,early-close,2026-12-24T18:00:00.000Z,2026-12-24T14:30:00.000Z
+2026-12-25,NYSE,Christmas,closed,,
+2026-12-25,NASDAQ,Christmas,closed,,
+2027-01-01,NYSE,New Years Day,closed,,
+2027-01-01,NASDAQ,New Years Day,closed,,
+2027-01-18,NYSE,"Martin Luther King, Jr. Day",closed,,
+2027-01-18,NASDAQ,"Martin Luther King, Jr. Day",closed,,
+2027-02-15,NYSE,Washington's Birthday,closed,,
+2027-02-15,NASDAQ,Washington's Birthday,closed,,
+2027-03-26,NYSE,Good Friday,closed,,
+2027-03-26,NASDAQ,Good Friday,closed,,
+2027-05-31,NYSE,Memorial Day,closed,,
+2027-05-31,NASDAQ,Memorial Day,closed,,
+2027-06-18,NYSE,Juneteenth,closed,,
+2027-06-18,NASDAQ,Juneteenth,closed,,
+2027-07-05,NYSE,Independence Day,closed,,
+2027-07-05,NASDAQ,Independence Day,closed,,
+2027-09-06,NYSE,Labor Day,closed,,
+2027-09-06,NASDAQ,Labor Day,closed,,
+2027-11-25,NYSE,Thanksgiving,closed,,
+2027-11-25,NASDAQ,Thanksgiving,closed,,
+2027-11-26,NYSE,Thanksgiving,early-close,2027-11-26T18:00:00.000Z,2027-11-26T14:30:00.000Z
+2027-11-26,NASDAQ,Thanksgiving,early-close,2027-11-26T18:00:00.000Z,2027-11-26T14:30:00.000Z

@@ -74,6 +74,18 @@ Anything found in use without a checkout goes to the issue tracker with `kanso d
   year: the closures the exchanges have published and any day closed by order, from the two
   requests `tests/data/catalog/fixtures/us_equity_sessions.txt` records, re-recorded with
   them rather than edited, so the suite holds the table to the source day by day.
+- Its early closes, `US_EQUITY_EARLY_CLOSES`, run to the same `last` and are extended with
+  it. Measure every session since the record's last span from SPY's 1m bars, with the request
+  and the rule `tests/data/catalog/fixtures/us_equity_early_closes.txt` states — an early close
+  is a session whose bars opening 13:15 to 15:59 carry under a tenth of the volume of those and
+  the bars opening 09:30 to 12:59 together — append the span, its early closes and its
+  requests to the record, re-record its `[upcoming]` block, and append the published early
+  closes up to the new `last` to the table. A span whose full days and early closes do not
+  fall either side of that tenth is a change of method, argued in the pull request; the cut is
+  never moved to fit. `uv run pytest tests/data/catalog/test_closures.py` holds the table to
+  the record and to the exchanges' rule — the day after Thanksgiving, Christmas Eve and July 3,
+  each where it is a session — in both directions, so an early close the rule does not name
+  is added to the test's exceptions with the record's evidence for it.
 - Schema changes ship with a migration `src/kanso/state/migrations/NNNN_name.sql`, numbered
   after the newest; the package's schema version follows from the newest migration file and
   nothing is bumped by hand. `tests/state` applies every migration after version 2 over

@@ -38,6 +38,24 @@ days closed by order: 2004-06-11, 2007-01-02, 2012-10-29 and -30, 2018-12-05 and
 2025-01-09. `tests/data/catalog/fixtures/us_equity_sessions.txt` is the record every date is
 checked against.
 
+**A session's close is a dated fact too.** A calendar may hold its market's regular hours
+and the days its exchanges closed early, and `close_at` reads them: the instant a day's
+regular session closed, in the calendar's zone. US equities trade 09:30 to 16:00 New York,
+and close at 13:00 on the early closes below, from 2003-09-10 to 2027-09-06. To 2026-12-11
+they are measured, not recalled, from 1m bars: SPY's wherever they were held, and a liquid
+name's or IGW's where they were not. A session is an early close where its bars opening
+13:15 to 15:59 carry under a tenth of the volume of those and the bars opening 09:30 to
+12:59 together — on IGW, which trades too thinly for a share, where none of its bars opened
+13:15 to 15:59 — and every series measured put a wide gap between the two kinds of session.
+From there to 2027-09-06 they are the early closes the exchanges have published. Every one
+follows the exchanges' rule: the day after Thanksgiving, Christmas Eve and July 3, each where
+it is a session, and 2003-12-26, the Friday after Christmas that year.
+`tests/data/catalog/fixtures/us_equity_early_closes.txt` records each with the series and
+requests that measured it, the sessions no series was held for, and the published list.
+`close_at` has no answer outside the span on file, on a day the market did not open, or for
+a calendar that holds no hours, so a decision timed off a close is refused there rather than
+guessed.
+
 **Exact or nothing.** Outside the span on file, and for an asset class and venue with no
 calendar on file, no day is closed, so coverage there is what it always was. That is the
 direction in which a wrong answer costs a refusal, where the other direction would let a
@@ -68,10 +86,12 @@ holiday or trading calendar of its own.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
-from datetime import date
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import date, datetime, time
+from types import MappingProxyType
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 from kanso.data.conventions import ANY
 
@@ -92,7 +112,9 @@ class Calendar:
     every other day it did not open. Both are facts only from `first` to `last`, so outside
     them `closed` answers false. `zone` is the IANA zone the days are kept in, each from one
     midnight there to the next, which holds at every date. `authority` is who set the dates,
-    in words, so whatever reports a closure can say where it came from.
+    in words, so whatever reports a closure can say where it came from. `hours` is the
+    regular session's open and close on a full day, in the zone, and `early_closes` the
+    days it closed sooner, each with its close; a calendar without hours times no close.
     """
 
     authority: str
@@ -101,12 +123,25 @@ class Calendar:
     last: date
     weekend: frozenset[int]
     closures: frozenset[date]
+    hours: tuple[time, time] | None = None
+    early_closes: Mapping[date, time] = field(
+        default_factory=lambda: MappingProxyType({}), hash=False
+    )
 
     def closed(self, day: date) -> bool:
         """Whether the market was closed on `day`; never outside the span on file."""
         return self.first <= day <= self.last and (
             day.weekday() in self.weekend or day in self.closures
         )
+
+    def close_at(self, day: date) -> datetime | None:
+        """The instant `day`'s regular session closed, in the calendar's zone: its early
+        close where it has one, else the full day's. `None` outside the span on file, on a
+        day the market did not open, and on a calendar that holds no hours."""
+        if self.hours is None or not self.first <= day <= self.last or self.closed(day):
+            return None
+        closing = self.early_closes.get(day, self.hours[1])
+        return datetime.combine(day, closing, tzinfo=ZoneInfo(self.zone))
 
 
 US_EQUITY_CLOSURES: Final[dict[int, str]] = {
@@ -141,10 +176,44 @@ US_EQUITY_CLOSURES: Final[dict[int, str]] = {
 2003 begins at 2003-09-10 and 2027 ends at 2027-09-06, the span `US_EQUITY` holds them for.
 One row per year so a year reads against the exchanges' own published list at a glance."""
 
+US_EQUITY_HOURS: Final = (time(9, 30), time(16))
+"""A US equity venue's regular session on a full day, on the New York clock."""
+
+US_EQUITY_EARLY_CLOSES: Final[dict[int, str]] = {
+    2003: "11-28 12-24 12-26",
+    2004: "11-26",
+    2005: "11-25",
+    2006: "07-03 11-24",
+    2007: "07-03 11-23 12-24",
+    2008: "07-03 11-28 12-24",
+    2009: "11-27 12-24",
+    2010: "11-26",
+    2011: "11-25",
+    2012: "07-03 11-23 12-24",
+    2013: "07-03 11-29 12-24",
+    2014: "07-03 11-28 12-24",
+    2015: "11-27 12-24",
+    2016: "11-25",
+    2017: "07-03 11-24",
+    2018: "07-03 11-23 12-24",
+    2019: "07-03 11-29 12-24",
+    2020: "11-27 12-24",
+    2021: "11-26",
+    2022: "11-25",
+    2023: "07-03 11-24",
+    2024: "07-03 11-29 12-24",
+    2025: "07-03 11-28 12-24",
+    2026: "11-27 12-24",
+}
+"""The sessions every US equity venue closed at 13:00 New York, by year, as `MM-DD`.
+
+Measured to 2026-12-11 and published after it; no early close falls in 2027 before 2027-09-06,
+the end of the span `US_EQUITY` holds them for."""
+
 US_EQUITY: Final = Calendar(
     authority=(
-        "the US equity exchanges' published holidays, which every one of them observes on "
-        "the same days, and the days they closed by order"
+        "the US equity exchanges' published holidays and early closes, which every one of "
+        "them observes on the same days, and the days they closed by order"
     ),
     zone="America/New_York",
     first=date(2003, 9, 10),
@@ -154,6 +223,14 @@ US_EQUITY: Final = Calendar(
         date.fromisoformat(f"{year}-{day}")
         for year, days in US_EQUITY_CLOSURES.items()
         for day in days.split()
+    ),
+    hours=US_EQUITY_HOURS,
+    early_closes=MappingProxyType(
+        {
+            date.fromisoformat(f"{year}-{day}"): time(13)
+            for year, days in US_EQUITY_EARLY_CLOSES.items()
+            for day in days.split()
+        }
     ),
 )
 
