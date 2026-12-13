@@ -395,6 +395,18 @@ def test_an_outcome_that_reads_its_origin_or_a_decision_has_no_day_values(
     assert all(targets.daily(target(quantity, params)) for quantity, params in DAILY)
 
 
+def test_a_session_is_decided_where_it_holds_a_bar_by_its_decision_instant() -> None:
+    quote = (100.0, 100.0, 100.0, 100.0)
+    # Six five-minute slots decided ten minutes before the close: slots 0 to 3 end by then.
+    bars = panel(
+        [[quote] * 6, [None] * 4 + [quote] * 2, None, [quote] + [None] * 5, [quote] * 6],
+        lengths=[6] * 5,
+    )
+    assert targets.decided(bars).tolist() == [True, False, False, True, True]
+    held = cut(bars, int(bars.decisions[3]))
+    assert targets.decided(held).tolist() == [True, False, False, True, False]
+
+
 def test_a_path_event_s_excursion_is_the_log_of_its_extreme_over_its_base() -> None:
     down = target(
         "path_event",

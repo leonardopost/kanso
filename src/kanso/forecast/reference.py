@@ -16,17 +16,24 @@ stored under.
 * every `y_{t,h}` is defined;
 * the last target session, `t + h_m`, is a session of the panel dated no later than the window's
   end;
-* no session from `t` to `t + h_m` is missing (`kanso.forecast.panel.Panel.missing`).
+* no session from `t − 1` to `t + h_m` is missing (`kanso.forecast.panel.Panel.missing`);
+* session `t` holds a bar at or before `τ_t` (`kanso.forecast.targets.decided`).
 
-The last rule is what a missing session means for scoring. Every session an outcome of `t` reads
-lies in `t+1..t+h_m`, and session `t` itself is read by the partial, by `σ̂_t` and by every
-decision price the outcomes and members take at `τ_t`; so an origin is scored only where its
-whole stretch is held. A session that is missing is never blanked: blanking would hide bars
-stamped before a later decision behind a fact — that the session is missing — learnt only after
-it, and a forecast could then read the future. A missing session with no bar leaves every value
-that reads it undefined, which the history of every naive member skips; a full day whose stream
-ends like an early close's keeps the bars it holds, read as a forecaster at a later origin reads
-them.
+The last two rules are what a missing session means for scoring. Every session an outcome of `t`
+reads lies in `t+1..t+h_m`. Session `t`, to `τ_t`, is read by the partial, by `σ̂_t` and by
+every decision price the outcomes and members take there; and session `t − 1`'s close by the gap
+`σ̂_t` always carries, as does a partial with the gap in it — a gap's own, a realised variance's
+with `gap: true`. So an origin is scored only where all of that is held: none of those sessions
+missing, and session `t` holding a bar by its decision, without which nothing its partial or
+`σ̂_t` reads has printed. Both are known by `τ_t`. Scored where either failed, every member that
+reads the partial or the scale would be undefined at that origin, and so ineligible across the
+whole window: one hole would lower the bar at every origin.
+
+A session that is missing is never blanked: blanking would hide bars stamped before a later
+decision behind a fact — that the session is missing — learnt only after it, and a forecast
+could then read the future. A missing session with no bar leaves every value that reads it
+undefined, which the history of every naive member skips; a full day whose stream ends like an
+early close's keeps the bars it holds, read as a forecaster at a later origin reads them.
 
 **Fold weights.** The window's bounds `[its first day's midnight, the day after its last's)` are
 cut into `folds` equal calendar spans, exactly as `kanso.criteria.reality.layout` and
@@ -154,12 +161,12 @@ def build(
         raise ValueError(f"reference: the window {read} is not inside the panel's {panel.window}")
     bars = panel.bars[panel.target]
     outcomes = targets.compute(target, bars, panel.signals)
-    scored = scored_set(panel.days, panel.missing, outcomes.y, target.horizons, read)
+    scored = scored_set(panel, outcomes.y, target.horizons, read)
     if not scored.any():
         raise PreconditionError(
             f"{read[0]} to {read[1]} scores no origin of {target.instrument}: none has every "
-            f"horizon's outcome defined inside the window with no missing session among "
-            f"{_listed(panel.missing_days)}",
+            "horizon's outcome defined inside the window, a bar by its decision and no missing "
+            f"session from the one before it, among {_listed(panel.missing_days)}",
             remedy="declare a window that holds more sessions than the longest horizon",
         )
     targets.check_outcomes(target, loss, outcomes, panel.days, scored)
@@ -196,15 +203,14 @@ def build(
 
 
 def scored_set(
-    days: tuple[date, ...],
-    missing: Mask,
-    y: Array,
-    horizons: tuple[int, ...],
-    window: tuple[date, date],
+    panel: Panel, y: Array, horizons: tuple[int, ...], window: tuple[date, date]
 ) -> Mask:
-    """The origins `window` scores: dated inside it, every outcome at `horizons` defined, the
-    last target session a session of the panel dated no later than its end, and no session from
-    the origin to that one missing."""
+    """The origins of `panel` that `window` scores: dated inside it, every outcome `y` at
+    `horizons` defined, the last target session a session of the panel dated no later than its
+    end, no session from the one before the origin to that one missing, and the origin's own
+    session holding a bar by its decision instant."""
+    days, missing = panel.days, panel.missing
+    decided = targets.decided(panel.bars[panel.target])
     count, reach = len(days), max(horizons)
     found = np.zeros(count, dtype=bool)
     for t, day in enumerate(days):
@@ -213,8 +219,9 @@ def scored_set(
             window[0] <= day <= window[1]
             and last < count
             and days[last] <= window[1]
+            and bool(decided[t])
             and not np.isnan(y[t]).any()
-            and not missing[t : last + 1].any()
+            and not missing[max(t - 1, 0) : last + 1].any()
         )
     return found
 

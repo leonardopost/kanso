@@ -29,6 +29,13 @@ from tests.forecast.test_targets import spec
 
 RV = spec("realised_variance", {"grid": "5m", "gap": True, "span": "day"})
 INSTRUMENT = RV.target.instrument
+HISTORY = naive.NAIVE_HISTORY + 2
+"""The sessions before a window that the library needs at the horizons 1 and 2."""
+QUANTILE = spec("log_return", {"span": "day"}, functional={"quantile": 0.05})
+EVENT = spec("path_event", {"direction": "down", "threshold": 0.01}, functional="probability")
+SCORED_BY = [(RV, "qlike"), (QUANTILE, "pinball"), (EVENT, "brier")]
+"""A target whose partial members, one whose scaled members and one whose reflections a hole
+could knock out of the bar, each with a loss that scores it."""
 
 
 def walk(
@@ -127,19 +134,58 @@ def test_a_copy_of_any_stored_member_scores_at_most_zero_under_the_reference_s_w
             assert 1 - loss / found.normaliser[column] <= 0, name
 
 
-def test_no_origin_is_scored_whose_stretch_holds_a_missing_session() -> None:
-    bars = walk(30, empty=(15,))
-    found = reference.build(made(bars, 10, missing=(15,)), RV, loss="qlike", folds=2)
-    assert not found.scored[13:16].any()
-    assert found.scored[[12, 16]].all()
+def test_no_origin_is_scored_whose_stretch_from_the_session_before_holds_a_missing_one() -> None:
+    gone = HISTORY + 5
+    bars = walk(HISTORY + 20, empty=(gone,))
+    found = reference.build(made(bars, HISTORY, missing=(gone,)), RV, loss="qlike", folds=2)
+    # Origins gone − 2 and gone − 1 read it as an outcome, gone is it, and gone + 1's gap reads
+    # its close.
+    assert not found.scored[gone - 2 : gone + 2].any()
+    assert found.scored[[gone - 3, gone + 2]].all()
+
+
+@pytest.mark.parametrize(("forecast", "loss"), SCORED_BY)
+def test_a_missing_session_inside_the_window_leaves_every_member_eligible(
+    forecast: Any, loss: str
+) -> None:
+    gone = HISTORY + 15
+    whole = reference.build(made(walk(HISTORY + 40), HISTORY), forecast, loss=loss, folds=3)
+    holed = made(walk(HISTORY + 40, empty=(gone,)), HISTORY, missing=(gone,))
+    found = reference.build(holed, forecast, loss=loss, folds=3)
+    # Scored, the origin after it would hold no σ̂ — its gap reads the missing close — and every
+    # member that reads the scale or a partial with the gap would leave the bar at every origin.
+    assert np.isnan(targets.scale(holed.bars[INSTRUMENT])[gone + 1])
+    assert not found.scored[gone + 1]
+    assert found.reasons == whole.reasons
+    assert all(why == (None, None) for why in found.reasons.values())
+
+
+@pytest.mark.parametrize(("forecast", "loss"), SCORED_BY)
+def test_a_session_whose_bars_all_print_after_its_decision_is_unscored_and_bars_no_member(
+    forecast: Any, loss: str
+) -> None:
+    late = HISTORY + 15
+    bars = walk(HISTORY + 40)
+    ohlcv, stamps = bars.ohlcv.copy(), bars.stamps.copy()
+    ohlcv[late, :5], stamps[late, :5] = math.nan, targets.NO_STAMP
+    held = Bars(bars.opens, bars.closes, bars.decisions, bars.slot, ohlcv, stamps, bars.through)
+    found = reference.build(made(held, HISTORY), forecast, loss=loss, folds=3)
+    whole = reference.build(made(bars, HISTORY), forecast, loss=loss, folds=3)
+    assert not targets.decided(held)[late] and np.isnan(targets.scale(held)[late])
+    assert not found.scored[late] and found.scored[[late - 1, late + 1]].all()
+    assert found.reasons == whole.reasons
+    assert all(why == (None, None) for why in found.reasons.values())
 
 
 def test_a_missing_session_that_keeps_its_bars_is_unscored_and_still_history() -> None:
-    bars = walk(30)
-    whole = reference.build(made(bars, 10), RV, loss="qlike", folds=2)
-    quiet = reference.build(made(bars, 10, missing=(15,)), RV, loss="qlike", folds=2)
-    assert whole.scored[13:16].all() and not quiet.scored[13:16].any()
-    np.testing.assert_array_equal(quiet.scored, whole.scored & ~np.isin(range(30), [13, 14, 15]))
+    gone = HISTORY + 5
+    count = HISTORY + 20
+    bars = walk(count)
+    whole = reference.build(made(bars, HISTORY), RV, loss="qlike", folds=2)
+    quiet = reference.build(made(bars, HISTORY, missing=(gone,)), RV, loss="qlike", folds=2)
+    touched = list(range(gone - 2, gone + 2))
+    assert whole.scored[touched].all() and not quiet.scored[touched].any()
+    np.testing.assert_array_equal(quiet.scored, whole.scored & ~np.isin(range(count), touched))
     for name, values in whole.naives.items():
         np.testing.assert_array_equal(quiet.naives[name], values)
 

@@ -72,7 +72,8 @@ and its partial.
 session's value of a daily series, or the sum of those values over the sessions ahead — the
 catalogue's `additive` says which quantities' `through` values are — and `day_values` is that
 series, each value defined exactly where the outcomes that read it are. `excursion` is a path
-event's `ln(extreme / X_t)` over the path it reads, the quantity the event thresholds.
+event's `ln(extreme / X_t)` over the path it reads, the quantity the event thresholds. `decided`
+says which sessions hold a bar by their decision instant, the point a partial and `σ̂` read.
 
 **Outcomes the loss cannot score.** `check_outcomes` refuses a window whose scored outcomes hold
 a value the objective's loss cannot score — an observed zero of a positive target under QLIKE —
@@ -360,6 +361,12 @@ def daily(target: Target) -> bool:
     if target.quantity not in DAY_SERIES or _reads_decision(target):
         return False
     return target.params.get("span") != "through" or catalogue()[target.quantity].additive
+
+
+def decided(bars: Bars) -> NDArray[np.bool_]:
+    """Which sessions hold a bar at or before their decision instant: where whatever reads a
+    session up to its decision — a partial, `σ̂`, a decision price — has a point to read."""
+    return _before_decision(bars).any(axis=1) & bars.sent
 
 
 def day_values(target: Target, bars: Bars) -> Array:
