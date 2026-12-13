@@ -301,7 +301,8 @@ def test_a_construct_that_evaluates_forecasts_is_refused_as_the_page_shows(
     runner: CliRunner, workspace: Path
 ) -> None:
     """The extension loads and its construct is refused where it is declared: absent from the
-    catalogue, with the reason on the catalogue's line, and nothing else of it lost."""
+    catalogue, said to be refused on its own line, with the reason on the catalogue's note,
+    and nothing else of it lost."""
     module(workspace, "house_forecast", HOUSE_FORECAST)
 
     result = at(runner, workspace, "ext", "show")
@@ -309,8 +310,11 @@ def test_a_construct_that_evaluates_forecasts_is_refused_as_the_page_shows(
 
     assert result.exit_code == Exit.OK
     assert shown_on_the_page(result.stdout), result.stdout
-    assert provisions(document, "house_forecast")[("constructs", "house_forecast")]["state"] == (
-        "absent"
+    refused = provisions(document, "house_forecast")[("constructs", "house_forecast")]
+    assert (refused["state"], refused["note"]) == (
+        "absent",
+        "refused: it evaluates forecasts, which only the package's own constructs do; the note "
+        "below says why",
     )
 
 

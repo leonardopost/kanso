@@ -529,6 +529,9 @@ class Catalogue:
     entries: Mapping[str, Entry]
     shadowed: tuple[Shadow, ...] = ()
     errors: tuple[str, ...] = ()
+    forecasts: frozenset[str] = frozenset()
+    """The ids an extension declared as constructs that evaluate forecasts, each refused, and
+    named among `errors` with the extension that declared it."""
 
     @property
     def items(self) -> list[ConstructItem]:
@@ -611,10 +614,11 @@ def catalogue(ws: Workspace | None = None) -> Catalogue:
         if kind == KIND
     ]
     errors: list[str] = []
+    refused: list[str] = []
     for extension in extensions:
         if extension.ok:
-            _merge(extension, entries, shadowed, errors)
-    return Catalogue(entries, tuple(dict.fromkeys(shadowed)), tuple(errors))
+            _merge(extension, entries, shadowed, errors, refused)
+    return Catalogue(entries, tuple(dict.fromkeys(shadowed)), tuple(errors), frozenset(refused))
 
 
 def _merge(
@@ -622,8 +626,10 @@ def _merge(
     entries: dict[str, Entry],
     shadowed: list[Shadow],
     errors: list[str],
+    refused: list[str],
 ) -> None:
-    """Fold one extension's declared items into the catalogue, reporting what it cannot."""
+    """Fold one extension's declared items into the catalogue, reporting what it cannot, and
+    collecting in `refused` the ids of those refused for evaluating forecasts."""
     declared = getattr(extension.module, CONSTRUCTS_ATTR, None)
     if declared is None:
         return
@@ -636,6 +642,7 @@ def _merge(
             held = entries.get(item.id)
             if item.evaluates == FORECAST:
                 errors.append(f"{extension.name}: the construct {item.id!r} {FORECAST_REFUSAL}")
+                refused.append(item.id)
             elif held is not None and held.source == PACKAGE:
                 shadowed.append(Shadow(extension.name, item.id))
             elif held is not None:

@@ -230,7 +230,7 @@ declared, and the rest of the catalogue stands:
 $ kanso ext show
 paths      kanso_ext
 house_forecast  loaded · kanso_ext/house_forecast.py
-                constructs   house_forecast      absent · the module's CONSTRUCTS table yields no catalogue item under that id
+                constructs   house_forecast      absent · refused: it evaluates forecasts, which only the package's own constructs do; the note below says why
            house_forecast: the construct 'house_forecast' evaluates forecasts, which only the package's own constructs do: a forecast is scored on the package's quantity catalogue, naive library and skill objectives, so a construct that evaluates one is written in the package (docs/extensions.md)
 1/1 loaded · 0 registered · 0 shadowed · 1 absent
 ```
@@ -603,7 +603,7 @@ house · data · extension · 0/1 credentials resolve · bars
 
 ## When an extension does not do anything
 
-Seven failures, in the order they are worth checking.
+Eight failures, in the order they are worth checking.
 
 | what you see | what happened |
 |---|---|
@@ -612,7 +612,7 @@ Seven failures, in the order they are worth checking.
 | `loaded` and `declares nothing` | there is no `PROVIDES`, or nothing in it was usable |
 | `loaded` and `PROVIDES has unusable kinds` | a kind or an id list kanso cannot read. Its constructs and clients are lost with it; its loaders, adapters and types are not |
 | `loaded` and `PROVIDES declares gates` (or `objectives`, `measures`, `quantities`, `naive`) | a kind no registry reads. Delete it from the declaration; the item itself goes in the package |
-| a construct that `evaluates forecasts` | an extension's construct declaring `evaluates: forecast`. A forecast is the package's `forecast` construct; drop the item |
+| `absent · refused: it evaluates forecasts` on a declared construct | the construct declares `evaluates: forecast`, and the note below the extension names it. A forecast is the package's `forecast` construct; drop the item |
 | `absent` on a declared id | the registry for that kind found nothing under it; the reason is on the line |
 | `shadowed` on a declared id | a packaged id of that name exists, and the packaged one is what the workspace uses |
 

@@ -174,6 +174,7 @@ def test_an_extension_construct_that_evaluates_forecasts_is_refused_where_declar
         "naive library and skill objectives, so a construct that evaluates one is written in "
         "the package (docs/extensions.md)",
     )
+    assert found.forecasts == frozenset({"house_forecast"})
 
 
 def test_an_extension_declaring_no_constructs_is_ignored(ws: Workspace) -> None:
