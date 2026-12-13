@@ -5,14 +5,23 @@ Two routes reach data past the research window. `kanso.forecast.runner.stream` a
 span its panel holds, so only the runner's own `card`, which refuses any panel past the research
 window, and certification may name it. `kanso.forecast.panel.build` reads whatever window it is
 handed, so outside certification every call names its window as `kanso.forecast.runner.research`
-of the hypothesis, the research window and nothing else, and no module holds the builder in any
+of a hypothesis, the research window and nothing else, and no module holds the builder in any
 other way — under another name, as a value, or through `getattr` — from which a call could be
 made that the scan does not read.
 
 The scan resolves every name a module binds by import — `import a.b`, `import a.b as c`, `from a
 import b`, `from .b import c`, and a star import of the runner, which binds `stream` — and reads
-every name, attribute chain and `getattr` with a literal name off what the module bound. Its
-reading of each spelling is a test below.
+every name, attribute chain and `getattr` with a literal name off what the module bound. So no
+module may hold the runner, the panel module or a package above them as a value it could read a
+name off out of the scan's sight — bound to another name, handed to a call such as `vars`, read
+by `getattr` with a name that is no literal, or read through a dunder attribute such as
+`__dict__` — nor spell either module's dotted name in a string, as `importlib.import_module` or
+`sys.modules` would take it. Its reading of each spelling is a test below.
+
+The scan reads source, and so not what a program builds while it runs: a dotted name assembled
+from parts, or a module reached through an object that is not one of these. Nor does it read
+which hypothesis `research` is asked of: a panel built over another hypothesis's research window
+passes it, and is certification's to refuse.
 """
 
 from __future__ import annotations
@@ -111,6 +120,55 @@ def reads(tree: ast.Module, package: str) -> Iterator[tuple[str, ast.AST]]:
                 yield found, node
 
 
+MODULES = frozenset({"kanso", "kanso.forecast", "kanso.forecast.runner", "kanso.forecast.panel"})
+"""The modules a name of the stream or the builder is read off, and the packages above them."""
+NAMED = ("kanso.forecast.runner", "kanso.forecast.panel")
+"""The modules no string may name."""
+HARMLESS = frozenset({"__doc__", "__file__", "__name__", "__package__", "__path__", "__version__"})
+"""The dunder attributes of a module that are strings or paths, and read no name off it."""
+
+
+def escapes(tree: ast.Module, package: str) -> list[int]:
+    """The lines on which the module holds one of `MODULES` other than to read a literal name
+    off it, or spells one of `NAMED` in a string."""
+    bound = bindings(tree, package)
+    parents = {id(child): node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    found: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value
+            if any(text == name or text.startswith((f"{name}.", f"{name}:")) for name in NAMED):
+                found.append(node.lineno)
+            continue
+        if not isinstance(node, ast.Name | ast.Attribute) or isinstance(
+            getattr(node, "ctx", None), ast.Store | ast.Del
+        ):
+            continue
+        if named(node, bound) not in MODULES:
+            continue
+        parent = parents.get(id(node))
+        if isinstance(parent, ast.Attribute) and parent.value is node:
+            if not parent.attr.startswith("__") or parent.attr in HARMLESS:
+                continue
+        elif isinstance(parent, ast.Call) and _literal_getattr(parent, node):
+            continue
+        found.append(node.lineno)
+    return found
+
+
+def _literal_getattr(call: ast.Call, owner: ast.AST) -> bool:
+    """Whether `call` is `getattr(owner, "name", ...)` with a literal name that is no dunder."""
+    return (
+        isinstance(call.func, ast.Name)
+        and call.func.id == "getattr"
+        and len(call.args) >= 2
+        and call.args[0] is owner
+        and isinstance(call.args[1], ast.Constant)
+        and isinstance(call.args[1].value, str)
+        and not call.args[1].value.startswith("__")
+    )
+
+
 def streams(tree: ast.Module, package: str) -> list[int]:
     """The lines on which the module names the runner's stream."""
     return [getattr(node, "lineno", 0) for found, node in reads(tree, package) if found == STREAM]
@@ -148,6 +206,14 @@ def test_only_the_runner_and_certification_name_the_stream() -> None:
     }
 
     assert len(scanned) > 200, "the scan read the package"
+    assert found == {}
+
+
+def test_no_module_holds_the_runner_or_the_panel_module_where_the_scan_cannot_read() -> None:
+    found = {
+        inside: lines for inside, package, tree in modules() if (lines := escapes(tree, package))
+    }
+
     assert found == {}
 
 
@@ -226,3 +292,33 @@ def test_the_scan_passes_a_panel_built_over_the_research_window(source: str) -> 
 )
 def test_the_scan_refuses_a_panel_built_over_any_other_window(source: str) -> None:
     assert unconfined_builds(ast.parse(source), PACKAGE_OF)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from kanso.forecast import panel\np = panel\np.build(c, s, w)\n",
+        "from kanso.forecast import runner\nr = runner\nr.stream(1)\n",
+        "import importlib\nimportlib.import_module('kanso.forecast.runner').stream(1)\n",
+        "import sys\nsys.modules['kanso.forecast.panel'].build(c, s, w)\n",
+        "PATH = 'kanso.forecast.runner:stream'\n",
+        "from kanso.forecast import runner\nvars(runner)['stream'](1)\n",
+        "from kanso.forecast import runner\nrunner.__dict__['stream'](1)\n",
+        "from kanso.forecast import panel\nname = 'build'\ngetattr(panel, name)(c, s, w)\n",
+        "from kanso.forecast import panel\ngetattr(panel, '__dict__')['build']\n",
+        "import kanso\nf(kanso.forecast)\n",
+        "from kanso import forecast\nmodules = [forecast]\n",
+    ],
+)
+def test_the_scan_refuses_a_module_held_where_it_cannot_read_a_name_off_it(source: str) -> None:
+    assert escapes(ast.parse(source), PACKAGE_OF)
+
+
+def test_the_scan_passes_a_literal_name_read_off_a_module_and_the_module_s_own_file() -> None:
+    read = (
+        "import kanso\nfrom kanso.forecast import panel, runner\n"
+        "panel.Panel\nrunner.card(request)\ngetattr(panel, 'months')\nkanso.__file__\n"
+        "runner = None\n'see kanso.forecast.runner.card'\n"
+    )
+
+    assert escapes(ast.parse(read), PACKAGE_OF) == []
