@@ -78,6 +78,7 @@ from kanso.schemas import (
     Windows,
     embargo_days,
     parse_duration,
+    render_duration,
 )
 from kanso.schemas.forecast import (
     MAX_HORIZON,
@@ -1507,13 +1508,16 @@ def families(draw: st.DrawFn) -> Family:
 
 @st.composite
 def forecast_specs(draw: st.DrawFn) -> ForecastSpec:
+    """A block whose decision lead is a whole number of its panel's slots."""
     instrument = draw(INSTRUMENT_IDS)
+    panel = draw(panel_specs(instrument))
+    lead = parse_duration(panel.grid) * draw(st.integers(1, 30))
     return ForecastSpec(
         target=draw(target_refs(instrument)),
         functional=draw(st.sampled_from(["mean", "probability"]) | quantiles()),
         horizons=sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1))),
-        decision=draw(decisions()),
-        panel=draw(panel_specs(instrument)),
+        decision=Decision(before_close=render_duration(lead)),
+        panel=panel,
         family=draw(st.none() | families()),
     )
 

@@ -15,13 +15,16 @@ A forecast hypothesis states *what* is forecast, never how:
 
 The rules enforced here are the ones the block alone can answer:
 
-* the horizons are strictly increasing whole sessions from 1 to `MAX_HORIZON`;
+* the horizons are strictly increasing whole sessions from 1 to `MAX_HORIZON`, written as
+  integers;
 * a quantile level lies strictly inside (0, 1);
-* the decision lead and the slot are spans above zero;
+* the decision lead and the slot are spans above zero, and the lead is a whole number of slots,
+  so that the decision instant falls on the slot grid and no slot holds points from both sides
+  of it;
 * the target's instrument is one the panel reads on its slot grid, since every target is
   computed from that instrument's slots;
 * no list of the panel repeats an id;
-* a family has a size of at least one.
+* a family has a size of at least one, written as an integer.
 
 Whether the quantity exists, whether its parameters are typed and in range, whether a grid it
 samples on lies on the panel's slots, and whether the functional and the target's support admit
@@ -134,7 +137,7 @@ class Family(KansoModel):
     """The forecast family a hypothesis is one of, and how many hypotheses it holds."""
 
     id: HypId
-    size: int = Field(ge=1)
+    size: int = Field(ge=1, strict=True)
 
 
 class ForecastSpec(KansoModel):
@@ -142,7 +145,7 @@ class ForecastSpec(KansoModel):
 
     target: TargetRef
     functional: Functional
-    horizons: list[int] = Field(min_length=1)
+    horizons: list[Annotated[int, Field(strict=True)]] = Field(min_length=1)
     decision: Decision
     panel: PanelSpec
     family: Family | None = None
@@ -177,6 +180,14 @@ class ForecastSpec(KansoModel):
                 f"target.instrument: {self.target.instrument} is not among panel.instruments; "
                 "a target is computed from its instrument's slots",
                 remedy=f"add {self.target.instrument} to forecast.panel.instruments",
+            )
+        lead = parse_duration(self.decision.before_close, "before_close")
+        if lead % parse_duration(self.panel.grid, "grid"):
+            raise RemedyError(
+                f"decision.before_close: {self.decision.before_close} is not a whole number of "
+                f"the panel's {self.panel.grid} slots, so a slot would hold points from both "
+                "sides of the decision",
+                remedy="state a before_close that is a whole multiple of forecast.panel.grid",
             )
         return self
 
@@ -226,6 +237,7 @@ class QuantityItem(KansoModel):
         return self
 
     def _check_param(self, name: str, kind: str) -> None:
+        bounds: tuple[float, float] | None = None
         if name in self.ranges:
             if kind not in NUMERIC:
                 raise ValueError(f"ranges.{name}: {name} is {kind}; only a numeric param has one")
@@ -234,6 +246,7 @@ class QuantityItem(KansoModel):
             low, high = (_number(end, kind, f"ranges.{name}") for end in self.ranges[name])
             if high < low:
                 raise ValueError(f"ranges.{name}: {self.ranges[name][1]} is below its low end")
+            bounds = (low, high)
         for value in self.choices.get(name, []):
             _value(value, kind, f"choices.{name}")
         if name in self.defaults:
@@ -241,6 +254,11 @@ class QuantityItem(KansoModel):
             _value(value, kind, f"defaults.{name}")
             if name in self.choices and value not in self.choices[name]:
                 raise ValueError(f"defaults.{name}: {value!r} is not one of its choices")
+            if bounds and not bounds[0] <= _number(value, kind, f"defaults.{name}") <= bounds[1]:
+                raise ValueError(
+                    f"defaults.{name}: {value!r} is outside its range "
+                    f"[{self.ranges[name][0]}, {self.ranges[name][1]}]"
+                )
 
 
 def _value(value: ParamValue, kind: str, field: str) -> None:

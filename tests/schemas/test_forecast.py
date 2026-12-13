@@ -120,12 +120,17 @@ def test_the_example_reads_its_functional_by_name_and_level() -> None:
         ({"horizons": [1, MAX_HORIZON + 1]}, "11 is outside 1..10 sessions"),
         ({"horizons": [3, 2]}, "is not strictly increasing"),
         ({"horizons": [1, 1]}, "is not strictly increasing"),
+        ({"horizons": [True, 2]}, "horizons.0"),
+        ({"horizons": ["1", "2"]}, "horizons.0"),
+        ({"horizons": [1.0, 2.0]}, "horizons.0"),
         ({"functional": {"quantile": 0.0}}, "quantile"),
         ({"functional": {"quantile": 1.0}}, "quantile"),
         ({"functional": "quantile"}, "functional"),
         ({"decision": {"before_close": "0m"}}, "decides at the close"),
         ({"decision": {"before_close": "10"}}, "before_close"),
         ({"family": {"id": "week_ahead", "size": 0}}, "family.size"),
+        ({"family": {"id": "week_ahead", "size": True}}, "family.size"),
+        ({"family": {"id": "week_ahead", "size": "5"}}, "family.size"),
     ],
 )
 def test_a_block_that_breaks_a_rule_is_refused_by_name(
@@ -139,6 +144,17 @@ def test_a_decision_at_the_close_is_refused_with_a_lead_to_state() -> None:
     with pytest.raises(ValidationError) as refused:
         spec(decision={"before_close": "0s"})
     assert refused.value.remedy == "state a lead above zero, e.g. before_close: 10m"
+
+
+@pytest.mark.parametrize(("lead", "grid"), [("90s", "1m"), ("7m", "5m"), ("1h", "7m")])
+def test_a_decision_off_the_panel_s_slot_grid_is_refused_with_a_lead_to_state(
+    lead: str, grid: str
+) -> None:
+    panel = {"grid": grid, "instruments": ["AAA.XNAS"]}
+    with pytest.raises(ValidationError, match=f"before_close: {lead} is not a whole number") as no:
+        spec(decision={"before_close": lead}, panel=panel)
+    assert no.value.remedy == "state a before_close that is a whole multiple of forecast.panel.grid"
+    assert spec(decision={"before_close": "15m"}, panel={**panel, "grid": "5m"}).decision
 
 
 def test_the_target_is_read_from_an_instrument_the_panel_reads_on_its_slots() -> None:
@@ -194,6 +210,10 @@ def test_the_example_quantity_entry_is_admissible() -> None:
         ({"choices": {"direction": ["down", 1]}}, "choices.direction: 1 is not a str"),
         ({"defaults": {"from": "close"}}, "defaults.from: 'close' is not one of its choices"),
         ({"defaults": {"threshold": True}}, "defaults.threshold: True is not a number"),
+        (
+            {"defaults": {"threshold": 5.0}},
+            r"defaults.threshold: 5.0 is outside its range \[0.001, 0.999\]",
+        ),
     ],
 )
 def test_a_quantity_entry_that_breaks_a_rule_is_refused_by_name(
@@ -217,6 +237,25 @@ def test_a_parameter_s_range_and_default_are_of_its_type(
 ) -> None:
     with pytest.raises(ValidationError, match=message):
         quantity(params=params, choices={}, ranges=ranges, defaults=defaults)
+
+
+def test_a_default_at_either_end_of_its_range_is_admissible() -> None:
+    for end in (0.001, 0.999):
+        assert quantity(defaults={"threshold": end}).defaults == {"threshold": end}
+    grid = quantity(
+        params={"grid": "duration"},
+        choices={},
+        ranges={"grid": ["1m", "1h"]},
+        defaults={"grid": "60s"},
+    )
+    assert grid.defaults == {"grid": "60s"}
+    with pytest.raises(ValidationError, match=r"defaults.grid: '2h' is outside its range"):
+        quantity(
+            params={"grid": "duration"},
+            choices={},
+            ranges={"grid": ["1m", "1h"]},
+            defaults={"grid": "2h"},
+        )
 
 
 def test_a_quantity_whose_span_may_be_through_may_sum_its_day_values() -> None:
