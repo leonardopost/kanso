@@ -380,20 +380,19 @@ and a denied order is closed and leaves the room for the next, so a sleeve re-po
 a flickering quote would size its next entry from a fuller room on the engine path than on
 the node path. Both paths run at a rate no replay reaches.
 
-**A passing verdict composes and deploys by itself.** The construct's version is made and
-the paper stage is offered it, because both acts follow from the certificate with no
-decision left in them and a loop that runs indefinitely cannot stop at every certificate to
-ask for a command with only one possible form. A version that cannot be composed — its book
-falls below the `book.maintenance_pct` its hypothesis declares — or a stage that cannot take
-it — it is halted, the engine has moved, the catalog has no forward data, the limits leave
-no capital — escalates `deploy_blocked` and the certificate still stands. What is never automatic is the
-next step: paper to live needs `promote --live --as NAME`.
+**A passing verdict composes by itself, and stops there.** The construct's version is made,
+because that act follows from the certificate with no decision left in it and a loop that
+runs indefinitely cannot stop at every certificate to ask for a command with only one
+possible form. A version that cannot be composed — its book falls below the
+`book.maintenance_pct` its hypothesis declares, its scope moved since the run, its host is not
+the one it was measured against — escalates `compose_blocked` naming the hypothesis and the
+certificate still stands. Nothing is deployed: `portfolio deploy --stage paper` is the
+operator's.
 
 ## Strategies
 
 A strategy is composed, never written. A passing certificate composes the version it
-implies and offers it to the paper stage on its own, so these commands are the hand-driven
-form of an automatic act; running `strat compose` on bytes already composed under the same
+implies on its own, so `strat compose` is the hand-driven form of an automatic act; running `strat compose` on bytes already composed under the same
 engine returns the version that exists rather than a second copy of it, and a sleeve certified
 with different bytes, or the same bytes under a new engine, composes its strategy's next
 version. The certificate composed is the hypothesis's newest passing one, under the hypothesis

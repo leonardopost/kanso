@@ -164,6 +164,7 @@ from kanso.schemas.venue import (
     TICK_LIMIT_FILL,
     LimitFill,
 )
+from kanso.venues import venue_overrides
 
 PERCENT: Final = 100.0
 
@@ -586,8 +587,6 @@ def _resolved(
     """Each venue's model through the layers `venue_models` names, `rule` the one no layer
     stating one leaves it under: resolved under another, a venue whose rule moves with it is
     one no layer states a rule for (`_left_on_touch`)."""
-    from kanso.portfolio.files import venue_overrides  # `kanso.portfolio` imports this module
-
     overrides = venue_overrides(ws)
     quotes = QUOTE_TYPE in hyp.data_requirements
     research = ws.config.research

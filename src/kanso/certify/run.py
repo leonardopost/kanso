@@ -155,9 +155,9 @@ every `n_fail`-th consecutive failure escalates. The ids alone, because a certif
 gate measures the certification window and its evidence carries those numbers; the embargo
 does not have an exception for feedback. Ending a line of research is the operator's
 decision and `kanso hyp retire` is the whole of it. A pass also
-composes the version the certificate implies and offers it to the paper stage, because both
-acts follow from the certificate with no decision left in them; a stage that cannot take it
-escalates and the verdict still stands.
+composes the version the certificate implies, because that act follows from the certificate
+with no decision left in it, and stops there; a version that cannot be composed escalates
+`compose_blocked` and the verdict still stands.
 
 Engine facts this module relies on (nautilus_trader 1.231.0): a backtest is built and run
 in the process certifying by `kanso.nautilus.backtest`, whose window refusal is what keeps a
@@ -302,6 +302,9 @@ CERTIFICATE: Final = "certificate"
 
 CERT_FAILED: Final = "cert_failed"
 """The escalation raised on every `n_fail`-th consecutive certification failure."""
+
+COMPOSE_BLOCKED: Final = "compose_blocked"
+"""The escalation raised when a passing certificate's version cannot be composed."""
 
 UNIMPLEMENTED: Final = (
     "the toolbox declares this gate but nothing implements it yet, so it judged nothing"
@@ -2429,11 +2432,7 @@ def _apply(ws: Workspace, store: StateStore, made: Certificate) -> None:
         if made.construct.id == BOOK:
             store.event(BOOK_CERTIFIED, hyp_id, {"sha": made.sha7, "composed": None})
             return
-        # Composition reads certificates; this is the one call back the other way, so the
-        # import is deferred and the cycle exists only while a verdict is being applied.
-        from kanso.portfolio.lifecycle import on_certified
-
-        on_certified(ws, store, made)
+        _compose(ws, store, made)
         return
     failures = _set_failures(store, hyp_id, _failures(store, hyp_id) + 1)
     set_status(store, hyp_id, RESEARCHING)
@@ -2448,6 +2447,37 @@ def _apply(ws: Workspace, store: StateStore, made: Certificate) -> None:
         f"{failures} consecutive certification failures over {made.n_trials} trials;"
         f" {made.sha7} failed on {failing}",
     )
+
+
+def _compose(ws: Workspace, store: StateStore, made: Certificate) -> None:
+    """Compose the version a passing certificate implies, and stop there.
+
+    The version follows from the certificate with no decision left in it — which construct,
+    which host — and a loop that runs indefinitely cannot stop at every certificate to ask
+    for a command with one possible form, so it is made here. Composing is also what puts an
+    idle hypothesis attached to a sleeve back in the queue, and what gives an attached
+    construct the host it researches against.
+
+    **Composing never fails the certification.** The certificate is written and immutable
+    before this runs, so a refusal — a scope that moved since the run, a host the construct
+    was not measured against, a book below its maintenance floor — is escalated as
+    `compose_blocked` naming the hypothesis and the way out, and the verdict stands.
+    """
+    # Composition reads certificates; this is the one call back the other way, so the
+    # import is deferred and the cycle exists only while a verdict is being applied.
+    from kanso.strategy import compose
+
+    try:
+        compose(ws, store, made.hyp_id)
+    except KansoError as error:
+        escalate(
+            ws,
+            store,
+            COMPOSE_BLOCKED,
+            made.hyp_id,
+            f"a passing certificate of {made.sha7} could not be composed: {error.message}",
+            actions=str(error.remedy or ""),
+        )
 
 
 def _failures(store: StateStore, hyp_id: str) -> int:

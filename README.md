@@ -39,7 +39,7 @@ prompt.
 | strategy version | the closed record a certificate composes: the code by hash, a verbatim copy of it, the kanso and engine versions it was certified under, and what it is expected to earn |
 | stage | `paper` or `live`: a capital allocation, limits, an execution client, a data client and a kill switch |
 | promotion, demotion | moving a version between stages; paper to live is the one step that needs a named person |
-| escalation | one of six things kanso puts in your inbox: `misaligned`, `cert_failed`, `promotable`, `demoted`, `deploy_blocked`, `explored` |
+| escalation | one of seven things kanso puts in your inbox: `misaligned`, `cert_failed`, `promotable`, `demoted`, `deploy_blocked`, `compose_blocked`, `explored` |
 | model register | `models.yaml`: the LLMs kanso may call, their cost tiers, and which tier serves each task |
 | adapter | one outside party — a data vendor or a broker — and everything kanso reaches it through; enabled by its credentials |
 
@@ -57,9 +57,10 @@ prompt.
   Every search is charged for the trials it ran.
 - **Run many lanes unattended.** `kanso research start` runs a daemon that serves a priority
   queue of hypotheses across the lanes the host can hold, and certifies a lane when it stalls.
-- **Compose, deploy and watch.** A passing certificate becomes a versioned strategy on the paper
-  stage, within `portfolio.yaml`'s limits; paper promotion and demotion are automatic. Real
-  capital moves only on `kanso promote VERSION --live --as NAME`.
+- **Compose, deploy and watch.** A passing certificate becomes a versioned strategy, which
+  `kanso portfolio deploy --stage paper` puts on the paper stage within `portfolio.yaml`'s
+  limits; paper promotion and demotion are automatic. Real capital moves only on
+  `kanso promote VERSION --live --as NAME`.
 - **Keep a point-in-time catalog.** Load, backfill and sync from Massive (US stocks, options,
   futures, forex, indices), OKX's public swap history (bars, trades, funding) or file exports.
   Every point is stamped with when it became public, and a snapshot pins what each run measured.

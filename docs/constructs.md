@@ -210,7 +210,7 @@ classified `scope: instrument` running a time filter, with nothing anywhere sayi
 **The host is pinned by version, never by "latest".** Every card of a run differences
 against the same host version, so a host that gains a version mid-run does not silently
 change what the run is measuring. Composition appends this construct to the host's latest
-version as n+1, and refuses — the certificate stands, the refusal is a `deploy_blocked`
+version as n+1, and refuses — the certificate stands, the refusal is a `compose_blocked`
 escalation naming both versions — when the latest version's sleeve is not the sleeve of the
 version the run was pinned to, because the certificate then measured a host that no longer
 exists; the construct's next run pins the new version, and `kanso research begin ID

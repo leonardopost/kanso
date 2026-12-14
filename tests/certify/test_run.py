@@ -28,6 +28,7 @@ from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.certify import certificate, run
 from kanso.certify.run import certify, show
+from kanso.classify.construct import SLEEVE, module_name
 from kanso.config import CertifyConfig
 from kanso.criteria import library
 from kanso.criteria.digest import session_edge
@@ -54,7 +55,6 @@ from kanso.schemas import (
     write_yaml,
 )
 from kanso.state import StateStore
-from kanso.strategy import impl
 from kanso.workspace import Workspace
 from tests.criteria.builders import build_run
 from tests.own_bar_size import REFUSED, version_remedy
@@ -1469,7 +1469,7 @@ def test_an_attached_construct_s_certification_runs_its_host_as_the_version_it_i
     with pytest.raises(ValidationError) as refused:
         backtest._sleeve(request)
 
-    module = impl.module_name(impl.SLEEVE, HOST, DECLARING_HOST)
+    module = module_name(SLEEVE, HOST, DECLARING_HOST)
     assert (request.version_source, request.version_hyp) == (f"{module}.py", HOST)
     assert refused.value.message == f"{module}.py: {REFUSED}"
     assert refused.value.remedy == version_remedy(HOST)

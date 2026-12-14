@@ -51,7 +51,7 @@ card returns the version it already has. Under a new engine they are a new versi
 because a version is deployed only on the engine it was measured on. A certificate is
 composed under the scope its bytes were certified in, and an attached construct onto the
 host version its run measured against; either mismatch is a refusal that stands as a
-`deploy_blocked` escalation rather than a version that was never measured.
+`compose_blocked` escalation rather than a version that was never measured.
 """
 
 from __future__ import annotations
@@ -408,7 +408,7 @@ def _check_scope(
     under a moved file is refused. The one exception is a best kept across a change made
     before its field joined the scope — a `session_scope` moved under 0.12.0 to 0.13.x —
     whose certificate, when it is pinned to the run before the change, is refused here too;
-    on the daemon's path that is a `deploy_blocked` escalation.
+    on the daemon's path that is a `compose_blocked` escalation.
     """
     certified = parse_yaml(
         Hypothesis, store.get_blob(run.hypothesis_sha).decode("utf-8"), HYPOTHESIS_FILE
@@ -453,7 +453,7 @@ def _check_host(
     Every card of a run differences against one host version, and a sleeve certified again
     gives its strategy a new latest; a certificate earned against the old sleeve would then
     be appended to bytes it never ran with. The refusal names both, and stands as a
-    `deploy_blocked` escalation on the automatic path.
+    `compose_blocked` escalation on the automatic path.
     """
     if held is None or run.host_version is None:
         return
