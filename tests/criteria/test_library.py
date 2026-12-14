@@ -606,6 +606,14 @@ def test_a_plan_holds_cert_gates_and_a_pinned_one_s_paper_and_live_gates_are_rea
         validate_plan(plan(gates=STAGE_GATES), make_hyp(), FOLDS)
 
 
+def test_a_pinned_plan_whose_only_cert_gate_is_retired_holds_no_cert_gate() -> None:
+    """A retired gate is read as unnamed, so a plan pinned with no other cert gate holds none,
+    and is refused for it rather than run with nothing to judge."""
+    retired = {"id": "parity_replay", "stage": "cert", "params": {}, "rationale": "replay"}
+    with pytest.raises(ValidationError, match="gates: no cert gate, and a plan holds at least one"):
+        validate_plan(plan(gates=[retired]), make_hyp(), FOLDS)
+
+
 def test_a_gate_planned_at_the_wrong_stage_is_refused() -> None:
     with pytest.raises(ValidationError, match="runs at the cert stage, not paper"):
         validate_plan(replacing("bootstrap", stage="paper"), make_hyp(), FOLDS)
