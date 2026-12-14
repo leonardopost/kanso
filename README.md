@@ -57,9 +57,10 @@ prompt.
   Every search is charged for the trials it ran.
 - **Run many lanes unattended.** `kanso research start` runs a daemon that serves a priority
   queue of hypotheses across the lanes the host can hold, and certifies a lane when it stalls.
-- **Compose, deploy and watch.** A passing certificate becomes a versioned strategy on the paper
-  stage, within `portfolio.yaml`'s limits; paper promotion and demotion are automatic. Real
-  capital moves only on `kanso promote VERSION --live --as NAME`.
+- **Compose, deploy and watch.** A passing certificate becomes a versioned strategy, which
+  `kanso portfolio deploy --stage paper` puts on the paper stage within `portfolio.yaml`'s
+  limits; paper promotion and demotion are automatic. Real capital moves only on
+  `kanso promote VERSION --live --as NAME`.
 - **Keep a point-in-time catalog.** Load, backfill and sync from Massive (US stocks, options,
   futures, forex, indices), OKX's public swap history (bars, trades, funding) or file exports.
   Every point is stamped with when it became public, and a snapshot pins what each run measured.
