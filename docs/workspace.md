@@ -144,7 +144,6 @@ that is wrong; exit 4 is an operator act that is missing rather than a fault.
 | declare `book.maintenance_pct` above `100 / max_leverage`, a `reset: monthly` or a non-zero `financing_rate_bps` on a venue whose account is `cash`, or a `book` on an attached construct that is not its host's | 3 · at `hyp validate`: the floor is breached at entry, a cash account funds no restore and holds no borrowed notional, and a construct's version is composed under the host's policy |
 | declare `period_target` without one of its keys, in a zone other than `America/New_York`, with an `opens` that is not a weekday and `HH:MM` or that a change of clocks skips or repeats on a date of the windows, with a `target_bp` at or below zero, or beside `book.reset: monthly`, a `benchmark` or `book` in `data_requirements` | 3 · at `hyp validate` and wherever the file is read, naming the key and its remedy: every key is yours, the weeks are New York's, and the rest would move the balance the target reads, flatten a hold for good, or change a book the target is never read at |
 | declare `period_target` under a `[research] return_period` of whole weeks with a window that opens on another weekday, or on an attached construct that does not state its host's | 3 · at `hyp validate`, naming the window or the host: the objective's weeks would be cut across the target's, or a construct's cards would run its host under another rule than its version |
-| run a version that declares `period_target` as a member of a shared book | 2 · naming the member; leave it out of the book |
 | declare `forecast` at all, in a file the rows below admit | 3 · at `hyp validate` and `hyp add`, and at `classify` of a registered id whose file has gained the block, with no remedy: `forecast: this version checks a forecast only as far as the file itself answers, not its target, panel, signals or calendar against the workspace, so it validates, registers and classifies no forecast hypothesis` |
 | declare `forecast` beside `sizing`, `costs`, `capital`, `book`, `members`, `period_target`, `depth`, `benchmark`, `session_scope`, `risk_limits`, `bar_resolution` or `data_by_instrument`, or with a `data_requirements` entry other than `bar` and its panel's signals | 3 · at `hyp validate` and wherever the file is read, naming every such field and the remedy of dropping it: a forecaster places no order, and nothing but its answers reaches its score |
 | declare `forecast` with a `warmup` under 505 sessions plus its deepest horizon, or none | 3 · at `hyp validate` and wherever the file is read, naming the sessions to write: below them a naive is undefined at a scored origin |
@@ -571,20 +570,12 @@ orders applied, so the same flip fits at leverage one either way: the exit in fl
 the room the entry takes, and the venue settles both at one price, the exit first.
 `modify_order` is neither cut nor refused for a sleeve run alone: kanso hands the modify to
 the engine's own unchanged, and an entry grown or re-priced by it is held to no ceiling.
-**In a book a member sends orders only through `submit_entry` and `submit_exit`.** It may
-cancel its orders. At run time the book refuses each of these as `book_entry`, naming the
-member, before the engine routes it, whichever handler sends it, `on_order_submitted` included: `submit_order`,
-`submit_order_list` and `modify_order` called by the sleeve, a leg an overridden `hedges()`
-returns, the engine's `close_position`, and the engine's own `submit_order`,
-`submit_order_list` and `modify_order` called past kanso's — on the engine's class, or through
-`super(KansoStrategy, self)` — which the book hears as the engine hands the order to the bus
-(`docs/concepts.md`, *Stages*). What goes past both — a command or a fill sent on the message
-bus, an event applied to an order by hand, an order handed to kanso's private `_submitted` —
-the book does not refuse; `strategy_integrity` refuses it before
-anything runs, in a researched strategy, sized or not, with kanso's own sends and a method
-kanso overrides reached past it, by the names each is spelt with, so a spelling it does not
-follow — what an allowed module holds from elsewhere among them — passes (`docs/concepts.md`,
-*The embargo*, lists each). A sleeve run alone is held to none of it at run time.
+What goes past kanso's sends — a command or a fill sent on the message bus, an event applied to
+an order by hand, an order handed to kanso's private `_submitted` — `strategy_integrity`
+refuses before anything runs, in a researched strategy, sized or not, with kanso's own sends
+and a method kanso overrides reached past it, by the names each is spelt with, so a spelling
+it does not follow — what an allowed module holds from elsewhere among them — passes
+(`docs/concepts.md`, *The embargo*, lists each).
 **A sleeve's position is its own, never its account's.** `self.held(id)`, `submit_exit`, an
 owed exit and the classification of an order as an entry or an exit read the position the
 engine keeps for the sleeve's own strategy in the name, not the account's net position, which
@@ -615,8 +606,7 @@ both marketable, and an exit at market in the same handler sold 300, a short of 
 child whose parent is in another name, which that parent's fill releases after the exit was
 sized: measured on 2026-10-18, a sale of 100 one-triggers-other under a sale in another name,
 and an exit at market on a later quote, sold 200 of a long of 100 once the other name's sale
-filled. A `sizing` rule denies a researched strategy `submit_order_list`, and in a book a
-member's list is refused as `book_entry`.
+filled. A `sizing` rule denies a researched strategy `submit_order_list`.
 An exit asked for from a handler the backtest engine runs inside another order's submission,
 such as `on_order_submitted`, counts that order as working, as a node, which hands the event
 over only once the submission has returned, always did.
@@ -664,8 +654,7 @@ child it holds to what its parent filled before it releases it, whatever the chi
 quantity: measured on 2026-10-18 at 0 and at 20 ms, on a long of 1,000, a sale of 700
 one-triggers-other with a sale of 300, both emulated, sold 1,400 — a short of 400 — where the
 same pair held by the venue sold 1,000. Neither list can be sent under a `sizing` rule, which
-denies a researched strategy `submit_order_list`, or by a member of a book, whose list is
-refused as `book_entry`. An attached exit rule closes through the same market exit.
+denies a researched strategy `submit_order_list`. An attached exit rule closes through the same market exit.
 `self.held(id)` applies the sleeve's market orders in flight and no limit or stop order, so
 a sleeve whose exit rests at the ask reads the whole position there until the exit fills; an
 exit sized from it is cut to what the working ones leave.
@@ -768,8 +757,8 @@ line and the remedy to rename the field; it reads no other class. A binding that
 field without declaring it — one the gate reads, or one it does not: set on the class after its
 body, by a decorator, or in a class `type()` builds with no annotation — is no default, and
 hands the strategy's own reads of the field a size the file does not state, but not its bars:
-the sleeve subscribes them at the size kanso set, on a card, in a book and on a stage alike,
-through the config a book or a stage node rebuilds with other fields replaced. A binding that
+the sleeve subscribes them at the size kanso set, on a card and on a stage alike, through the
+config a stage node rebuilds with other fields replaced. A binding that
 hides another field kanso sets — `resolution` as a tuple's target, say — is read in kanso's
 place. `depth`, `data_by_instrument` and `session_scope` are set from the hypothesis too, but
 neither the runner nor `strategy_integrity` refuses a `Config` default of them: a card sets all
@@ -1182,8 +1171,7 @@ which the check cannot read: on US equities fed from 04:00 to 20:00 New York, wi
 point, an opening on a Sunday, or on a Monday no later than 04:00, meets it, and one later that
 Monday, or on Tuesday to Saturday — whose evening before trades past the UTC midnight — scores a
 week's points across two of the objective's. An attached construct states its host's
-`period_target` exactly, as it does its `book`. A shared book refuses a member that declares one
-(exit 2). kanso never writes the key into your file, and the classifying model reads it with
+`period_target` exactly, as it does its `book`. kanso never writes the key into your file, and the classifying model reads it with
 the rest of the file; a candidate `kanso hyp explore` drafts is a
 file the model writes whole, which can drop the parent's key or change it, and nothing compares
 the two before `hyp add`. `period_stopped` is a name the sleeve base owns: a
@@ -1782,8 +1770,7 @@ windows, each with its warmup. A print's terms reach the venue only from the cat
 hands a stage plain prints, which it reads as lit, since a broker's live trades carry no terms;
 and a stage that replays the catalog reads a name's prints with their terms only where the
 version's snapshot pins them over the stage's days, by the rule above, which a snapshot taken
-before those days were loaded does not. A stage's versions share one venue, as a book's members
-do, and it is fed one series of a name's prints: read with their terms only where every version
+before those days were loaded does not. A stage's versions share one venue, and it is fed one series of a name's prints: read with their terms only where every version
 reading the name's prints reads them so, and every print of the name read as lit, for all of
 them, where one does not. So on paper a resting order fills on off-exchange, odd-lot and late
 prints that a card whose snapshot pinned their terms never filled it on, and a version certified
@@ -2701,8 +2688,7 @@ ex-date holds prices in two counts: the extraction divides every price of the sp
 printed before the split by its ratio — the period's low and high, which `maintenance_margin`
 values a position at, and its last price, in that period or carried into a later one the name
 has not printed in. The count in force at the end is the venue's: it applies a split when a point of its own
-venue printed past the split's instant reaches it, whichever name printed it — on a stage or
-in a book, a stage-mate's or another member's — at the instant that point was published, which
+venue printed past the split's instant reaches it, whichever name printed it — on a stage, a stage-mate's — at the instant that point was published, which
 is when the runner books the new count, and an eve's daily bar published after the midnight
 it is stamped at is still the old count's; a point a halt left unreleased was never handed to
 the venue and applies none, though the halted stage still marks the version over it. Measured on

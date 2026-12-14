@@ -150,13 +150,11 @@ there is read past as any other.
 
 **The harness's sends are its own.** A sleeve hands the engine an order through the base's
 `submit_order`, `submit_order_list` and `modify_order`, which record the intent, ask the
-limits, size and refuse, and which a book reads to refuse what kanso did not send
-(`kanso.nautilus.book`). Two kinds of read reach past them, and both are refused, sized or
+limits, size and refuse. Two kinds of read reach past them, and both are refused, sized or
 not. The base's private helpers that send an order as the harness's own — `_submitted`,
 `_booked`, `_close` and every private method of kanso's classes that calls `submit_order`,
 `submit_order_list` or `modify_order` on the instance or on `super()`, or calls one that does
-(`sends`) — and the mark and the ledger a book recognises kanso's order by (`_sending`,
-`_book_ledger`) are refused when read off anything but the instance of a method of a class
+(`sends`) — are refused when read off anything but the instance of a method of a class
 the base does not hold, where the name is that class's own: called by a strategy, such a
 helper sends whatever it is handed as an order kanso sized. A method the engine defines and
 the base overrides — `submit_order`, `modify_order`, `cancel_order`, the `handle_*` handlers
@@ -172,8 +170,8 @@ price of seeing the rest.
 what the rules above refuse when it is spelt directly:
 
 * the engine's class held under the name `self` — the first parameter of a module-level
-  function handed `Strategy` — whose `submit_order` is the engine's own, which in a book the
-  book still refuses on the bus (`kanso.nautilus.book`) and a sleeve alone sends;
+  function handed `Strategy` — whose `submit_order` is the engine's own, which the sleeve
+  sends;
 * a module an allowed leaf holds, which its path passes: `from typing import operator` is the
   `operator` module, `from dataclasses import inspect` the `inspect` module, `from
   nautilus_trader.model.data import pickle` the `pickle` module, and `from
@@ -1176,10 +1174,6 @@ the construct a modifier is, and a modifier's two hooks. The dunders and the eng
 `on_*` handlers are the author's too, because the harness hooks the engine through
 `handle_*` and names of its own."""
 
-SEND_MARKS: Final = frozenset({"_sending", "_book_ledger"})
-"""What a book lets kanso's own order through by: the mark on the order kanso is sending, and
-the book's ledger; denied beside the base's private sends (`sends`)."""
-
 RATE_MARKS: Final = frozenset(
     {
         "_command_bucket",
@@ -1749,7 +1743,7 @@ def _receiver_problems(tree: ast.Module) -> list[str]:
     """Every read of the harness's own sends, and of a method it overrides, off a receiver
     that can reach past the harness base.
 
-    A send (`sends`, `SEND_MARKS`), and what holds a strategy to its order rate
+    A send (`sends`), and what holds a strategy to its order rate
     (`RATE_MARKS`), is refused when read off anything but the instance of a method of a class
     that is not held to the base that owns it, where the name is that class's own; a binding
     of one is the clash rule's (`_clashes`). An overridden method
@@ -1759,7 +1753,7 @@ def _receiver_problems(tree: ast.Module) -> list[str]:
     holding: dict[int, set[type]] = {}
     for node, base in _harness_classes(tree):
         holding.setdefault(id(node), set()).add(base)
-    sent = {base: sends(base) | SEND_MARKS for base in _bases()}
+    sent = {base: sends(base) for base in _bases()}
     rated = _bases()[0]
     names = frozenset().union(*(overridden(base) for base in _bases()))
     found: list[str] = []

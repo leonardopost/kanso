@@ -949,22 +949,13 @@ def ny(day: date, hour: int, minute: int) -> int:
     return int(datetime.combine(day, time(hour, minute), NEW_YORK).timestamp()) * 10**9
 
 
-def test_the_pages_say_where_a_bar_s_session_and_the_book_s_hours_part() -> None:
-    """A sleeve reads the minute a bar covers and the book the instant it places an entry, so
-    the two part at the bars stamped 09:30 and 16:00; and a close published after its 16:00
-    reference time reads the minute it describes while its orders go in after it. The page
-    says so, the release note says what the book does with an entry sent on the second — it
-    refuses it — the clock reads so, and `test_shared_book.py` holds the book to it."""
+def test_the_pages_say_where_a_bar_s_session_is_read() -> None:
+    """A sleeve reads the minute a bar covers, and a close published after its 16:00 reference
+    time reads the minute it describes while its orders go in after it. The page says so and
+    the clock reads so; the shared book that placed an entry by another instant is gone."""
     concepts = prose(section(page("concepts.md"), "Delivery"))
-    changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
     assert "that is the last minute the bar covers, whatever its size" in concepts
-    for stated in (concepts, changelog):
-        assert (
-            "an entry sent on the bar stamped 09:30, which a sleeve reads as `pre`, is placed in "
-            "regular hours, and one sent on the bar stamped 16:00, which it reads as `rth`, is "
-            "placed outside them and refused there while the book's leverage outside regular "
-            "hours is unset (`outside_rth_unset`)"
-        ) in stated
+    assert "The shared book's regular-hours rule" not in concepts
     assert (
         "a close stamped 16:00 and published at 16:15 reads `rth`, minute 959, and an order "
         "sent on it goes in during the post-market"
@@ -1130,12 +1121,10 @@ def test_the_pages_say_a_period_is_read_in_the_shares_held_at_its_end() -> None:
     assert "**A period is read in the shares held at its end.**" in actions
     assert "printed past the split's instant reaches it" in actions
     assert "at the instant that point was published, and the runner books the split" in actions
-    assert "read off the stage's or the book's feed, not their own" in actions
+    assert "so its era is read off the stage's feed, not its own" in actions
     assert "a point the node never released was never handed to the venue" in actions
     assert "The runner reads a period in the shares held at its end." in workspace
-    assert "a stage-mate's or another member's — at the instant that point was published" in (
-        workspace
-    )
+    assert "on a stage, a stage-mate's — at the instant that point was published" in workspace
     assert "an eve's daily bar published after the midnight it is stamped at" in workspace
     assert "a point a halt left unreleased was never handed to the venue" in workspace
     assert "read in the shares held at the end, so a price printed before a split" in workspace
@@ -1153,20 +1142,11 @@ def test_the_pages_say_a_period_is_read_in_the_shares_held_at_its_end() -> None:
 def test_the_pages_say_a_record_kept_for_a_split_alone_keeps_no_point() -> None:
     """A record a run keeps for a split alone is heard on the bus and loads no venue half
     (`Struck.points`; `tests/nautilus/backtest/test_split_basis.py`), so it keeps no point and
-    no fill's priced instant. `_refuse_members`, `execute_book` and `sandbox.attach` once said
-    a book's venues and a stage's kept each name's last point in it wherever a split was
-    declared."""
-    from kanso.nautilus import book, sandbox
+    no fill's priced instant. `sandbox.attach` once said a stage's venue kept each name's last
+    point in it wherever a split was declared."""
+    from kanso.nautilus import sandbox
 
-    refused = prose(book._refuse_members.__doc__ or "")
-    runner = prose(book.execute_book.__doc__ or "")
     attach = prose(sandbox.attach.__doc__ or "")
-    assert "keeps that record only where a split is declared" not in refused
-    assert "then only the order its bus carried the fills and the splits in" in refused
-    assert "with no point and no fill's priced instant (`Struck.points`)" in refused
-    assert "venues keep wherever a split is declared" not in runner
-    assert "hears on its bus alone" in runner
-    assert "it keeps no point and no fill's priced instant (`Struck.points`)" in runner
     assert "given `struck`, keeping each name's last point" not in attach
     assert "where the record keeps points (`Struck.points`" in attach
     assert "A record kept for a split alone keeps no point." in attach

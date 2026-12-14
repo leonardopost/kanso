@@ -230,11 +230,10 @@ class NetPerTrade(KansoModel):
     error. `sessions_with_trades` counts the sessions a closed trade fell on, by the day it
     closed, and `trades` the closed trades. The error and `net_t` are `None` when fewer than
     two sessions closed a trade, where the influences cannot vary, and `net_t` is `None` too
-    when the error is zero. Every number is finite, and so is the value over the error,
-    since a book orders its members by `net_t`.
+    when the error is zero. Every number is finite, and so is the value over the error.
 
-    It is what a book ranks a member by (`kanso.nautilus.book`): read off the certificate,
-    never computed again by running the certification window.
+    It is read off the certificate, never computed again by running the certification
+    window.
     """
 
     net_per_trade_bp: float = Field(allow_inf_nan=False)

@@ -43,7 +43,6 @@ from kanso.criteria.run import NS_PER_SECOND, Fill, midnight_ns
 from kanso.data.types import CorporateAction
 from kanso.nautilus import backtest, node
 from kanso.nautilus.backtest import Marks, RunRequest, _equity, execute, folded
-from kanso.nautilus.book import execute_book
 from kanso.nautilus.node import Placement, StageNode
 from kanso.nautilus.tape import Unlit
 from kanso.schemas import Hypothesis, Limits, VenueModel
@@ -65,8 +64,6 @@ from .conftest import (
     venue_model,
 )
 from .test_book import booked
-from .test_shared_book import block, hyp, member
-from .test_shared_book import request as book_request
 from .test_splits import EX as REVERSE_EX
 from .test_splits import HOLDER, REVERSE, restated
 
@@ -718,39 +715,6 @@ def _early_other() -> tuple[Bar, ...]:
     return tuple(made)
 
 
-def test_a_book_member_whose_split_another_member_applied_is_read_in_one_count() -> None:
-    """Member m holds 1,005 DEMO through its one-for-ten; member n holds nothing, and its OTHR
-    bar at 00:05 on the ex-date is the first point of their venue past the split, so the venue
-    applies it there and m holds 100 shares at the end its eve's bar, published at 00:15,
-    closes. m's own points hold nothing past the split; read in the feed's era, m's 100 are
-    worth 100 each, and m in the book strikes what m alone and the book's own curve strike,
-    at that end and along its fill path. Read in m's own era they were worth 10, 9,000 under
-    the book."""
-    instruments = (instrument(info=REVERSE), instrument("OTHR"))
-    alone = book_request(hyp((INSTRUMENT,)), HOLDER)
-    flat = book_request(hyp(("OTHR.XNAS",)), FLAT_SLEEVE)
-    demo, other = (_late_daily(),), (_early_other(),)
-
-    booked_run = execute_book(
-        block(), [member("m", alone, 2.0), member("n", flat, 1.0)], instruments, [demo, other]
-    )
-    solo = execute(alone, list(instruments), demo).run
-    run = booked_run.runs[booked_run.members.index("m")]
-
-    end = EVE_NS + 900 * SECOND_NS
-    (split,) = run.adjustments
-    assert split.ts_ns == EVE_NS + 301 * SECOND_NS
-    assert [(held.qty, held.notional) for held in run.held if held.ts_ns == end] == [
-        (100.0, pytest.approx(10_000.0))
-    ]
-    assert (
-        run.equity[run.period_ends_ns.index(end)]
-        == pytest.approx(solo.equity[solo.period_ends_ns.index(end)])
-        == pytest.approx(booked_run.equity[booked_run.period_ends_ns.index(end)])
-    )
-    assert fill_path_drawdown_pct(run) == fill_path_drawdown_pct(solo)
-
-
 ZED = "ZED.ARCX"
 
 
@@ -1218,21 +1182,6 @@ def test_a_stage_orders_a_split_among_the_fills_of_its_instant_as_the_card_does(
     assert fill_path_drawdown_pct(staged) == (pytest.approx(pct), instant)
 
 
-def test_a_book_member_orders_a_split_among_the_fills_of_its_instant_as_alone() -> None:
-    """The straddling instant in a book of one member: the book's venue keeps the record, hears
-    the order on its bus, and hands it to the member's marks, so the member's split follows the
-    fill and its fill path reads what the member alone reads. Without the member's record, or
-    with the record heard on no bus, the path read 9.92% where alone it read 1.01%."""
-    alone = book_request(hyp((INSTRUMENT, "OTHR.XNAS")), RESTS.replace(b"HOLDS", b"True"))
-
-    booked_run = execute_book(block(), [member("m", alone, 2.0)], _straddled(), [_straddling()])
-    run, solo = booked_run.runs[0], execute(alone, _straddled(), _straddling()).run
-
-    assert [item.fills_before for item in run.adjustments] == [1]
-    pct, instant = fill_path_drawdown_pct(solo)
-    assert fill_path_drawdown_pct(run) == (pytest.approx(pct), instant)
-
-
 def test_a_record_kept_for_a_split_alone_hears_the_bus_and_keeps_no_point(request_for) -> None:
     """Where a split fell among the fills is the order the bus carried them in, and nothing
     else of the record is read without a dated spread or a period target: the run keeps the
@@ -1251,46 +1200,6 @@ def test_a_record_kept_for_a_split_alone_hears_the_bus_and_keeps_no_point(reques
     loaded = {type(part) for part in actions.modules("XNAS", split.record)[0].parts}
     assert StruckPart not in loaded
     assert plain.record is None
-
-
-def test_a_book_keeps_its_record_for_a_split_on_the_bus_alone(monkeypatch) -> None:
-    """No member of a book is charged a dated spread or held to a period target
-    (`_refuse_members`), so the record a book keeps where a split is declared is its bus half
-    alone (`Struck.points`): its venues load no part of it, and each fill it hears it numbers
-    and strikes at no instant, while the split it orders among them is applied to the held
-    position. `_refuse_members`, `execute_book` and `sandbox.attach` once said a book's venues
-    kept each name's last point wherever a split was declared."""
-    from kanso.nautilus import actions
-    from kanso.nautilus.struck import Struck, StruckPart
-
-    loaded: list[tuple[Struck | None, set[type]]] = []
-    heard: list[tuple[Struck, object]] = []
-    parts, filled = actions.parts, Struck.filled
-
-    def spied_parts(venue: str, struck: Struck | None = None) -> list[object]:
-        made = parts(venue, struck)
-        loaded.append((struck, {type(part) for part in made}))
-        return list(made)
-
-    def spied_filled(self: Struck, event: object) -> None:
-        filled(self, event)
-        heard.append((self, event))
-
-    monkeypatch.setattr(actions, "parts", spied_parts)
-    monkeypatch.setattr(Struck, "filled", spied_filled)
-    alone = book_request(hyp((INSTRUMENT, "OTHR.XNAS")), RESTS.replace(b"HOLDS", b"True"))
-    run = execute_book(block(), [member("m", alone, 2.0)], _straddled(), [_straddling()]).runs[0]
-
-    assert [item.fills_before for item in run.adjustments] == [1]
-    records = {id(struck): struck for struck, _ in loaded}
-    assert len(records) == 1
-    (record,) = records.values()
-    assert record is not None
-    assert record.points is False
-    assert all(StruckPart not in kinds for _, kinds in loaded)
-    assert heard
-    assert all(held is record for held, _ in heard)
-    assert all(record.heard(event) > 0 and record.at(event) is None for _, event in heard)
 
 
 class _Filled:

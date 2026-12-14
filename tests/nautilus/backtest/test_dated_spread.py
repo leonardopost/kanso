@@ -21,7 +21,7 @@ day.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -32,10 +32,9 @@ from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.criteria.codec import decode_run, encode_run
 from kanso.criteria.run import CardRun, midnight_ns
-from kanso.errors import PreconditionError, ValidationError
+from kanso.errors import ValidationError
 from kanso.nautilus.backtest import RunRequest, execute
-from kanso.nautilus.book import BookMember, execute_book
-from kanso.schemas import Hypothesis, SharedBook
+from kanso.schemas import Hypothesis
 
 from .conftest import CAPITAL, RESEARCH, SECOND_NS, SNAPSHOT, VENUE, hypothesis, instrument
 
@@ -302,16 +301,6 @@ def _dated_model(request: RunRequest, rows: list[dict[str, object]]) -> dict[str
     model = dict(request.venue_model)
     model["costs"] = {**dict(model["costs"]), "dated": rows}  # type: ignore[call-overload]
     return model
-
-
-def test_a_shared_book_refuses_a_member_charged_a_dated_spread() -> None:
-    book = SharedBook.model_validate(
-        {"capital": CAPITAL, "leverage": {"rth": 4}, "rank_key": "net_per_trade_bp", "k_min": 1}
-    )
-    member = BookMember("one", 1, datetime(2024, 1, 1, tzinfo=UTC), _request(10.0))
-
-    with pytest.raises(PreconditionError, match="holds a dated spread"):
-        execute_book(book, [member], [], [])
 
 
 RESTING = b"""

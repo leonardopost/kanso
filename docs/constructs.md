@@ -302,9 +302,7 @@ each period is `Σ w_i r_i`, its equity `Σ w_i e_i`, its trades and fills each 
 by its weight. A member that is flat leaves its share idle rather than lending it to the
 others: re-weighting the book to whichever sleeves are trading raises the return on capital
 of the active ones and lowers the book's Sharpe, which is what certification reads, and a
-fixed split of independent sleeves is what maximises it. The ledger that hands several
-versions room from one balance (`kanso.nautilus.book`) is a different book — members sized to
-the whole capital and cut to what is left — and is not this construct's arithmetic.
+fixed split of independent sleeves is what maximises it.
 
 **Its members must agree on what they were measured under.** A book card refuses (exit 2),
 naming the member, a member with no best or whose best kept no measurement, a best carded

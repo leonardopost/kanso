@@ -2124,8 +2124,8 @@ def net_per_trade(run: CardRun) -> NetPerTrade | None:
     """The certification window's mean net per trade, from the run certification made of it.
 
     Struck here, once, from the run every gate judged — never by running the window again —
-    so a book that ranks its members by it (`kanso.nautilus.book`) reads the number the
-    certificate was judged on (`kanso.criteria.digest.session_edge`). `None` for a window
+    so whoever reads it off the certificate reads the number the certificate was judged on
+    (`kanso.criteria.digest.session_edge`). `None` for a window
     that closed no trade.
     """
     edge = session_edge(run)

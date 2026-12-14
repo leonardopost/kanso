@@ -13,7 +13,6 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from typing import Any
 
 import pytest
 from nautilus_trader.model.data import QuoteTick, TradeTick
@@ -350,8 +349,8 @@ def test_a_card_that_rests_no_order_reads_a_tape_with_terms_as_one_without(
 def test_a_print_series_is_one_series_to_a_shared_feed_whether_it_begins_lit_or_not(
     tmp_path: Path, request_for
 ) -> None:
-    """A stage's feed and a book's union keep one group per series, the longest
-    (`kanso.nautilus.node._window_data`, `kanso.nautilus.book`). A version's view cut at the
+    """A stage's feed keeps one group per series, the longest
+    (`kanso.nautilus.node._window_data`). A version's view cut at the
     stage's clock can begin with an unlit print where the whole series, a warming version's,
     begins with a lit one; keyed by the first point's type, the two were fed side by side and
     every print after the clock reached the venue twice."""
@@ -369,40 +368,20 @@ def test_a_print_series_is_one_series_to_a_shared_feed_whether_it_begins_lit_or_
 
 
 def test_a_shared_venue_is_fed_a_name_s_prints_plain_where_one_sharer_reads_no_terms(
-    tmp_path: Path, request_for, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, request_for
 ) -> None:
-    """A stage's versions and a book's members share one venue, which is fed one series of a
-    name's prints. One on a snapshot that pins their terms and one on a snapshot that does not
-    are both fed every print as lit, whichever comes first; two that both read the terms are
-    fed them."""
-    from datetime import UTC, datetime
-
-    from kanso.nautilus import book
+    """A stage's versions share one venue, which is fed one series of a name's prints. One on
+    a snapshot that pins their terms and one on a snapshot that does not are both fed every
+    print as lit, whichever comes first; two that both read the terms are fed them."""
     from kanso.nautilus.node import _window_data
-    from kanso.schemas import SharedBook
 
     root = catalog(tmp_path / "catalog", [*tape(), *terms(READINGS)], [instrument()])
     rule = taped("print_through")
     read = pinned(root, request_for(RESEARCH, source=POSTING, hypothesis_=rule), TAPED)
     bare = request_for(RESEARCH, source=POSTING, hypothesis_=rule)
-    handed: list[Any] = []
-    monkeypatch.setattr(book, "execute_book", lambda _b, _m, _i, groups: handed.extend(groups))
-    shared = SharedBook.model_validate(
-        {"capital": 100_000.0, "leverage": {"rth": 4}, "rank_key": "net_per_trade_bp", "k_min": 1}
-    )
 
-    def fed(requests: list[RunRequest]) -> tuple[list[str], list[str]]:
-        joined = datetime(2024, 1, 1, tzinfo=UTC)
-        members = [
-            book.BookMember(id=f"m{n}", version=1, joined_at=joined, request=each)
-            for n, each in enumerate(requests)
-        ]
-        handed.clear()
-        book.run_book(shared, members, root)
-        stage = kinds((_window_data(requests, root).points,))
-        return stage, kinds(tuple(group for held in handed for group in held))
+    def fed(requests: list[RunRequest]) -> list[str]:
+        return kinds((_window_data(requests, root).points,))
 
-    assert fed([read, bare]) == fed([bare, read]) == (["TradeTick"] * 4, ["TradeTick"] * 8)
-    stage, members = fed([read, read])
-    assert stage == ["TradeTick", "Unlit", "TradeTick", "TradeTick"]
-    assert members == stage * 2
+    assert fed([read, bare]) == fed([bare, read]) == ["TradeTick"] * 4
+    assert fed([read, read]) == ["TradeTick", "Unlit", "TradeTick", "TradeTick"]

@@ -39,7 +39,6 @@ from kanso.criteria.integrity import (
     DENIED_TARGET,
     DENIED_UNDER_DEPTH,
     RATE_MARKS,
-    SEND_MARKS,
     check,
     clashes,
     import_allowed,
@@ -1633,11 +1632,10 @@ def test_the_harness_s_own_sends_are_read_from_the_installed_class() -> None:
     assert sends(KansoModifier) == frozenset()
 
 
-@pytest.mark.parametrize("name", sorted(sends(KansoStrategy) | SEND_MARKS))
+@pytest.mark.parametrize("name", sorted(sends(KansoStrategy)))
 def test_a_sleeve_reaching_the_harness_s_own_send_is_refused_sized_or_not(name: str) -> None:
     """Called by a strategy, a send hands the engine whatever it is given as an order kanso
-    sized, which a book lets through as kanso's own; the mark and the ledger are what the
-    book recognises kanso's order by."""
+    sized."""
     source = f"{SLEEVE_HEAD}    def on_bar(self, bar):\n        x = self.{name}\n"
 
     for sized in (False, True):

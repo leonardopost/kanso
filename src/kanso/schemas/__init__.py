@@ -23,7 +23,7 @@ from kanso.schemas.base import (
     Sha256,
     Versioned,
 )
-from kanso.schemas.book import WEIGHTINGS, BookComposition, BookLeverage, BookMember, SharedBook
+from kanso.schemas.book import WEIGHTINGS, BookComposition, BookMember
 from kanso.schemas.catalogue import (
     Applies,
     ConstructItem,
@@ -241,7 +241,6 @@ __all__ = [
     "RiskLimits",
     "Book",
     "BookComposition",
-    "BookLeverage",
     "BookMember",
     "Sizing",
     "Benchmark",
@@ -252,7 +251,6 @@ __all__ = [
     "RoutingEntry",
     "RunRecord",
     "Sha256",
-    "SharedBook",
     "SleeveRef",
     "Span",
     "StrategyFile",

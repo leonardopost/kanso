@@ -1677,8 +1677,8 @@ gross exposure past `max_leverage` of the book is refused inside the handler tha
 and sent from a handler the engine runs inside kanso's own submission — `on_order_submitted` —
 is taken as kanso's own order and is not asked the funding question: measured on 2026-10-17 on
 a capital of 100,000, a sleeve whose entry was 1,000 shares bought a million more that way. A
-`sizing` rule denies `submit_order` to a researched strategy, and in a book such an order is
-refused as `book_entry`, so the gap is an unsized sleeve's run alone. An order list is judged
+`sizing` rule denies `submit_order` to a researched strategy, so the gap is an unsized
+sleeve's alone. An order list is judged
 whole, what each order closes freeing room for the next, and a bracket's exits are not asked.
 A modify is asked nothing: `modify_order` is the engine's own, so an entry placed small and
 grown by a modify, or a resting one moved to a price at which it opens more, is held neither
@@ -2420,13 +2420,11 @@ hypothesis whose file does.
 
 **The harness's sends are its own, and so are the methods it overrides.** A sleeve hands the
 engine an order through the base's `submit_order`, `submit_order_list` and `modify_order`,
-which record the intent, size, refuse an entry the book cannot fund and, in a book, refuse
-what kanso did not send. Two kinds of name reach past them, and the gate refuses both, sized
+which record the intent, size and refuse an entry the book cannot fund. Two kinds of name reach past them, and the gate refuses both, sized
 or not. The base's private helpers that send an order as kanso's own — `_submitted`,
 `_booked`, `_close` and every private method of the base that calls one of the three on
-itself or on `super()`, or calls one that does — are refused when read off a strategy, with
-the mark a book recognises kanso's order by (`_sending`) and the book's ledger
-(`_book_ledger`); and so is what holds a strategy to its account's order rate — the bucket,
+itself or on `super()`, or calls one that does — are refused when read off a strategy; and so
+is what holds a strategy to its account's order rate — the bucket,
 the tally, what spends them, and the lift only a stage's flatten calls (`RATE_MARKS`) — which a
 strategy that reached it could send past the rate with or rewrite what its card counted. On a
 class of the file that is not the harness's, the names are the author's own. And a method the engine defines and the base overrides — `submit_order`,
@@ -2440,11 +2438,10 @@ as well, which is the price of seeing the rest.
 
 **The bus and an order's events are the engine's.** On the message bus, under both the names
 the engine gives it (`msgbus`, `_msgbus`), a strategy can send the execution engine a command
-— a `SubmitOrder`, a `ModifyOrder` — or a fill, past every method of its own and a book's
-check, and can take the book's handler off it; `apply` hands an order an event as if the
+— a `SubmitOrder`, a `ModifyOrder` — or a fill, past every method of its own; `apply` hands an order an event as if the
 engine had applied it. The gate refuses both to every strategy, sized or not, `depth` or
 not, and `apply` on any receiver, since which one is an order it cannot tell. Measured on
-2026-10-18 in a book of one and alone, on a capital of 100,000: a buy of a million sent on the
+2026-10-18 on a capital of 100,000: a buy of a million sent on the
 bus bought it, a modify sent there and an `OrderUpdated` applied to a resting exit of 1,000 at
 100 each sold 5,000 at 5.00, and an `OrderFilled` sent to `ExecEngine.process` was recorded as
 a fill at a price no venue printed.
@@ -2497,7 +2494,7 @@ read off another attribute may bind a name the base owns and pass. Nor does the 
 store on what a strategy imports: an assignment to an attribute of a module or a class it
 imports from kanso — `harness.session_of = …` on `kanso.nautilus.strategy`, or
 `Session.segment = property(…)` — passes, and changes what every sleeve in its process is
-handed, a shared book's members and a stage's versions included. The harness's own rules read
+handed, a stage's versions included. The harness's own rules read
 New York time through `segment_of` and `minute_of`, which such a store does not move; the part
 of the session a `period_stops` record names is read as `self.session` reads it, and moves with
 it.
@@ -2942,11 +2939,7 @@ during the post-market. Daylight saving moves the segments with the market, and 
 stands behind them: a day the market was closed has segments like any other, and a day that
 closed early is `rth` to 16:00. It is a function of `data_time` alone, read off one clock in
 the package (`kanso.nautilus.clock`), so a card, a certificate and a node read it
-alike. The shared book's regular-hours rule reads the same clock at the instant it places an
-entry, not the minute before it, so the two part at the edges of regular hours: an entry sent
-on the bar stamped 09:30, which a sleeve reads as `pre`, is placed in regular hours, and one
-sent on the bar stamped 16:00, which it reads as `rth`, is placed outside them and refused
-there while the book's leverage outside regular hours is unset (`outside_rth_unset`). An
+alike. An
 attached construct's `KansoModifier` has no `session`: in `evaluate` or `on_data` it reads
 its host's as `session_of(ctx.ts_event)`, which `kanso.nautilus.strategy` hands it.
 `session` is a name the sleeve's base class owns (*The embargo*, above): a sleeve's
@@ -3053,10 +3046,9 @@ which the equity curve marks it at — and the count in force at an end is the v
 applies a split when a point of the name's own venue printed past the split's instant reaches
 it, at the instant that point was published, and the runner books the split into what it
 holds at that same instant, so the prices and the count at an end are read off one clock. It
-is the clock of the whole feed the venue was handed: a stage version's and a book member's
-marks are struck from their own points, and a stage-mate's or another member's print can be
-the one that applied a split to their position, so their era is read off the stage's or the
-book's feed, not their own — and off nothing else: a stage a halt ended still marks a version
+is the clock of the whole feed the venue was handed: a stage version's marks are struck from
+its own points, and a stage-mate's print can be the one that applied a split to its position,
+so its era is read off the stage's feed, not its own — and off nothing else: a stage a halt ended still marks a version
 over its whole view, but a point the node never released was never handed to the venue and
 applies no split. A price of the split name printed in shares the venue has not yet split
 into is read back into the shares it still holds. The run keeps each split it
@@ -3997,78 +3989,6 @@ finish at once — a lane's stall and a `kanso cert run` by hand, under another 
 both compose the same next version, and the second fails on the version's key
 (`sqlite3.IntegrityError`) after its certificate is written: that certificate is never
 composed, and a later `cert run` refuses it as a repeat.
-
-## Books
-
-**A book runs several versions on one capital, and hands its room out in its own order.**
-The runner can run a book (`kanso.nautilus.book.execute_book`, and `run_book` over a
-catalog): every member's generated sleeve in one engine, at the book's capital, each trading
-its own position and costed once in its own extraction, beside one ledger that decides how
-much of the book each entry takes. The block it runs under (`SharedBook`) states the capital,
-`leverage.rth` — four, the only value accepted — `max_name_c` if a name is capped, and the
-ranking the book uses, `rank_key: net_per_trade_bp` and `k_min`, both required: kanso does
-not pick the order of a book's members. Leverage before and after regular hours is not set
-yet, so a block that declares it is refused and every entry outside 09:30–16:00 New York time
-is refused; a block that names a daily target or a daily stop is refused too, since neither
-exists in this version. The engine serves its strategies in the order they subscribed and
-hands a point only to its own name's subscribers (`kanso doctor` checks the first), so neither
-decides who is served first: a member's `submit_entry` is collected and returns `None`, and
-once every member has handled the marker that closes the instant, the instant's entries are
-placed — by the `edge_bp` the entry states, the predicted move less the round trip's cost at
-the instant, highest first, an entry with none last; then by the member's rank, its
-certificate's net per trade (above zero, on at least `k_min` sessions, or after every member
-that is ranked), its `net_t`, the earlier `joined_at` and the strategy id; then by name. Each
-is sized by its own member's rule first and then cut to the smallest of the book's room —
-`min(capital, balance) × 4` less every member's open positions at the latest quote's mid or
-their own cost, its resting entries at their limits and its market orders in flight at the
-price they were sized at, over the entry's own round trip — the name's cap, and, for a taker,
-what is left of the size the latest quote displays on its side, one budget per name, side and
-instant: the venue fills two takers of one touch from all of it (`kanso doctor` checks it),
-and the book does not. The balance is the capital plus every member's realised net profit.
-An entry opposite to any member's position, working entry or entry in flight in the name is
-refused, as is one its own rule sized below a lot or one the cut left below a lot, counted
-by the cap that bound it; a smaller entry is placed and recorded with what was asked. Each
-refusal is counted once, per member and per New York session — `book_closed`,
-`outside_rth_unset`, `opposite_refused`, `below_c_min`, `name_cap`, `touch`, `room`,
-`no_size`, and `unfilled` for a resting entry that filled nothing — and the run reports the
-book's equity, its gross after each instant at which members asked for entries, and how many
-of those left it at its room: the peak, the mean and the share are over the instants at which
-members asked for entries, whether or not any was placed, not over every instant of the
-window. **A member sends orders only through `submit_entry` and `submit_exit`.** Its entries
-are the book's to place, as above; its exits are its own, sized by `submit_exit` never past
-flat, counting its orders still working on that side (`docs/workspace.md`), and sent in the
-handler. It may cancel its orders. Its other orders and modifies are refused, since the book
-hands room only to entries it sizes, and an order kanso did not size can take a position past
-flat or past the room — each by the layer that can see it. At run time, as `book_entry`,
-naming the member, before the engine routes the order: kanso's own methods refuse
-`submit_order`, `submit_order_list` and `modify_order` called by the member, a leg an
-overridden `hedges()` returns, and the engine's `close_position`, `close_all_positions` and
-`market_exit`, which send through `submit_order`; and what reaches the engine's own
-`submit_order`, `submit_order_list` and `modify_order` past kanso's — called on its class, as
-`Strategy.submit_order(self, order)`, or through `super(KansoStrategy, self)` — the book
-refuses on the bus: the engine hands it an order's `OrderInitialized`, and a modify's
-`OrderPendingUpdate`, before it routes either (`kanso doctor` checks it at no latency and at
-20 ms), and the book lets through only kanso's own order, each once, and no modify at all. It
-refuses an order in the name of a strategy that is no member as well, and names the member
-that was running when an order was sent, where it can tell, not the one the order is in the
-name of. So an order a
-member builds itself and sends from a handler the engine runs inside the submission of
-kanso's own (`on_order_submitted`) is refused like any other. Before anything runs,
-`strategy_integrity` refuses in a researched strategy what goes past both (*The embargo*):
-a command or a fill sent on the message bus, which the book does not hear, and taking the
-book's handler off the bus; an event applied to an order by hand; and kanso's private sends,
-which send whatever they are handed as the order kanso is sending, and which the book lets
-through as that. A strategy the gate did not pass is held to the run-time layers alone — in
-a book of one at no latency and at 20 ms each of those routes went out — and so is one that
-reaches them by a spelling the gate does not follow (*The embargo*):
-the book still refuses its orders through the engine's own methods, but a buy of a million
-sent on the bus, reached by a name held in a string through `pickle` or the engine's
-`resolve_path`, each handed out by an allowed module, passed the gate sized or not, and
-bought a million more in a book of one and alone, at no latency and at 20 ms. An exit at market that cancels the member's exit resting on its side takes that
-one out of the book's gross at once with no latency stated, since the cancel lands before
-anything further is matched. The session clock is New York's for every member, whatever its
-venue. A member is run at the book's capital and window; one with an attached
-construct, a `book` policy or a level-two book is refused.
 
 ## Deployment
 
