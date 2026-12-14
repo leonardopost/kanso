@@ -29,7 +29,7 @@ from kanso.forecast.losses import LOSSES
 from kanso.forecast.panel import BUILDER, Panel
 from kanso.forecast.targets import Bars
 from tests.forecast import test_panel
-from tests.forecast.panels import DAY, panel
+from tests.forecast.panels import DAY, ahead, panel
 from tests.forecast.test_targets import spec
 
 RV = spec("realised_variance", {"grid": "5m", "gap": True, "span": "day"})
@@ -81,6 +81,9 @@ def made(bars: Bars, first: int, missing: tuple[int, ...] = (), target: str = IN
         daily={},
         signals={},
         missing=np.isin(np.arange(len(days)), missing),
+        grid="5m",
+        basis={target: np.ones(len(days))},
+        schedule=ahead(bars, 2),
         sha="5" * 64,
     )
 

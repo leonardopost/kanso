@@ -499,7 +499,10 @@ def test_results_tsv_is_rendered_from_state_and_survives_a_restore(
         "first_fill_s",
         "last_fill_s",
         "active_s",
+        "skill_h",
+        "calibration_p_h",
     ]
+    assert {tuple(row.split("\t")[-2:]) for row in rows[1:]} == {("", "")}, "no forecast here"
     assert [row.split("\t")[8] for row in rows[1:]] == [
         "baseline",
         "fade the rolling mean",

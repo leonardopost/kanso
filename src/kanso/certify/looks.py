@@ -9,7 +9,11 @@ module does. The count is shown — to the planner when it plans (`PlanInputs.lo
 certificate (`Certificate.holdout`), on `kanso status` — and judges nothing: every gate that
 judges does so by the threshold the plan pins at any look, and a search correction that skips
 judges a look by none and passes, so how high the bar sits at a later look stays the
-planner's, at a replan. A certificate whose correction skipped is a look like any other.
+planner's, at a replan. A certificate whose correction skipped is a look like any other. A
+forecast's hold-out test, `holdout_skill`, is a gate that judges so: at every look it judges at
+the plan's `max_p` over the size of the forecast family its hypothesis declares, one where it
+declares none (`kanso.criteria.gates.forecast`), and copies the look into its evidence where
+its caller counted one; nothing strikes a bound across the lineage's looks from that level.
 
 **A look is a certificate of the lineage that read a window intersecting this one.** The
 lineage is the connected component of `derived_from` among registered hypotheses

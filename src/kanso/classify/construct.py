@@ -14,7 +14,9 @@ Each catalogue item is a YAML file beside this module; its `impl` names a module
 item, so the file the classifier reads and the object the runner uses cannot drift apart. A
 workspace extension adds constructs by exposing the same item shape as a `CONSTRUCTS`
 sequence; an extension id that is also a built-in id is reported and the built-in wins,
-since an operator package must not silently redefine what a sleeve is.
+since an operator package must not silently redefine what a sleeve is. An extension's construct
+that declares `evaluates: forecast` is refused where it is declared, since a forecast is scored
+by the package's own libraries.
 
 Three things a construct owes the rest of the system:
 
@@ -81,9 +83,22 @@ SLEEVE_BASE: Final = "kanso.nautilus.strategy.KansoStrategy"
 MODIFIER_BASE: Final = "kanso.nautilus.strategy.KansoModifier"
 SLEEVE_TEMPLATE: Final = "strategy_sleeve.py"
 MODIFIER_TEMPLATE: Final = "strategy_modifier.py"
+FORECAST_TEMPLATE: Final = "strategy_forecast.py"
+"""The forecaster a forecast's run starts from: per horizon, the mean of today's answers of the
+naive members the library offers its target, a value every loss admits."""
 
 PACKAGE: Final = "kanso"
 """The source recorded on a construct this package ships."""
+
+FORECAST: Final = "forecast"
+"""What a construct evaluates when a card of it is a forecast's answers, not a backtest."""
+
+FORECAST_REFUSAL: Final = (
+    "evaluates forecasts, which only the package's own constructs do: a forecast is scored "
+    "on the package's quantity catalogue, naive library and skill objectives, so a construct "
+    "that evaluates one is written in the package (docs/extensions.md)"
+)
+"""Why an extension's construct declaring `evaluates: forecast` is refused where declared."""
 
 CONSTRUCTS_PACKAGE: Final = "kanso.classify.constructs"
 CONSTRUCT_ATTR: Final = "CONSTRUCT"
@@ -530,6 +545,9 @@ class Catalogue:
     entries: Mapping[str, Entry]
     shadowed: tuple[Shadow, ...] = ()
     errors: tuple[str, ...] = ()
+    forecasts: frozenset[str] = frozenset()
+    """The ids an extension declared as constructs that evaluate forecasts, each refused, and
+    named among `errors` with the extension that declared it."""
 
     @property
     def items(self) -> list[ConstructItem]:
@@ -612,10 +630,11 @@ def catalogue(ws: Workspace | None = None) -> Catalogue:
         if kind == KIND
     ]
     errors: list[str] = []
+    refused: list[str] = []
     for extension in extensions:
         if extension.ok:
-            _merge(extension, entries, shadowed, errors)
-    return Catalogue(entries, tuple(dict.fromkeys(shadowed)), tuple(errors))
+            _merge(extension, entries, shadowed, errors, refused)
+    return Catalogue(entries, tuple(dict.fromkeys(shadowed)), tuple(errors), frozenset(refused))
 
 
 def _merge(
@@ -623,8 +642,10 @@ def _merge(
     entries: dict[str, Entry],
     shadowed: list[Shadow],
     errors: list[str],
+    refused: list[str],
 ) -> None:
-    """Fold one extension's declared items into the catalogue, reporting what it cannot."""
+    """Fold one extension's declared items into the catalogue, reporting what it cannot, and
+    collecting in `refused` the ids of those refused for evaluating forecasts."""
     declared = getattr(extension.module, CONSTRUCTS_ATTR, None)
     if declared is None:
         return
@@ -635,7 +656,10 @@ def _merge(
         try:
             item = ConstructItem.model_validate(raw)
             held = entries.get(item.id)
-            if held is not None and held.source == PACKAGE:
+            if item.evaluates == FORECAST:
+                errors.append(f"{extension.name}: the construct {item.id!r} {FORECAST_REFUSAL}")
+                refused.append(item.id)
+            elif held is not None and held.source == PACKAGE:
                 shadowed.append(Shadow(extension.name, item.id))
             elif held is not None:
                 errors.append(
