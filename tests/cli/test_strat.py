@@ -64,7 +64,7 @@ def test_show_with_no_argument_lists_every_composed_strategy(
     assert result.exit_code == Exit.OK
     assert "1 composed" in result.stdout
     assert f"{HYP_ID}@1" in result.stdout
-    assert "paper" in result.stdout, "the state a version is in is on its line"
+    assert "composed    " in result.stdout, "the state a version is in is on its line"
 
 
 def test_show_of_a_strategy_is_every_version_it_has(runner: CliRunner, composed: Path) -> None:
@@ -86,13 +86,13 @@ def test_show_of_one_version_carries_its_band_and_its_pins(
     assert version["pins"]["nautilus_version"]
     low, high = version["expectation"]["ci90"]
     assert low <= version["expectation"]["value"] <= high
-    assert version["expectation"]["capital"] == 40_000.0, "the paper stage's share"
+    assert version["expectation"]["capital"] == 100_000.0, "the version's book"
 
 
 def test_show_of_one_version_says_what_its_stage_band_is_struck_from(
     runner: CliRunner, composed: Path
 ) -> None:
-    """The value's error, the periods it was read over and the capital it was struck at."""
+    """The value's error, the periods it was read over and the book it was struck at."""
     version = payload(at(runner, composed, "strat", "show", f"{HYP_ID}@1", "--json"))
     expected = version["expectation"]
 
@@ -101,7 +101,7 @@ def test_show_of_one_version_says_what_its_stage_band_is_struck_from(
     assert result.exit_code == Exit.OK
     line = next(line for line in result.stdout.splitlines() if line.startswith("expect"))
     assert f"{expected['value']:.6f} ± {expected['se']:.6f} [" in line
-    assert line.endswith(f" · {expected['periods']} periods at 40,000")
+    assert line.endswith(f" · {expected['periods']} periods at 100,000")
 
 
 def test_a_version_the_strategy_does_not_have_is_refused(runner: CliRunner, composed: Path) -> None:
