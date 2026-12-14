@@ -8,13 +8,16 @@ from typing import Any
 
 import pytest
 
+from kanso.criteria import criteria_version
+from kanso.data import snapshot
+from kanso.env.envelope import engine_version
 from kanso.nautilus import sandbox, tape
 from kanso.nautilus.cross_section import is_marker
 from kanso.portfolio import clients, deploy, files, records, set_state, show
-from kanso.schemas import StrategyFile
+from kanso.schemas import Certificate, StrategyFile, StrategyVersion
 from kanso.state import StateStore
 from kanso.workspace import Workspace
-from tests.portfolio.conftest import deployable, reconfigure
+from tests.portfolio.conftest import HYP_ID, deployable, reconfigure
 from tests.replay.conftest import (
     BLOCKING_FILTER,
     CAPITAL,
@@ -25,6 +28,7 @@ from tests.replay.conftest import (
     composed,
     document,
     hypothesis,
+    venue_model,
 )
 from tests.replay.conftest import carded as a_card
 
@@ -1411,29 +1415,64 @@ NEXT_BEST = RETRYING + b"\n# the next best snapshot the loop kept\n"
 version."""
 
 
+def a_certificate(ws: Workspace, sha: str = "b" * 64) -> Certificate:
+    """A passing certificate for the demo sleeve, made rather than run."""
+    return Certificate.model_validate(
+        {
+            "hyp_id": HYP_ID,
+            "strategy_sha": sha,
+            "nautilus_version": engine_version(),
+            "venue_model": venue_model(),
+            "snapshot_id": snapshot.snapshots(ws)[-1].snapshot_id,
+            "criteria_version": criteria_version(),
+            "plan_version": 1,
+            "construct": {"id": "sleeve"},
+            "objective": {"id": "wf_sharpe_net", "value": 1.0, "se": 0.1},
+            "gates": [
+                {
+                    "id": "embargoed_window",
+                    "stage": "cert",
+                    "params": {"min_fraction": 0.0},
+                    "evidence": {},
+                    "pass": True,
+                }
+            ],
+            "n_trials": 1,
+            "verdict": "pass",
+            "created_at": datetime.now(tz=UTC),
+        }
+    )
+
+
+def adopt(ws: Workspace, store: StateStore, made: Certificate) -> tuple[StrategyVersion, Any]:
+    """Compose what a passing certificate implies, as certification does, then deploy the
+    paper stage, as an operator would."""
+    from kanso.portfolio.deploy import PAPER
+    from kanso.strategy import compose
+
+    return compose(ws, store, made.hyp_id), deploy(ws, store, PAPER)
+
+
 @pytest.mark.parametrize(
     ("sleeve", "version"), [(RETRYING, 1), (NEXT_BEST, 2)], ids=["same-bytes", "new-bytes"]
 )
 def test_a_version_deployed_by_its_certificate_resumes_a_stopped_week(
     sleeve: bytes, version: int, ws: Workspace, store: StateStore
 ) -> None:
-    """A passing certificate composes its version and deploys the paper stage with no one
-    asked. The same bytes certified again return that version and deploy the stage again,
-    restarting it; other bytes — what a research stall certifies — compose the next version,
-    which replaces the one on paper. The week is the strategy's, so either resumes the week
-    its newest window stopped at Tuesday's close: it enters nothing until Monday."""
+    """A passing certificate composes its version, and the paper stage deploys it. The same
+    bytes certified again return that version and a deploy restarts the stage; other bytes —
+    what a research stall certifies — compose the next version, which replaces the one on
+    paper. The week is the strategy's, so either resumes the week its newest window stopped
+    at Tuesday's close: it enters nothing until Monday."""
     from kanso.certify import certificate
-    from kanso.portfolio.lifecycle import on_certified
-    from tests.portfolio.test_lifecycle import a_certificate
 
     file = deployable(ws, store, "weekly", sleeve=RETRYING, doc=WEEKLY)
     made = a_certificate(ws, sha=file.versions[0].sleeve.strategy_sha).model_copy(
         update={"hyp_id": "weekly"}
     )
     certificate.write(ws, store, made, RETRYING)
-    adopted = on_certified(ws, store, made)
-    assert adopted.deployment is not None and adopted.state == "paper"
-    first = adopted.deployment.results[0]
+    _, adopted = adopt(ws, store, made)
+    first = adopted.results[0]
     ended_tuesday(store, first, pnl=0.1 * first.capital, stopped=True)
     best = made
     if sleeve != RETRYING:
@@ -1444,11 +1483,10 @@ def test_a_version_deployed_by_its_certificate_resumes_a_stopped_week(
         )
         certificate.write(ws, store, best, sleeve)
 
-    again = on_certified(ws, store, best)
+    composed_again, again = adopt(ws, store, best)
 
-    assert again.version is not None and again.version.version == version
-    assert again.deployment is not None
-    (window,) = again.deployment.results
+    assert composed_again.version == version
+    (window,) = again.results
     assert (window.version, window.capital) == (version, first.capital)
     assert bought_on(window.run)[0] == date(2024, 3, 18)
     assert window.run.period_stops is not None

@@ -37,6 +37,7 @@ from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cache
+from hashlib import sha256
 from importlib import import_module, resources
 from typing import ClassVar, Final, Protocol, TypeVar, cast
 
@@ -64,6 +65,15 @@ SIZING_BUDGET: Final = "sizing_budget"
 """The one parameter composition sets on an attached construct and no construct declares:
 its own budget under a `sizing` rule, which its config takes (`KansoModifierConfig`) and
 which research and certification already hand it the same way."""
+
+SLEEVE: Final = "sleeve"
+"""The construct a sleeve component records, and the slot its file is named for."""
+
+MODULE_PREFIX: Final = "kanso_impl"
+"""Every generated module starts with it, so nothing here can shadow an installed one."""
+
+DIGEST_CHARS: Final = 12
+"""How much of a source's digest goes into its module name."""
 
 SLEEVE_ENTRY: Final = "Strategy"
 MODIFIER_ENTRY: Final = "Modifier"
@@ -108,9 +118,7 @@ class HostRef:
 
     def sleeve_file(self, source: bytes) -> str:
         """The file this version's implementation holds its sleeve's bytes `source` in, which a
-        refusal of those bytes names (`kanso.strategy.impl.module_name`)."""
-        from kanso.strategy.impl import SLEEVE, module_name
-
+        refusal of those bytes names (`module_name`)."""
         return f"{module_name(SLEEVE, self.sleeve.hyp_id, source)}.py"
 
     @classmethod
@@ -118,6 +126,11 @@ class HostRef:
         """The reference to one version of `strategy` (*default* its latest)."""
         chosen = strategy.latest() if version is None else _version(strategy, version)
         return cls(strategy.id, chosen.version, chosen.sleeve, tuple(chosen.attached))
+
+
+def module_name(slot: str, hyp_id: str, source: bytes) -> str:
+    """The module one certified source is written as: its slot, its origin and its digest."""
+    return f"{MODULE_PREFIX}_{slot}_{hyp_id}_{sha256(source).hexdigest()[:DIGEST_CHARS]}"
 
 
 def _version(strategy: StrategyFile, version: int) -> StrategyVersion:

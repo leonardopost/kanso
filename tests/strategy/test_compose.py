@@ -666,17 +666,37 @@ def test_strat_compose_refuses_a_version_whose_book_breaches_its_floor(
 def test_a_certificate_whose_version_breaches_its_floor_escalates_on_its_own(
     ws: Workspace, store: StateStore
 ) -> None:
+    """A passing certificate composes on its own, and a version its floor refuses becomes a
+    `compose_blocked` entry naming the hypothesis, with the refusal's remedy as its actions."""
+    from kanso.certify.run import _compose
     from kanso.inbox import unread
-    from kanso.portfolio.lifecycle import on_certified
 
-    adoption = on_certified(ws, store, levered_certificate(ws, store))
+    made = levered_certificate(ws, store)
+    _compose(ws, store, made)
 
-    assert adoption.version is None
-    assert adoption.blocked and "book.maintenance_pct" in adoption.blocked
+    assert files.read(ws, LEVERED_ID) is None, "no version was written"
     entry = unread(store)[-1]
-    assert entry.kind == "deploy_blocked"
+    assert (entry.kind, entry.subject) == ("compose_blocked", LEVERED_ID)
+    assert f"a passing certificate of {made.sha7} could not be composed" in entry.summary
     assert "falls to 48.66% of its gross" in entry.summary, "measured at the paper share"
     assert "lower book.maintenance_pct" in entry.actions
+
+
+def test_a_refusal_with_no_remedy_offers_what_the_kind_does(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kanso import strategy
+    from kanso.certify.run import _compose
+    from kanso.inbox import unread
+
+    def refusing(*_: object) -> None:
+        raise PreconditionError("nothing to compose")
+
+    monkeypatch.setattr(strategy, "compose", refusing)
+    _compose(ws, store, levered_certificate(ws, store))
+
+    entry = unread(store)[-1]
+    assert entry.actions == (f"kanso cert show {LEVERED_ID} · kanso strat compose {LEVERED_ID}")
 
 
 def test_a_version_whose_book_breaches_its_maintenance_floor_is_not_composed() -> None:

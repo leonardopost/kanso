@@ -33,6 +33,7 @@ from tests.hyp.conftest import (
     PERP_ENTRY,
     SLEEVE_CLASSIFICATION,
     document,
+    write,
     write_hypothesis,
     write_instruments,
     write_portfolio,
@@ -1860,6 +1861,106 @@ def test_a_template_workspace_resolves_the_model_it_did_before_the_configuration
     (model,) = resolved(ws, DOCUMENT).values()
 
     assert model == {**TEMPLATE_VENUE_MODEL, "broker": ws.config.research.broker}
+
+
+# -- the broker declarations every card is measured under -----------------------------
+
+BROKER_COSTS: dict[str, Any] = {"slippage_bps": 1.0, "spread": "fixed_bps", "fixed_bps": 2}
+"""A hypothesis's costs that leave commission, maker rates and order limits to the layers
+beneath it, so the broker's declaration and the operator's override show through."""
+
+ALPACA_VENUE_MODEL: dict[str, Any] = {
+    "broker": "alpaca",
+    "account": "margin",
+    "default_leverage": 1.0,
+    "currency": "USD",
+    "costs": {
+        "commission_bps": 0.0,
+        "commission_per_share": 0.0,
+        "slippage_bps": 1.0,
+        "slippage_ticks": 0.0,
+        "spread": "fixed_bps",
+        "fixed_bps": 2.0,
+        "maker_bps": None,
+        "maker_per_share": None,
+        "sell_fee_bps": 0.0,
+        "sell_fee_per_share": 0.0,
+        "limit_fill": "touch",
+        "latency_ms": 0.0,
+        "orders_per_minute": 190,
+        "requests_per_cancel": 2,
+    },
+    "origins": {"account": "broker", "currency": "broker", "costs": "hypothesis"},
+}
+"""What a card on any US listing venue was measured under on 0.20.0, with `[research] broker =
+"alpaca"`, less the venue."""
+
+OKX_VENUE_MODEL: dict[str, Any] = {
+    "venue": "OKX",
+    "broker": "okx",
+    "account": "margin",
+    "default_leverage": 1.0,
+    "currency": "USDT",
+    "costs": {
+        "commission_bps": 5.0,
+        "commission_per_share": 0.0,
+        "slippage_bps": 1.0,
+        "slippage_ticks": 0.0,
+        "spread": "fixed_bps",
+        "fixed_bps": 2.0,
+        "maker_bps": 2.0,
+        "maker_per_share": None,
+        "sell_fee_bps": 0.0,
+        "sell_fee_per_share": 0.0,
+        "limit_fill": "touch",
+        "latency_ms": 0.0,
+    },
+    "origins": {"account": "broker", "currency": "broker", "costs": "hypothesis"},
+}
+"""What a card on an OKX perpetual was measured under on 0.20.0, with `[research] broker =
+"okx"`."""
+
+
+def broker_resolved(
+    ws: Workspace, broker: str, entry: dict[str, Any], *requirements: str
+) -> dict[str, Any]:
+    """The one venue model a hypothesis on `entry` resolves to under `broker`."""
+    write(ws.path("instruments.yaml"), yaml.safe_dump({"HELD": entry}, sort_keys=False))
+    doc = document(universe=["HELD"], data_requirements=["bar", *requirements], costs=BROKER_COSTS)
+    (model,) = resolved(configured(ws, broker=broker), doc).values()
+    return model
+
+
+@pytest.mark.parametrize("venue", ["ARCX", "BATS", "IEXG", "OTC", "XASE", "XNAS", "XNYS"])
+def test_the_alpaca_declaration_reaches_every_card_on_a_us_venue_unchanged(
+    ws: Workspace, venue: str
+) -> None:
+    """A broker no package provides falls back to the shipped defaults without a refusal, so
+    a declaration that moved or vanished would change every card's `measured_under` silently;
+    this holds the model byte for byte instead."""
+    model = broker_resolved(ws, "alpaca", dict(DEMO_ENTRY, nautilus_id=f"SPY.{venue}"))
+
+    assert model == {"venue": venue, **ALPACA_VENUE_MODEL}
+
+
+def test_the_okx_declaration_reaches_every_card_on_its_perpetuals_unchanged(
+    ws: Workspace,
+) -> None:
+    perpetual = dict(PERP_ENTRY, nautilus_id="BTC-USDT-SWAP.OKX")
+
+    assert broker_resolved(ws, "okx", perpetual, "funding") == OKX_VENUE_MODEL
+
+
+def test_an_operator_s_venue_entry_reaches_the_card_over_the_broker(ws: Workspace) -> None:
+    write_portfolio(ws, {"XNAS": {"costs": {"commission_bps": 1.5}}})
+
+    model = broker_resolved(ws, "alpaca", dict(DEMO_ENTRY, nautilus_id="SPY.XNAS"))
+
+    assert model == {
+        "venue": "XNAS",
+        **ALPACA_VENUE_MODEL,
+        "costs": {**ALPACA_VENUE_MODEL["costs"], "commission_bps": 1.5},
+    }
 
 
 def test_a_configured_currency_the_engine_registers_reaches_the_card(ws: Workspace) -> None:

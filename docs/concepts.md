@@ -4121,7 +4121,7 @@ next version and the paper stage replaces the one it holds, so an overlay compos
 old version leaves the stage with it until it certifies against the new one. A version names
 each attached hypothesis once. An attached construct certified again — with other bytes, or the
 same under another engine — while its host's latest version already carries it is refused at
-composition, on the automatic path as a `deploy_blocked` escalation; it attaches again only to a
+composition, on the automatic path as a `compose_blocked` escalation; it attaches again only to a
 host version that does not carry it yet, such as the next one its host's sleeve composes. The
 same bytes certified again under the same engine return the version they already have, whatever
 its position or state; under a new engine they compose a new one, since a version is deployed
@@ -4178,10 +4178,10 @@ are what forbid real money off the live stage and what forbid replayed history f
 broker. `kanso portfolio clients` prints them and `kanso doctor` grades them; `docs/cli.md`
 lists every refusal `deploy` makes and its code.
 
-**A passing certificate composes and deploys to paper on its own.** Both acts follow from
-the certificate with no decision left in them, and a loop that runs indefinitely cannot stop
-at every certificate to ask for a command with only one possible form. In the transcript
-above nothing was deployed by hand: `cert run` passed, and paper had the version.
+**A passing certificate composes on its own, and deploys nothing.** The version follows from
+the certificate with no decision left in it, and a loop that runs indefinitely cannot stop
+at every certificate to ask for a command with only one possible form; what reaches a stage
+is the operator's `kanso portfolio deploy`.
 
 **The paper stage is where the forward window is read.** A stage resumes at its clock's day,
 or, with no clock, at the earliest `windows.forward.start` of what it holds, and no research or
@@ -4548,8 +4548,10 @@ starting a node would make the switch advisory.
 
 ## Escalation
 
-kanso escalates six things and nothing else: `misaligned`, `cert_failed`, `promotable`,
-`demoted`, `deploy_blocked`, `explored`. Each entry names its subject and the commands that
+kanso escalates seven things and nothing else: `misaligned`, `cert_failed`, `promotable`,
+`demoted`, `deploy_blocked`, `compose_blocked`, `explored`. A `compose_blocked` entry's subject
+is a hypothesis whose passing certificate could not be composed; it carries the refusal's own
+remedy, or `cert show` and `strat compose` where the refusal has none. Each entry names its subject and the commands that
 kind offers over it. An `explored` entry's subject is a hypothesis kanso wrote and did not
 register — `hypotheses/<id>/` as a draft — and it offers `hyp validate` and `hyp add` and
 nothing further: whether a model's idea deserves a lane is yours to say. Its summary leads

@@ -59,6 +59,7 @@ from typing import TYPE_CHECKING, Any, Final, get_args, get_origin
 from pydantic import Field
 
 from kanso.certify.certificate import source_file
+from kanso.classify.construct import MODULE_PREFIX, SLEEVE, module_name
 from kanso.errors import ValidationError
 from kanso.schemas import (
     CatalogueId,
@@ -100,17 +101,8 @@ __all__ = [
 MANIFEST_FILE: Final = "manifest.yaml"
 """What names the classes in the directory, and the configuration each is built with."""
 
-MODULE_PREFIX: Final = "kanso_impl"
-"""Every generated module starts with it, so nothing here can shadow an installed one."""
-
-DIGEST_CHARS: Final = 12
-"""How much of a source's digest goes into its module name."""
-
 OVERLAY: Final = "overlay"
 """The attached construct with a clock of its own."""
-
-SLEEVE: Final = "sleeve"
-"""The construct a sleeve component records, and the slot its file is named for."""
 
 SLEEVE_ENTRY: Final = "Strategy"
 MODIFIER_ENTRY: Final = "Modifier"
@@ -204,11 +196,6 @@ def read_manifest(ws: Workspace, strategy_id: str, version: int) -> ImplManifest
             remedy="compose the version again, which regenerates its implementation",
         )
     return load_yaml(ImplManifest, path)
-
-
-def module_name(slot: str, hyp_id: str, source: bytes) -> str:
-    """The module one certified source is written as: its slot, its origin and its digest."""
-    return f"{MODULE_PREFIX}_{slot}_{hyp_id}_{sha256(source).hexdigest()[:DIGEST_CHARS]}"
 
 
 def sources(
