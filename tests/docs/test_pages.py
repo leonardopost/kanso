@@ -1790,7 +1790,7 @@ def test_the_pages_say_a_point_is_credited_to_each_order_it_fills() -> None:
 def test_the_concepts_page_says_where_the_two_paths_part_and_what_it_costs_parity() -> None:
     """The paths part wherever a command lands, a quote or a print being matched again on the
     research path alone, not only where a print stands as the book; and a sleeve that acts on
-    its fills then fails `parity_replay`, more often since v0.15.0.
+    its fills then fails `kanso replay parity`, more often since v0.15.0.
     Under the print rules they do not part where a sleeve sends no cancel (v0.15.0), and the
     pages say so no more broadly than it was measured."""
     delivery = prose(section(page("concepts.md"), "Delivery"))
@@ -1798,7 +1798,7 @@ def test_the_concepts_page_says_where_the_two_paths_part_and_what_it_costs_parit
         "Under `touch` and `through` they part where a command lands — for any instrument, on "
         "any venue," in delivery
     )
-    assert "a subject that passed `parity_replay` on 0.14.0 can fail it" in delivery
+    assert "a subject that passed parity on 0.14.0 can fail it" in delivery
     assert "They part where a command lands while a print stands as the book" not in delivery
 
 

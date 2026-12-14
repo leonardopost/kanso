@@ -147,12 +147,6 @@ PLAN: dict[str, Any] = {
             "rationale": "required; the synthetic series is realtime, so any lag is a surprise",
         },
         {
-            "id": "parity_replay",
-            "stage": "cert",
-            "params": pairs({"ts_ns": 0}),
-            "rationale": "required; the deployed code path must be the researched one",
-        },
-        {
             "id": "walk_forward_consistency",
             "stage": "cert",
             "params": pairs({"min_positive_folds": 1}),

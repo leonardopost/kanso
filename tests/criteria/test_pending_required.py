@@ -7,9 +7,9 @@ certificate claim a test that never executed.
 
 That state is temporary by construction, and this module is what makes it temporary: the
 set is pinned here, so implementing a gate forces this file to change, and shipping with
-the set non-empty is caught before a release rather than after one. The set is empty —
-`parity_replay` was the last required gate without an implementation — so the release gate
-below asserts rather than skips, and every required gate is one a certificate can claim.
+the set non-empty is caught before a release rather than after one. The set is empty, so the
+release gate below asserts rather than skips, and every required gate is one a certificate can
+claim.
 
 The exemption is gone but the machinery is not, and the next gate declared before the
 milestone that builds it will need both. The tests that prove such a gate is neither
@@ -33,7 +33,7 @@ from .test_library import FOLDS, PLAN, make_hyp, without
 # a release may ship in; growing this set again needs a reason in the commit that does it.
 PENDING_REQUIRED: frozenset[str] = frozenset()
 
-WITHHELD = "parity_replay"
+WITHHELD = "publication_lag"
 """The gate the refusal tests stand down, as if this version had no implementation."""
 
 

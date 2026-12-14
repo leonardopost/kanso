@@ -19,7 +19,6 @@ certify_plan:
   - gates:
       - {id: embargoed_window, stage: cert, params: [{name: min_fraction, value: 0.5}], rationale: "required; past the embargo the objective keeps half of what research measured"}
       - {id: publication_lag, stage: cert, params: [{name: tolerance_s, value: 0}], rationale: "required; the synthetic series is realtime, so any lag at all is a surprise"}
-      - {id: parity_replay, stage: cert, params: [{name: ts_ns, value: 0}], rationale: "required; the live code path and the research one must submit the same orders"}
       - {id: walk_forward_consistency, stage: cert, params: [{name: min_positive_folds, value: 3}], rationale: "required; the edge recurs in three of the four research folds rather than arriving once"}
       - {id: research_plateau, stage: cert, params: [{name: perturb_pct, value: 10}, {name: keep_fraction, value: 0.25}], rationale: "required; a tenth's move of any parameter keeps a quarter of a research edge selection inflated"}
       - {id: cost_stress, stage: cert, params: [{name: mult_a, value: 2}, {name: mult_b, value: 3}], rationale: "30m horizon: edge is cost-sensitive"}

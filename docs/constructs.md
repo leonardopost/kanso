@@ -335,7 +335,7 @@ is a second draw of it, priced as below.
 **How it certifies.** `kanso cert plan ID` and `kanso cert run ID` are the commands, with every
 rule a plan is held to: the search correction for the objective from the second draw, with
 its threshold; `entry_timing` on `wf_contribution_bps` and `wf_sharpe_net`; `embargoed_window`,
-`walk_forward_consistency`, `research_plateau`, `publication_lag`, `parity_replay`; both paper
+`walk_forward_consistency`, `research_plateau`, `publication_lag`; both paper
 gates, `paper_forward` and `forward_holdout`, each with both parameters. Which gates, which
 thresholds and which values are the planner's, as for any hypothesis. What differs is the
 subject:
@@ -358,8 +358,7 @@ subject:
   hold-out was read: no certificate is written and no look is counted;
 * `research_plateau` and `param_plateau` move each member's own parameters, named
   `<member>.<field>`, re-running that member alone; `latency_stress` re-runs every member under
-  the moved latency; `parity_replay` replays every member on both code paths and passes when
-  every one that compared passes; `entry_timing` shifts the book's combined trades, read from
+  the moved latency; `entry_timing` shifts the book's combined trades, read from
   the certification window through a member whose universe holds every name the book traded;
 * a member whose snapshot cannot support a claim fails the book's certificate as it would
   fail its own; the certificate records the members' snapshots joined by `+` and writes the

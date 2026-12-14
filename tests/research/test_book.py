@@ -648,21 +648,6 @@ def test_a_book_whose_members_snapshot_cannot_support_a_claim_names_the_member(
     assert reasons and all(reason.startswith(f"{SECOND}: ") for reason in reasons)
 
 
-def test_parity_on_a_book_none_of_whose_members_was_compared_judges_nothing() -> None:
-    from kanso.certify import run as cert_run
-    from kanso.criteria import gates as registry
-    from tests.criteria.builders import build_run, context
-
-    result = cert_run._book_parity(
-        registry()["parity_replay"],
-        context(build_run((1.0, 2.0)), params={"ts_ns": 0}),
-        [(FIRST, None), (SECOND, None)],
-    )
-
-    assert result.passed and result.skipped is not None
-    assert result.skipped.startswith("no member's two code paths were compared")
-
-
 def test_a_composition_whose_member_card_is_gone_is_refused_before_anything_runs(
     ws: Workspace, store: StateStore
 ) -> None:

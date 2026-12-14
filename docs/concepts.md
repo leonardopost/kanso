@@ -190,7 +190,7 @@ staged into a child it watches, and what a child cost goes when the child exits.
 child is killed once its resident memory passes the lane's share, floored at three times
 what the run's baseline needed (`docs/workspace.md`, `envelope.yaml`). A stall's
 certification is a child held to the same figure for a card of the run it judges: both
-windows, every perturbation a gate runs and `parity_replay`'s node replay are made there,
+windows and every perturbation a gate runs are made there,
 and the lane only reads back the certificate — or that a research gate spared it on the
 research window (Certification, below) — or the refusal it raised, and records what the
 certification cost on the `stalled` event (`cert_peak_mem_gb`, `cert_wall_s`). Each of those
@@ -920,7 +920,7 @@ square of its trades; kanso reads nothing the analyzer keeps, and the engine a c
 has it record nothing (`kanso.nautilus.facts`). Measured on 2026-10-31 on one name's 1 s quotes
 and prints over 27 sessions, the same cards before and after, byte for byte: 1,002 trades took
 20.1 s and take 19.1 s, 10,028 took 64.6 s and take 27.8 s, and 35,425 took 634.0 s and take
-118.5 s. A node — a replay's, a stage's and the one `parity_replay` runs — still has its
+118.5 s. A node — a replay's or a stage's — still has its
 analyzer record every position it closes, so its wall grows with the square of its closes
 where a card's does not. Across names a close still costs more the more closes came before it:
 on a NETTING venue the portfolio re-reads the closing name's snapshots whenever a close in
@@ -929,8 +929,8 @@ two names, 10,028 trades in one of them took 46.2 s and the same count across bo
 over seven sessions of twenty names, 10,237 trades in one took 112.0 s and 9,805 across all
 twenty 141.5 s.
 
-**A replay streams its window as a card does.** `kanso replay run` and `parity` — and so the
-`parity_replay` certification gate — read the range through the reads and chunks a card's
+**A replay streams its window as a card does.** `kanso replay run` and `parity` read the
+range through the reads and chunks a card's
 child is streamed, in the replaying process: the research path runs each chunk in the engine
 before the next is read, and the live path releases each into the node once the one before
 has been released and the node has gone quiet. Between two chunks both do the same things in
@@ -2640,9 +2640,9 @@ a resting order's price, or a print there — a print stands as both sides of th
 next quote — can fill that order on the research path alone, a first time for an order just
 sent and again for one it has filled already. `kanso replay parity` compares intents, so it
 calls such runs identical while no intent moves. A sleeve that acts on its fills can then send
-different orders on the two paths, and parity and the required `parity_replay` certification
-gate fail. Since v0.15.0 applies the quotes and prints the venue used to skip, that happens
-more often, so a subject that passed `parity_replay` on 0.14.0 can fail it: on 60 seeded tapes
+different orders on the two paths, and `kanso replay parity` fails. Since v0.15.0 applies the
+quotes and prints the venue used to skip, that happens more often, so a subject that passed
+parity on 0.14.0 can fail it: on 60 seeded tapes
 of a sleeve sending entries, exits and cancels with no latency, 29 failed at a tolerance of
 zero where 14 had.
 
@@ -2729,8 +2729,8 @@ order, none traced. Nor is a node's fill always reproducible on a loaded machine
 processes at a time, 37 whose fills parted between the two paths agreed when run again alone,
 and two batches of the same 1,080 runs under `touch`, made nine at a time on the tree before
 it, gave different node fills on six. What the node's fills depend on is not established;
-`kanso replay parity` and `parity_replay` compare intents, so such a run moves their answer
-only where a sleeve acts on its fills.
+`kanso replay parity` compares intents, so such a run moves its answer only where a sleeve
+acts on its fills.
 
 The simulated venue knows no short-sale restriction and no trading halt. A short taken on a
 name down a tenth from its prior close fills at the bid, where the rule would let it rest only,
@@ -3141,14 +3141,22 @@ judge. kanso validates the plan against structural invariants — every required
 every parameter inside its range, at least one gate at each of the three stages — and sends
 the complaints back to the same model, then to the next tier up; a plan still invalid after
 that fails the step. With no model configured there is nothing to fall back on and the step
-exits 2. The required cert gates are `embargoed_window`, `publication_lag`, `parity_replay`,
+exits 2. The required cert gates are `embargoed_window`, `publication_lag`,
 `walk_forward_consistency` and `research_plateau`, the last two with every parameter set:
 they read the research window alone and are judged at a stall before the certification window
 is (below), so whether they run is not the planner's decision and how high their bars sit is.
-The other three are held to being present, not to their parameters: `embargoed_window` planned
-with no `min_fraction`, `publication_lag` with no `tolerance_s` and `parity_replay` with no
-`ts_ns` each skip, and a skip passes. A plan pinned without them is refused where it is read,
-as one without its correction is.
+The other two are held to being present, not to their parameters: `embargoed_window` planned
+with no `min_fraction` and `publication_lag` with no `tolerance_s` each skip, and a skip
+passes. A plan pinned without them is refused where it is read, as one without its correction
+is.
+
+**A gate the toolbox has retired is read as not named.** `parity_replay`, which replayed the
+subject on both code paths over the certification window, was required of every plan until
+this version and is no longer in the toolbox. A plan pinned before names it, and is neither
+refused for it nor replanned — a replan would move `plan_version` and count another look at
+the window — the rest of it is held to the toolbox as any plan is, and `cert run` records the
+gate skipped with the reason, and a skip passes. The planner is not offered it, and a plan it
+answers naming one is refused as naming a gate the toolbox does not hold.
 
 **A search is corrected for, from its second draw.** Every objective has exactly one
 deflation gate, the one whose library file `deflates` it — `deflated_sharpe` for the
@@ -3357,10 +3365,9 @@ engine version — every gate with the numbers it decided on, or the reason it j
 ```
 $ kanso cert run demo_mr
 verdict    demo_mr · f729a53 · pass
-gates      8 judged · 8 pass · 0 fail · 0 skipped
+gates      7 judged · 7 pass · 0 fail · 0 skipped
            pass  embargoed_window          certification=10.14987087722001, min_fraction=0.5, objective=net_edge_bps, research=9.986729903397118
            pass  publication_lag           n_datasets=1, published_too_early=[], tolerance_s=0.0, unknown=[]
-           pass  parity_replay             compared=850, divergence=None, engine=20261123T012403Z-engine-6ca3f78, engine_intents=850, engine_released=40950, engine_stream=81d5de5ba8556a06e9e1c0c790c94921f7d4fdb766d8b4f817cbd2bc1c6558ca, identical=True, max_ts_delta_ns=0, node=20261123T012358Z-node-6ca3f78, node_intents=850, node_released=40950, node_stream=81d5de5ba8556a06e9e1c0c790c94921f7d4fdb766d8b4f817cbd2bc1c6558ca, ts_ns=0
            pass  walk_forward_consistency  folds=[9.125628298744713, 11.861214496587886, 11.581928536689706, 7.3781482815661645], min_positive_folds=3, objective=net_edge_bps, positive_folds=4
            pass  research_plateau          dropped=[], floor=2.4966824758492794, keep_fraction=0.25, n_backtests=8, n_fields=4, objective=net_edge_bps, perturb_pct=10.0, perturbations=[{'field': 'entry_z', 'direction': 'up', 'value': 2.2, 'metric': 11.416982463589926}, {'field': 'entry_z', 'direction': 'down', 'value': 1.8, 'metric': 8.965624926453094}, {'field': 'exit_z', 'direction': 'up', 'value': 0.55, 'metric': 9.267995951345217}, {'field': 'exit_z', 'direction': 'down', 'value': 0.45, 'metric': 10.436990288278363}, {'field': 'lookback', 'direction': 'up', 'value': 66, 'metric': 11.539589326698463}, {'field': 'lookback', 'direction': 'down', 'value': 54, 'metric': 8.807022144637795}, {'field': 'notional', 'direction': 'up', 'value': 11000.0, 'metric': 9.986729903397102}, {'field': 'notional', 'direction': 'down', 'value': 9000.0, 'metric': 9.98672990339708}], unperturbed=9.986729903397118
            pass  cost_stress               metric_a=5.146082462397, metric_b=0.14229404757398897, mult_a=2.0, mult_b=3.0, objective=net_edge_bps

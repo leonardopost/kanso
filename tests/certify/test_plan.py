@@ -124,12 +124,6 @@ def answer(**changes: Any) -> dict[str, Any]:
                 "rationale": "availability is the load-bearing invariant",
             },
             {
-                "id": "parity_replay",
-                "stage": "cert",
-                "params": pairs({"ts_ns": 0}),
-                "rationale": "the deployed code path must be the researched one",
-            },
-            {
                 "id": "walk_forward_consistency",
                 "stage": "cert",
                 "params": pairs({"min_positive_folds": 1}),
@@ -177,13 +171,13 @@ def replacing(gate_id: str, **changes: Any) -> list[dict[str, Any]]:
     return [dict(gate, **changes) if gate["id"] == gate_id else gate for gate in answer()["gates"]]
 
 
-WITHHELD = "parity_replay"
+WITHHELD = "publication_lag"
 """The gate the refusal tests stand down, as if this version had no implementation for it.
 
 Every gate the toolbox declares is implemented, so a test about an unimplemented one has
-to withhold a real one. `parity_replay` is the one that was last in that state, and it is
-withheld from both places that read the toolbox: the validator's own view of what a plan
-may name, and the planner's view of what it may be offered.
+to withhold a real one: a required cert gate, so standing it down shows it is no longer held
+to being present. It is withheld from both places that read the toolbox: the validator's own
+view of what a plan may name, and the planner's view of what it may be offered.
 """
 
 
@@ -312,7 +306,6 @@ def test_a_plan_is_written_pinned_and_recorded(ws: Workspace, store: StateStore)
     assert [gate.id for gate in written.gates] == [
         "embargoed_window",
         "publication_lag",
-        "parity_replay",
         "walk_forward_consistency",
         "research_plateau",
         "bootstrap",
@@ -1195,8 +1188,8 @@ def test_a_plan_naming_a_gate_with_no_implementation_is_refused(
             {
                 "id": withheld,
                 "stage": "cert",
-                "params": pairs({"ts_ns": 0}),
-                "rationale": "one code path",
+                "params": pairs({"tolerance_s": 0}),
+                "rationale": "availability is load-bearing",
             },
             drop=withheld,
         )
@@ -1276,6 +1269,44 @@ def test_a_pinned_plan_this_version_cannot_run_is_refused_with_the_way_out(
     assert "is not one this kanso can run" in refused.value.message
     assert "--replan" in str(refused.value.remedy)
     assert written.plan_version == 1
+
+
+RETIRED_GATE: dict[str, Any] = {
+    "id": "parity_replay",
+    "stage": "cert",
+    "params": {"ts_ns": 0},
+    "rationale": "required; the deployed code path must be the researched one",
+}
+"""A gate an earlier kanso required of every plan and this one no longer ships."""
+
+
+def test_a_pinned_plan_naming_a_retired_gate_is_read_and_kept(
+    ws: Workspace, store: StateStore
+) -> None:
+    """Every plan pinned before `parity_replay` left names it; none is refused for it, and
+    none is replanned, which would move `plan_version` and add looks at the window."""
+    script(ws, certify_plan=[answer()])
+    plan(ws, store, HYP_ID)
+    document = yaml.safe_load(plan_file(ws, HYP_ID).read_text(encoding="utf-8"))
+    document["gates"].insert(2, RETIRED_GATE)
+    plan_file(ws, HYP_ID).write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    kept = plan(ws, store, HYP_ID)
+
+    assert kept.plan_version == 1
+    assert "parity_replay" in [gate.id for gate in kept.gates]
+
+
+def test_a_planner_naming_a_retired_gate_is_refused(ws: Workspace, store: StateStore) -> None:
+    """The toolbox no longer holds it, so a new plan cannot claim it."""
+    script(
+        ws, certify_plan=[answer(gates=gates_of(RETIRED_GATE | {"params": pairs({"ts_ns": 0})}))]
+    )
+
+    with pytest.raises(PreconditionError) as refused:
+        plan(ws, store, HYP_ID)
+
+    assert "gates.parity_replay: is not a gate in the toolbox" in str(refused.value.remedy)
 
 
 def test_a_replan_replaces_a_plan_this_version_cannot_run(

@@ -235,8 +235,8 @@ def test_a_replay_that_reads_no_forward_day_says_so(runner: CliRunner, deployed:
 def test_parity_carries_its_look_beside_a_payload_the_gate_reads_unchanged(
     runner: CliRunner, deployed: Path
 ) -> None:
-    """A guard: `Parity.payload` is the `parity_replay` gate's evidence on certificates, so the
-    look goes beside it in the command's object and never inside it."""
+    """A guard: `Parity.payload` is the evidence a certificate struck before `parity_replay`
+    retired holds, so the look goes beside it in the command's object and never inside it."""
     result = at(runner, deployed, "replay", "parity", "--hyp", HYP_ID, "--json")
 
     assert result.exit_code == Exit.OK, result.stdout

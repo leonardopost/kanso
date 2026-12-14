@@ -180,9 +180,8 @@ def test_a_replay_that_reads_the_forward_window_is_a_look_of_its_lineage(
 def test_a_replay_that_ends_before_the_forward_window_reads_none(
     ws: Workspace, store: StateStore
 ) -> None:
-    """A replay of the certification window, and a sleeve's certification, whose parity replays
-    that window, read no forward day; the same target replayed through the forward start reads
-    exactly that one."""
+    """A replay of the certification window, and a sleeve's certification, read no forward day;
+    the same target replayed through the forward start reads exactly that one."""
     from kanso.certify.run import certify
     from tests.certify.test_run import a_card, write_plan
     from tests.research.conftest import DOCUMENT as RESEARCHED
@@ -196,9 +195,7 @@ def test_a_replay_that_ends_before_the_forward_window_reads_none(
     made = certify(ws, store, HYP_ID)
     certification = replay.run(ws, store, hyp=HYP_ID, start=CERTIFICATION[0], end=CERTIFICATION[1])
 
-    (parity,) = [gate for gate in made.gates if gate.id == "parity_replay"]
-    assert parity.skipped is None, "the certification ran both paths"
-    assert read_of(store, str(parity.evidence["node"])) is None
+    assert made.verdict in ("pass", "fail")
     assert read_of(store, certification.session_id) is None
     assert [found for found in reads(store, HYP_ID) if found.via == REPLAY] == []
 

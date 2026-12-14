@@ -46,7 +46,6 @@ FOLDS = 4
 
 REQUIRED_CERT_GATES = (
     "embargoed_window",
-    "parity_replay",
     "publication_lag",
     "research_plateau",
     "walk_forward_consistency",
@@ -89,12 +88,6 @@ PLAN: dict[str, Any] = {
             "stage": "cert",
             "params": {"tolerance_s": 60.0},
             "rationale": "availability",
-        },
-        {
-            "id": "parity_replay",
-            "stage": "cert",
-            "params": {"ts_ns": 0},
-            "rationale": "the deployed path is the researched one",
         },
         {
             "id": "research_plateau",
@@ -153,7 +146,7 @@ def replacing(gate_id: str, **fields: Any) -> dict[str, Any]:
 
 def test_the_catalogue_is_the_shipped_yaml() -> None:
     items = catalogue()
-    assert len(items) == 48
+    assert len(items) == 47
     assert all(isinstance(item, CriteriaItem) for item in items.values())
     assert sum(1 for item in items.values() if item.kind == "objective") == 13
     assert sorted(criteria.objectives()) == sorted(
@@ -516,6 +509,24 @@ def test_a_parameter_without_a_range_is_only_type_checked() -> None:
 def test_a_valid_plan_is_accepted() -> None:
     validate_plan(PLAN, make_hyp(), FOLDS)
     validate_plan(CertificationPlan.model_validate(PLAN), make_hyp(), FOLDS)
+
+
+@pytest.mark.parametrize("where", ["gates", "excluded"])
+def test_a_pinned_plan_naming_a_retired_gate_is_read_as_not_naming_it(where: str) -> None:
+    """Every plan pinned before `parity_replay` left the toolbox names it. It is read as not
+    named, so the plan is held to the rest of the toolbox and never refused for it, while a
+    planner's answer naming it is refused as naming no gate."""
+    retired = {"id": "parity_replay", "stage": "cert", "params": {"ts_ns": 0}, "rationale": "x"}
+    entry = retired if where == "gates" else {"id": "parity_replay", "reason": "x"}
+    pinned = {**PLAN, where: [*PLAN[where], entry]}
+
+    validate_plan(pinned, make_hyp(), FOLDS)
+    model = CertificationPlan.model_validate(pinned)
+    assert lib.pinned_complaints(model, make_hyp(), FOLDS, 1) == []
+    assert lib.plan_complaints(model.gates, model.excluded, make_hyp(), FOLDS, 1) == [
+        f"{where}.parity_replay: is not a gate in the toolbox"
+    ]
+    assert lib.RETIRED.isdisjoint(lib.catalogue())
 
 
 @pytest.mark.parametrize("gate_id", [*REQUIRED_CERT_GATES, *REQUIRED_PAPER_GATES])
@@ -1139,11 +1150,7 @@ SKILL = {"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}}
 
 FORECAST_PLAN: dict[str, Any] = plan(
     gates=[
-        *(
-            gate
-            for gate in PLAN["gates"]
-            if gate["id"] not in ("parity_replay", "deflated_edge", "bootstrap")
-        ),
+        *(gate for gate in PLAN["gates"] if gate["id"] not in ("deflated_edge", "bootstrap")),
         {
             "id": "deflated_skill",
             "stage": "cert",
@@ -1176,7 +1183,7 @@ def test_a_forecast_is_offered_the_card_and_cert_gates_that_claim_one() -> None:
     assert {
         gate_id for gate_id, item in runnable.items() if item.stage in ("paper", "live")
     } <= set(offered)
-    assert "deflated_skill" in offered and "parity_replay" not in offered
+    assert "deflated_skill" in offered and "bootstrap" not in offered
     assert "deflated_skill" not in lib.plannable_for(make_hyp())
 
 
@@ -1216,7 +1223,7 @@ def test_a_gate_that_reads_trades_is_never_a_forecast_s() -> None:
                 *FORECAST_PLAN["gates"],
                 {"id": "bootstrap", "stage": "cert", "params": {"n": 1000}, "rationale": "x"},
             ],
-            excluded=[{"id": "parity_replay", "reason": "nothing to replay"}],
+            excluded=[{"id": "cost_stress", "reason": "no fill to stress"}],
         )
     )
     problems = lib.plan_complaints(named.gates, named.excluded, forecasting(), FOLDS, 40)
@@ -1224,7 +1231,7 @@ def test_a_gate_that_reads_trades_is_never_a_forecast_s() -> None:
     assert problems == [
         "gates.bootstrap: its library file does not declare that it judges a forecast, so a "
         "plan cannot name it",
-        "excluded.parity_replay: its library file does not declare that it judges a forecast, "
+        "excluded.cost_stress: its library file does not declare that it judges a forecast, "
         "so a plan neither names nor excludes it",
     ]
 

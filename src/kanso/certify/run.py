@@ -170,7 +170,7 @@ from __future__ import annotations
 
 import gc
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from functools import partial
 from math import inf
@@ -195,9 +195,11 @@ from kanso.criteria import (
 )
 from kanso.criteria import catalogue as toolbox
 from kanso.criteria.book import PICKS, SelectionNull, combine, selection_null
-from kanso.criteria.context import Gate, MovedRunError, skipped, verdict
+from kanso.criteria.context import MovedRunError, skipped
 from kanso.criteria.digest import session_edge
 from kanso.criteria.library import (
+    RETIRED,
+    RETIRED_SKIP,
     SEARCH_TRIALS,
     deflation_gate,
     plannable_for,
@@ -219,8 +221,6 @@ from kanso.hyp import HYPOTHESIS_FILE, Registration, host_resolution, host_sizin
 from kanso.hyp import show as registration_of
 from kanso.inbox import escalate
 from kanso.nautilus import backtest
-from kanso.replay.parity import Parity
-from kanso.replay.parity import parity as replay_parity
 from kanso.research import records
 from kanso.research.book import BOOK, composition_of, own_draws
 from kanso.research.book import searches as book_searches
@@ -306,9 +306,6 @@ COMPOSE_BLOCKED: Final = "compose_blocked"
 UNIMPLEMENTED: Final = (
     "the toolbox declares this gate but nothing implements it yet, so it judged nothing"
 )
-
-PARITY: Final = "parity_replay"
-"""The one cert gate whose evidence is a replay rather than a run of the window."""
 
 WINDOW: Final = "embargoed_window"
 """The required out-of-sample gate: once it has refused a subject, the verdict is a fail."""
@@ -1960,73 +1957,6 @@ def _selection(
     return strike
 
 
-def _book_parities(
-    ws: Workspace, store: StateStore, plan: CertificationPlan, subject: Subject
-) -> tuple[tuple[str, Parity | None], ...]:
-    """Each member of a sleeve book replayed on both code paths, where the plan asks."""
-    return tuple((member.hyp.id, _parity(ws, store, plan, member)) for member, _ in subject.members)
-
-
-def _book_parity(
-    gate: Gate, context: GateContext, parities: Sequence[tuple[str, Parity | None]]
-) -> GateResult:
-    """`parity_replay` on a sleeve book: each member judged on its own replay, the book passing
-    when every member that was compared passes, and judging nothing when none was."""
-    readings = {
-        member: gate.evaluate(replace(context, session=found)) for member, found in parities
-    }
-    judged = {member: found for member, found in readings.items() if found.skipped is None}
-    if not judged:
-        member, found = next(iter(readings.items()))
-        said = f"no member's two code paths were compared; {member}: {found.skipped}"
-        return skipped(PARITY, said if len(said) <= SKIP_REASON else said[: SKIP_REASON - 1] + "…")
-    return verdict(
-        PARITY,
-        all(found.passed for found in judged.values()),
-        {
-            "members": {
-                member: found.evidence if found.skipped is None else {"skipped": found.skipped}
-                for member, found in readings.items()
-            }
-        },
-    )
-
-
-# --- the two code paths -------------------------------------------------------
-
-
-def _parity(
-    ws: Workspace, store: StateStore, plan: CertificationPlan, subject: Subject
-) -> Parity | None:
-    """Replay the subject on both code paths over the certification window, if asked to.
-
-    The parity gate compares what the live path and the research path decided, and nothing
-    but a replay can produce that: it is run here, once, only when the plan names the gate,
-    and over the window the plan judges rather than the forward one a bare replay defaults
-    to.
-
-    A replay that cannot be set up at all — a host that was never composed, a window the
-    catalog cannot serve — leaves the gate without its evidence rather than ending the
-    certification. The gate then skips and says so, which is the same honesty every other
-    gate without its context observes, and the certificate records that nothing compared
-    the paths instead of claiming that they agreed.
-    """
-    if not any(gate.id == PARITY for gate in plan.stage_gates(CERT_STAGE)):
-        return None
-    opens, closes = subject.certification
-    try:
-        return replay_parity(
-            ws,
-            store,
-            hyp=subject.hyp.id,
-            sha=subject.strategy_sha,
-            start=opens,
-            end=closes,
-        )
-    except KansoError:
-        return None
-
-
 # --- judging ------------------------------------------------------------------
 
 
@@ -2103,8 +2033,6 @@ def _judge(
     if checked is not None and checked.spared:
         return None, checked
     measured = _measure(subject, first)
-    compared = None if subject.book else _parity(ws, store, plan, subject)
-    parities = _book_parities(ws, store, plan, subject) if subject.book else ()
     value, se = objective.compute(
         measured.certification,
         subject.folds,
@@ -2151,7 +2079,9 @@ def _judge(
     for gate in _perturbation_last([gate for gate in planned if gate.id not in research]):
         implemented = registry.get(gate.id)
         if implemented is None:
-            verdicts[gate.id] = _skipped(gate, UNIMPLEMENTED)
+            verdicts[gate.id] = _skipped(
+                gate, RETIRED_SKIP if gate.id in RETIRED else UNIMPLEMENTED
+            )
             continue
         if gate.id in LAST and _window_failed(verdicts):
             verdicts[gate.id] = _skipped(
@@ -2179,11 +2109,7 @@ def _judge(
             rerun=rerun,
             rerun_costs=rerun_costs,
             session_prices=session_prices,
-            session=compared,
         )
-        if subject.book and gate.id == PARITY:
-            verdicts[gate.id] = _evaluated(gate, _book_parity(implemented, context, parities))
-            continue
         verdicts[gate.id] = _evaluated(gate, implemented.evaluate(context))
     return (
         [verdicts[gate.id] for gate in planned],
