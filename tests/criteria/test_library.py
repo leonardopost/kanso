@@ -11,6 +11,7 @@ import pytest
 from kanso import criteria
 from kanso.criteria import catalogue, check_params, criteria_version, gates, validate_plan
 from kanso.criteria import library as lib
+from kanso.criteria.calibration import MIN_ATTAINABLE_P
 from kanso.criteria.context import DatasetFacts, TrialFolds
 from kanso.criteria.gates import PENDING
 from kanso.criteria.library import resolve_bound
@@ -146,7 +147,7 @@ def replacing(gate_id: str, **fields: Any) -> dict[str, Any]:
 
 def test_the_catalogue_is_the_shipped_yaml() -> None:
     items = catalogue()
-    assert len(items) == 47
+    assert len(items) == 50
     assert all(isinstance(item, CriteriaItem) for item in items.values())
     assert sum(1 for item in items.values() if item.kind == "objective") == 13
     assert sorted(criteria.objectives()) == sorted(
@@ -827,7 +828,7 @@ def test_a_contribution_is_guarded_against_trading_less() -> None:
     guarded = {
         objective
         for item in items.values()
-        if item.required_for and item.stage == "card"
+        if item.required_for and item.stage == "card" and item.forecasts is None
         for objective in item.required_for
     }
     assert guarded == CONTRIBUTION_FAMILY
@@ -852,7 +853,7 @@ def test_an_absolute_objective_s_timing_is_told_from_its_exposure() -> None:
     guarded = {
         objective
         for item in items.values()
-        if item.required_for and item.stage == "cert"
+        if item.required_for and item.stage == "cert" and item.forecasts is None
         for objective in item.required_for
     }
     assert guarded == ABSOLUTE
@@ -1157,11 +1158,17 @@ FORECAST_PLAN: dict[str, Any] = plan(
             "params": {"min_probability": 0.95},
             "rationale": "forty forecasters behind a skill",
         },
+        {
+            "id": "holdout_skill",
+            "stage": "cert",
+            "params": {"max_p": 0.05},
+            "rationale": "the skill tested on the window it is judged on",
+        },
     ],
     excluded=[{"id": "overfit_probability", "reason": "too few trials kept a measurement"}],
 )
 """The demo plan for a forecast: no order to replay, no trade to resample, no edge to deflate;
-its skill's correction in their place."""
+its skill's correction and its hold-out test in their place."""
 
 
 def forecasting(**overrides: Any) -> Any:
@@ -1271,21 +1278,189 @@ def test_why_a_gate_does_not_judge_a_hypothesis_is_read_off_its_file() -> None:
     assert lib.forecast_refusal(items["positive_folds"], trading) is None
 
 
-def test_the_objectives_a_forecast_waits_on_calibration_for_are_its_quantiles_and_its_odds() -> (
-    None
-):
-    """The schema refuses a quantile or probability forecast naming the objectives that would
-    score it; those are every objective of those functionals the toolbox holds."""
-    from kanso.schemas.hypothesis import CALIBRATION_PENDING
+QUANTILES_AND_ODDS = frozenset({"skill_pinball", "skill_brier", "skill_log"})
+"""The objectives that score a quantile or a probability, which `forecast_calibration` guards."""
 
+
+def test_a_quantile_s_or_a_probability_s_skill_is_scored_beside_its_calibration() -> None:
+    """Scored without the check of its calibration, a quantile's or a probability's skill
+    rewards a forecaster that reads its own law wrongly, so the card gate that checks it is part
+    of what scoring on one means: declared `required_for` every objective of those functionals
+    the toolbox holds and no other, with both its thresholds, and never by a mean's."""
+    items = catalogue()
     held: dict[str, set[str]] = {}
-    for item in catalogue().values():
+    for item in items.values():
         for functional in (item.applies and item.applies.functional) or ():
             held.setdefault(functional, set()).add(item.id)
-    assert {kind: set(ids) for kind, ids in CALIBRATION_PENDING.items()} == {
-        kind: held[kind] for kind in CALIBRATION_PENDING
-    }
+    assert held["quantile"] | held["probability"] == QUANTILES_AND_ODDS
     assert held["mean"] == {"skill_qlike", "skill_squared", "skill_poisson"}
+    for objective in QUANTILES_AND_ODDS:
+        assert lib.required_card_gates(objective) == ("forecast_calibration",)
+    for objective in held["mean"]:
+        assert lib.required_card_gates(objective) == ()
+    calibrating = items["forecast_calibration"]
+    assert (calibrating.stage, calibrating.forecasts, calibrating.together) == (
+        "card",
+        "only",
+        True,
+    )
+    assert calibrating.ranges == {"min_p": (0.001, 0.2), "max_gap": (0.0, 0.5)}
+
+
+def test_every_skill_is_certified_on_its_hold_out() -> None:
+    """Every objective that scores a forecast is guarded by the cert gate that tests the skill
+    on the window it is judged on, with `max_p` set."""
+    items = catalogue()
+    for objective in lib.forecast_objectives():
+        assert lib.required_cert_gates(objective) == ("holdout_skill",)
+    held = items["holdout_skill"]
+    assert (held.stage, held.forecasts, held.together, held.reads) == ("cert", "only", True, None)
+    assert held.ranges == {"max_p": (0.001, 0.1)}
+
+
+def test_the_floor_under_each_horizon_is_asked_for_and_never_required() -> None:
+    """A card gate, so the classifier's or the operator's to name, and required of nothing."""
+    floor = catalogue()["horizon_floor"]
+    assert (floor.stage, floor.forecasts, floor.together, floor.required_for) == (
+        "card",
+        "only",
+        True,
+        None,
+    )
+    assert floor.ranges == {"min_skill": (-0.5, 0.5), "k_se": (0.0, 3.0)}
+
+
+def forecast_plan_gates() -> list[str]:
+    """Every gate a forecast's plan must carry, read from the toolbox: each structural invariant
+    a forecast is offered and each cert gate its objective is guarded by."""
+    hyp = forecasting()
+    assert hyp.objective is not None
+    offered = lib.plannable_for(hyp)
+    return sorted(
+        {
+            *(gate_id for gate_id, item in offered.items() if item.required),
+            *(gate for gate in lib.required_cert_gates(hyp.objective.id) if gate in offered),
+        }
+    )
+
+
+def test_a_forecast_s_plan_is_held_to_publication_lag_and_its_hold_out_among_others() -> None:
+    assert {"holdout_skill", "publication_lag", "forward_holdout"} <= set(forecast_plan_gates())
+
+
+@pytest.mark.parametrize("gate_id", forecast_plan_gates())
+def test_a_forecast_plan_missing_a_gate_it_must_carry_is_refused(gate_id: str) -> None:
+    """Read from the toolbox, so a gate a later version requires of a forecast is held here
+    without anyone listing it: the planner's own check refuses the plan, a plan pinned without
+    it is refused as one this kanso cannot run, and excluding it is refused too."""
+    bare = plan(
+        gates=[gate for gate in FORECAST_PLAN["gates"] if gate["id"] != gate_id],
+        excluded=FORECAST_PLAN["excluded"],
+    )
+    with pytest.raises(ValidationError, match=rf"gates: {gate_id} (is a structural|is required)"):
+        validate_plan(bare, forecasting(), FOLDS)
+    pinned = CertificationPlan.model_validate(bare)
+    problems = lib.plan_complaints(pinned.gates, pinned.excluded, forecasting(), FOLDS, 40)
+    assert any(problem.startswith(f"gates: {gate_id} ") for problem in problems)
+    left = plan(
+        gates=bare["gates"],
+        excluded=[*FORECAST_PLAN["excluded"], {"id": gate_id, "reason": "not wanted"}],
+    )
+    with pytest.raises(ValidationError, match=rf"excluded\.{gate_id}: is required"):
+        validate_plan(left, forecasting(), FOLDS)
+
+
+def test_a_forecast_plan_naming_its_hold_out_without_max_p_is_refused() -> None:
+    """A guard named with half its rule — here none of it — judges nothing and a skip passes."""
+    half = plan(
+        gates=[
+            {**gate, "params": {}} if gate["id"] == "holdout_skill" else gate
+            for gate in FORECAST_PLAN["gates"]
+        ],
+        excluded=FORECAST_PLAN["excluded"],
+    )
+    with pytest.raises(ValidationError, match=r"gates\.holdout_skill\.max_p"):
+        validate_plan(half, forecasting(), FOLDS)
+
+
+def family_of(size: int) -> Any:
+    """The forecast hypothesis as one of a declared family of `size`."""
+    from tests.criteria.forecasts import FORECAST_HYPOTHESIS
+
+    family = {"id": "rv_family", "size": size}
+    return forecasting(forecast={**FORECAST_HYPOTHESIS["forecast"], "family": family})
+
+
+def holding_out(max_p: float) -> dict[str, Any]:
+    """The forecast's demo plan with `holdout_skill` at `max_p`."""
+    return plan(
+        gates=[
+            {**gate, "params": {"max_p": max_p}} if gate["id"] == "holdout_skill" else gate
+            for gate in FORECAST_PLAN["gates"]
+        ],
+        excluded=FORECAST_PLAN["excluded"],
+    )
+
+
+def complaints_of(planned: dict[str, Any], hyp: Any) -> list[str]:
+    """What the toolbox says of a plan for `hyp`, to the planner who chose its values."""
+    pinned = CertificationPlan.model_validate(planned)
+    return lib.plan_complaints(pinned.gates, pinned.excluded, hyp, FOLDS, 40)
+
+
+def test_a_hold_out_level_under_the_smallest_p_its_test_reads_is_refused() -> None:
+    """The hold-out's p is never under a thousandth, so a `max_p` of 0.004 shared by a family
+    of five, judged at 0.0008, would fail every forecaster, as if none had skill, and spend a
+    look at the hold-out doing it. The planner is sent back with the smallest `max_p` the
+    family admits, and a plan pinned so is refused without being told the value is its
+    reader's; 0.005 passes, as does 0.004 for a hypothesis that declares no family."""
+    five = family_of(5)
+    (complaint,) = complaints_of(holding_out(0.004), five)
+    assert complaint == (
+        "gates.holdout_skill.max_p: is 0.004, and rv_forecast declares the forecast family "
+        "rv_family of 5, so the gate judges at 0.0008, under 0.001, the smallest p its test "
+        "reads, and would fail every forecaster; a max_p of 0.005 or more can pass; the value "
+        "is yours, inside its range"
+    )
+    with pytest.raises(ValidationError) as refused:
+        validate_plan(holding_out(0.004), five, FOLDS)
+    assert refused.value.message.endswith("a max_p of 0.005 or more can pass")
+    validate_plan(holding_out(0.005), five, FOLDS)
+    validate_plan(holding_out(0.004), forecasting(), FOLDS)
+
+
+def test_the_smallest_max_p_a_family_is_told_of_is_one_the_gate_can_pass() -> None:
+    """Named as it round-trips: 0.071 over a family of 71 strikes a level a hair under the
+    thousandth, so the complaint names the bits above it, which pass the same arithmetic."""
+    seventy_one = family_of(71)
+    (complaint,) = complaints_of(holding_out(0.071), seventy_one)
+    smallest = 71 * MIN_ATTAINABLE_P
+    assert f"a max_p of {smallest!r} or more can pass" in complaint
+    assert smallest / 71 >= MIN_ATTAINABLE_P > 0.071 / 71
+    validate_plan(holding_out(smallest), seventy_one, FOLDS)
+
+
+def test_a_family_too_large_for_any_max_p_is_told_none_can_pass() -> None:
+    (complaint,) = complaints_of(holding_out(0.1), family_of(101))
+    assert complaint.endswith(
+        "and no max_p in [0.001, 0.1] can pass: a family of 101 asks more of one hold-out than "
+        "its test resolves"
+    )
+
+
+def test_a_max_p_outside_its_range_is_refused_for_its_range_alone() -> None:
+    """One fault, one complaint: the range says what is wrong with a value outside it."""
+    (complaint,) = complaints_of(holding_out(0.0005), family_of(5))
+    assert complaint == "gates.holdout_skill.max_p: 0.0005 is outside the range [0.001, 0.1]"
+
+
+def test_the_hold_out_s_file_states_the_floor_its_range_starts_at() -> None:
+    """The floor the toolbox refuses a plan under is the one the gate's file tells the planner,
+    and its range starts no lower, so a hypothesis declaring no family can pass at any value."""
+    held = catalogue()["holdout_skill"]
+    assert held.meaningful_when is not None
+    assert f"p >= {MIN_ATTAINABLE_P:g}, so max_p >= m/1000" in held.meaningful_when
+    assert MIN_ATTAINABLE_P == 1 / 1000 and held.ranges["max_p"][0] >= MIN_ATTAINABLE_P
 
 
 def a_forecast_context(params: dict[str, Any], lane: Path) -> Any:
@@ -1335,6 +1510,9 @@ def test_no_gate_that_claims_forecasts_skips_one(tmp_path: Path) -> None:
     assert {item.id for item in claimed} == {
         "deflated_skill",
         "embargoed_window",
+        "forecast_calibration",
+        "holdout_skill",
+        "horizon_floor",
         "overfit_probability",
         "param_plateau",
         "positive_folds",

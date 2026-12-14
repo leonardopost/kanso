@@ -15,15 +15,15 @@ its signals as `(type, field)`, the naive library's admitted members, the seed a
 
 **A row** (`Row`) is what had become public by origin `t`'s decision instant `τ_t` and was
 not sent at `t − 1`, and nothing else: the session's date, scheduled open and close and
-decision instant; the calendar's next `max(horizons)` sessions, never read from data; each
-instrument's slots of session `t − 1` after `τ_{t−1}` (`tail`) and of session `t` up to `τ_t`
-(`today`); each daily instrument's bars stamped in `(τ_{t−1}, τ_t]`; the factor that restates
-each instrument's panel price into the shares of `τ_t`; each signal as of `τ_t`; the
-outcomes whose stamps lie in `(τ_{t−1}, τ_t]`; each naive member's forecasts at `t`; the
-target's partial proxy at `t` and `σ̂_t`. `rows` cuts every row from a whole panel by that
-rule, so the parent writes nothing it has not cut there; the child re-checks every row against
-the span and the instants before it reads it (`kanso.forecast.child`). A row is a JSON head
-of scalars and array shapes, then the arrays as raw little-endian bytes in a fixed order.
+decision instant; the next `max(horizons)` sessions on the calendar as published in advance,
+never read from data; each instrument's slots of session `t − 1` after `τ_{t−1}` (`tail`) and
+of session `t` up to `τ_t` (`today`); each daily instrument's bars stamped in `(τ_{t−1}, τ_t]`;
+the factor that restates each instrument's panel price into the shares of `τ_t`; each signal
+as of `τ_t`; the outcomes whose stamps lie in `(τ_{t−1}, τ_t]`; each naive member's forecasts
+at `t`; the target's partial proxy at `t` and `σ̂_t`. `rows` cuts every row from a whole panel
+by that rule, so the parent writes nothing it has not cut there; the child re-checks every row
+against the span and the instants before it reads it (`kanso.forecast.child`). A row is a JSON
+head of scalars and array shapes, then the arrays as raw little-endian bytes in a fixed order.
 
 **An answer** is exactly `len(horizons)` little-endian float32 values on the answer
 descriptor, the forecaster's values quantised at the child's boundary (`answer`): the parent
@@ -211,11 +211,11 @@ class Known:
 class Row:
     """What origin `t` sends: everything that became public in `(τ_{t−1}, τ_t]`.
 
-    `schedule` is the calendar's next `Header.ahead` sessions as rows of (proleptic ordinal of
-    the date, scheduled open, scheduled close); `tail` and `today` hold every panel instrument,
-    `daily` every daily instrument and `basis` both; `signal_values` and `signal_stamps` follow
-    `Header.signals`; `naives` is members × horizons in `Header.naives` order; `partial` and
-    `scale` are NaN where not defined.
+    `schedule` is the next `Header.ahead` sessions on the calendar as published in advance, as
+    rows of (proleptic ordinal of the date, scheduled open, scheduled close); `tail` and `today`
+    hold every panel instrument, `daily` every daily instrument and `basis` both;
+    `signal_values` and `signal_stamps` follow `Header.signals`; `naives` is members × horizons
+    in `Header.naives` order; `partial` and `scale` are NaN where not defined.
     """
 
     day: date

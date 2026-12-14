@@ -5,5 +5,5 @@ description: >-
 needs_host: none
 objective_mode: absolute
 evaluates: forecast
-runnable: false
+runnable: true
 impl: kanso.classify.constructs.forecast

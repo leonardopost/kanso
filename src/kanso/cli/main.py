@@ -29,6 +29,7 @@ from kanso.cli import classify as classify_commands
 from kanso.cli import data as data_commands
 from kanso.cli import doctor as diagnosis
 from kanso.cli import ext as ext_commands
+from kanso.cli import forecast as forecast_commands
 from kanso.cli import hyp as hyp_commands
 from kanso.cli import inbox as inbox_commands
 from kanso.cli import models as models_commands
@@ -71,6 +72,7 @@ app.add_typer(screen_commands.app, name="screen")
 app.add_typer(hyp_commands.app, name="hyp")
 app.add_typer(research_commands.app, name="research")
 app.add_typer(book_commands.app, name="book")
+app.add_typer(forecast_commands.app, name="forecast")
 app.add_typer(models_commands.app, name="models")
 app.add_typer(align_commands.app, name="align")
 app.add_typer(cert_commands.app, name="cert")
