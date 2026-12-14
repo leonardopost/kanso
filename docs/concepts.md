@@ -3129,8 +3129,8 @@ Research produces a candidate. Certification decides whether it survives data it
 seen.
 
 **The plan comes first, and no default exists.** `kanso cert plan` asks the best model on
-the register what would count as proof for *this* hypothesis: which gates, at which stage —
-`cert`, `paper` or `live` — with which parameters chosen inside the ranges the toolbox
+the register what would count as proof for *this* hypothesis: which gates, every one of them a
+`cert` gate, with which parameters chosen inside the ranges the toolbox
 declares, and why. The planner is shown the hypothesis, its construct, the toolbox, what
 data the workspace holds, the trial count and how many certificates the hypothesis's lineage
 has already made that read the certification window its subject is certified on — its
@@ -3138,7 +3138,7 @@ best's, or the named card's where `cert run --sha` made the plan (*Hold-out look
 It is **never** shown a card metric, a certificate — its verdict, its evidence or what it
 certified — or the strategy source, so a plan cannot be tuned to the result it is about to
 judge. kanso validates the plan against structural invariants — every required gate present,
-every parameter inside its range, at least one gate at each of the three stages — and sends
+every parameter inside its range, at least one cert gate and no other — and sends
 the complaints back to the same model, then to the next tier up; a plan still invalid after
 that fails the step. With no model configured there is nothing to fall back on and the step
 exits 2. The required cert gates are `embargoed_window`, `publication_lag`,
