@@ -1435,4 +1435,5 @@ def test_certified_files_the_record_has_no_memory_of_are_named_as_a_fresh_start(
     assert any("certificate(s) on disk" in item for item in record["items"])
     assert any("version(s) on disk" in item for item in record["items"])
     assert "did not travel" in record["remedy"]
-    assert "--as NAME" in record["remedy"], "approvals are re-made by a person, never carried"
+    assert "certificate of record" in record["remedy"]
+    assert not any(word in record["remedy"] for word in ("promote", "approval", "--as NAME"))
