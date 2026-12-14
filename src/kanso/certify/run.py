@@ -278,7 +278,7 @@ __all__ = [
 ]
 
 CERT_STAGE: Final = "cert"
-"""The plan stage certification runs; the other two belong to a deployed stage."""
+"""The plan stage certification runs, and the only one a plan holds."""
 
 CERTIFIABLE: Final = frozenset({"classified", "researching", "candidate", "certified"})
 """The statuses certification starts from: a draft has no construct, and the rest are over."""

@@ -803,12 +803,11 @@ def _record(ws: Workspace, unread: Unread | None) -> Check:
     """Certified work on disk the record has no memory of.
 
     A repository carries the files — hypotheses, certificates, composed versions — and not
-    `state.db`, which is gitignored by design. So a clone holds certified work the record
-    has never seen: no history, no `best`, no trial count, no approvals, no version or
-    session index. That is a fresh workspace that inherits certified files, and this check
-    says so once, rather than leaving a reader to discover it one refusal at a time. A
-    warning and never a failure: everything on disk is usable, and what did not travel is
-    re-established by the commands named.
+    `state.db`, which is gitignored by design. So a clone holds certified work the record has never
+    seen: no history, no `best`, no trial count, no version index. That is a fresh workspace that
+    inherits certified files, and this check says so once, rather than leaving a reader to discover
+    it one refusal at a time. A warning and never a failure: everything on disk is usable, and what
+    did not travel is re-established by the commands named.
     """
     if unread is not None:
         return unread.check("record")

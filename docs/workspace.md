@@ -330,17 +330,17 @@ strategy under evaluation cannot reach a key even though the command that launch
 SQLite in WAL mode, and the only database kanso keeps. It holds hypothesis registration,
 status and pins; runs and every card ever run; the blob store the cards' `strategy.py` bytes
 live in, and what each card that ran was measured from; certification plans and the
-certificates of record; the approvals an earlier kanso recorded; escalations and which of them
-have been acknowledged;
-the model spend ledger; the session and strategy-version indexes; every read of a
-hypothesis's forward window an earlier kanso's stage or replay recorded, which nothing reads;
-and the queue.
+certificates of record; escalations and which of them have been acknowledged; the model spend
+ledger; the strategy-version index; and the queue. It also keeps what an earlier kanso's stages
+wrote and nothing in this one reads: the approvals it recorded, the sessions its node ran, and
+every read of a hypothesis's forward window its stage or replay recorded. No migration drops
+them, so a workspace that recorded them keeps every row.
 
-It is kanso's alone. There is no supported way to edit it and no need to: everything in it
-is reachable through a command, and every command that writes it does so through one code
-path. A card's measurement stops being reachable that way once a newer card of the same bytes
-has kept one too — a later run's baseline, measured under another `[research] capital`, say:
-`kanso research show ID --sha S --measured` prints the newer, and the older is read with
+It is kanso's alone. There is no supported way to edit it and no need to: everything kanso reads in
+it is reachable through a command, and every command that writes it does so through one code path. A
+card's measurement stops being reachable that way once a newer card of the same bytes has kept one
+too — a later run's baseline, measured under another `[research] capital`, say: `kanso research show
+ID --sha S --measured` prints the newer, and the older is read with
 `kanso.research.records.measurement_of` on its card.
 
 **A database behind the shipped schema is refused rather than migrated behind your back.**
@@ -393,7 +393,7 @@ cards of that size; 1,409,471 for the same run beside a host-alone run of its si
 **Deleting `state.db` is not a reset — it is a loss.** The next command creates an empty
 database, reports it behind by every migration this kanso ships, and after `kanso migrate`
 the workspace has no
-registered hypotheses, no cards, no best pointer, no certificate of record and no approvals —
+registered hypotheses, no cards, no best pointer and no certificate of record —
 nor any record of what a source answered empty, so a backfill asks a source again for a gap it already
 answered. Coverage is untouched: it is read off the manifests and the market's
 calendar, never off an answer.

@@ -46,9 +46,8 @@ STATE, LABEL = 12, 18
 def target(text: str) -> tuple[str, int | None]:
     """Split `STRATEGY[@V]` into the id and the version, refusing anything else.
 
-    A missing version means "whichever version this command's own rule picks", which is
-    the latest for a read and the deployed one for a move; a version that is not a
-    positive number is a typo rather than a default.
+    A missing version means the strategy's latest, for a read and for a retirement alike; a
+    version that is not a positive number is a typo rather than a default.
     """
     name, marker, chosen = text.partition("@")
     if not name.strip():

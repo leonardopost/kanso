@@ -36,7 +36,7 @@ not the refusal are elided as `…`.*
 | `alpha` | A return forecast that does not trade by itself; combined with other alphas inside an alpha-combining sleeve. | a sleeve | absolute | classification only |
 | `execution` | How a host's orders are worked: order types, passive or aggressive tactics, slicing — implementation shortfall. | a sleeve | relative | classification only |
 | `allocation` | Capital or risk allocation across sleeves: risk parity, regime switching, a strategy of strategies. | the portfolio | relative | classification only |
-| `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; no stage runs one yet |
+| `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; composes nothing |
 | `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | a seam that no file reaches: a `forecast` block is refused at validation; never composed |
 
 Four declarations carry all of that, and each one refuses something.
@@ -84,12 +84,10 @@ Composition makes a certified sleeve **a version of its own strategy**: version 
 strategy does not exist yet, and version n+1 — a bare sleeve, `attached: []` — when the
 sleeve is certified again with different bytes or under another engine. It is the only
 construct that creates a strategy; every other runnable one adds a version to a strategy a
-sleeve already made. The paper stage then replaces the version it holds with the new one and
-retires it, and a construct that was attached to the old version stays there until its own
+sleeve already made. A construct that was attached to the old version stays there until its own
 certification against the new one. A universe of more than one instrument is one book at each
-instant (`docs/concepts.md`, Delivery): `on_bar` of the first name sees every name's last
-close for that instant, and a fill against another instrument of the instant is at that
-close.
+instant (`docs/concepts.md`, Delivery): `on_bar` of the first name sees every name's last close for
+that instant, and a fill against another instrument of the instant is at that close.
 
 ### `filter`, `overlay` and `exit`
 
@@ -337,15 +335,13 @@ plan holds. Which gates, which
 thresholds and which values are the planner's, as for any hypothesis. What differs is the
 subject:
 
-* the plan may name a card or certification gate only where its library file declares
-  `books: true` — a gate whose arithmetic reads the book's combined run, or a part this
-  version supplies member by member — and the planner is shown those alone; paper and live
-  gates are offered as for every hypothesis, since stages run them, and no stage runs a book
-  in this version. `maintenance_margin`, `intraday_drawdown`, `leg_edge`,
-  `overfit_probability`, `book_correlation` and `deflated_edge` do not declare it, so neither
-  a book's constraints nor its plan can name them: the combined run keeps no worst margin
-  ratio and no period stops, fills merged from several members are no one member's replay, a
-  leg is a member's, and the overfit matrix ranks a subject among trials it is not one of;
+* the plan may name a card or certification gate only where its library file declares `books: true`
+— a gate whose arithmetic reads the book's combined run, or a part this version supplies member by
+member — and the planner is shown those alone. `maintenance_margin`, `intraday_drawdown`,
+`leg_edge`, `overfit_probability`, `book_correlation` and `deflated_edge` do not declare it, so
+neither a book's constraints nor its plan can name them: the combined run keeps no worst margin
+ratio and no period stops, fills merged from several members are no one member's replay, a leg is a
+member's, and the overfit matrix ranks a subject among trials it is not one of;
 * each member is run again exactly as its own certification would run it — its pinned
   hypothesis bytes, snapshot and venue model — over the research window, then the
   certification window, and the book's run of each window is their combination at the pinned
@@ -479,7 +475,7 @@ remedy: classify onto a runnable construct, or implement the execution seam
 
 ### `allocation`
 
-Capital or risk allocation across the deployed sleeves — risk parity, regime switching, a
+Capital or risk allocation across composed sleeves — risk parity, regime switching, a
 strategy of strategies. It hosts on the **portfolio** rather than on one sleeve, and that is
 what makes it a seam: a relative objective needs a host run to difference against, and there
 is no portfolio-level host run in this build.
@@ -680,36 +676,34 @@ host (every attached construct but `alpha`) have no objective that measures a ho
 `kanso hyp validate` refuses one that declares the key — the first on a draft too, before
 `kanso classify` asks a model anything. The hold is a run, not a price
 series: `templates/strategy_hold.py` through the same runner, so its costs, splits, book and
-warmup are the strategy's own arithmetic. The bootstrap band a certificate and an expectation
-record for it is the resampled Sharpe of the strategy's trades less the hold's fold-wise
-Sharpe, a band of differences. The band's width is the strategy's alone: the hold's fold-wise
+warmup are the strategy's own arithmetic. The bootstrap band a certificate records for it is
+the resampled Sharpe of the strategy's trades less the hold's fold-wise Sharpe, a band of
+differences. The band's width is the strategy's alone: the hold's fold-wise
 Sharpe is a constant under the
-resample, since a hold that never sells closes no trade to draw beside the strategy's. On a
-stage the hold is sized to the sleeve's budget, so a version carrying a sized overlay is set
-against a hold of the sleeve's share; and `first_leg` is the one hold, so a pair, a basket or
+resample, since a hold that never sells closes no trade to draw beside the strategy's; and
+`first_leg` is the one hold, so a pair, a basket or
 an index cannot be named.
 
-**The hold is read sized as the strategy is sized.** An entry is sized off the room, the
-lesser of the capital and the balance (`docs/concepts.md`, What a card must satisfy), so once a
-strategy's balance passes its capital its positions stop growing; the hold keeps the quantity it
-bought, and its book compounds. Their changes in the account currency are not comparable: the
-hold's late periods, on a book several times the capital, carry most of its variance, and its
-Sharpe falls for that alone. So the strategy's Sharpe is of its returns on its room and the
-hold's of its returns on its equity: per unit of room, a book long all its room every period
-earns what the hold earns on its equity, so the two differ by what the strategy did with its
-room. On a card timing a leveraged ETF over fourteen years of weeks, measured in December 2026,
-the strategy read 0.79 in the currency to the hold's 0.46, 0.33 over it and ahead in nine folds
-of twelve; read so, it is 0.79 to the hold's 0.89, 0.10 under it and ahead in five. A period's
-room is the lesser of the capital and the equity struck at the end before it — the book after a
-monthly reset's transfer, on a book that resets — or the capital for the first, and the hold's
-base is that equity alone; a fold, a rolling paper or live window and the forward span read
-each period over what the whole run does, and a period opened at or below zero equity reads
-zero. Every reader of the objective reads it so: a card's metric and error, the deflation and
-its reality check of the trials' stored series, the keep rule's difference of two cards — which
-the hold's part cancels from — and the hold's level the bootstrap band is moved by. The band's
-own draws are of the strategy's trades, each sized off the room at its entry, and are unchanged:
-on that card a Sharpe of the trades' P&L over the room each opened with is 0.78, as it is in the
-currency. Every other objective reads the currency changes as the runner struck them. A card
+**The hold is read sized as the strategy is sized.** An entry is sized off the room, the lesser of
+the capital and the balance (`docs/concepts.md`, What a card must satisfy), so once a strategy's
+balance passes its capital its positions stop growing; the hold keeps the quantity it bought, and
+its book compounds. Their changes in the account currency are not comparable: the hold's late
+periods, on a book several times the capital, carry most of its variance, and its Sharpe falls for
+that alone. So the strategy's Sharpe is of its returns on its room and the hold's of its returns on
+its equity: per unit of room, a book long all its room every period earns what the hold earns on its
+equity, so the two differ by what the strategy did with its room. On a card timing a leveraged ETF
+over fourteen years of weeks, measured in December 2026, the strategy read 0.79 in the currency to
+the hold's 0.46, 0.33 over it and ahead in nine folds of twelve; read so, it is 0.79 to the hold's
+0.89, 0.10 under it and ahead in five. A period's room is the lesser of the capital and the equity
+struck at the end before it — the book after a monthly reset's transfer, on a book that resets — or
+the capital for the first, and the hold's base is that equity alone; a fold reads each period over
+what the whole run does, and a period opened at or below zero equity reads zero. Every reader of the
+objective reads it so: a card's metric and error, the deflation and its reality check of the trials'
+stored series, the keep rule's difference of two cards — which the hold's part cancels from — and
+the hold's level the bootstrap band is moved by. The band's own draws are of the strategy's trades,
+each sized off the room at its entry, and are unchanged: on that card a Sharpe of the trades' P&L
+over the room each opened with is 0.78, as it is in the currency. Every other objective reads the
+currency changes as the runner struck them. A card
 scored under the reading before this one is another criteria version, and is never compared
 with one scored under it.
 

@@ -62,9 +62,9 @@ print or a bar's close inside the quote, or with no quote before it, pays both �
 fill that rested on the book under a venue model that states a maker's schedule, `maker_bps`
 of its notional and `maker_per_share` on each share alone —
 plus, on a sale, the sell-side fees the model states, maker or taker —
-are deducted per fill in `nautilus/backtest.py` and nowhere else. One application means one number: a card and a certification gate
-read the same arithmetic, and a cost model
-can be re-applied to recorded fills without re-running anything. The per-fill arithmetic
+are deducted per fill in `nautilus/backtest.py` and nowhere else. One application means one
+number: a card and a certification gate read the same arithmetic, and a cost model can be
+re-applied to recorded fills without re-running anything. The per-fill arithmetic
 lives in `nautilus/costs.py`, and the harness calls it to keep its balance equal to the
 equity the runner strikes; the reserve it sizes with is a separate and deliberately larger
 estimate, and it charges nothing itself. The simulated venue charges nothing to keep it that
@@ -92,14 +92,17 @@ becomes a card.
 
 **kanso deploys nothing.** A composed version is where kanso stops: no command puts a
 version on a stage, promotes it onto real capital or demotes it, and no extension kind adds
-an execution client. Never add a path that moves capital; the approvals table an earlier
-kanso wrote stays in the store, read by nothing.
+an execution client. Never add a path that moves capital. The approvals and sessions tables an
+earlier kanso wrote stay in the store and keep their rows, and no module reads or writes them
+(`tests/state/test_state_inert.py`); the modules that deployed, monitored, replayed and traded
+are gone, and `tests/test_decommissioned.py` fails the moment a kept file names one.
 
 **kanso places no order.** The engine runs only as a backtest over a window the catalog
 holds: no trading node, no live feed, no data or execution client and no paper or live
-session. A card and a certificate strike every fill on kanso's own simulated venue. `tests/nautilus/test_no_order.py` reads every module of the package and
-fails the moment one imports `nautilus_trader.live` or `nautilus_trader.system`, names a
-trading node or a live client, or derives a class from a data or an execution client.
+session. A card and a certificate strike every fill on kanso's own simulated venue.
+`tests/nautilus/test_no_order.py` reads every module of the package and fails the moment one
+imports `nautilus_trader.live` or `nautilus_trader.system`, names a trading node or a live
+client, or derives a class from a data or an execution client.
 
 **One strategy class, one data model, one evaluation path.** A card and a certificate run one
 strategy class on one runner, and a version pins the engine version it was certified under.
@@ -159,8 +162,9 @@ the planner's own check, again by `cert plan` and `cert run` on a plan already p
 stays the planner's. A cert gate that guards an objective is a plan's to carry and
 never one of a hypothesis's card gates (`required_card_gates` reads the card stage alone).
 A fourth is that a plan holds what certification judges: its gates are cert gates, a planner
-naming or excluding a paper or live gate is refused, and a plan pinned before that holds them
-is read as not naming them (`pinned_complaints`), never refused or replanned for them.
+naming or excluding a gate the toolbox no longer holds — a paper or live gate, `parity_replay` —
+is refused, and a plan pinned before that holds them is read as not naming them
+(`pinned_complaints`), never refused or replanned for them.
 
 **Runtime dependencies are exhaustive.** `nautilus_trader`, `pydantic`, `typer`, `pyyaml`,
 `httpx`, `numpy`, and the standard library. `pyarrow`, `pandas` and `msgspec` are reachable

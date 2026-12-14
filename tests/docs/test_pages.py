@@ -2339,6 +2339,20 @@ def test_the_pages_say_the_forward_window_is_read_by_nothing_and_count_no_look_a
         changelog
     )
     state = prose(section(page("workspace.md"), "`state.db`"))
-    assert "an earlier kanso's stage or replay recorded, which nothing reads" in state
+    assert "nothing in this one reads" in state
+    assert "every read of a hypothesis's forward window its stage or replay recorded" in state
     assert "which the forward looks are counted from" not in state
     assert "so every look it counted is forgotten" not in state
+
+
+def test_the_state_page_says_the_tables_an_earlier_kansos_stages_wrote_stay_untouched() -> None:
+    """`approvals` and `sessions` keep their rows and nothing reads them
+    (`tests/state/test_state_inert.py`); the page says so rather than listing them as live."""
+    state = prose(section(page("workspace.md"), "`state.db`"))
+
+    assert "the approvals it recorded, the sessions its node ran" in state
+    assert "No migration drops them, so a workspace that recorded them keeps every row." in state
+    assert "the session and strategy-version indexes" not in state
+    agents = prose((ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+    assert "`tests/test_decommissioned.py` fails the moment a kept file names one" in agents
+    assert "(`tests/state/test_state_inert.py`)" in agents
