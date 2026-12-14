@@ -145,6 +145,29 @@ def test_the_weights_sum_the_influence_to_nought(loss: str) -> None:
 
 
 @pytest.mark.parametrize("loss", sorted(LOSSES))
+def test_each_horizon_s_influence_is_its_own_and_their_mean_is_the_influence(loss: str) -> None:
+    """`u_th = (d_th − S_h · L(y_th, b_th)) / c_h`, written out from the reference's pieces on
+    folds one of which lost three-fifths of its origins: the weights sum each horizon's to
+    nought, as its share is a ratio of weighted means under them, and their mean over the
+    horizons is `u`."""
+    reference, trial = a_library(loss)
+    scored = skill.score(a_run(reference, trial), reference)
+    rule = LOSSES[loss]
+    kept = reference.scored
+    weights = reference.weights[kept]
+    assert scored.influences.shape == (int(kept.sum()), 3)
+    for column, share in enumerate(scored.horizons):
+        y = reference.y[kept, column]
+        strongest = reference.naives[reference.strongest[column]][kept, column]
+        base = rule(y, strongest.astype(np.float64), reference.tau)
+        theirs = rule(y, trial[:, column].astype(np.float32).astype(np.float64), reference.tau)
+        expected = (base - theirs - share * base) / reference.normaliser[column]
+        assert scored.influences[:, column] == pytest.approx(expected, rel=1e-12, abs=1e-15)
+        assert abs(weights @ scored.influences[:, column]) < 1e-14
+    assert scored.u == pytest.approx(scored.influences.sum(axis=1) / 3, rel=1e-12, abs=1e-15)
+
+
+@pytest.mark.parametrize("loss", sorted(LOSSES))
 def test_a_copy_of_any_library_member_scores_at_most_nought(loss: str) -> None:
     """Each member answered back scores at or under nought, to the last bit, on folds one of
     which lost three-fifths of its origins; the strongest member scores nought exactly, at no

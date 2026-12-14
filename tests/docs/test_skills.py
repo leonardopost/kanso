@@ -89,7 +89,7 @@ def test_the_hypothesis_skill_reads_a_draft_s_seed_beside_the_parent_s_best_and_
     assert "`B` is `parent_best`" in text and "`T` is `inherited_trials`" in text
     assert "which every result it reaches is priced against" not in text
     assert (
-        "the cards of the families its `derived_from` names that ran and traded, plus the "
+        "the cards of the families its `derived_from` names that ran and acted, plus the "
         "settings their `prior_trials` grids declared"
     ) in text
     assert "`kanso inbox` prints the whole rationale beneath the entry" in text
@@ -576,3 +576,18 @@ def test_the_certify_skill_and_cli_page_qualify_the_readings_bound_and_fallback_
         "pre-existing readings struck at `threshold` carry their whole share",
     ):
         assert stated in run_row, stated
+
+
+def test_the_certify_skill_says_what_a_forecast_stall_records() -> None:
+    """A forecast's stall certifies nothing: the skill tells the agent it takes no look, and
+    names the two keys the stall records of its best — `ready`, and `unjudged` where its research
+    gates did not judge it — under the payload the CLI prints them in."""
+    from kanso.research.scheduler import Stall
+
+    text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
+    assert "A **forecast**'s stall starts no certification child and writes no certificate" in text
+    payload = Stall("h", "sha", False, None, None, None, None).payload()
+    for key in ("ready", "unjudged"):
+        assert key in payload
+        assert f"`stall.{key}`" in text
+    assert "never as certified" in text
