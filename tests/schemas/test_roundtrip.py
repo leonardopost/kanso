@@ -18,6 +18,7 @@ from kanso.schemas import (
     ConstructItem,
     CriteriaItem,
     Envelope,
+    ForecastDigest,
     Holdout,
     Hypothesis,
     InstrumentsFile,
@@ -54,6 +55,24 @@ def test_run_record_round_trips(value: RunRecord) -> None:
 @given(gen.cards())
 def test_card_round_trips(value: Card) -> None:
     assert parse_yaml(Card, dump_yaml(value)) == value
+
+
+@given(gen.forecast_cards())
+def test_a_forecast_card_round_trips(value: Card) -> None:
+    assert parse_yaml(Card, dump_yaml(value)) == value
+    assert value.venue_model is None and value.n_trades == 0
+
+
+@given(gen.forecast_digests())
+def test_a_forecast_digest_round_trips_through_the_json_a_card_row_holds(
+    value: ForecastDigest,
+) -> None:
+    """Stored as JSON in its card's row, carrying its `kind`, and read back whole by it."""
+    stored = value.model_dump(mode="json")
+    assert stored["kind"] == "forecast"
+    assert ForecastDigest.model_validate(stored) == value
+    skill, calibration = value.cells()
+    assert len(skill.split(",")) == len(calibration.split(",")) == len(value.horizons)
 
 
 @given(gen.digests())

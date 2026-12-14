@@ -217,6 +217,17 @@ class Stall:
     or added a card gate landed after the stalled run began — once it had closed, best or no
     best — so the stall stands in no spell and parks nothing; `None` where the stall recorded
     no `stalled` event — a hypothesis retired before it."""
+    ready: bool | None = None
+    """For a forecast, what its stall's research gates made of its best on research data
+    (`kanso.certify.run.Precheck.ready`): `True` where the lane read its card, they judged it
+    and none refused it; `False` where one refused it — spared. A forecast is never certified at
+    a stall, so `certifiable` is false for every one. `None` for every other subject, for a
+    forecast with nothing worth judging, and for one they did not judge, which `unjudged`
+    says."""
+    unjudged: str | None = None
+    """For a forecast whose research gates did not judge its best, why — its card measured under
+    other settings or another criteria version, no measurement kept, nothing read, every reading
+    skipped (`kanso.certify.run.Precheck.unjudged`); `None` otherwise."""
 
     def payload(self) -> dict[str, object]:
         return {
@@ -229,6 +240,8 @@ class Stall:
             "precheck": self.precheck,
             "parked": self.parked,
             "stalls_on_best": self.stalls_on_best,
+            "ready": self.ready,
+            "unjudged": self.unjudged,
         }
 
 
@@ -517,6 +530,14 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
     a child again; where it was the plateau that refused, that child runs the research window
     and its moves again to the same refusal.
 
+    A forecast's best is never certified at a stall. Its research gates are judged in the lane
+    as any best's are, the stall spared where one refuses it, recorded `ready` where the lane
+    read its card and they judged it and none refused it, and recorded neither, with why, where
+    they did not judge it — a card measured under other settings or another criteria version,
+    which a trading stall's certification child would have run again (the `stalled` event's
+    `ready` and `unjudged`). No child is started either way, so a stall of a forecast reads no
+    certification window.
+
     The verdict says where the hypothesis stands and ends nothing: a pass certifies it and a
     fail returns it to research, and either way it is requeued at −1, or −3 while parked
     (`[research] park_after_stalls`), because the queue is left only when an operator retires
@@ -592,12 +613,14 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
     best, scored = records.best_of(store, hyp_id)
     measured_from = _measured_from(store, hyp_id)
     certifiable = False
+    forecast = False
     if best is not None and scored is not None and scored > 0:
         pinned = read_plan(ws, hyp_id)
         open_id = active_run(store, hyp_id)
         stalled = next((r for r in records.runs_of(store, hyp_id) if r.run_id == open_id), None)
         pin = pinned_sha(store, hyp_id, best) if stalled is None else stalled.hypothesis_sha
         objective = records.objective_of(store, pin)
+        forecast = records.forecasts(store, pin)
         certifiable = not judged(
             ws,
             store,
@@ -614,6 +637,11 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
     if certifiable:
         checked = precheck_at_stall(ws.root, store, hyp_id, cast("str", best), lane=lane)
         certifiable = not checked.spared
+    ready: bool | None = None
+    unjudged: str | None = None
+    judged_here = checked if forecast else None
+    if judged_here is not None:
+        ready, unjudged, certifiable = judged_here.ready, judged_here.unjudged, False
     verdict: str | None = None
     cost: dict[str, object] = {}
     if certifiable:
@@ -645,6 +673,7 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
                 "parked": parks,
                 "stalls_on_best": stalls_on_best,
                 **cost,
+                **({} if judged_here is None else {"ready": ready, "unjudged": unjudged}),
             },
         )
         dead = _status(store, hyp_id) in DEAD
@@ -653,13 +682,33 @@ def on_stall(ws: Workspace, store: StateStore, hyp_id: str, lane: str = DEFAULT_
             _release(store, hyp_id, "retired")
         if dead or _kind(last_passage(store, hyp_id)) == REMOVED:
             return Stall(
-                hyp_id, best, certifiable, None, verdict, None, checks, parks, stalls_on_best
+                hyp_id,
+                best,
+                certifiable,
+                None,
+                verdict,
+                None,
+                checks,
+                parks,
+                stalls_on_best,
+                ready,
+                unjudged,
             )
         reseed = _reseed(store, hyp_id, best, ws.config.research.reseed_after_stalls)
         band = PARK_PRIORITY if parks else STALL_PRIORITY
         item = requeue(store, hyp_id, band, reseed_from=reseed)
     return Stall(
-        hyp_id, best, certifiable, item.priority, verdict, reseed, checks, parks, stalls_on_best
+        hyp_id,
+        best,
+        certifiable,
+        item.priority,
+        verdict,
+        reseed,
+        checks,
+        parks,
+        stalls_on_best,
+        ready,
+        unjudged,
     )
 
 
@@ -675,7 +724,8 @@ def last_stall(store: StateStore, hyp_id: str) -> dict[str, object] | None:
     before a `best_cleared` or a re-pin that moved the scope or added a card gate, which
     stands in no spell. `parked` here is what the stall recorded, and stays so after a keep
     moves the best or such a re-pin lifts the park; whether the park still holds is
-    `parked(store, hyp_id)`."""
+    `parked(store, hyp_id)`. `ready` and `unjudged` are what a forecast's stall recorded of its
+    best (`Stall.ready`, `Stall.unjudged`), `None` on every other."""
     row = _newest_stall(store, hyp_id)
     if row is None:
         return None
@@ -688,6 +738,8 @@ def last_stall(store: StateStore, hyp_id: str) -> dict[str, object] | None:
         "precheck": detail.get("precheck"),
         "parked": detail.get("parked") is True,
         "stalls_on_best": detail.get("stalls_on_best"),
+        "ready": detail.get("ready"),
+        "unjudged": detail.get("unjudged"),
     }
 
 

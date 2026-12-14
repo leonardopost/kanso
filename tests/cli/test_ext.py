@@ -251,6 +251,70 @@ def test_a_declared_data_type_nothing_registered_is_absent(
     assert "register_custom_type" in item["note"]
 
 
+PAGE = Path(__file__).resolve().parents[2] / "docs" / "extensions.md"
+
+HOUSE_FORECAST = """\"\"\"A house extension.\"\"\"
+from kanso.schemas import ConstructItem
+
+PROVIDES = {"constructs": ["house_forecast"]}
+
+CONSTRUCTS = [
+    ConstructItem(
+        id="house_forecast",
+        description="A forecast of the house volatility index.",
+        needs_host="none",
+        objective_mode="absolute",
+        evaluates="forecast",
+        runnable=False,
+        impl="kanso.classify.constructs.forecast",
+    )
+]
+"""
+"""An extension claiming a construct that evaluates forecasts, as the page writes one."""
+
+
+def shown_on_the_page(result_stdout: str) -> bool:
+    """Whether the page carries this `kanso ext show` output line for line."""
+    shown = "\n".join(["$ kanso ext show", *result_stdout.splitlines()])
+    return f"{shown}\n" in PAGE.read_text(encoding="utf-8")
+
+
+def test_a_gate_and_an_objective_declared_read_as_the_page_shows(
+    runner: CliRunner, workspace: Path
+) -> None:
+    module(
+        workspace,
+        "house_rules",
+        'PROVIDES = {"gates": ["min_holding_period"], "objectives": ["net_edge_per_turn"]}\n',
+    )
+
+    result = at(runner, workspace, "ext", "show")
+
+    assert result.exit_code == Exit.OK
+    assert shown_on_the_page(result.stdout), result.stdout
+
+
+def test_a_construct_that_evaluates_forecasts_is_refused_as_the_page_shows(
+    runner: CliRunner, workspace: Path
+) -> None:
+    """The extension loads and its construct is refused where it is declared: absent from the
+    catalogue, said to be refused on its own line, with the reason on the catalogue's note,
+    and nothing else of it lost."""
+    module(workspace, "house_forecast", HOUSE_FORECAST)
+
+    result = at(runner, workspace, "ext", "show")
+    document = payload(at(runner, workspace, "ext", "show", "--json"))
+
+    assert result.exit_code == Exit.OK
+    assert shown_on_the_page(result.stdout), result.stdout
+    refused = provisions(document, "house_forecast")[("constructs", "house_forecast")]
+    assert (refused["state"], refused["note"]) == (
+        "absent",
+        "refused: it evaluates forecasts, which only the package's own constructs do; the note "
+        "below says why",
+    )
+
+
 def test_a_declared_gate_or_objective_is_refused_and_names_the_page(
     runner: CliRunner, workspace: Path
 ) -> None:
