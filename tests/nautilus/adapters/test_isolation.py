@@ -31,6 +31,7 @@ import re
 from pathlib import Path
 
 import kanso
+from kanso.config import ResearchConfig
 from kanso.data import registry
 from kanso.nautilus import adapters
 
@@ -97,7 +98,7 @@ def test_the_template_is_the_one_place_a_broker_is_named() -> None:
     rendered = (PACKAGE / "templates" / "kanso.toml").read_text(encoding="utf-8")
 
     assert any(f'broker = "{name}"' in rendered for name in brokers())
-    assert kanso.config.ResearchConfig().broker is None
+    assert ResearchConfig().broker is None
 
 
 def test_nothing_outside_a_broker_package_imports_one() -> None:
