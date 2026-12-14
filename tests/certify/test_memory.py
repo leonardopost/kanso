@@ -288,9 +288,6 @@ def test_a_certification_s_peak_grows_with_neither_its_runs_nor_its_window(
     write_plan(ws, HYP_ID, gates=[*REQUIRED_GATES, PLATEAU])
     monkeypatch.setattr(backtest, "READ_POINTS", READ_POINTS)
     monkeypatch.setattr(backtest, "CHUNK_POINTS", CHUNK_POINTS)
-    # The replay streams its window in the same chunks and is held to them by its own
-    # suite; a node replay of these windows would cost this one more than it tells.
-    monkeypatch.setattr(run, "_parity", lambda *_: None)
     ran = runs_of(monkeypatch)
     gc.collect()
     tracemalloc.start()
