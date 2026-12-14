@@ -22,7 +22,6 @@ from kanso.strategy.composition import (
     compose,
     expectation,
     restruck,
-    strategy_id_of,
 )
 from kanso.strategy.files import (
     IMPL,
@@ -72,5 +71,4 @@ __all__ = [
     "strategies",
     "strategy_dir",
     "strategy_file",
-    "strategy_id_of",
 ]

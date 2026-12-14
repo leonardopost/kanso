@@ -36,6 +36,8 @@ from kanso.hyp.scaffold import (
     check_id,
     hypothesis_dir,
     hypothesis_file,
+    program,
+    protocol_of,
     scaffold,
     stub,
 )
@@ -70,6 +72,8 @@ __all__ = [
     "hypothesis_of",
     "moved",
     "pin",
+    "program",
+    "protocol_of",
     "read_source",
     "refuse_active_run",
     "register",

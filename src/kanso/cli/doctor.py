@@ -67,11 +67,9 @@ from kanso.nautilus import facts
 from kanso.portfolio import (
     Declared,
     exec_client_declarations,
-    portfolio_file,
     read_portfolio,
     stage_of,
     stage_refusals,
-    venue_overrides,
 )
 from kanso.research.daemon import active_runs
 from kanso.schemas import Hypothesis, InstrumentEntry, InstrumentsFile, parse_yaml
@@ -83,6 +81,7 @@ from kanso.state import StateStore, migrations
 from kanso.strategy import IMPL, STRATEGIES
 from kanso.strategy.files import read as read_strategy
 from kanso.strategy.files import strategies as composed_strategies
+from kanso.venues import portfolio_file, venue_overrides
 from kanso.workspace import LANE_ROOT, Workspace, gitignore_entries, in_git_repo
 
 Status = Literal["ok", "warn", "fail"]

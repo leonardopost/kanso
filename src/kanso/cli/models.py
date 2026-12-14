@@ -22,6 +22,7 @@ from typing import Any
 import typer
 
 from kanso import models
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.errors import Exit
@@ -31,6 +32,7 @@ app = typer.Typer(help="The model register and the models on it.", no_args_is_he
 
 
 @app.command("check")
+@declares(exits=(0, 1, 2, 3), calls_model=True, writes_workspace=True, reads_store=True)
 def check_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """Print the register and make one minimal call per model. Exits 2 on a failure."""
     emit(as_json or global_json(ctx), lambda: _check(open_workspace(ctx)))

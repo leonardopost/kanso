@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent, stopped, verdict
 from kanso.monitor import run_once
@@ -40,6 +41,7 @@ MARK, GATE = 6, 22
 
 
 @app.command("run")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def run_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """One pass of the paper and live gate loop, and whatever its verdicts require."""
     emit(as_json or global_json(ctx), lambda: _run(open_workspace(ctx)))

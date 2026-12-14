@@ -75,7 +75,7 @@ from bisect import bisect_left
 from collections.abc import Sequence
 from math import fsum, sqrt
 from statistics import median, median_low
-from typing import Final
+from typing import Any, Final
 
 from kanso.criteria.objectives import net_edge_bps
 from kanso.criteria.quantities import edge_bps, mean, variances_of_means
@@ -159,7 +159,7 @@ def digest(
     first instant of each return period it was handed (`RunResult.firsts_ns`), with the
     `commands` the run counted as they were sent."""
     traded = [t for t in run.trades if t.notional > 0]
-    per_trade: dict[str, float | None] = dict.fromkeys(
+    per_trade: dict[str, Any] = dict.fromkeys(
         (
             "hit_rate",
             "median_hold_s",
@@ -181,7 +181,7 @@ def digest(
             "net_bps_per_trade_se": se,
         }
     sessions = len({day_of(ts) for ts in run.period_ends_ns})
-    per_session: dict[str, float | None] = dict.fromkeys(
+    per_session: dict[str, Any] = dict.fromkeys(
         (
             "trades_per_session",
             "gross_bps_per_session",

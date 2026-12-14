@@ -25,6 +25,7 @@ from typing import Annotated, Any, cast
 import typer
 
 from kanso import hyp
+from kanso.cli.commands import declares
 from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.hyp import Registration
@@ -46,24 +47,39 @@ PathArgument = Annotated[Path, typer.Argument(metavar="PATH", help="A `hypothesi
 
 
 @app.command("new")
-def new_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False) -> None:
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=False)
+def new_command(
+    ctx: typer.Context,
+    hyp_id: IdArgument,
+    forecast: Annotated[
+        bool,
+        typer.Option(
+            "--forecast",
+            help="Scaffold a forecast: the forecast protocol and a forecaster as the stub.",
+        ),
+    ] = False,
+    as_json: JsonOption = False,
+) -> None:
     """Scaffold `hypotheses/<id>/` with the hypothesis, the program and a strategy stub."""
-    emit(as_json or global_json(ctx), lambda: _new(open_workspace(ctx), hyp_id))
+    emit(as_json or global_json(ctx), lambda: _new(open_workspace(ctx), hyp_id, forecast))
 
 
 @app.command("validate")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=False)
 def validate_command(ctx: typer.Context, path: PathArgument, as_json: JsonOption = False) -> None:
     """Say whether the file is admissible, and change nothing either way."""
     emit(as_json or global_json(ctx), lambda: _validate(open_workspace(ctx), path))
 
 
 @app.command("add")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def add_command(ctx: typer.Context, path: PathArgument, as_json: JsonOption = False) -> None:
     """Register the hypothesis, or re-pin an already registered one."""
     emit(as_json or global_json(ctx), lambda: _add(open_workspace(ctx), path))
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def show_command(
     ctx: typer.Context,
     hyp_id: Annotated[
@@ -76,18 +92,21 @@ def show_command(
 
 
 @app.command("retire")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def retire_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False) -> None:
     """Retire a hypothesis. Its cards, blobs and certificates stay in state."""
     emit(as_json or global_json(ctx), lambda: _retire(open_workspace(ctx), hyp_id))
 
 
 @app.command("resume")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def resume_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False) -> None:
     """Put a retired hypothesis back to `researching`, and clear its failure count."""
     emit(as_json or global_json(ctx), lambda: _resume(open_workspace(ctx), hyp_id))
 
 
 @app.command("explore")
+@declares(exits=(0, 1, 2, 3), calls_model=True, writes_workspace=True, reads_store=True)
 def explore_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False) -> None:
     """Write a new draft hypothesis from what this one's research learned."""
     emit(as_json or global_json(ctx), lambda: _explore(open_workspace(ctx), hyp_id))
@@ -96,8 +115,8 @@ def explore_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption 
 # -- command bodies ---------------------------------------------------------------
 
 
-def _new(ws: Workspace, hyp_id: str) -> Report:
-    directory = hyp.scaffold(ws, hyp_id)
+def _new(ws: Workspace, hyp_id: str, forecast: bool) -> Report:
+    directory = hyp.scaffold(ws, hyp_id, forecast=forecast)
     files = sorted(path.name for path in directory.iterdir())
     data: dict[str, Any] = {"id": hyp_id, "dir": str(directory), "files": files}
     lines = (

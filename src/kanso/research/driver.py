@@ -140,6 +140,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 import yaml
 from pydantic import TypeAdapter
 
+from kanso.classify.features import FORECAST
 from kanso.config import ResearchConfig
 from kanso.criteria import catalogue
 from kanso.errors import PreconditionError, ValidationError
@@ -148,6 +149,7 @@ from kanso.models import CallInputs, route
 from kanso.models.tasks import propose_schema
 from kanso.research import align, lanes, records, scheduler
 from kanso.research import diff as diffs
+from kanso.research import forecasting as fc
 from kanso.research import loop as research_loop
 from kanso.schemas import Card, Hypothesis, RunRecord, Tag, parse_yaml
 
@@ -564,6 +566,7 @@ def _propose(
         stable=_stable(ws, store, active),
         dynamic=_dynamic(ws, store, active, source, previous, misses),
         check=judge,
+        variant=fc.variant(ws, _pinned(store, active)),
     )
     try:
         answer = route(ws, store, TASK, inputs, lane=lane)
@@ -626,6 +629,7 @@ def _propose_batch(
         check=judge,
         answer_schema=propose_schema(width),
         answers=width,
+        variant=fc.variant(ws, _pinned(store, active)),
     )
     try:
         route(ws, store, TASK, inputs, lane=lane)
@@ -741,6 +745,10 @@ def _stable(ws: Workspace, store: StateStore, active: RunRecord) -> dict[str, ob
     sent neither key, and its stable facts are the bytes they were before earlier cards
     existed; the instruction above them describes the two keys whether or not they are sent.
 
+    A forecast's run is also shown its `bar`: each naive member's loss on the research window
+    at each horizon and the strongest there, read off the reference the run struck at its
+    begin, which never moves while it is open (`kanso.research.forecasting.bar`).
+
     The earlier runs' directions are fixed for the same reason: a drift is recorded only for
     the active run, so none of another run's can join while this one is open, and the pins
     their markers compare never move. They keep a reason this run is rewound for too, which
@@ -765,6 +773,9 @@ def _stable(ws: Workspace, store: StateStore, active: RunRecord) -> dict[str, ob
     refused = align.directions_before(store, active, EARLIER_DRIFT_LINES)
     if refused:
         facts["rewound_in_earlier_runs"] = refused
+    struck = fc.reference_sha(store, active) if hyp.forecast is not None else None
+    if struck is not None:
+        facts["bar"] = fc.bar(records.reference_of(store, struck))
     return facts
 
 
@@ -907,6 +918,11 @@ def _summary(row: sqlite3.Row) -> dict[str, object]:
     backtest ran — the whole of `strategy_integrity` — otherwise reaches the proposer as a
     metric of zero with no reason, and a proposer told nothing repeats itself.
 
+    A forecast's card — the one stored under no venue model, since it fills nothing — carries
+    the scored origins it answered, `n_forecasts`, in place of its trade count, nought where it
+    crashed or was refused before it ran, and its digest's numbers at every depth at four
+    places.
+
     A card that ran carries its trade count and its digest, because a metric alone cannot
     say how it moved. Measured on a live scalping lane scored on a contribution, a search
     shown only the number went from -133 to -37 bp a day by cutting its trades by three
@@ -916,19 +932,26 @@ def _summary(row: sqlite3.Row) -> dict[str, object]:
     """
     refused = _refused(row)
     edge = _edge_evidence(refused)
+    forecast = str(row["venue_model"]) == records.NO_VENUE_MODEL
     made: dict[str, object] = {
         "sha7": str(row["strategy_sha"])[:7],
         "status": str(row["status"]),
-        "n_trades": int(row["n_trades"]),
+        **(
+            {"n_forecasts": int(row["n_forecasts"])}
+            if forecast
+            else {"n_trades": int(row["n_trades"])}
+        ),
         "desc": str(row["description"]),
     }
     if edge is None:
         made["metric"] = float(row["metric"])
         made["metric_se"] = float(row["metric_se"] or 0.0)
     if row["digest"] is not None:
+        stored = json.loads(str(row["digest"]))
+        kind = stored.pop("kind", None)
         digest = {
-            name: round(value, 4) if isinstance(value, float) else value
-            for name, value in json.loads(str(row["digest"])).items()
+            name: _rounded(value) if kind == FORECAST else _place(value)
+            for name, value in stored.items()
         }
         if edge is not None:
             for name in (
@@ -1169,6 +1192,23 @@ def _redundant_in(store: StateStore, active: RunRecord) -> list[dict[str, object
     return found
 
 
+def _place(value: object) -> object:
+    """A trading digest's number at four places; anything else as it is."""
+    return round(value, 4) if isinstance(value, float) else value
+
+
+def _rounded(value: object) -> object:
+    """A forecast digest's numbers at four places, however deep: its horizons, folds and
+    years are lists and maps of them."""
+    if isinstance(value, float):
+        return round(value, 4)
+    if isinstance(value, list):
+        return [_rounded(item) for item in value]
+    if isinstance(value, dict):
+        return {name: _rounded(item) for name, item in value.items()}
+    return value
+
+
 def _recent(store: StateStore, active: RunRecord, limit: int) -> list[sqlite3.Row]:
     """The last `limit` cards of the hypothesis under this run's pins, oldest first.
 
@@ -1180,8 +1220,8 @@ def _recent(store: StateStore, active: RunRecord, limit: int) -> list[sqlite3.Ro
     """
     rows = store.connection.execute(
         "SELECT cards.strategy_sha, cards.status, cards.metric, cards.metric_se,"
-        " cards.n_trades, cards.digest, cards.description, cards.crash_tail,"
-        " cards.gate_results FROM cards"
+        " cards.n_trades, cards.n_forecasts, cards.venue_model, cards.digest,"
+        " cards.description, cards.crash_tail, cards.gate_results FROM cards"
         f"{_PINNED} ORDER BY cards.card_id DESC LIMIT ?",
         (*_pins(active), limit),
     ).fetchall()

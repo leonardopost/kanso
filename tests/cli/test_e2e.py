@@ -2,8 +2,8 @@
 
 One test, one workspace, one sequence, and nothing mocked but the model: a thesis is
 classified as a sleeve, researched, certified — the parity gate included, which is a replay
-of both code paths over the certification window — composed, deployed to paper by nothing
-but the certificate passing, judged promotable by the monitor, refused the live stage
+of both code paths over the certification window — composed by nothing but the certificate
+passing, deployed to paper by the operator, judged promotable by the monitor, refused the live stage
 without a name, promoted with one, and then demoted when the market it was promoted into
 stops being the market it was measured on. A filter is then attached to that same sleeve and
 certified, which gives the host a second version on paper.
@@ -147,7 +147,9 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert parity["evidence"]["compared"] > 0
     assert ok(runner, root, "hyp", "show", HYP_ID)["status"] == "certified"
 
-    # -- composed and on the paper stage, without being asked ----------------------
+    # -- composed without being asked, and deployed to paper by the operator --------
+    assert state_of(runner, root, HYP_ID, 1) == "composed"
+    ok(runner, root, "portfolio", "deploy", "--stage", "paper")
     assert state_of(runner, root, HYP_ID, 1) == "paper"
     paper = stage_of(runner, root, "paper")
     assert [one["strategy"] for one in paper["strategies"]] == [HYP_ID]
@@ -213,6 +215,8 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert [one["version"] for one in versions] == [1, 2]
     assert [ref["hyp_id"] for ref in versions[1]["attached"]] == [FILTER_ID]
     assert versions[1]["sleeve"]["hyp_id"] == HYP_ID
+    assert state_of(runner, root, HYP_ID, 2) == "composed"
+    ok(runner, root, "portfolio", "deploy", "--stage", "paper")
     assert state_of(runner, root, HYP_ID, 2) == "paper"
     assert state_of(runner, root, HYP_ID, 1) == "retired", "a stage holds one version"
     assert [one["strategy"] for one in stage_of(runner, root, "paper")["strategies"]] == [HYP_ID]

@@ -16,10 +16,12 @@ document is parsed. Everything else needs the workspace, and that is this module
   workspace, rather than at the seam where the two meanings collide;
 * every data requirement names a type the workspace knows — the three market-data types,
   or one an extension registered;
-* the file states no `forecast`. This version checks a forecast's block only as far as the
-  file answers, and none of what needs the workspace — its target's quantity and parameters,
-  its panel's instruments, grids and signals, the calendar across its windows — so it admits
-  no forecast rather than one half-checked (`_check_forecast`);
+* a `forecast` block is checked against everything the workspace answers for it
+  (`check_forecast`): the catalogues its target and functional are read in, the universe its
+  panel reads, the custom types its signals name, and the calendar its windows and horizon
+  are timed by. The file's own rules for the block are the schema's (`kanso.schemas.Hypothesis`).
+  A forecast places no order, so no venue model, cost, tick cost or funding is asked of it,
+  and it states no risk limits to size against;
 * every universe id resolves to an instrument as of the research window's first day. A
   manual entry answers on its own, a cached resolution answers when it was made as of
   that date, and anything else needs the configured reference adapter. An id that is
@@ -104,11 +106,12 @@ adapter supplied it.
 
 from __future__ import annotations
 
+import math
 import posixpath
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
@@ -120,12 +123,16 @@ from kanso.classify.construct import catalogue as construct_catalogue
 from kanso.criteria import applicable_objectives, check_params, required_card_gates
 from kanso.criteria import catalogue as criteria_catalogue
 from kanso.criteria.integrity import clashes
-from kanso.criteria.library import forecast_refusal
+from kanso.criteria.library import forecast_objectives, forecast_refusal
 from kanso.criteria.objectives import measures_a_hold_over, measures_benchmark
 from kanso.data import registry
+from kanso.data.closures import CALENDARS, Calendar, calendar_of
+from kanso.data.conventions import ANY
 from kanso.data.instruments import resolve_universe
-from kanso.data.types import data_types
+from kanso.data.types import BUILTIN_TYPES, data_types
 from kanso.errors import ValidationError
+from kanso.forecast import targets
+from kanso.forecast.targets import Target
 from kanso.hyp.scaffold import HYPOTHESES, HYPOTHESIS_FILE, hypothesis_dir, hypothesis_file
 from kanso.hyp.scaffold import STRATEGY_FILE as STRATEGY_SOURCE
 from kanso.nautilus import adapters
@@ -147,7 +154,8 @@ from kanso.schemas import (
     resolve_venue_model,
     single_currency,
 )
-from kanso.schemas.duration import TICK_RESOLUTIONS, is_duration, parse_duration
+from kanso.schemas.duration import TICK_RESOLUTIONS, is_duration, parse_duration, render_duration
+from kanso.schemas.forecast import ForecastSpec
 from kanso.schemas.hypothesis import WEEKDAYS
 from kanso.schemas.venue import (
     DEFAULT_ACCOUNT,
@@ -156,6 +164,7 @@ from kanso.schemas.venue import (
     TICK_LIMIT_FILL,
     LimitFill,
 )
+from kanso.venues import venue_overrides
 
 PERCENT: Final = 100.0
 
@@ -170,6 +179,7 @@ ASKING_MORE: Final = "that asks for more than bar"
 asked for bars alone is a bar signal, which carries no quotes or prints to ask it for."""
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
+    from kanso.state import StateStore
     from kanso.workspace import Workspace
 
 CARD_STAGE: Final = "card"
@@ -234,13 +244,16 @@ def admit(ws: Workspace, path: Path, source: bytes | None = None) -> Admitted:
     _check_id(hyp)
     _check_location(ws, path, hyp)
     _check_data_requirements(ws, hyp)
-    _check_forecast(hyp)
     instruments = resolve_universe(ws, hyp.universe, hyp.windows.research.start, record=False)
     # A sleeve book runs nothing, so no venue model is resolved for it: its members' were,
-    # when each was registered, and each runs under its own.
+    # when each was registered, and each runs under its own. A forecast places no order, so
+    # none is resolved for it either, and nothing it would hold is funded.
     book = hyp.members is not None or (hyp.construct is not None and hyp.construct.id == BOOK)
-    models = {} if book else venue_models(ws, hyp, instruments)
-    _check_funding(hyp, instruments)
+    check_forecast(ws, hyp, instruments)
+    models: dict[str, VenueModel] = {}
+    if hyp.forecast is None:
+        models = {} if book else venue_models(ws, hyp, instruments)
+        _check_funding(hyp, instruments)
     _check_required(ws, hyp)
     _check_sizing(ws, hyp)
     _check_benchmark(hyp)
@@ -574,8 +587,6 @@ def _resolved(
     """Each venue's model through the layers `venue_models` names, `rule` the one no layer
     stating one leaves it under: resolved under another, a venue whose rule moves with it is
     one no layer states a rule for (`_left_on_touch`)."""
-    from kanso.portfolio.files import venue_overrides  # `kanso.portfolio` imports this module
-
     overrides = venue_overrides(ws)
     quotes = QUOTE_TYPE in hyp.data_requirements
     research = ws.config.research
@@ -724,22 +735,353 @@ def _check_data_requirements(ws: Workspace, hyp: Hypothesis) -> None:
         )
 
 
-def _check_forecast(hyp: Hypothesis) -> None:
-    """A file that states a `forecast` is refused whole, since this version checks the block
-    only as far as the file answers (`kanso.schemas.Hypothesis`): not whether its target's
-    quantity exists with typed parameters in range, whether its instrument carries bars on the
-    grids its panel names, whether its daily instruments and signals are what the workspace
-    holds, nor whether the calendar holds its windows' sessions and early closes. Admitted, it
-    would be registered half-checked; and every venue, sizing and cost check below asks the
-    risk limits a forecast does not state. So `add` and `classify`, which validate the file
-    they pin, register and classify no forecast either. There is no remedy in this version:
-    the refusal names what it does not check."""
-    if hyp.forecast is not None:
+def check_forecast(ws: Workspace, hyp: Hypothesis, instruments: Mapping[str, Any]) -> None:
+    """A forecast's block, against everything the workspace answers for it.
+
+    The file answers its horizons, its warmup, the fields it may not state beside the block
+    and the custom types its data requirements may name (`kanso.schemas.Hypothesis`). What
+    needs a catalogue, the universe, the registered types or the calendar is checked here, in
+    this order, each a refusal naming the field and its remedy:
+
+    * the target's quantity is one the catalogue computes, its parameters typed and in range,
+      a grid among them a whole number of the panel's slots and a signal among them one the
+      panel declares, and some loss scores the functional of a target of its support — a
+      probability needs a binary target, and nothing else admits one
+      (`kanso.forecast.targets.resolve`);
+    * some objective of the toolbox scores that functional of that support;
+    * every instrument the block names is in the universe, and resolves to the id it is named
+      by, since the panel reads the store under an instrument's own id; each is asked for
+      bars, because the block's `data_requirements` must name `bar`, and the schema refuses
+      `data_by_instrument` beside it;
+    * the panel's grid is a whole number of the bars the hypothesis reads, its `resolution`;
+    * every signal names a custom type the workspace registers, never a market type;
+    * `data_requirements` names `bar` and every signal's type, and the schema refuses
+      anything else;
+    * the target instrument's market has a calendar holding session hours and its early
+      closes, as exact facts, over the warmup sessions before the research window through
+      the certification window's last day — the forward window is open, and a forecast never
+      reads it — and the panel's grid divides every session in that span, a full day's and
+      every early close's, with the decision lead shorter than the shortest;
+    * `horizon` is at least the largest span, in calendar days, from a session to the session
+      the deepest horizon later, within either window, so the embargo it sets covers every
+      outcome a research origin reads;
+    * every registered hypothesis forecasting the same target — the same digest, which holds
+      its functional (`kanso.forecast.targets.digest`) — is joined to this one by
+      `derived_from`, one an ancestor of the other, so one question is one priced search;
+    * a declared family's `size` is the size every registered member declares, and at least
+      the members registered with this one.
+
+    Whether the catalog holds the bars, the daily bars and the signals over the windows is
+    the data's question, asked where a panel is read (`kanso.forecast.panel`). A file that
+    states no block is not a forecast, and nothing here is asked of it.
+    """
+    spec = hyp.forecast
+    if spec is None:
+        return
+    target = targets.resolve(spec)
+    _check_forecast_objectives(spec, target)
+    _check_forecast_instruments(hyp, spec, instruments)
+    _check_forecast_grid(hyp, spec)
+    _check_forecast_signals(ws, spec)
+    _check_forecast_data(hyp, spec)
+    calendar = _forecast_calendar(spec, instruments)
+    _check_forecast_span(hyp, spec, calendar)
+    _check_forecast_horizon(hyp, spec, calendar)
+    _check_forecast_registered(ws, hyp, spec, target)
+
+
+def _check_forecast_objectives(spec: ForecastSpec, target: Target) -> None:
+    """Some objective of the toolbox scores the functional of a target of this support."""
+    items = criteria_catalogue()
+    scoring = [
+        objective
+        for objective in forecast_objectives()
+        if (applies := items[objective].applies) is not None
+        and spec.kind in (applies.functional or ())
+        and (applies.support is None or target.support in applies.support)
+    ]
+    if not scoring:
         raise ValidationError(
-            "forecast: this version checks a forecast only as far as the file itself answers, "
-            "not its target, panel, signals or calendar against the workspace, so it "
-            "validates, registers and classifies no forecast hypothesis"
+            f"forecast.functional: no objective of the toolbox scores a {spec.kind} of a "
+            f"{target.support} target",
+            remedy="forecast another target, or state another functional",
         )
+
+
+def _check_forecast_instruments(
+    hyp: Hypothesis, spec: ForecastSpec, instruments: Mapping[str, Any]
+) -> None:
+    """Every instrument the block names is in the universe, under the id the store holds it
+    by. The target is one of the panel's instruments (`kanso.schemas.forecast.ForecastSpec`)."""
+    named = [
+        *((f"forecast.panel.instruments.{name}", name) for name in spec.panel.instruments),
+        *((f"forecast.panel.daily.{name}", name) for name in spec.panel.daily),
+    ]
+    outside = [(where, name) for where, name in named if name not in hyp.universe]
+    if outside:
+        names = ", ".join(dict.fromkeys(name for _, name in outside))
+        raise ValidationError(
+            f"{'; '.join(where for where, _ in outside)}: not in the universe, and a forecast "
+            "reads only the universe's instruments",
+            remedy=f"add {names} to universe, or drop it from the forecast block",
+        )
+    for where, name in named:
+        held = str(instruments[name].id)
+        if held != name:
+            raise ValidationError(
+                f"{where}: resolves to {held}, and the panel reads the store under an "
+                "instrument's own id",
+                remedy=f"name {held} in universe and in the forecast block, as the store does",
+            )
+
+
+def _check_forecast_grid(hyp: Hypothesis, spec: ForecastSpec) -> None:
+    """The panel's slot is a whole number of the bars the hypothesis reads."""
+    slot = parse_duration(spec.panel.grid, "forecast.panel.grid")
+    if slot % parse_duration(hyp.resolution, "resolution"):
+        raise ValidationError(
+            f"forecast.panel.grid: {spec.panel.grid} is not a whole number of the "
+            f"{hyp.resolution} bars the panel reads",
+            remedy=f"state a grid that is a whole multiple of resolution {hyp.resolution}, or a "
+            "resolution that divides the grid",
+        )
+
+
+def _check_forecast_signals(ws: Workspace, spec: ForecastSpec) -> None:
+    """Every signal names a custom type the workspace registers."""
+    known = _known_types(ws)
+    for name in spec.panel.signals:
+        if name in BUILTIN_TYPES:
+            raise ValidationError(
+                f"forecast.panel.signals: {name} is a market type, and a signal is a custom "
+                "series read as of each decision",
+                remedy=f"drop {name} from forecast.panel.signals: the panel reads the market "
+                "as bars of its instruments",
+            )
+        if name not in known:
+            raise ValidationError(
+                f"forecast.panel.signals: {name} is not a data type this workspace registers",
+                remedy="name a custom type the workspace registers, or install the extension "
+                "that registers it",
+            )
+
+
+def _check_forecast_data(hyp: Hypothesis, spec: ForecastSpec) -> None:
+    """`data_requirements` names the bars the panel reads and every signal's type."""
+    missing = [
+        kind for kind in (BAR_TYPE, *spec.panel.signals) if kind not in hyp.data_requirements
+    ]
+    if missing:
+        names = ", ".join(missing)
+        raise ValidationError(
+            f"data_requirements: {names} is not required, and a forecast's panel reads its "
+            "instruments' bars and the custom types of its signals",
+            remedy=f"add {names} to data_requirements",
+        )
+
+
+def _forecast_calendar(spec: ForecastSpec, instruments: Mapping[str, Any]) -> Calendar:
+    """The calendar of the target instrument's market, which must hold session hours."""
+    name = spec.target.instrument
+    found = calendar_of(instruments[name])
+    if found is None or found.hours is None:
+        raise ValidationError(
+            f"forecast.target.instrument: kanso holds no calendar with session hours for "
+            f"{name}'s market, so no session of it has a close to decide before",
+            remedy="forecast an instrument of a market kanso holds session hours for: "
+            + _with_hours(),
+        )
+    return found
+
+
+def _with_hours() -> str:
+    """The markets whose calendars hold session hours, by asset class and venue."""
+    return ", ".join(
+        f"{asset_class} on {'any venue' if venue == ANY else venue}"
+        for (asset_class, venue), held in CALENDARS.items()
+        if held.hours is not None
+    )
+
+
+def _check_forecast_span(hyp: Hypothesis, spec: ForecastSpec, calendar: Calendar) -> None:
+    """The calendar holds every session from the warmup's first through the certification
+    window's last, and the panel's grid and decision lead fit every one of them."""
+    windows = hyp.windows
+    first, last = windows.research.start, windows.certification.end
+    if first < calendar.first or last > calendar.last:
+        raise ValidationError(
+            f"windows: {first}..{last} reaches past {calendar.first}..{calendar.last}, the span "
+            f"the calendar of {spec.target.instrument} holds its closures and early closes for, "
+            "and a close is never guessed",
+            remedy=f"declare research and certification windows inside {calendar.first}.."
+            f"{calendar.last}",
+        )
+    warmup = hyp.warmup.sessions if hyp.warmup is not None else 0
+    day, held = warmup_start(calendar, first, warmup)
+    if held < warmup:
+        raise ValidationError(
+            f"warmup: {warmup} session(s) before {first} reach past {calendar.first}, the "
+            f"first day the calendar holds closures and early closes for; it holds {held} "
+            "before the research window",
+            remedy=f"start windows.research later, so {warmup} sessions of the calendar lie "
+            "before it",
+        )
+    assert calendar.hours is not None  # `_forecast_calendar` refused a calendar without
+    opens, closes = calendar.hours
+    lengths: dict[timedelta, date] = {}
+    for offset in range((last - day).days + 1):
+        session = day + timedelta(days=offset)
+        if calendar.closed(session):
+            continue
+        closing = calendar.early_closes.get(session, closes)
+        length = datetime.combine(session, closing) - datetime.combine(session, opens)
+        lengths.setdefault(length, session)
+    slot = parse_duration(spec.panel.grid, "forecast.panel.grid")
+    lead = parse_duration(spec.decision.before_close, "forecast.decision.before_close")
+    seconds = [int(length.total_seconds()) for length in lengths]
+    spelled = ", ".join(f"{each // 60} minutes" for each in sorted(seconds, reverse=True))
+    for length, session in sorted(lengths.items(), key=lambda item: item[1]):
+        minutes = int(length.total_seconds()) // 60
+        if length % slot:
+            divisor = render_duration(timedelta(seconds=math.gcd(*seconds)))
+            raise ValidationError(
+                f"forecast.panel.grid: {spec.panel.grid} does not divide the session of "
+                f"{session}, {minutes} minutes long, so its close would fall inside a slot",
+                remedy=f"state a grid that divides {divisor}, which divides every session the "
+                f"windows hold: {spelled}",
+            )
+        if length <= lead:
+            shortest = render_duration(min(lengths))
+            raise ValidationError(
+                f"forecast.decision.before_close: {spec.decision.before_close} decides at or "
+                f"before the open of the session of {session}, {minutes} minutes long",
+                remedy=f"state a before_close shorter than {shortest}, the shortest session "
+                f"the windows hold: {spelled}",
+            )
+
+
+def warmup_start(calendar: Calendar, start: date, sessions: int) -> tuple[date, int]:
+    """The first of the `sessions` days `calendar` holds open before `start`, and how many it
+    holds: fewer than asked where they reach past its first day, which is then the day."""
+    day, held = start, 0
+    while held < sessions and day > calendar.first:
+        day -= timedelta(days=1)
+        if not calendar.closed(day):
+            held += 1
+    return day, held
+
+
+def _check_forecast_horizon(hyp: Hypothesis, spec: ForecastSpec, calendar: Calendar) -> None:
+    """The horizon spans the longest stretch of calendar days the deepest horizon reads."""
+    deepest = max(spec.horizons)
+    longest: tuple[int, date, date] | None = None
+    for window in (hyp.windows.research, hyp.windows.certification):
+        days = [
+            window.start + timedelta(days=offset)
+            for offset in range((window.end - window.start).days + 1)
+            if not calendar.closed(window.start + timedelta(days=offset))
+        ]
+        for earlier, later in zip(days, days[deepest:], strict=False):
+            span = (later - earlier).days
+            if longest is None or span > longest[0]:
+                longest = (span, earlier, later)
+    if longest is None:
+        return
+    span, earlier, later = longest
+    if parse_duration(hyp.horizon, "horizon") < timedelta(days=span):
+        raise ValidationError(
+            f"horizon: {hyp.horizon} is shorter than the {span} calendar days from the session "
+            f"of {earlier} to the session {deepest} later, {later}, which an origin's deepest "
+            "outcome reads, so the embargo it sets would not cover it",
+            remedy=f"set horizon to {span}d or more",
+        )
+
+
+def _check_forecast_registered(
+    ws: Workspace, hyp: Hypothesis, spec: ForecastSpec, target: Target
+) -> None:
+    """One question is one priced search, and a family's size is one number."""
+    from kanso.research import records
+    from kanso.state import StateStore
+
+    path = ws.path(STATE_DB)
+    if not path.is_file():
+        return
+    digest = targets.digest(target)
+    with StateStore(path) as store:
+        found = _registered_forecasts(store, hyp.id)
+        ancestors = {
+            ancestor
+            for parent in hyp.derived_from or ()
+            for ancestor in records.family(store, parent)
+        }
+        unjoined = [
+            other
+            for other, (_, held) in found.items()
+            if held == digest
+            and other not in ancestors
+            and hyp.id not in records.family(store, other)
+        ]
+    if unjoined:
+        names = ", ".join(unjoined)
+        raise ValidationError(
+            f"forecast: {names} is registered forecasting the same target, and derived_from "
+            "does not join it to this one, so one question would be searched twice and each "
+            "search priced alone",
+            remedy=f"add {names} to derived_from",
+        )
+    family = spec.family
+    if family is None:
+        return
+    members = [
+        (other, held.family.size)
+        for other, (held, _) in found.items()
+        if held.family is not None and held.family.id == family.id
+    ]
+    for other, size in members:
+        if size != family.size:
+            raise ValidationError(
+                f"forecast.family.size: {family.size}, and {other} declares family "
+                f"{family.id} with size {size}; a family's size is one number, the divisor "
+                "every member's hold-out test reads",
+                remedy=f"state size {size}, as {other} does",
+            )
+    if len(members) + 1 > family.size:
+        names = ", ".join(other for other, _ in members)
+        raise ValidationError(
+            f"forecast.family: {family.id} declares {family.size} members, and {names} and "
+            f"this file would make {len(members) + 1} registered",
+            remedy="name another family id: a family's size is fixed by its members' files",
+        )
+
+
+def _registered_forecasts(
+    store: StateStore, hyp_id: str
+) -> dict[str, tuple[ForecastSpec, str | None]]:
+    """Every other registered hypothesis's forecast block, under its newest registration, with
+    its target's digest — `None` where this version cannot resolve the target. A pinned file
+    whose block this version cannot read states no forecast here."""
+    from kanso.research import records
+
+    found: dict[str, tuple[ForecastSpec, str | None]] = {}
+    rows = store.connection.execute(
+        "SELECT hyp_id, hypothesis_sha FROM hypotheses ORDER BY hyp_id"
+    ).fetchall()
+    for row in rows:
+        other = str(row["hyp_id"])
+        block = records._document(store, row["hypothesis_sha"]).get("forecast")
+        if other == hyp_id or not isinstance(block, dict):
+            continue
+        try:
+            spec = ForecastSpec.model_validate(block)
+        except ValidationError:
+            continue
+        try:
+            digest: str | None = targets.digest(targets.resolve(spec))
+        except ValidationError:
+            digest = None
+        found[other] = (spec, digest)
+    return found
 
 
 def _known_types(ws: Workspace) -> dict[str, type]:
@@ -1250,10 +1592,12 @@ def _check_guarded(hyp: Hypothesis, objective: ObjectiveRef) -> None:
 
     The toolbox says which, in each gate's `required_for`: `edge_per_trade` guards the
     contributions, because a contribution moves toward zero as losing trades are dropped and
-    a card that trades less at a worse loss per trade is kept under one. Whether it runs is
-    not a decision; the values it runs at are, and either list may carry it. A gate that is
-    `required_for` an objective declares `together`, so wherever it is named it was already
-    held to every parameter it declares.
+    a card that trades less at a worse loss per trade is kept under one; `forecast_calibration`
+    guards the skill of a quantile and of a probability, which rewards a forecaster that reads
+    its own law wrongly unless its calibration is checked. Whether it runs is not a decision;
+    the values it runs at are, and either list may carry it. A gate that is `required_for` an
+    objective declares `together`, so wherever it is named it was already held to every
+    parameter it declares.
     """
     named = {ref.id for ref in hyp.card_gates}
     missing = [gate for gate in required_card_gates(objective.id) if gate not in named]
@@ -1266,10 +1610,15 @@ def _check_guarded(hyp: Hypothesis, objective: ObjectiveRef) -> None:
         f"{name}: <{ranges[name][0]}..{ranges[name][1]}>" if name in ranges else f"{name}: …"
         for name in items[gate].params
     )
+    why = (
+        "whose skill rewards a forecaster that reads its own law wrongly unless its calibration "
+        "is checked"
+        if hyp.forecast is not None
+        else "which rewards trading less once every trade loses"
+    )
     raise ValidationError(
         "; ".join(
-            f"constraints: {one} is required of a hypothesis scored on {objective.id}, which "
-            "rewards trading less once every trade loses"
+            f"constraints: {one} is required of a hypothesis scored on {objective.id}, {why}"
             for one in missing
         ),
         remedy=f"add `{{id: {gate}, params: {{{params}}}}}` to required_constraints or "

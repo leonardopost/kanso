@@ -77,6 +77,7 @@ def spec(
     signals: Sequence[str] = (),
     grid: str = "30m",
     lead: str = "30m",
+    horizons: Sequence[int] = (1, 2),
 ) -> ForecastSpec:
     """A forecast of AAA's realised variance on the panel stated."""
     return ForecastSpec.model_validate(
@@ -87,7 +88,7 @@ def spec(
                 "params": {"grid": grid, "gap": True, "span": "day"},
             },
             "functional": "mean",
-            "horizons": [1, 2],
+            "horizons": list(horizons),
             "decision": {"before_close": lead},
             "panel": {
                 "grid": grid,
@@ -252,6 +253,139 @@ def test_a_decision_follows_the_new_york_clock_across_a_change_of_daylight_savin
         int(datetime(2024, 11, 1, 19, 30, tzinfo=utc).timestamp()) * 10**9,
         int(datetime(2024, 11, 4, 20, 30, tzinfo=utc).timestamp()) * 10**9,
     ]
+
+
+def test_each_session_names_the_calendar_s_next_sessions_those_after_the_window_too(
+    tmp_path: Path,
+) -> None:
+    found = made(store(tmp_path, week()))
+
+    # Two horizons: each session names the next two the calendar opens, Thanksgiving and the
+    # weekends skipped, the early close at 13:00, and the window's last two name the sessions
+    # after it, which no read reached.
+    later = [*SESSIONS, date(2024, 12, 4), date(2024, 12, 5)]
+    wanted = [
+        [
+            (day.toordinal(), ny(day, "09:30"), ny(day, "13:00" if day == EARLY else "16:00"))
+            for day in later[t + 1 : t + 3]
+        ]
+        for t in range(len(SESSIONS))
+    ]
+    assert found.schedule.dtype == np.int64
+    assert found.schedule.tolist() == [[list(each) for each in row] for row in wanted]
+    assert found.grid == "30m"
+
+
+def test_a_window_whose_last_session_names_one_past_the_calendar_s_span_is_refused(
+    tmp_path: Path,
+) -> None:
+    # 2027-09-06 is Labor Day, the last day the calendar holds closes for: the window's last
+    # session, Friday 2027-09-03, names two sessions after it, and the calendar can time none.
+    # The remedy names the last session that can name two, Wednesday 2027-09-01, and Thursday
+    # cannot: it names Friday and then a session past the span.
+    with pytest.raises(PreconditionError, match="only to 2027-09-06, 0 session") as refused:
+        made(store(tmp_path, []), window=(date(2027, 8, 30), date(2027, 9, 3)), warmup=0)
+    assert refused.value.remedy == "end the window on 2027-09-01 or earlier"
+    named = panels._schedule(US_EQUITY, [date(2027, 8, 31), date(2027, 9, 1)], 2)
+    assert [date.fromordinal(each) for each in named[-1, :, 0]] == [
+        date(2027, 9, 2),
+        date(2027, 9, 3),
+    ]
+    with pytest.raises(PreconditionError, match="only to 2027-09-06, 1 session") as later:
+        panels._schedule(US_EQUITY, [date(2027, 9, 1), date(2027, 9, 2)], 2)
+    assert later.value.remedy == refused.value.remedy
+
+
+ORDERED = [
+    *(date(2018, 11, day) for day in (26, 27, 28, 29, 30)),
+    *(date(2018, 12, day) for day in (3, 4, 6, 7)),
+]
+"""The two weeks about 2018-12-05, which the exchanges closed by an order of 2018-12-01."""
+
+
+def test_a_session_closed_by_order_is_named_ahead_as_the_calendar_published_it(
+    tmp_path: Path,
+) -> None:
+    """Every session before 2018-12-05 names it a full session, as the calendar published in
+    advance did: a schedule that skipped it would tell the origin of 2018-11-28 what no one knew
+    until 2018-12-01. The panel's sessions are what happened, and leave it out."""
+    points = week(days=ORDERED)
+    found = made(
+        store(tmp_path, points),
+        spec(horizons=[1, 2, 3, 4, 5]),
+        window=(ORDERED[0], ORDERED[-1]),
+        warmup=0,
+    )
+    named = {
+        day: [date.fromordinal(each) for each in row[:, 0]]
+        for day, row in zip(found.days, found.schedule, strict=True)
+    }
+    funeral = date(2018, 12, 5)
+    hours = found.schedule[ORDERED.index(date(2018, 12, 4)), 0, 1:].tolist()
+
+    assert list(found.days) == ORDERED
+    assert named[date(2018, 11, 28)] == [
+        date(2018, 11, 29),
+        date(2018, 11, 30),
+        date(2018, 12, 3),
+        date(2018, 12, 4),
+        funeral,
+    ]
+    assert named[date(2018, 12, 4)] == [
+        funeral,
+        date(2018, 12, 6),
+        date(2018, 12, 7),
+        date(2018, 12, 10),
+        date(2018, 12, 11),
+    ]
+    assert funeral not in named[date(2018, 12, 6)]
+    assert hours == [ny(funeral, "09:30"), ny(funeral, "16:00")]
+    # A session names what it names whatever the window holds after it.
+    shorter = made(
+        store(tmp_path / "shorter", points),
+        spec(horizons=[1, 2, 3, 4, 5]),
+        window=(ORDERED[0], date(2018, 11, 30)),
+        warmup=0,
+    )
+    assert shorter.schedule.tolist() == found.schedule[:5].tolist()
+
+
+def test_an_early_close_by_order_is_named_ahead_as_a_full_day(tmp_path: Path) -> None:
+    """2003-12-26 closed at 13:00 by the exchanges' own decision, which no rule names: the
+    session before it names it closing at 16:00, and its own row closes at 13:00."""
+    days = [date(2003, 12, 23), date(2003, 12, 24), date(2003, 12, 26), date(2003, 12, 29)]
+    found = made(store(tmp_path, week(days=days)), window=(days[0], days[-1]), warmup=0)
+    friday = days[2]
+
+    assert found.schedule[1, 0].tolist() == [
+        friday.toordinal(),
+        ny(friday, "09:30"),
+        ny(friday, "16:00"),
+    ]
+    assert found.bars["AAA.XNAS"].closes[2] == ny(friday, "13:00")
+
+
+def test_a_target_price_at_or_below_zero_is_refused_naming_the_day(tmp_path: Path) -> None:
+    """The target's prices are read by their log, so a bar of the target at zero is refused;
+    another instrument's is read as it is."""
+    day = date(2024, 11, 26)
+    others = [one for one in SESSIONS if one != day]
+    # A bar of five cents states a low of nothing.
+    zero = day_bars("BBB", day, cents=5)
+    both = spec(instruments=["AAA.XNAS", "BBB.XNAS"])
+    found = made(store(tmp_path / "other", [*week(), *week("BBB", others), *zero]), both)
+    assert np.nanmin(found.bars["BBB.XNAS"].ohlcv[..., :4]) == 0
+
+    points = [*week(days=others), *day_bars("AAA", day, cents=5)]
+    with pytest.raises(
+        PreconditionError, match="AAA.XNAS: a bar of 2024-11-26 states a price at or below zero"
+    ) as refused:
+        made(store(tmp_path / "target", points))
+    assert refused.value.remedy == (
+        "reload AAA.XNAS's bars over 2024-11-26 from their source with `kanso data load "
+        "--loader ID --spec FILE --supersedes DATASET`, then `kanso data snapshot`; if the source "
+        "stands by it, forecast another instrument"
+    )
 
 
 def test_a_bar_published_after_the_decision_is_in_no_slot_up_to_it(tmp_path: Path) -> None:
@@ -424,7 +558,7 @@ def test_a_full_day_with_one_bar_in_its_afternoon_is_read(tmp_path: Path) -> Non
     points = [
         *week(days=days),
         *day_bars("AAA", day, until="13:00"),
-        bar("AAA", ny(day, "15:30"), 1),
+        bar("AAA", ny(day, "15:30"), 10_000),
     ]
 
     found = made(store(tmp_path, points))
@@ -598,6 +732,25 @@ def test_every_price_is_stated_in_the_shares_of_the_panel_s_first_session(tmp_pa
     assert daily.ohlcv[friday, 3] == 100.02 and daily.ohlcv[friday + 1, 3] == 100.08
 
 
+def test_the_basis_divides_a_panel_price_into_the_shares_held_at_each_decision(
+    tmp_path: Path,
+) -> None:
+    found = made(
+        store(tmp_path, split_points(), split_definitions()),
+        spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["AAA.XNAS"]),
+    )
+    after = SESSIONS.index(SPLIT)
+
+    # A panel price of 100.00 is 25.00 in the shares held from the split on: divided by four.
+    # BBB's schedule holds no split, so its prices are already in the shares of every decision.
+    wanted = [1.0] * after + [4.0] * (len(SESSIONS) - after)
+    assert list(found.basis) == ["AAA.XNAS", "BBB.XNAS"]
+    assert found.basis["AAA.XNAS"].tolist() == wanted
+    assert found.basis["BBB.XNAS"].tolist() == [1.0] * len(SESSIONS)
+    bars = found.bars["AAA.XNAS"]
+    assert bars.ohlcv[after, 0, 0] / found.basis["AAA.XNAS"][after] == 25.0
+
+
 def test_a_split_on_the_first_session_s_date_restates_the_daily_bar_printed_before_it(
     tmp_path: Path,
 ) -> None:
@@ -725,6 +878,9 @@ def test_the_rows_a_panel_holds_are_the_same_however_late_its_window_ends(
     for key, read in part.signals.items():
         assert read.values.tobytes() == whole.signals[key].values[:rows].tobytes()
         assert read.stamps.tobytes() == whole.signals[key].stamps[:rows].tobytes()
+    for name, basis in part.basis.items():
+        assert basis.tobytes() == whole.basis[name][:rows].tobytes()
+    assert part.schedule.tobytes() == whole.schedule[:rows].tobytes()
 
 
 # --- daily bars and signals ------------------------------------------------------------
@@ -948,6 +1104,10 @@ def test_the_sha_is_the_panel_s_content_and_its_builder(
     assert made(catalog).sha == first.sha and len(first.sha) == 64
     assert made(catalog, spec(lead="1h")).sha != first.sha
     assert made(catalog, warmup=1).sha != first.sha
+    deeper = spec().model_copy(update={"horizons": [1, 2, 3]})
+    # One more horizon names one more session ahead of every session, and nothing else moves.
+    assert made(catalog, deeper).schedule.shape == (len(SESSIONS), 3, 3)
+    assert made(catalog, deeper).sha != first.sha
     monkeypatch.setattr(panels, "BUILDER", panels.BUILDER + 1)
     assert made(catalog).sha != first.sha
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Any
 
@@ -11,7 +12,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from kanso.models import ANSWER_SCHEMAS, INSTRUCTIONS, CallInputs, build, canonical, validate
-from kanso.models.tasks import PARAM_PAIRS, classify_schema, collapse, propose_schema
+from kanso.models.tasks import (
+    PARAM_PAIRS,
+    VARIANTS,
+    classify_schema,
+    collapse,
+    instruction,
+    propose_schema,
+)
 from kanso.schemas.models import ROUTING_DEFAULTS, TASK_CLASSES, Route, TaskClass
 from kanso.workspace import TEMPLATES
 
@@ -69,6 +77,45 @@ def test_no_prompt_or_schema_mentions_the_spec() -> None:
     """Nothing that outlives the build may point at the document that drove it."""
     for text in INSTRUCTIONS.values():
         assert "SPEC" not in text
+
+
+def test_a_forecast_is_told_it_answers_where_a_strategy_trades() -> None:
+    """A forecaster's lane proposes, judges and explores under texts of its own, which name the
+    forecaster's contract and nothing that trades; every other task class sends its one text,
+    which says what a forecast is where the task meets one."""
+    assert set(VARIANTS) == {"forecast"}
+    assert set(VARIANTS["forecast"]) == {"propose", "align_check", "explore"}
+    for task in TASK_CLASSES:
+        sent = build(task, ROUTE, inputs(variant="forecast")).system
+        assert sent.startswith(instruction(task, "forecast"))
+        assert instruction(task, None) == INSTRUCTIONS[task]
+        if task in VARIANTS["forecast"]:
+            assert instruction(task, "forecast") != INSTRUCTIONS[task]
+            assert "forecaster" in instruction(task, "forecast")
+            assert "SPEC" not in instruction(task, "forecast")
+        else:
+            assert instruction(task, "forecast") == INSTRUCTIONS[task]
+    assert (
+        build("propose", ROUTE, inputs()).system
+        != build("propose", ROUTE, inputs(variant="forecast")).system
+    )
+    assert "forecast" in INSTRUCTIONS["classify"] and "skill_" in INSTRUCTIONS["classify"]
+    assert "forecast_calibration" in INSTRUCTIONS["classify"]
+    assert "places no order" in INSTRUCTIONS["certify_plan"]
+
+
+def test_a_forecast_explore_keeps_only_fields_a_forecast_may_state() -> None:
+    """The forecast `explore` text names the fields its candidate keeps from the parent; each
+    is one a forecast may state, so the model is never told to keep `bar_resolution`, which
+    `hyp validate` refuses beside a `forecast` block."""
+    from kanso.schemas.hypothesis import _NOT_A_FORECAST
+
+    text = instruction("explore", "forecast")
+    start = text.index("keeps its `forecast` block")
+    kept = re.findall(r"`(\w+)`", text[start : text.index(" — ", start)])
+    assert kept and "forecast" in kept
+    assert not set(kept) & set(_NOT_A_FORECAST), kept
+    assert "states no `bar_resolution`" in text
 
 
 def test_the_system_turn_is_byte_stable_across_a_subject() -> None:

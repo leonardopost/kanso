@@ -199,11 +199,17 @@ def _of_hypothesis(ws: Workspace, store: StateStore, hyp_id: str, sha: str | Non
 
     An attached construct is not a strategy: it is replayed on the certified host version
     its run pinned, with itself appended, which is the only arrangement in which it trades
-    at all.
+    at all. A forecast card, which carries no venue model, trades nothing and is refused.
     """
     registration_of(ws, store, hyp_id)
     chosen = _card_sha(store, hyp_id, sha)
     card = [c for c in records.cards_of(store, hyp_id) if c.strategy_sha == chosen][-1]
+    if card.venue_model is None:
+        raise PreconditionError(
+            f"{hyp_id}@{chosen[:7]} is a forecast card, which answers at each decision instant "
+            "and trades nothing, so there is no backtest to replay it as",
+            remedy=f"`kanso forecast show {hyp_id} --sha {chosen[:7]}` reads what it answered",
+        )
     run = next(r for r in records.runs_of(store, hyp_id) if r.run_id == card.run_id)
     hypothesis = parse_yaml(
         Hypothesis, store.get_blob(run.hypothesis_sha).decode("utf-8"), HYPOTHESIS_FILE

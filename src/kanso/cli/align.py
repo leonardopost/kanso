@@ -26,6 +26,7 @@ from typing import Any
 
 import typer
 
+from kanso.cli.commands import declares
 from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field
 from kanso.research import align, records
@@ -36,6 +37,7 @@ app = typer.Typer(help="Whether a run still tests its hypothesis.", no_args_is_h
 
 
 @app.command("check")
+@declares(exits=(0, 1, 2, 3), calls_model=True, writes_workspace=True, reads_store=True)
 def check_command(
     ctx: typer.Context,
     hyp_id: IdArgument,

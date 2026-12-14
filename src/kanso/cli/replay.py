@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 import typer
 
 from kanso.certify.looks import forward_looks, read_of
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.data import as_date
 from kanso.cli.render import Report, emit, field, indent, stopped
@@ -76,6 +77,7 @@ UNHASHED = "not recorded"
 
 
 @app.command("run")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def run_command(
     ctx: typer.Context,
     strategy: StrategyOption = None,
@@ -104,6 +106,7 @@ def run_command(
 
 
 @app.command("parity")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def parity_command(
     ctx: typer.Context,
     strategy: StrategyOption = None,
@@ -134,6 +137,7 @@ def parity_command(
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=False)
 def show_command(
     ctx: typer.Context,
     session: Annotated[

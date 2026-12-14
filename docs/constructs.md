@@ -37,7 +37,7 @@ not the refusal are elided as `…`.*
 | `execution` | How a host's orders are worked: order types, passive or aggressive tactics, slicing — implementation shortfall. | a sleeve | relative | classification only |
 | `allocation` | Capital or risk allocation across sleeves: risk parity, regime switching, a strategy of strategies. | the portfolio | relative | classification only |
 | `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; no stage runs one yet |
-| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | a seam that no file reaches: a `forecast` block is refused at validation; never composed |
+| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | **carded** in a lane and judged on research data at a stall; not certified in this version, never composed |
 
 Four declarations carry all of that, and each one refuses something.
 
@@ -52,8 +52,8 @@ Four declarations carry all of that, and each one refuses something.
   orders it places or a forecast's answers scored against a naive. A file that states no
   `forecast` block is classified onto a construct that does not evaluate a forecast, and
   `kanso classify` sends the crossing back to the model with the complaint. A file that states
-  one (`docs/workspace.md`) is refused at validation in this version (exit 3), before any
-  construct is chosen for it.
+  one (`docs/workspace.md`) and that validation admits is classified onto `forecast`, the one
+  construct that evaluates a forecast, which the forecast runner runs.
 - **`runnable`** — whether this build can execute it. `false` means classifiable and
   nothing more.
 
@@ -69,7 +69,7 @@ $ kanso hyp validate hypotheses/demo_f2/hypothesis.yaml
 error: construct.params.scope: 'sideways' is not one of time, instrument
 ```
 
-## The four runnable constructs
+## The five runnable constructs
 
 ### `sleeve`
 
@@ -210,7 +210,7 @@ classified `scope: instrument` running a time filter, with nothing anywhere sayi
 **The host is pinned by version, never by "latest".** Every card of a run differences
 against the same host version, so a host that gains a version mid-run does not silently
 change what the run is measuring. Composition appends this construct to the host's latest
-version as n+1, and refuses — the certificate stands, the refusal is a `deploy_blocked`
+version as n+1, and refuses — the certificate stands, the refusal is a `compose_blocked`
 escalation naming both versions — when the latest version's sleeve is not the sleeve of the
 version the run was pinned to, because the certificate then measured a host that no longer
 exists; the construct's next run pins the new version, and `kanso research begin ID
@@ -224,6 +224,42 @@ bytes under the same pinned file, plan and engine are refused as already certifi
 next run measures them against the host's new version, so certifying them there takes a
 replan or another engine; and a best measured against the old version stands until a card
 against the new one beats it, unless `--from-workspace` clears it.
+
+### `forecast`
+
+A forecast of a declared target — a session's realised variance, a log return, a quantile or
+a probability of one — answered at each origin of its panel for the horizons the file declares,
+and scored by its skill against the strongest member of a library of naive forecasts (the
+`skill_*` objectives below). It is what a file stating a `forecast` block is, and nothing else
+is: the construct declares `evaluates: forecast`, attaches to nothing and is measured
+absolutely, since the naive it is set against is already inside its skill.
+
+The lane's `strategy.py` is a **forecaster**: a module defining `forecast(history, state,
+config)`, which returns one value per declared horizon, in order, each finite and inside the
+domain of the objective's loss. `history` (`kanso.forecast.history.History`) is the one name of
+kanso it may import and the only thing it reads — what had become public by the origin's
+decision instant and nothing later — and the forecast rule set of `strategy_integrity` refuses
+every other import of kanso, the engine, files, processes and the clock. A card runs it through
+the forecast runner, never the engine: the parent builds the research window's decision panel
+once for the run and streams it to a catalog-less child one origin at a time, writing an origin
+only once the child has answered the one before it (`docs/concepts.md`, Forecast). `kanso hyp
+new ID --forecast` scaffolds one — per horizon the mean of the naive members the target admits
+— beside the forecast protocol as `program.md` (`docs/workspace.md`).
+
+It places no order, so it is **certified, never composed**: no strategy version is made of it
+and no host run is read beside it, and both entry points refuse whatever the version with `a
+forecast is certified, never composed` — composing with the remedy `kanso cert show ID`, where
+a forecast ends, and a host run with the remedy of dropping `construct.host`. A file stating a
+`forecast` block that validation admits (`docs/workspace.md`) is classified onto it, and
+`kanso research begin` runs it; `kanso forecast baseline` reads the bar it is scored against
+before any run, and `kanso forecast show` what a card answered (`docs/cli.md`). This version
+certifies none: a stall judges its research gates on research data and reads no certification
+window, and `kanso cert run` refuses a forecast card. An extension may not provide a construct
+that evaluates forecasts (`docs/extensions.md`). A forecast's plan is offered the card and cert
+gates whose library file claims forecasts — `forecasts: also` or `forecasts: only` — beside every
+paper and live gate, as a sleeve book's is offered the ones that claim books; a trading
+hypothesis's plan is offered every card and cert gate but the `only` ones, and a plan naming a
+gate across that line is sent back with the complaint.
 
 ## `sleeve_book`: a book of researched sleeves
 
@@ -444,13 +480,12 @@ queue add` refuses it the same way. A plan that names a gate without `books: tru
 with the complaint, as one naming a gate that does not exist is; a pinned one is refused (exit
 3) with `--replan`.
 
-## The four that classify but do not run
+## The three that classify but do not run
 
 Each declares the seam that would make it runnable and refuses every entry point with it,
-so an operator reads what is missing rather than a stack trace. There are two exceptions. A
+so an operator reads what is missing rather than a stack trace. There is one exception: a
 construct hosted on the portfolio meets an earlier refusal about the missing host first — see
-`allocation` below. And `forecast` refuses only a harness with its seam: composing it and a
-host run beside it refuse as never composed, whatever the version — see `forecast` below.
+`allocation` below.
 
 ### `alpha`
 
@@ -460,7 +495,9 @@ pieces neither of which exists here: **a canonical wrapper** that turns a foreca
 strategy measurable on an absolute objective, and **a combination rule** for holding several
 forecasts inside one alpha-combining sleeve. Both are decisions about what a forecast is
 worth, and shipping an arbitrary one would make every `alpha` result a statement about the
-wrapper.
+wrapper. The `forecast` construct does not close that seam: it scores a forecast's answers
+against a naive and places no order, while an `alpha` is a forecast inside a trading wrapper,
+judged by what the wrapper does with it, and that wrapper is the decision still missing.
 
 Classification takes it; `research begin` does not:
 
@@ -535,27 +572,6 @@ error: construct.host: 'portfolio' is not a certified strategy of this workspace
 remedy: certify and compose the host sleeve first, or name another host
 ```
 
-### `forecast`
-
-A forecast of a declared target — a session's realised variance, a log return, a quantile or
-a probability of one — answered at each origin of its panel for the horizons the file declares,
-and scored by its skill against the strongest member of a library of naive forecasts (the
-`skill_*` objectives below). It is what a file stating a `forecast` block is, and nothing else
-is: the construct declares `evaluates: forecast`, attaches to nothing and is measured
-absolutely, since the naive it is set against is already inside its skill. Its seam is the
-forecast runner, which answers the forecaster at each origin in lock step with the panel.
-
-It places no order, so it is **certified, never composed**: no strategy version is made of it
-and no host run is read beside it, and both entry points refuse whatever the version with `a
-forecast is certified, never composed` — composing with the remedy `kanso cert show ID`, where
-a forecast ends, and a host run with the remedy of dropping `construct.host`. No file reaches
-the construct in this version: one stating a `forecast` block is refused at validation, before
-classification (`docs/workspace.md`). A forecast's plan is offered the card and cert gates
-whose library file claims forecasts — `forecasts: also` or `forecasts: only` — beside every paper
-and live gate, as a sleeve book's is offered the ones that claim books; a trading hypothesis's
-plan is offered every card and cert gate but the `only` ones, and a plan naming a gate across
-that line is sent back with the complaint.
-
 ## Objectives
 
 Which objectives can score a construct follows from its `objective_mode`, the hypothesis's
@@ -610,10 +626,28 @@ draws of 1,000 origins — 0.84 and 0.89 of it, for a forecaster removing part o
 and one adding to it, where under QLIKE it read 0.93 and 0.92 — since a first-order error does
 not carry the tails of squared losses. Neither is claimed beyond those readings.
 
-No file reaches these objectives in this version: validation refuses a `forecast` block
-(`docs/workspace.md`). `skill_pinball`, `skill_brier` and `skill_log` are refused a second time,
-at the schema, since the quantile and probability forecasts they score need
-`forecast_calibration`, which this version does not ship.
+A forecast validation admits (`docs/workspace.md`) is classified onto a skill objective whose
+loss scores its functional on its target's support, whichever the model names of those:
+`skill_squared`, `skill_qlike` or `skill_poisson` for a mean, `skill_pinball` for a quantile, and
+`skill_brier` or `skill_log` for a probability.
+
+Scored without the check of its calibration, a quantile's or a probability's skill rewards a
+forecaster that reads its own law wrongly, so `forecast_calibration`, a card gate, is declared
+`required_for` `skill_pinball`, `skill_brier` and `skill_log`: a hypothesis scored on one
+carries it, with `min_p` and `max_gap` both set, from the classifier's `constraints` or the
+operator's `required_constraints`, and `kanso classify` sends an answer back without it. It
+reads the card's answers through the functional's identification function, at the ladder of
+lags the skill's error is read at — one lag read short failed a calibrated forecaster whose
+errors persist past it up to 11.25% of windows at a `min_p` of 0.05, where the ladder failed at
+most 5.75%, and at most 2.5% at a `min_p` of 0.01, still more often than that level says — and
+it has little power against a five per cent quantile's miscalibration: off by a relative 0.2
+under a `max_gap` of 0.1, such a quantile passed half the time (`kanso.criteria.calibration`).
+`horizon_floor`, a card gate the classifier may name or the operator require in
+`required_constraints`, holds each horizon's skill, less `k_se` of its own errors, to
+`min_skill`. And every plan for a forecast carries `holdout_skill` with `max_p` set, which tests
+the skill on the window it is judged on and passes at `max_p` over the size of the forecast
+family the hypothesis declares, one where it declares none, and is refused at a `max_p` under a
+thousandth of that size, which no forecaster could pass (`docs/concepts.md`).
 
 A sub-daily holding period gives few return periods and many trades, so the edge per trade
 is the estimate with a sample behind it; a day or longer gives enough return periods for a
