@@ -145,7 +145,7 @@ def test_a_contribution_is_expected_in_basis_points_of_the_share_it_runs_on(
 
     version = compose(ws, store, HYP_ID)
 
-    run, _ = _measure(ws, impl.read_manifest(ws, HYP_ID, 1), version, pinned(ws, store), 40_000.0)
+    run, _ = _measure(ws, impl.read_manifest(ws, HYP_ID, 1), version, pinned(ws, store), BOOK)
     held = version.expectation
     low, high = held.ci90
     assert held.objective_id == "wf_contribution_bps"

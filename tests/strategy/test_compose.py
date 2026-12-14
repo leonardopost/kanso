@@ -678,7 +678,7 @@ def test_a_certificate_whose_version_breaches_its_floor_escalates_on_its_own(
     entry = unread(store)[-1]
     assert (entry.kind, entry.subject) == ("compose_blocked", LEVERED_ID)
     assert f"a passing certificate of {made.sha7} could not be composed" in entry.summary
-    assert "falls to 48.66% of its gross" in entry.summary, "measured at the paper share"
+    assert "falls to 48.64% of its gross" in entry.summary, "measured at the version's book"
     assert "lower book.maintenance_pct" in entry.actions
 
 
