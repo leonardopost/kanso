@@ -1,5 +1,5 @@
 """The `forecast` construct: what a file stating a forecast block is classified onto, and nothing
-else is; classifiable and not runnable, certified and never composed.
+else is; runnable by the forecast runner, certified and never composed.
 
 No module of `kanso.classify.constructs` is imported here by name: the first import of that
 package rebinds `kanso.classify.constructs` from the catalogue's function to the package, so a
@@ -53,8 +53,8 @@ def test_the_forecast_construct_attaches_to_nothing_and_is_measured_absolutely()
     construct = get("forecast")
 
     assert (entry.item.needs_host, entry.item.objective_mode) == ("none", "absolute")
-    assert (entry.item.evaluates, entry.item.runnable) == ("forecast", False)
-    assert (construct.evaluates, construct.runnable) == ("forecast", False)
+    assert (entry.item.evaluates, entry.item.runnable) == ("forecast", True)
+    assert (construct.evaluates, construct.runnable) == ("forecast", True)
     assert {
         construct_id
         for construct_id, entry in catalogue().entries.items()
@@ -92,12 +92,32 @@ def test_a_forecast_is_certified_never_composed() -> None:
     )
 
 
-def test_running_a_forecast_is_refused_with_its_seam() -> None:
-    with pytest.raises(PreconditionError, match="the seam is the forecast runner") as refused:
-        get("forecast").harness(make_forecast_hyp(), strategy())
-    assert refused.value.remedy == (
-        "classify onto a runnable construct, or implement the forecast seam"
+def classified_forecast() -> Any:
+    """`make_forecast_hyp` classified onto the forecast construct under a skill objective."""
+    return make_forecast_hyp(
+        construct={"id": "forecast"},
+        objective={"id": "skill_qlike", "params": SKILL},
     )
+
+
+def test_a_forecast_s_harness_names_the_forecaster_and_its_seed() -> None:
+    """A classified forecast runs a top-level `forecast(history, state, config)` started from
+    the forecast seed, attached to nothing."""
+    made = get("forecast").harness(classified_forecast())
+
+    assert (made.construct, made.entrypoint, made.template) == (
+        "forecast",
+        "forecast",
+        "strategy_forecast.py",
+    )
+    assert (made.host, made.objective_mode, made.base) == (None, "absolute", "")
+
+
+def test_a_forecast_given_a_host_or_left_unclassified_has_no_harness() -> None:
+    with pytest.raises(ValidationError, match="a forecast attaches to nothing, but"):
+        get("forecast").harness(classified_forecast(), strategy())
+    with pytest.raises(PreconditionError, match="rv_forecast is not classified"):
+        get("forecast").harness(make_forecast_hyp())
 
 
 def test_a_forecast_s_file_is_offered_the_forecast_construct_alone(
@@ -111,6 +131,8 @@ def test_a_forecast_s_file_is_offered_the_forecast_construct_alone(
     assert {gate["id"] for gate in computed["card_gates"]} == {
         "strategy_integrity",
         "positive_folds",
+        "forecast_calibration",
+        "horizon_floor",
     }
     assert applicable_ids(computed["objectives"], "absolute") == [
         "skill_qlike",
@@ -215,3 +237,60 @@ def test_a_file_that_trades_classified_as_a_forecast_is_sent_back() -> None:
 def test_a_file_that_trades_scored_on_a_skill_is_sent_back() -> None:
     complaints = read(hypothesis(), construct={"id": "sleeve"})
     assert any("skill_qlike" in complaint for complaint in complaints), complaints
+
+
+CALIBRATED = {"id": "forecast_calibration", "params": {"min_p": 0.05, "max_gap": 0.1}}
+
+QUANTILE_TARGET = {"instrument": "DEMO", "quantity": "log_return", "params": {"span": "day"}}
+EVENT_TARGET = {
+    "instrument": "DEMO",
+    "quantity": "path_event",
+    "params": {"direction": "down", "threshold": 0.02},
+}
+
+
+def a_functional(functional: Any, target: dict[str, Any]) -> Any:
+    """A forecast of `target`'s `functional`, unclassified."""
+    block = make_forecast_hyp().forecast
+    assert block is not None
+    stated = block.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return make_forecast_hyp(forecast={**stated, "target": target, "functional": functional})
+
+
+@pytest.mark.parametrize(
+    ("functional", "target", "objective"),
+    [
+        ({"quantile": 0.05}, QUANTILE_TARGET, "skill_pinball"),
+        ("probability", EVENT_TARGET, "skill_brier"),
+        ("probability", EVENT_TARGET, "skill_log"),
+    ],
+)
+def test_a_quantile_or_a_probability_is_classified_only_beside_its_calibration(
+    functional: Any, target: dict[str, Any], objective: str
+) -> None:
+    """A quantile's or a probability's skill rewards a forecaster that reads its own law wrongly
+    unless its calibration is checked: an answer leaving `forecast_calibration` out, or naming it
+    with one of its thresholds, is sent back; one carrying it with both is read whole."""
+    hyp = a_functional(functional, target)
+    assert objective in applicable_ids(objectives(hyp, FOLDS), "absolute")
+    integrity = {"id": "strategy_integrity", "params": {}}
+
+    bare = read(hyp, objective=objective, constraints=[integrity])
+    half = read(
+        hyp,
+        objective=objective,
+        constraints=[integrity, {"id": "forecast_calibration", "params": {"min_p": 0.05}}],
+    )
+
+    assert bare == [
+        f"constraints: forecast_calibration is required of a hypothesis scored on {objective}, "
+        "with min_p, max_gap set; the values are yours, inside their ranges"
+    ]
+    assert any(complaint.startswith("constraints.forecast_calibration") for complaint in half)
+    assert any("max_gap" in complaint for complaint in half), half
+    assert read(hyp, objective=objective, constraints=[integrity, CALIBRATED]) == []
+
+
+def test_a_mean_is_not_held_to_its_calibration() -> None:
+    assert read(make_forecast_hyp()) == []
+    assert "forecast_calibration" in {gate["id"] for gate in card_gates(make_forecast_hyp(), 4)}

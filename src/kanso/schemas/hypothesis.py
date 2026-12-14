@@ -21,10 +21,10 @@ Six families of rule are enforced here, all of them local to the file:
 * a `forecast` stands beside nothing that trades: no sizing, costs, capital, book, members,
   period target, depth, benchmark, session scope, risk limits, bar resolution or per-instrument
   data, and no data requirement but `bar` and the custom types of its panel's signals. Its
-  warmup reaches the naive library's longest window before the deepest horizon, it forecasts
-  a mean — a quantile or a probability is scored only by objectives `forecast_calibration` is
-  `required_for`, which this version does not ship (`CALIBRATION_PENDING`) — and a hypothesis
-  without one states its risk limits.
+  warmup reaches the naive library's longest window before the deepest horizon, and a
+  hypothesis without one states its risk limits. A quantile or a probability is admitted: the
+  objectives that score one carry `forecast_calibration`, which classification and validation
+  hold them to, as the toolbox declares it.
 
 Whether a universe id resolves to an instrument, whether a construct exists in the
 catalogue and whether an objective applies are checked where those catalogues live.
@@ -79,14 +79,6 @@ MIN_MEMBERS: Final = 2
 """The fewest sleeves a book holds: one would be the sleeve itself, measured again."""
 FORECAST_DATA: Final = "bar"
 """The one market type a forecast's panel reads; beside it, only its signals' custom types."""
-CALIBRATION_PENDING: Final = {
-    "quantile": ("skill_pinball",),
-    "probability": ("skill_brier", "skill_log"),
-}
-"""The functionals whose forecasts are scored only by an objective `forecast_calibration` is
-`required_for`, by the functional, with the objectives that score it. This version does not
-ship that gate, so a forecast of one is refused: scored without the check of its calibration,
-a quantile's or a probability's skill rewards a forecaster that reads its own law wrongly."""
 
 
 def embargo(horizon: str) -> timedelta:
@@ -671,15 +663,6 @@ class Hypothesis(Versioned):
                 f"needs {needed}: the naive library's longest window, {NAIVE_HISTORY} sessions, "
                 "before the deepest horizon, so every naive is defined at every scored origin",
                 remedy=f"set warmup.sessions to {needed} or more",
-            )
-        pending = CALIBRATION_PENDING.get(spec.kind)
-        if pending is not None:
-            raise RemedyError(
-                f"forecast.functional: a {spec.kind} forecast is scored by "
-                f"{' or '.join(pending)}, which forecast_calibration guards, and this version "
-                "does not ship that gate",
-                remedy="forecast the mean (functional: mean) until a version ships "
-                "forecast_calibration",
             )
 
     def _check_members(self) -> None:

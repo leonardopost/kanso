@@ -91,6 +91,8 @@ from kanso.schemas.forecast import (
     NUMERIC,
     Decision,
     Family,
+    ForecastDigest,
+    ForecastHorizon,
     ForecastSpec,
     NaiveItem,
     PanelSpec,
@@ -447,6 +449,67 @@ def digests(draw: st.DrawFn) -> CardDigest:
         cost_bps_per_session=cost_session if sessions else None,
         net_bps_per_session=net_session if sessions else None,
         commands=draw(st.none() | commands()),
+    )
+
+
+@st.composite
+def forecast_digests(draw: st.DrawFn, scored: int | None = None) -> ForecastDigest:
+    """A forecast card's digest: its horizons strictly increasing, each with a finite skill,
+    a non-negative error, a positive bar loss and a calibration p, its gap absent or finite
+    and non-negative; folds and years finite, the years in order; scored origins at most
+    every origin."""
+    horizons = sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1, max_size=4)))
+    held = draw(st.integers(0, 5000)) if scored is None else scored
+    years = sorted(draw(st.sets(st.integers(1990, 2030), max_size=4)))
+    return ForecastDigest(
+        loss=draw(st.sampled_from(("qlike", "squared", "poisson", "pinball", "brier", "log"))),
+        origins=held + draw(st.integers(0, 1000)),
+        scored=held,
+        horizons=[
+            ForecastHorizon(
+                h=h,
+                skill=draw(FINITE),
+                skill_se=draw(NON_NEGATIVE),
+                naive=draw(CATALOGUE_IDS),
+                naive_loss=draw(st.floats(1e-9, 1e6, allow_nan=False)),
+                calibration_p=draw(PROBABILITY),
+                calibration_gap=draw(st.none() | NON_NEGATIVE),
+            )
+            for h in horizons
+        ],
+        folds=draw(st.lists(FINITE, min_size=1, max_size=8)),
+        years={str(year): draw(FINITE) for year in years},
+    )
+
+
+@st.composite
+def forecast_cards(draw: st.DrawFn) -> Card:
+    """A forecast's card: no venue model and no trade, its digest's scored origins its
+    `n_forecasts`, and no digest on a crash or a card that answered nothing."""
+    status = draw(st.sampled_from(["keep", "discard", "crash", "redundant"]))
+    answered = 0 if status == "crash" else draw(st.integers(0, 5000))
+    return Card(
+        run_id=draw(IDENTIFIERS),
+        lane=draw(st.from_regex(r"\A[a-z0-9_]{1,16}\Z")),
+        strategy_sha=draw(SHAS),
+        metric=0.0 if status == "crash" else draw(FINITE),
+        metric_se=draw(NON_NEGATIVE),
+        n_trials=draw(st.integers(1, 10000)),
+        n_trades=0,
+        n_forecasts=answered,
+        wall_s=draw(NON_NEGATIVE),
+        peak_mem_gb=draw(NON_NEGATIVE),
+        status=status,
+        desc=draw(
+            st.text(alphabet=st.characters(min_codepoint=32, max_codepoint=126), max_size=120)
+        ),
+        tags=draw(st.lists(st.sampled_from(TAGS), max_size=3, unique=True)),
+        gate_results=draw(st.lists(gate_results(), max_size=3)),
+        crash_tail=draw(SAFE_TEXT) if status == "crash" else None,
+        venue_model=None,
+        created_at=draw(TIMESTAMPS),
+        digest=draw(forecast_digests(scored=answered)) if answered else None,
+        measured_sha=None if status == "crash" else draw(st.none() | SHAS),
     )
 
 
@@ -1523,11 +1586,10 @@ def forecast_specs(draw: st.DrawFn) -> ForecastSpec:
 
 @st.composite
 def forecast_hypotheses(draw: st.DrawFn, classified: bool | None = None) -> Hypothesis:
-    """A forecast hypothesis of any block the file alone admits: a mean forecast — a quantile
-    or a probability waits on `forecast_calibration` — warmed past the naive library's longest
-    window, beside nothing that trades, reading bars and some of its signals."""
+    """A forecast hypothesis of any block the file alone admits — a mean, a quantile or a
+    probability — warmed past the naive library's longest window, beside nothing that trades,
+    reading bars and some of its signals."""
     spec = draw(forecast_specs())
-    spec = spec.model_copy(update={"functional": "mean"})
     horizon = draw(durations())
     if classified is None:
         classified = draw(st.booleans())

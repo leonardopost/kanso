@@ -102,6 +102,35 @@ def test_an_attached_stub_needs_one() -> None:
     assert failure.value.message.startswith("host:")
 
 
+def test_a_forecast_is_scaffolded_with_the_forecast_protocol_and_a_forecaster(
+    ws: Workspace,
+) -> None:
+    """A forecast answers rather than trades, so its program is the forecast protocol and its
+    stub a forecaster; its `hypothesis.yaml` is the same template every hypothesis starts
+    from."""
+    directory = hyp.scaffold(ws, "new_idea", forecast=True)
+    trading = hyp.scaffold(ws, "old_idea")
+
+    program = (directory / "program.md").read_text(encoding="utf-8")
+    assert program.startswith("# program.md — research protocol for forecast `new_idea`")
+    assert "{{" not in program
+    assert (directory / "strategy.py").read_text(encoding="utf-8") == hyp.stub(
+        "new_idea", "forecast"
+    )
+    assert "def forecast(history: History" in hyp.stub("new_idea", "forecast")
+    assert (directory / "hypothesis.yaml").read_text(encoding="utf-8") == (
+        (trading / "hypothesis.yaml").read_text(encoding="utf-8").replace("old_idea", "new_idea")
+    )
+
+
+def test_a_forecast_stub_takes_no_host() -> None:
+    with pytest.raises(KansoError) as failure:
+        hyp.stub("new_idea", "forecast", "host_sleeve")
+
+    assert failure.value.code is Exit.VALIDATION
+    assert failure.value.message.startswith("host: a forecast attaches to nothing")
+
+
 @settings(max_examples=50, deadline=None)
 @given(st.from_regex(r"\A[a-z0-9_]{3,40}\Z"))
 def test_check_id_accepts_exactly_the_ids_the_registry_keys_on(candidate: str) -> None:
