@@ -2,9 +2,10 @@
 
 One test, one workspace, one sequence, and nothing mocked but the model: a thesis is
 classified as a sleeve, researched, certified, composed by nothing but the certificate
-passing, deployed to paper by the operator, judged promotable by the monitor, refused the live stage
-without a name, promoted with one, and then demoted when the market it was promoted into
-stops being the market it was measured on. A filter is then attached to that same sleeve and
+passing, deployed to paper by the operator, judged promotable by the monitor under the paper
+gates of a plan pinned before plans held cert gates alone, refused the live stage without a
+name, promoted with one, and then demoted when the market it was promoted into stops being the
+market it was measured on. A filter is then attached to that same sleeve and
 certified, which gives the host a second version on paper.
 
 **The drift is injected as data, not as a stub.** A second synthetic dataset, differently
@@ -140,6 +141,9 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert certificate["verdict"] == "pass", certificate
     assert certificate["strategy_sha"] == researched["best_sha"]
     assert ok(runner, root, "hyp", "show", HYP_ID)["status"] == "certified"
+    # A plan holds cert gates alone; the monitor judges by the paper and live gates of a plan
+    # pinned before, so the sleeve's is given them.
+    mocked.pin_stage_gates(root, HYP_ID)
 
     # -- composed without being asked, and deployed to paper by the operator --------
     assert state_of(runner, root, HYP_ID, 1) == "composed"

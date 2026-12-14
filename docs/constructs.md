@@ -335,8 +335,8 @@ is a second draw of it, priced as below.
 **How it certifies.** `kanso cert plan ID` and `kanso cert run ID` are the commands, with every
 rule a plan is held to: the search correction for the objective from the second draw, with
 its threshold; `entry_timing` on `wf_contribution_bps` and `wf_sharpe_net`; `embargoed_window`,
-`walk_forward_consistency`, `research_plateau`, `publication_lag`; both paper
-gates, `paper_forward` and `forward_holdout`, each with both parameters. Which gates, which
+`walk_forward_consistency`, `research_plateau`, `publication_lag`; cert gates alone, as every
+plan holds. Which gates, which
 thresholds and which values are the planner's, as for any hypothesis. What differs is the
 subject:
 

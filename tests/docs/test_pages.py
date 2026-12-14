@@ -1608,8 +1608,9 @@ def test_the_pages_say_what_the_forward_check_reads_and_what_it_leaves_promotabl
     so a redeploy restarts nothing the paper gates read, and `paper_forward`'s library text,
     which the planner reads, says a redeploy keeps that window and claims no more, so no page
     says it says otherwise; a pass marks and never unmarks, so a version marked before the
-    gate existed stays `promotable`; both paper gates are required; and the demo's `cert plan`
-    and `inbox` transcripts carry what this kanso prints for them."""
+    gate existed stays `promotable`; both paper gates were required of a plan pinned before
+    plans held cert gates alone; and the demo's `cert plan` and `inbox` transcripts carry what
+    this kanso prints for them."""
     from kanso.criteria import catalogue as toolbox
 
     concepts, cli = page("concepts.md"), page("cli.md")
@@ -1625,9 +1626,10 @@ def test_the_pages_say_what_the_forward_check_reads_and_what_it_leaves_promotabl
     assert told is not None and "a redeploy keeps that window" in told
     assert "restarts nothing" not in told
     assert "a redeploy restarts it" not in told
-    assert "every plan carries two, both required: `paper_forward` and `forward_holdout`" in (
-        promotion
-    )
+    assert (
+        "such a plan is judged only where it carries two, both required then: "
+        "`paper_forward` and `forward_holdout`"
+    ) in promotion
     assert "one marked before it stays `promotable` (below), and `promote --live` takes it" in (
         promotion
     )
@@ -1636,7 +1638,7 @@ def test_the_pages_say_what_the_forward_check_reads_and_what_it_leaves_promotabl
     )
     plan_block = concepts[concepts.index("$ kanso cert plan demo_mr ") :].split("```")[0]
     lines = [line.split()[0] for line in plan_block.splitlines()[1:] if line.strip()]
-    assert lines == ["power", "forward", "warning"], lines
+    assert lines == ["power"], lines
     assert "passed every paper gate (paper_forward, forward_holdout)" in concepts
 
 
@@ -1726,29 +1728,27 @@ def test_the_pages_say_which_objectives_the_forward_check_drops_an_earlier_trade
 
 
 def test_the_pages_state_no_forward_wait_and_no_fresh_memory_the_code_does_not_keep() -> None:
-    """A best at or below zero is one research's estimate states no forward wait from, not one
-    no window judges: the gate judges the certified value. An open run keeps the pins it began
-    under across an upgrade, so the proposer's memory starts afresh only at each hypothesis's
-    next run. `cert run` refuses a plan short of either paper gate, and the monitor's outcome is
-    quoted as it prints it."""
-    from kanso.certify.plan import Forward
-
+    """A plan holds cert gates alone, so `cert plan` states no forward wait and `cert run`
+    refuses no plan for its paper gates. An open run keeps the pins it began under across an
+    upgrade, so the proposer's memory starts afresh only at each hypothesis's next run. The
+    monitor's outcome is quoted as it prints it."""
     cli = page("cli.md")
     skill = (ROOT / "src/kanso/skills/kanso-certify/SKILL.md").read_text(encoding="utf-8")
-    for name, text in {"cli": cli, "skill": skill, "Forward": str(Forward.__doc__)}.items():
+    for name, text in {"cli": cli, "skill": skill}.items():
         stated = prose(text)
-        assert "no forward window judges" not in stated, name
-        assert "which it never judges" not in stated, name
-        assert "at or too near zero to state a wait from" in stated, name
+        assert "forward_holdout` first judges" not in stated, name
+        assert "`forward_holdout` waits" not in stated, name
+        assert "no paper or live gate" in stated, name
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     entry = next(line for line in changelog.splitlines() if "before it is promotable.**" in line)
     assert "start afresh from the upgrade" not in entry
     assert "from each hypothesis's first run begun after the upgrade" in entry
     assert "a run left open across the upgrade keeps its pins and its window" in entry
     run_row = next(line for line in cli.splitlines() if line.startswith("| `kanso cert run"))
-    assert "`paper_forward` and `forward_holdout`, each with both its parameters" in run_row
+    assert "paper_forward" not in run_row and "forward_holdout" not in run_row
     monitoring = prose(section(cli, "Monitoring"))
     assert "``its plan lacks forward_holdout; run `kanso cert plan ID --replan` ``" in monitoring
+    assert "`skipped` reads `ID has no plan naming a paper gate`" in monitoring
 
 
 def test_the_concepts_page_says_the_venue_holds_every_point() -> None:
@@ -2595,9 +2595,10 @@ def test_the_pages_say_how_forward_looks_are_counted_and_that_they_move_no_bar()
     assert "whatever look it is" in concepts
     assert "`forward_holdout`'s evidence records `look`, which look this version is" in cli
     assert "`looks`, how many the lineage has taken" in cli
-    assert "`inputs.forward_looks`" in cli
-    assert "a pinned plan is not asked again as looks accrue" in concepts
-    assert "replanned with `kanso cert plan ID --replan`" in concepts
+    assert "the planner is shown no paper or live gate and no count of looks at the forward" in (
+        cli
+    )
+    assert "its planner is not shown the count: `inputs.forward_looks` is 0 on it" in concepts
     assert "the planner is shown `forward_looks` beside `n_trials` and `looks`" in changelog
     assert "`kanso status` prints `N forward look(s)`" in changelog
     assert "demo_mr researching 9.986730 4 card(s) · 1 forward look(s)" in concepts

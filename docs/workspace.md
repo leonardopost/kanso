@@ -3145,8 +3145,9 @@ certificates/<hyp>/<sha7>-h<pin7>-<n_trials>-p<plan>-e<engine>.yaml
 certificates/<hyp>/<sha7>.py
 ```
 
-The plan is what would count as proof for this hypothesis — the cert, paper and live gates
-with their parameters and a rationale each — pinned once, re-minted only by `cert plan
+The plan is what would count as proof for this hypothesis — the cert gates with their
+parameters and a rationale each, and, on a plan pinned before plans held cert gates alone, the
+paper and live gates the monitor still reads — pinned once, re-minted only by `cert plan
 --replan`. A certificate is the verdict, its evidence and its pins, the `power` it states and
 the `net_per_trade` of its window: `net_per_trade_bp`, `net_se_session`, `net_t`,
 `sessions_with_trades` and `trades`, struck from the certification run, or `null` for a

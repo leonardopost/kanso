@@ -59,11 +59,6 @@ neither offered to a planner nor required of a plan. No required gate is in that
 any more; `tests/criteria/test_pending_required.py` is what keeps it that way.
 """
 
-REQUIRED_PAPER_GATES = ("forward_holdout", "paper_forward")
-"""The paper gates every plan is held to: no version is marked `promotable` before the forward
-window has judged it, and the forward check stands beside `paper_forward`'s band, duration and
-risk limits rather than in their place."""
-
 PLAN: dict[str, Any] = {
     "schema": 1,
     "hyp_id": "demo_mr",
@@ -108,22 +103,27 @@ PLAN: dict[str, Any] = {
             "params": {"min_positive_folds": 3},
             "rationale": "recurrence",
         },
-        {
-            "id": "paper_forward",
-            "stage": "paper",
-            "params": {"min_duration": "30d", "horizon_mult": 10.0},
-            "rationale": "forward evidence",
-        },
-        {
-            "id": "forward_holdout",
-            "stage": "paper",
-            "params": {"resolve": 1.0, "min_fraction": 0.0},
-            "rationale": "the forward window, once it resolves the certified value",
-        },
-        {"id": "live_drift", "stage": "live", "params": {}, "rationale": "expectation holds"},
     ],
     "excluded": [{"id": "book_correlation", "reason": "it judges nothing in this version"}],
 }
+
+STAGE_GATES: list[dict[str, Any]] = [
+    {
+        "id": "paper_forward",
+        "stage": "paper",
+        "params": {"min_duration": "30d", "horizon_mult": 10.0},
+        "rationale": "forward evidence",
+    },
+    {
+        "id": "forward_holdout",
+        "stage": "paper",
+        "params": {"resolve": 1.0, "min_fraction": 0.0},
+        "rationale": "the forward window, once it resolves the certified value",
+    },
+    {"id": "live_drift", "stage": "live", "params": {}, "rationale": "expectation holds"},
+]
+"""The paper and live gates of a plan pinned before plans held cert gates alone, which the
+monitor still holds a deployed version to (`stage_shortfall`)."""
 
 
 def plan(**changes: Any) -> dict[str, Any]:
@@ -182,12 +182,15 @@ def test_every_gate_declares_its_stage_and_every_objective_its_priority() -> Non
 
 def test_the_structural_invariants_are_the_only_required_gates() -> None:
     """Including the ones this version cannot yet run — the catalogue is the declaration,
-    and what a plan is held to is a separate question `plannable` answers."""
+    and what a plan is held to is a separate question `plannable` answers. The two paper gates
+    are the ones the monitor holds a plan pinned before plans held cert gates alone to; no plan
+    written now carries them."""
     required = {item.id for item in catalogue().values() if item.required}
     assert required == {
         "strategy_integrity",
         *REQUIRED_CERT_GATES,
-        *REQUIRED_PAPER_GATES,
+        "forward_holdout",
+        "paper_forward",
         *criteria.pending_required(),
     }
 
@@ -529,21 +532,10 @@ def test_a_pinned_plan_naming_a_retired_gate_is_read_as_not_naming_it(where: str
     assert lib.RETIRED.isdisjoint(lib.catalogue())
 
 
-@pytest.mark.parametrize("gate_id", [*REQUIRED_CERT_GATES, *REQUIRED_PAPER_GATES])
+@pytest.mark.parametrize("gate_id", REQUIRED_CERT_GATES)
 def test_a_plan_missing_a_required_gate_is_refused(gate_id: str) -> None:
     with pytest.raises(ValidationError, match=f"{gate_id} is a structural invariant"):
         validate_plan(without(gate_id), make_hyp(), FOLDS)
-
-
-@pytest.mark.parametrize("missing", ["resolve", "min_fraction"])
-def test_the_forward_check_is_planned_with_both_its_parameters(missing: str) -> None:
-    """Judged-once and the bar mean nothing apart, and a gate given half its rule skips."""
-    item = catalogue()["forward_holdout"]
-    half = {name: 1.0 for name in ("resolve", "min_fraction") if name != missing}
-
-    assert (item.stage, item.required, item.together) == ("paper", True, True)
-    with pytest.raises(ValidationError, match=rf"gates.forward_holdout.{missing}: is not set"):
-        validate_plan(replacing("forward_holdout", params=half), make_hyp(), FOLDS)
 
 
 @pytest.mark.parametrize(
@@ -554,19 +546,22 @@ def test_the_forward_check_is_planned_with_both_its_parameters(missing: str) -> 
         ({"horizon_mult": 10.0}, ["min_duration"]),
     ],
 )
-def test_paper_forward_is_planned_with_both_its_parameters(
+def test_a_pinned_plan_s_paper_gates_are_the_monitor_s_to_hold_and_not_the_plan_check_s(
     params: dict[str, Any], missing: list[str]
 ) -> None:
-    """`paper_forward` skips unless both are set, and a skip passes: named without them, it
-    would leave the forward check the only paper gate that judges, and a version would be
-    `promotable` on the forward window alone — no band, no duration, no drawdown read."""
+    """`paper_forward` skips unless both are set, and a skip passes. A plan pinned before plans
+    held cert gates alone may name it without them: the plan is not refused for that, and the
+    monitor, which still judges a deployed version by such a plan's paper gates, holds it to
+    both (`stage_shortfall`)."""
     item = catalogue()["paper_forward"]
-    bare = replacing("paper_forward", params=params)
+    gates = [
+        {**gate, "params": params} if gate["id"] == "paper_forward" else gate
+        for gate in STAGE_GATES
+    ]
+    bare = plan(gates=[*PLAN["gates"], *gates])
 
     assert (item.stage, item.required, item.together) == ("paper", True, True)
-    for name in missing:
-        with pytest.raises(ValidationError, match=rf"gates.paper_forward.{name}: is not set"):
-            validate_plan(bare, make_hyp(), FOLDS)
+    validate_plan(bare, make_hyp(), FOLDS)
     shortfall = lib.stage_shortfall(
         "paper", CertificationPlan.model_validate(bare).gates, make_hyp(), FOLDS
     )
@@ -580,7 +575,7 @@ def test_a_stage_s_shortfall_is_its_required_gates_alone() -> None:
     """What the monitor holds a pinned plan to: the paper stage's required gates, with every
     parameter inside its range — and not another stage's, however short of it the plan is."""
     hyp = make_hyp()
-    gates = PLAN["gates"]
+    gates = [*PLAN["gates"], *STAGE_GATES]
     absent = [gate for gate in gates if gate["id"] not in ("forward_holdout", "publication_lag")]
     loose = [
         {**gate, "params": {"resolve": 9.0}} if gate["id"] == "forward_holdout" else gate
@@ -649,9 +644,16 @@ def test_a_card_stage_gate_is_not_required_of_a_plan() -> None:
     validate_plan(PLAN, make_hyp(), FOLDS)
 
 
-def test_a_plan_that_does_not_reach_every_stage_is_refused() -> None:
-    with pytest.raises(ValidationError, match="no live gate"):
-        validate_plan(without("live_drift"), make_hyp(), FOLDS)
+def test_a_plan_holds_cert_gates_and_a_pinned_one_s_paper_and_live_gates_are_read_as_unnamed() -> (
+    None
+):
+    """A plan with no paper or live gate is whole; one pinned with them, named or excluded, is
+    held to the toolbox on the rest alone; a plan with no cert gate is refused."""
+    validate_plan(PLAN, make_hyp(), FOLDS)
+    excluded = [*PLAN["excluded"], {"id": "daily_loss_kill", "reason": "nothing live yet"}]
+    validate_plan(plan(gates=[*PLAN["gates"], *STAGE_GATES], excluded=excluded), make_hyp(), FOLDS)
+    with pytest.raises(ValidationError, match="no cert gate"):
+        validate_plan(plan(gates=STAGE_GATES), make_hyp(), FOLDS)
 
 
 def test_a_gate_planned_at_the_wrong_stage_is_refused() -> None:
@@ -715,21 +717,6 @@ def test_excluding_a_required_gate_is_refused() -> None:
             make_hyp(),
             FOLDS,
         )
-
-
-def test_the_forward_check_never_stands_in_for_paper_forward() -> None:
-    """Until `forward_holdout`, `paper_forward` was the toolbox's only paper gate, so a plan
-    reaching the paper stage carried it. A plan whose only paper gate is the forward check —
-    `paper_forward` left out, or excluded by name — would judge a paper version on the
-    forward window alone, with no band, no duration and no drawdown limit."""
-    alone = [g for g in PLAN["gates"] if g["id"] != "paper_forward"]
-    excluded = [*PLAN["excluded"], {"id": "paper_forward", "reason": "the forward check reads it"}]
-
-    for shape in (plan(gates=alone), plan(gates=alone, excluded=excluded)):
-        with pytest.raises(ValidationError, match="paper_forward is a structural invariant"):
-            validate_plan(shape, make_hyp(), FOLDS)
-    with pytest.raises(ValidationError, match="excluded.paper_forward: is required"):
-        validate_plan(plan(gates=alone, excluded=excluded), make_hyp(), FOLDS)
 
 
 def test_excluding_something_that_is_not_a_gate_is_refused() -> None:
@@ -1105,8 +1092,8 @@ def test_the_correction_required_is_the_one_for_the_hypothesis_s_objective() -> 
 
 
 def test_a_sleeve_book_is_offered_and_held_to_the_gates_that_judge_one() -> None:
-    """A book's plan names a card or cert gate only where its library file says it judges a
-    book; every paper and live gate is offered as for any hypothesis, since stages run them."""
+    """A book's plan names a cert gate only where its library file says it judges a book, and
+    no paper or live gate, as no plan does."""
     book = make_hyp(
         members=["demo_one", "demo_two"],
         objective={"id": "wf_contribution_bps", "params": {"min_delta": 0.0, "k_se": 1.0}},
@@ -1114,10 +1101,7 @@ def test_a_sleeve_book_is_offered_and_held_to_the_gates_that_judge_one() -> None
     offered = lib.plannable_for(book)
     assert "overfit_probability" in lib.plannable() and "overfit_probability" not in offered
     assert "book_correlation" not in offered
-    assert all(item.books or item.stage in ("paper", "live") for item in offered.values())
-    assert {item.id for item in lib.plannable().values() if item.stage in ("paper", "live")} <= set(
-        offered
-    )
+    assert all(item.books and item.stage == "cert" for item in offered.values())
     assert lib.plannable_for(make_hyp()) == {
         gate_id: item for gate_id, item in lib.plannable().items() if item.forecasts != "only"
     }
@@ -1173,16 +1157,12 @@ def forecasting(**overrides: Any) -> Any:
 def test_a_forecast_is_offered_the_card_and_cert_gates_that_claim_one() -> None:
     """Read off each file's `forecasts`, as a book's offer is read off `books`: every card and
     cert gate a forecast is offered claims forecasts, every one that claims them is offered
-    where it can run, and every paper and live gate is offered as for any hypothesis."""
+    where it can run, and no paper or live gate is offered, as to no hypothesis."""
     offered = lib.plannable_for(forecasting())
     runnable = lib.plannable()
 
-    assert {gate_id for gate_id, item in runnable.items() if item.forecasts} == {
-        gate_id for gate_id, item in offered.items() if item.stage in ("card", "cert")
-    }
-    assert {
-        gate_id for gate_id, item in runnable.items() if item.stage in ("paper", "live")
-    } <= set(offered)
+    assert {gate_id for gate_id, item in runnable.items() if item.forecasts} == set(offered)
+    assert all(item.stage == "cert" for item in offered.values())
     assert "deflated_skill" in offered and "bootstrap" not in offered
     assert "deflated_skill" not in lib.plannable_for(make_hyp())
 

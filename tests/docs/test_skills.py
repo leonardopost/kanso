@@ -534,14 +534,13 @@ def test_the_promote_skill_reports_a_promotable_version_with_its_forward_look() 
     assert "is a counted look at the forward window" in text
 
 
-def test_the_certify_skill_names_the_forward_looks_and_that_they_move_no_bar() -> None:
-    """The planner is shown the forward looks; the agent reading its plan is told what they
-    count, that they judge nothing and that what they do to the bar is never the agent's."""
+def test_the_certify_skill_says_the_planner_is_shown_no_forward_look() -> None:
+    """A plan holds no gate that judges the forward window, so the agent reading its plan is
+    told `inputs.forward_looks` is 0 and that the planner returns cert gates alone."""
     text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
-    assert "at its forward window (`inputs.forward_looks`)" in text
-    assert "`inputs.forward_looks` counts the looks at the hypothesis's **forward window**" in text
-    assert "a pinned plan is not asked again as looks accrue" in text
-    assert "is the planner's answer at a plan or a replan" in text
+    assert "`inputs.forward_looks` is 0 on every plan made from this version on" in text
+    assert "and returns the cert gates," in text
+    assert "at its forward window (`inputs.forward_looks`)" not in text
 
 
 def test_the_certify_skill_and_cli_page_qualify_the_readings_bound_and_fallback_rules() -> None:

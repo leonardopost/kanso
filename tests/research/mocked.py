@@ -167,24 +167,6 @@ PLAN: dict[str, Any] = {
             "params": pairs({"max_p": 0.1}),
             "rationale": "required for a Sharpe: timing told from what holding the series earns",
         },
-        {
-            "id": "paper_forward",
-            "stage": "paper",
-            "params": pairs({"min_duration": "5d", "horizon_mult": 20.0}),
-            "rationale": "a plan reaches the paper stage",
-        },
-        {
-            "id": "forward_holdout",
-            "stage": "paper",
-            "params": pairs({"resolve": 1.0, "min_fraction": 0.0}),
-            "rationale": "required; the forward window, once it resolves the certified value",
-        },
-        {
-            "id": "live_drift",
-            "stage": "live",
-            "params": pairs(),
-            "rationale": "a plan reaches the live stage",
-        },
     ],
     "excluded": [{"id": "bootstrap", "reason": "the two required gates are proof enough here"}],
 }

@@ -3339,24 +3339,16 @@ zero — every trade in one period, or one period in the window — is no disper
 from, and nothing is stated: the plan says so on its `power` line, and the certificate
 carries no `power`.
 
-**A paper window is chosen against the certification window, and `cert plan` says so when it
-is not.** The paper gate compares the objective a stage realises against a band struck for the
-paper window's own length from what composition measured over the *certification* window —
-the value's error and the paper window's, together (*Promotion and demotion*). A version
-behaving as certified lands inside it about nine times in ten at any length that strikes one,
-but a short window widens the band until a version that has stopped working lands inside it too:
-a fortnight against a year strikes a band about five times as wide as the certification
-value's own. So under a tenth of the certification window the command warns — with the two
-spans and how much wider the band is — while pinning the plan anyway. The plan is the
-planner's and the windows are yours; the warning is all kanso has to say about the pair, and a
-short paper window you meant is a short paper window you get.
-
 ```
 $ kanso cert plan demo_mr                 # the gates, the exclusions and the last two lines are elided
 power      resolves 4.202 at 80% · se 1.69 on the certification window from research's 9.987 ± 1.065 · embargoed_window passes 1.00 at the research estimate, 0.00 at zero
-forward    forward_holdout first judges after about 4 days (5 periods of 1d) at resolve 1, from research's estimate · se 1.065 after a year
-warning    paper window 5d against a 145d certification window · the paper band is about 5x as wide as the certification value's own, so a version that has lost its edge can land inside it · raise min_duration or horizon_mult
 ```
+
+**A plan holds what certification judges, and nothing else.** Its gates are cert gates: the
+planner is shown no paper or live gate and no count of looks at the forward window, and one it
+names or excludes anyway is sent back with the complaint. A plan pinned before this version
+carries paper and live gates; it is read as not naming them, never refused or replanned for
+them, and the monitor still judges a deployed version by them (*Promotion and demotion*).
 
 **A certificate is immutable, and that is what makes it evidence.** It records one
 evaluation of one `strategy_sha`, on one data snapshot, under one plan version, on one
@@ -3841,7 +3833,8 @@ Looks across lineages are not counted.
 
 **Looks at the forward window are counted and shown too, and they move no bar.** The forward
 window — the days from a hypothesis's `windows.forward.start` on — is the one no research or
-certification run reads, and the one `forward_holdout` judges a paper version on, so every act
+certification run reads, and the one `forward_holdout` judges a paper version on where a plan
+pinned before plans held cert gates alone names it, so every act
 that shows someone a day of it is a look at it, and kanso counts them over the same lineage.
 Two acts read it. A paper or live stage that realises a window for a composed version reads
 its sleeve's forward window, judged against the forward start of the file the stage placed the
@@ -3907,14 +3900,13 @@ that hypothesis's forward window and decide what is written next; and a replay o
 certification window is kept from choosing or tuning anything only by the `kanso-replay`
 skill's instruction.
 
-The count judges nothing. At every monitoring pass `forward_holdout` judges a paper version by
-the `resolve` and `min_fraction` of the plan its sleeve has pinned at that pass, whatever look
-it is, and its evidence says which look the version is and how many the lineage has taken
-(`look`, `looks`, `lineage`; *Promotion and demotion*). What the count should do to `resolve`
-or `min_fraction` stays the planner's answer, and the operator's, as for the certification
-looks: the planner is shown it (`forward_looks`, beside `n_trials` and `looks`) when a
-hypothesis is planned — a new lineage member's first plan — or replanned with `kanso cert plan
-ID --replan`, and a pinned plan is not asked again as looks accrue. `kanso replay run` and
+The count judges nothing. At every monitoring pass `forward_holdout`, where the plan its sleeve
+has pinned was pinned before plans held cert gates alone and names it, judges a paper version
+by that plan's `resolve` and `min_fraction`, whatever look it is, and its evidence says which
+look the version is and how many the lineage has taken (`look`, `looks`, `lineage`;
+*Promotion and demotion*). A plan made since holds no paper gate, and its planner is not shown
+the count: `inputs.forward_looks` is 0 on it, as on a plan made before kanso counted them.
+`kanso replay run` and
 `kanso replay parity` say which look they were (`forward_look`, and the `forward` line), and
 `kanso status` gives each hypothesis the looks its lineage has taken at its own forward window
 (`forward_looks`):
@@ -4182,7 +4174,8 @@ is the operator's `kanso portfolio deploy`.
 or, with no clock, at the earliest `windows.forward.start` of what it holds, and no research or
 certification run may read a forward window. So what a version realises on paper is the only
 evidence kanso holds from a window no search and no certification looked at, and
-`forward_holdout` judges it before the version can be promotable (Promotion and demotion),
+`forward_holdout`, where its sleeve's plan was pinned before plans held cert gates alone,
+judges it before the version can be promotable (Promotion and demotion),
 counting only what it did from that version's own forward start: a version that joins a stage
 whose clock is earlier is not credited with the days before its window opened, nor with a
 period that may have opened before it, nor, under a per-trade objective, with a trade that
@@ -4325,12 +4318,13 @@ happens without a person: classification, research, certification, composition, 
 deployment, demotion, halting a stage. Moving a version onto real capital does not.
 
 What moves a paper version to `promotable` is every paper gate of its plan passing, at least one
-of them having judged, and every plan carries two, both required: `paper_forward` and
-`forward_holdout`, each with both its parameters, since one given half its rule skips and a skip
-passes. `paper_forward` is strict both ways: the version must have been on the stage for the
-longer of the plan's minimum duration and its horizon multiple — a shorter window is a `fail`,
-not a skip — and the objective it realised must fall **inside** the band struck for the paper
-window it realised it over, above the band as much a fail as below it, because a stage that
+of them having judged. A plan holds cert gates alone from this version on, so only a plan
+pinned before carries paper gates, and such a plan is judged only where it carries two, both
+required then: `paper_forward` and `forward_holdout`, each with both its parameters, since one
+given half its rule skips and a skip passes. `paper_forward` is strict both ways: the version
+must have been on the stage for the longer of the plan's minimum duration and its horizon
+multiple — a shorter window is a `fail`, not a skip — and the objective it realised must fall
+**inside** the band struck for the paper window it realised it over, above the band as much a fail as below it, because a stage that
 out-performs its certification is not reproducing what was certified. Of the sleeve's card-stage
 constraints it judges `max_drawdown` and `maintenance_margin` on the stage's own run, and a
 breach of either is a fail. `forward_holdout`, below, holds the forward window to the certified
@@ -4389,7 +4383,7 @@ understates the drawdown of a book whose returns persist.
 
 **The forward window is an extra check, never a replacement.** A version reaches paper only
 from a certificate, and nothing about certification changes. `forward_holdout`, required in
-every plan, asks of the paper window what `embargoed_window` asks of the certification window
+every plan pinned before plans held cert gates alone, asks of the paper window what `embargoed_window` asks of the certification window
 — is the objective above zero and at least a stated fraction of what was certified — and asks
 it only once the window can answer:
 
@@ -4441,9 +4435,8 @@ half the research one multiplies each by four — and research's value is the op
 since selection inflated it. Since `promote --live` takes only a `promotable` version, no
 version marked `promotable` from this release on reaches live capital before `forward_holdout`
 has judged it; one marked before it stays `promotable` (below), and `promote --live` takes it.
-The planner sets that wait when it chooses `resolve`, blind to every metric; `kanso cert plan`
-states it for the operator on its `forward` line, from the best card — never fewer periods than
-the gate judges on, one a fold or a Sharpe's four — and the planner never sees it.
+The planner set that wait when it chose `resolve`, blind to every metric; no plan made from
+this version on sets one, since none holds a paper gate.
 
 **A plan pinned before `forward_holdout` was required promotes nothing.** The monitor reads
 the pinned plan as written, and nothing re-checks it against the toolbox between a `cert run`
@@ -4453,8 +4446,9 @@ parameters, judges nothing and marks nothing, and the outcome says what it lacks
 `kanso cert plan ID --replan`. Only the paper stage's part is held to — a cert-stage complaint,
 such as a search correction the lineage has outgrown, does not stop a version already deployed —
 and a version already `promotable` stays so, because a pass marks and never unmarks. `cert plan`
-and `cert run` refuse such a plan too (exit 3), as they refuse any plan this toolbox can no
-longer run.
+and `cert run` read the plan's paper and live gates as not named, and refuse it for none of
+them. A replan holds cert gates alone, so the monitor then judges nothing of the version and
+marks nothing: its outcome says the plan names no paper gate.
 
 Each version a stage runs over a forward day is a look of its sleeve's lineage, and so is each
 replay that reads one (*Hold-out looks*). `forward_holdout`'s evidence says which look the

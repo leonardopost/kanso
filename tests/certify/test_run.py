@@ -129,24 +129,6 @@ SEARCHED: dict[str, Any] = {
 }
 """The gate a plan for the demo's Sharpe carries once the search has two trials."""
 
-TAIL_GATES: list[dict[str, Any]] = [
-    {
-        "id": "paper_forward",
-        "stage": "paper",
-        "params": {"min_duration": "30d", "horizon_mult": 10.0},
-        "rationale": "forward evidence",
-    },
-    {
-        "id": "forward_holdout",
-        "stage": "paper",
-        "params": {"resolve": 1.0, "min_fraction": 0.0},
-        "rationale": "the forward window, once it resolves the certified value",
-    },
-    {"id": "live_drift", "stage": "live", "params": {}, "rationale": "the expectation holds"},
-]
-"""A plan reaches every stage and carries the required paper gate, so every plan here ends
-with these three."""
-
 
 # --- building a workspace that has something to certify -----------------------
 
@@ -166,7 +148,7 @@ def write_plan(ws: Workspace, hyp_id: str = HYP_ID, *, gates: Any = None) -> Cer
                 "data_availability": {"types": ["bar"], "spans": {}},
                 "n_trials": 1,
             },
-            "gates": [*(CERT_GATES if gates is None else gates), *TAIL_GATES],
+            "gates": list(CERT_GATES if gates is None else gates),
             "excluded": [],
         }
     )

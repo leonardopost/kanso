@@ -2,8 +2,8 @@
 
 The plan is what an agent decided would count as proof for one hypothesis: which gates,
 at which stage, with which values, and which gates it deliberately left out. The framework
-holds only the structural invariants — a plan reaches all three stages and names no gate
-twice — because which gates and which thresholds is the planner's decision. Whether each
+holds only the structural invariants — a plan holds at least one cert gate and names no
+gate twice — because which gates and which thresholds is the planner's decision. Whether each
 id exists in the toolbox and each value sits inside its range is checked where the toolbox
 lives.
 
@@ -40,7 +40,9 @@ from kanso.schemas.venue import VenueModel
 PlanStage = Literal["cert", "paper", "live"]
 GateStage = Literal["card", "cert", "paper", "live"]
 Verdict = Literal["pass", "fail"]
-PLAN_STAGES: tuple[PlanStage, ...] = ("cert", "paper", "live")
+PLAN_STAGES: tuple[PlanStage, ...] = ("cert",)
+"""The stages a plan written by this version holds gates at: certification alone. A
+plan pinned before may also hold paper and live gates, which `PlanStage` still reads."""
 
 
 class Span(KansoModel):
@@ -88,7 +90,9 @@ class PlanInputs(KansoModel):
     version of a lineage member a paper or live stage ran over any of those days, once however
     many windows and passes it had, and each replay that read any of them, save a parity of a
     version over days a stage showed it (`kanso.certify.looks.forward_looks`); 0 on a plan made
-    before kanso counted them. It judges nothing, and no check of a pinned plan reads it."""
+    before kanso counted them, and on every plan made since plans held cert gates alone, whose
+    planner is shown no forward look. It judges nothing, and no check of a pinned plan reads
+    it."""
     readings: int = Field(default=0, ge=0)
     """How many readings the search correction had already made of the hypothesis's search
     when the plan was made — one per count of draws it judged at a stall's precheck or on a
@@ -165,9 +169,8 @@ class CertificationPlan(Versioned):
         ids = [g.id for g in self.gates]
         if len(set(ids)) != len(ids):
             raise ValueError("gates: names a gate twice")
-        for stage in PLAN_STAGES:
-            if not any(g.stage == stage for g in self.gates):
-                raise ValueError(f"gates: no {stage} gate, and a plan must reach every stage")
+        if not any(g.stage in PLAN_STAGES for g in self.gates):
+            raise ValueError("gates: no cert gate, and a plan holds at least one")
         clash = sorted(set(ids) & {e.id for e in self.excluded})
         if clash:
             raise ValueError(f"excluded: {', '.join(clash)} is both included and excluded")

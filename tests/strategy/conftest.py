@@ -164,23 +164,6 @@ BOOTSTRAP_GATE: dict[str, Any] = {
     "rationale": "how deep the drawdown could have been in another order",
 }
 
-TAIL_GATES: list[dict[str, Any]] = [
-    {
-        "id": "paper_forward",
-        "stage": "paper",
-        "params": {"min_duration": "30d", "horizon_mult": 10.0},
-        "rationale": "forward evidence",
-    },
-    {
-        "id": "forward_holdout",
-        "stage": "paper",
-        "params": {"resolve": 1.0, "min_fraction": 0.0},
-        "rationale": "the forward window, once it resolves the certified value",
-    },
-    {"id": "live_drift", "stage": "live", "params": {}, "rationale": "the expectation holds"},
-]
-"""A plan reaches every stage and carries the required paper gate, so every plan here ends
-with these three."""
 
 FILTER_CONSTRUCT: dict[str, Any] = {
     "id": "filter",
@@ -217,7 +200,7 @@ def write_plan(
                 "data_availability": {"types": ["bar"], "spans": {}},
                 "n_trials": 1,
             },
-            "gates": [*(CERT_GATES if gates is None else gates), *TAIL_GATES],
+            "gates": list(CERT_GATES if gates is None else gates),
             "excluded": [],
         }
     )

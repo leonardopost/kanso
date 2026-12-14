@@ -170,33 +170,48 @@ PLAN: dict[str, Any] = {
             "params": pairs({"min_probability": 0.9}),
             "rationale": "required behind two trials: the search correction for a per-trade edge",
         },
-        {
-            "id": "paper_forward",
-            "stage": "paper",
-            "params": pairs({"min_duration": "5d", "horizon_mult": 20.0}),
-            "rationale": "a plan reaches the paper stage",
-        },
-        {
-            "id": "forward_holdout",
-            "stage": "paper",
-            "params": pairs({"resolve": 1.0, "min_fraction": 0.0}),
-            "rationale": "required; the forward window, once it resolves the certified value",
-        },
-        {
-            "id": "live_drift",
-            "stage": "live",
-            "params": pairs(),
-            "rationale": "a plan reaches the live stage",
-        },
     ],
     "excluded": [
         {"id": "bootstrap", "reason": "the two required gates are proof enough for a fixture"}
     ],
 }
-"""All three required cert gates, one gate that can only skip, then one gate per remaining
-stage. Fewer gates is fewer engine runs, and what the CLI slice tests is the command
-around the plan rather than the gates inside it; `book_correlation` is here because it skips
+"""The required cert gates, one gate that can only skip, and the search correction. Fewer gates
+is fewer engine runs, and what the CLI slice tests is the command around the plan rather than
+the gates inside it; `book_correlation` is here because it skips
 in this version whatever is deployed, which is how a skipped gate reaches the rendering."""
+
+STAGE_GATES: list[dict[str, Any]] = [
+    {
+        "id": "paper_forward",
+        "stage": "paper",
+        "params": {"min_duration": "5d", "horizon_mult": 20.0},
+        "rationale": "a plan pinned before plans held cert gates alone reached the paper stage",
+    },
+    {
+        "id": "forward_holdout",
+        "stage": "paper",
+        "params": {"resolve": 1.0, "min_fraction": 0.0},
+        "rationale": "required then; the forward window, once it resolves the certified value",
+    },
+    {
+        "id": "live_drift",
+        "stage": "live",
+        "params": {},
+        "rationale": "a plan pinned before plans held cert gates alone reached the live stage",
+    },
+]
+"""The paper and live gates a plan pinned before plans held cert gates alone carried, as its
+`plan.yaml` holds them. The monitor judges a deployed version by such a plan's own stage's
+gates, and by nothing on a plan that names none."""
+
+
+def pin_stage_gates(root: Path, hyp_id: str) -> None:
+    """Give a hypothesis's pinned plan the paper and live gates of a plan pinned before plans
+    held cert gates alone, so the monitor has gates to judge its deployed version by."""
+    path = root / "certificates" / hyp_id / "plan.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["gates"].extend(STAGE_GATES)
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
 
 
 CLASSIFICATION: dict[str, Any] = {
