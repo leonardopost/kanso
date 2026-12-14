@@ -296,24 +296,28 @@ def test_the_pages_name_what_a_baseline_killed_for_its_clock_waits_on() -> None:
     assert "**A hypothesis whose baseline was killed for its clock waits in the queue.**" in lanes
 
 
-def test_the_pages_say_a_card_budget_is_struck_from_the_first_card_that_traded() -> None:
+def test_the_pages_say_a_card_budget_is_struck_from_the_first_card_that_acted() -> None:
     """Struck once from a baseline that traded nothing, a card that traded spent the headroom on
-    its fills; the pages say which card strikes it now, and that one card's wall can still be
-    short for a card that makes several times its fills."""
+    its fills; the pages say which card strikes it now — the first that acted, by trading or by
+    answering a forecast's scored origins, as `records.ACTED` reads one — and that one card's
+    wall can still be short for a card that makes several times its fills."""
     from kanso.research import loop
 
     assert (loop.MIN_CARD_BUDGET_S, loop.HEADROOM) == (60.0, 3.0)
     card = next(
         line for line in page("cli.md").splitlines() if line.startswith("| `kanso research card")
     )
-    struck = "The time budget is three times the wall of the run's first card that traded"
-    assert f"{struck}, never under 60 s" in card
+    struck = (
+        "The time budget is three times the wall of the run's first card that acted — traded, or "
+        "answered a forecast's scored origins — never under 60 s"
+    )
+    assert struck in card
     assert "(`budget`: the seconds, then `struck by` that card's sha7 or `the baseline's`" in card
     concepts = prose(section(page("concepts.md"), "Card"))
     assert (
-        "The wall-time budget is three times the wall of the run's first card that traded"
-        in concepts
-    )
+        "The wall-time budget is three times the wall of the run's first card that acted — "
+        "traded, or answered a forecast's scored origins — and never under 60 s"
+    ) in concepts
     assert (
         "Struck from one card's wall, the budget can still kill a card that makes several times "
         "that card's fills"
@@ -336,7 +340,7 @@ def test_the_pages_say_a_program_already_run_is_judged_on_its_stored_run() -> No
         assert f"`{loop.SAME_PROGRAM}` event" in text
     for text in (card, concepts):
         assert "every distribution installed beside it by name and version" in text
-        assert "first card that traded" in text
+        assert "first card that acted" in text
         assert (
             "a dataset the snapshot pins carries another checksum than the snapshot recorded"
             in text
@@ -1841,6 +1845,25 @@ def test_the_construct_table_attaches_each_construct_where_its_item_says() -> No
         attaches = rows[construct_id][3].strip()
         stated = re.split(r" \(|;", attaches)[0].strip()
         assert stated == ATTACHES[entry.item.needs_host], construct_id
+
+
+def test_the_construct_table_says_what_this_version_runs_as_each_item_declares() -> None:
+    """A construct this version cannot run is classification only, and one it runs is never
+    described as refused at `research begin`: the forecast row said so after its runner
+    shipped."""
+    rows = {
+        cells[1].strip("` "): cells[5].strip()
+        for line in section(page("constructs.md"), "The catalogue").splitlines()
+        if line.startswith("| `")
+        for cells in [line.split("|")]
+    }
+    for construct_id, entry in catalogue().entries.items():
+        stated = rows[construct_id]
+        if entry.item.runnable:
+            assert "classification only" not in stated, construct_id
+            assert "research begin" not in stated, construct_id
+        else:
+            assert stated == "classification only", construct_id
 
 
 def test_the_objectives_table_has_a_row_for_every_objective_in_the_toolbox() -> None:

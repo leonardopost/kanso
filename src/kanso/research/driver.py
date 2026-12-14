@@ -918,8 +918,10 @@ def _summary(row: sqlite3.Row) -> dict[str, object]:
     backtest ran — the whole of `strategy_integrity` — otherwise reaches the proposer as a
     metric of zero with no reason, and a proposer told nothing repeats itself.
 
-    A forecast's card carries the scored origins it answered, `n_forecasts`, in place of its
-    trade count, and its digest's numbers at every depth at four places.
+    A forecast's card — the one stored under no venue model, since it fills nothing — carries
+    the scored origins it answered, `n_forecasts`, in place of its trade count, nought where it
+    crashed or was refused before it ran, and its digest's numbers at every depth at four
+    places.
 
     A card that ran carries its trade count and its digest, because a metric alone cannot
     say how it moved. Measured on a live scalping lane scored on a contribution, a search
@@ -930,11 +932,15 @@ def _summary(row: sqlite3.Row) -> dict[str, object]:
     """
     refused = _refused(row)
     edge = _edge_evidence(refused)
-    forecasts = int(row["n_forecasts"])
+    forecast = str(row["venue_model"]) == records.NO_VENUE_MODEL
     made: dict[str, object] = {
         "sha7": str(row["strategy_sha"])[:7],
         "status": str(row["status"]),
-        **({"n_forecasts": forecasts} if forecasts else {"n_trades": int(row["n_trades"])}),
+        **(
+            {"n_forecasts": int(row["n_forecasts"])}
+            if forecast
+            else {"n_trades": int(row["n_trades"])}
+        ),
         "desc": str(row["description"]),
     }
     if edge is None:
@@ -1214,8 +1220,8 @@ def _recent(store: StateStore, active: RunRecord, limit: int) -> list[sqlite3.Ro
     """
     rows = store.connection.execute(
         "SELECT cards.strategy_sha, cards.status, cards.metric, cards.metric_se,"
-        " cards.n_trades, cards.n_forecasts, cards.digest, cards.description, cards.crash_tail,"
-        " cards.gate_results FROM cards"
+        " cards.n_trades, cards.n_forecasts, cards.venue_model, cards.digest,"
+        " cards.description, cards.crash_tail, cards.gate_results FROM cards"
         f"{_PINNED} ORDER BY cards.card_id DESC LIMIT ?",
         (*_pins(active), limit),
     ).fetchall()

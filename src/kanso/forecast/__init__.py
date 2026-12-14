@@ -41,10 +41,6 @@ What runs it is the package's too, apart from the engine:
   runner's wall-time and memory watch, and hands the answers back as a `ForecastRun` or a crash
   naming its reason.
 
-What reads them back is `records`: a hypothesis's forecasters, each the newest card of its bytes
-that answered to a result, aligned at its research window's scored origins beside the outcomes
-and the naive forecasts there, refused where two runs' references disagree on what was forecast.
-
 Every point is placed, and every outcome stamped, by its `ts_init`: a bar's `ts_event` is read only
 to state its price in the panel's share basis and to check the calendar against the stream, and
 never decides when anything is handed over. An outcome is defined only where every point it reads

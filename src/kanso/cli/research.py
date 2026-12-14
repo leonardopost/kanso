@@ -267,8 +267,10 @@ def _card(ws: Workspace, hyp_id: str, desc: str) -> Report:
 
 
 def _acted(card: Card) -> str:
-    """What a card did: the scored origins a forecast card answered, else the trades."""
-    if card.n_forecasts:
+    """What a card did: the scored origins a forecast card answered — none, where it crashed
+    or was refused before it ran — else the trades. A forecast card is the one charged under no
+    venue model, since it fills nothing."""
+    if card.venue_model is None:
         return f"{card.n_forecasts} forecast origin(s)"
     return f"{card.n_trades} trade(s)"
 
@@ -397,6 +399,7 @@ def _run(ws: Workspace, hyp_id: str, cards: int | None) -> Report:
             "parked": stall.parked,
             "stalls_on_best": stall.stalls_on_best,
             "ready": stall.ready,
+            "unjudged": stall.unjudged,
         },
     }
     best = (
@@ -429,8 +432,16 @@ def _run(ws: Workspace, hyp_id: str, cards: int | None) -> Report:
         lines.append(
             field(
                 "certification",
-                "ready · its research gates pass on research data; a forecast is not "
-                "certified at a stall, so the window was not read",
+                "ready · its research gates judged it on research data and none refused it; a "
+                "forecast is not certified at a stall, so the window was not read",
+            )
+        )
+    elif stall is not None and stall.unjudged is not None:
+        lines.append(
+            field(
+                "certification",
+                f"unjudged · {stall.unjudged}; a forecast is not certified at a stall, so the "
+                "window was not read",
             )
         )
     if stall is not None and stall.parked:

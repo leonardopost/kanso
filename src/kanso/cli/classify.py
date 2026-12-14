@@ -7,11 +7,11 @@ model the register has and checked against the catalogues before anything is wri
 
 What it reports is what changed: the construct it chose and whether that construct can be
 run by this version, the objective and its keep rule, the constraints every card will be
-judged by, and whether a strategy stub was rendered. A stub is rendered only when the
-hypothesis's `strategy.py` is still one kanso wrote, so the line is a fact about the file
-rather than a promise about it. The `next` line names what to run next: `research begin` for
-a construct this build runs, `forecast baseline` for a forecast, whose runner this build does
-not ship, and `ext show` for any other construct it cannot run.
+judged by, and the `strategy.py` a stub is rendered into — only while that file is still one
+kanso wrote, as its `program.md` is swapped for the protocol the hypothesis is researched by
+only while it is still kanso's rendering of the other (`kanso.classify.classify`). The `next`
+line names what to run next: `research begin` for a construct this build runs, a forecast
+among them, and `ext show` for any construct it cannot run.
 
 An objective the file already named is reported either way: kept, because the construct
 chosen is measured in its mode, or replaced — the `replaced` line names it and says why, and

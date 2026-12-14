@@ -48,11 +48,12 @@ from kanso.data.catalog import open_catalog
 from kanso.data.closures import Calendar, calendar_of
 from kanso.data.instruments import run_definitions
 from kanso.errors import PreconditionError
-from kanso.forecast import baseline, runner
+from kanso.forecast import baseline, naive, runner
 from kanso.forecast import panel as panels
 from kanso.forecast import reference as references
 from kanso.forecast.panel import BUILDER, Panel
 from kanso.forecast.reference import Reference
+from kanso.forecast.targets import digest as target_digest
 from kanso.forecast.targets import resolve
 from kanso.research.passages import BEGUN
 from kanso.schemas import ForecastDigest, ForecastHorizon, Hypothesis, RunRecord
@@ -148,11 +149,15 @@ def of_run(
     ws: Workspace, store: StateStore, run: RunRecord, hyp: Hypothesis, folds: int
 ) -> Forecasting:
     """The panel and reference of `run`, from this process where it built them, else built
-    again from the catalog and checked against the reference the run stored.
+    again from the catalog and checked against the reference the run stored. Kept in this
+    process for the cards to come only while the run is open: an ended run has none, and the
+    setup of one — an exploration's after its stall — leaves nothing behind.
 
-    Refused where the run recorded no reference, where `[research] folds` is no longer the
-    count its reference was struck on, and where the panel built now is not the one the stored
-    reference was struck on."""
+    Refused where the run recorded no reference; where `[research] folds` is no longer the
+    count its reference was struck on; where the installed kanso computes the target, or
+    offers its naive members, otherwise than the kanso that struck the reference, so a card
+    answered now would be checked against arithmetic it was not scored by; and where the panel
+    built now is not the one the stored reference was struck on."""
     key = (run.run_id, run.snapshot_id, inputs(hyp, folds))
     found = _BUILT.get(key)
     if found is not None:
@@ -174,6 +179,16 @@ def of_run(
         )
     instruments = run_definitions(ws, hyp.universe, hyp.windows.research.start)
     assert hyp.forecast is not None  # a forecast's construct is classified onto its block alone
+    target = resolve(hyp.forecast)
+    if reference.target != target_digest(target) or tuple(reference.naives) != naive.offered(
+        target
+    ):
+        raise PreconditionError(
+            f"the run {run.tag} of {run.hyp_id} was begun under another kanso's forecast "
+            "arithmetic: the target or the naive members the library offers it have moved "
+            "since its reference was struck, and a card is scored against the reference alone",
+            remedy=f"end it with `kanso research end {run.hyp_id}` and begin another",
+        )
     warmup = hyp.warmup.sessions if hyp.warmup is not None else 0
     panel = panels.build(
         open_catalog(ws),
@@ -193,7 +208,8 @@ def of_run(
     calendar = calendar_of(instruments[hyp.forecast.target.instrument])
     assert calendar is not None  # the run's begin refused a market without one
     made = Forecasting(panel, reference, sha, calendar_digest(calendar))
-    _BUILT[key] = made
+    if run.ended_at is None:
+        _BUILT[key] = made
     return made
 
 

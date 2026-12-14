@@ -586,6 +586,7 @@ def test_a_stall_that_wrote_nothing_reports_no_earlier_stall_as_its_own(
         "parked": False,
         "stalls_on_best": None,
         "ready": None,
+        "unjudged": None,
     }, "returned nowhere, so nothing parked and no spell counted; no forecast, so no `ready`"
     assert second["certificate"] is None
 

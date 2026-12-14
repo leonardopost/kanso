@@ -747,7 +747,9 @@ whose skill is within the noise floor of that card's, is redundant.
 **A run is its panel and its reference.** A lane that did not begin the run builds the panel
 again from the catalog and cards on it only where its sha is the one the run's reference was
 struck on, refusing (exit 2, remedy `kanso research end ID`) a catalog that has moved under the
-run, and a run whose `[research] folds` moved since it began. A forecast card's digest says
+run, a run whose `[research] folds` moved since it began, and a kanso whose target arithmetic or
+naive library moved since the reference was struck. A process keeps the panel only while the
+run is open. A forecast card's digest says
 what it answered (Card, above), and its measurement is its answers beside the reference's sha,
 so `kanso forecast show ID --series` prints every scored origin's answer, outcome and bar.
 
@@ -760,9 +762,14 @@ probability's carries `forecast_calibration` among its card gates (`docs/constru
 
 **No forecast is certified at a stall, nor in this version.** A forecast's stall judges its
 research gates on research data — `deflated_skill` first — and starts no certification child
-however they fall: spared where one refuses the best, recorded `ready` where none does. Its
-certification window is read by nothing in this version: `kanso cert run` refuses a forecast
-card, and no reference struck on a certification window is stored.
+however they fall: spared where one refuses the best; recorded `ready` only where the lane read
+the best card's measurement, a gate judged it and none refused it; and otherwise recorded
+neither, its `unjudged` saying why — the card measured under other `[research]` settings or
+another criteria version, which a trading stall's child would have run again, no measurement
+kept, or every reading skipped. `research_plateau` re-runs the forecaster, so a stall leaves it
+to the forecaster's certification and records why. Its certification window is read by
+nothing in this version: `kanso cert run` refuses a forecast card, and no reference struck on a
+certification window is stored.
 
 **What it does not do.** The panel holds bars and declared signals, and no quote, print or
 book. Its slots are the regular session's: no pre- or post-market point is a forecaster's. And
@@ -940,9 +947,10 @@ out of the catalog and hands the points to the child, which starts in a new
 session under an environment allow-list. A card therefore has no route to data outside its
 window even if its code went looking for one. The parent supervises wall time and resident
 memory and kills the process group on breach. The wall-time budget is three times the wall
-of the run's first card that traded and never under 60 s, and a card killed for it is a
-`crash`. The baseline is the strategy the run starts from, and the first card of the run. A
-hypothesis's first run starts from the workspace's `strategy.py`, and when that is the stub
+of the run's first card that acted — traded, or answered a forecast's scored origins — and
+never under 60 s, and a card killed for it is a `crash`. The baseline is the strategy the run
+starts from, and the first card of the run. A hypothesis's first run starts from the
+workspace's `strategy.py`, and when that is the stub
 kanso renders, as in the demo, the baseline trades nothing: the budget is three times its
 wall (the `budget` `research begin` prints) until a card trades, and that card strikes it
 from its own. Struck once from a baseline that traded nothing, a card that traded spent the
@@ -1332,7 +1340,7 @@ the spread a deflation gate reads and the coverage move exactly as they would ha
 `redundant`, because the book it repeats is stored with its number, and a `keep` where it
 beats the run's best. It records the wall of the lookup and no memory, appends a
 `same_program` event naming the card whose run it was and the seconds that card's backtest
-took, and, as the run's first card that traded, strikes the card budget from that backtest's
+took, and, as the run's first card that acted, strikes the card budget from that backtest's
 wall, as its replay would have.
 
 The rule is built to fail one way. Two files with one fingerprint compile to the same
@@ -1359,7 +1367,10 @@ to a result had earned its earlier card's metric to the bit. Renaming function-l
 variables as well would have added about a tenth of a percent of wall for a scope analysis
 whose every slip is a false match. The other redundant cards are other programs, and nothing
 short of their replay says so: matched on the first quarter of the window alone, books flag 34
-of 84 soxmr keeps and 10 of 66 scalp keeps as repeats.
+of 84 soxmr keeps and 10 of 66 scalp keeps as repeats. A forecaster's program is its bytes,
+not its fingerprint: its card's seed is struck from the snapshot and the digest of its bytes
+(`kanso.forecast.runner.seed_of`) and handed to it as `history.seed`, so two forecasters that
+differ in a comment draw different numbers, and only the same bytes are judged on a stored run.
 
 The search driven by a model has a **phase**, and the phase is a rule rather than a mood.
 Misses since the last keep set it: for the first `[research] local_cards` the proposer is
@@ -1614,11 +1625,11 @@ It is recorded on each card and on every certificate, because it is the size of 
 that found the result, and no card may be dropped from a number that is part of a filename.
 
 The deflation gates price the result by that search, from a narrower set: a **candidate**
-is a card that ran to a result and traded, of the hypothesis or of any it derives from, and a
-**trial** is a candidate scored under the objective being deflated — the one the hypothesis
-file each card's run pinned names. A crash produced no metric to compare and a card that
-placed no order did not trade the hypothesis, so neither is a candidate the selection could
-have kept. A deflation prices the result as the best of as many draws as there are
+is a card that ran to a result and acted — traded, or answered a forecast's scored origins — of
+the hypothesis or of any it derives from, and a **trial** is a candidate scored under the
+objective being deflated — the one the hypothesis file each card's run pinned names. A crash
+produced no metric to compare and a card that placed no order and answered no forecast did not
+act on the hypothesis, so neither is a candidate the selection could have kept. A deflation prices the result as the best of as many draws as there are
 candidates, under every objective, and reads what a draw with no edge does from the trials
 alone — resampled from the series the store kept of them where it kept any, and otherwise from
 their spread (*The certificate*, below): a series or a spread taken across a per-trade edge

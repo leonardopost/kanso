@@ -28,8 +28,11 @@ import pytest
 
 from kanso.certify import certificate, run
 from kanso.certify.run import (
+    LEFT_AT_FORECAST_STALL,
     LEFT_TO_CHILD,
+    NOTHING_JUDGED,
     RESEARCH_FAILED,
+    SKIP_REASON,
     Precheck,
     certify,
     certify_at_stall,
@@ -197,7 +200,8 @@ def test_the_lane_leaves_the_research_plateau_to_the_child(
     assert (plateau.skipped, plateau.passed, plateau.evidence) == (LEFT_TO_CHILD, True, {})
     assert read_of(checked, "walk_forward_consistency").skipped is None
     assert not checked.spared
-    assert len(LEFT_TO_CHILD) <= 200 and len(RESEARCH_FAILED) <= 200
+    assert len(LEFT_TO_CHILD) <= SKIP_REASON and len(RESEARCH_FAILED) <= SKIP_REASON
+    assert len(LEFT_AT_FORECAST_STALL) <= SKIP_REASON and len(NOTHING_JUDGED) <= SKIP_REASON
 
 
 def test_the_lane_spares_a_best_whose_folds_do_not_recur_without_reading_any_window(

@@ -1424,9 +1424,12 @@ from its defaults. `kanso hyp new ID --forecast` writes the forecaster stub — 
 mean of the naive members the target admits, a combination that may score above the strongest
 of them or below it, since an average of forecasts can beat its best member — and renders
 `program.md` from the forecast protocol (`program_forecast.md`), which says what is scored, what
-`history` holds and what a card may not do; a file scaffolded without the flag and given a
-`forecast` block keeps the trading protocol and the sleeve stub, and its `program.md` and
-`strategy.py` are yours to replace before `research begin`.
+`history` holds and what a card may not do. A file scaffolded without the flag and given a
+`forecast` block is put right by `kanso hyp classify`: it writes the forecaster stub over a
+`strategy.py` that is still a stub kanso rendered, and the forecast protocol over a
+`program.md` that is still the trading protocol word for word as `hyp new` rendered it, on the
+day it rendered it — and the other way round for a file scaffolded with the flag whose block was
+dropped. Either file written or edited since is yours, and classification leaves it alone.
 
 `costs` is optional, with one case the scaffold's comment names: a hypothesis whose
 `data_requirements` do not include `quote` has no quotes to take a spread from, so it must

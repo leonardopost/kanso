@@ -1022,8 +1022,9 @@ def test_a_sha_that_names_no_card_of_this_hypothesis_is_refused(
     a_card(ws, store, REVERTING)
     write_plan(ws)
 
-    with pytest.raises(ValidationError, match=message):
+    with pytest.raises(ValidationError, match=message) as refused:
         certify(ws, store, HYP_ID, sha=sha)
+    assert refused.value.remedy == f"cut -f1 hypotheses/{HYP_ID}/results.tsv"
 
 
 def test_an_ambiguous_prefix_is_refused_rather_than_resolved(

@@ -32,7 +32,7 @@ import typer
 from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.criteria.run import ForecastRun
-from kanso.errors import PreconditionError, ValidationError
+from kanso.errors import PreconditionError
 from kanso.forecast.baseline import Baseline, research
 from kanso.research import records
 from kanso.schemas import Card, ForecastDigest
@@ -162,7 +162,7 @@ def _days(days: tuple[Any, ...]) -> str:
 def _show(ws: Workspace, hyp_id: str, sha: str | None, *, series: bool) -> Report:
     with store(ws) as opened:
         cards = records.cards_of(opened, hyp_id)
-        subject = _subject(opened, hyp_id, sha, cards)
+        subject = _subject(opened, hyp_id, sha)
         answered = [
             card
             for card in cards
@@ -210,29 +210,18 @@ def _show(ws: Workspace, hyp_id: str, sha: str | None, *, series: bool) -> Repor
     return Report(data=data, lines=tuple(lines))
 
 
-def _subject(opened: StateStore, hyp_id: str, prefix: str | None, cards: list[Card]) -> str:
-    """The bytes `--sha` names among the hypothesis's cards, or its best without one."""
-    if prefix is None:
-        best, _ = records.best_of(opened, hyp_id)
-        if best is None:
-            raise PreconditionError(
-                f"{hyp_id} has no card kept, so there is no `best` to show",
-                remedy=f"`kanso research show {hyp_id} --json` lists its cards: pass one's sha "
-                "with --sha",
-            )
-        return best
-    known = sorted({card.strategy_sha for card in cards if card.strategy_sha.startswith(prefix)})
-    if len(known) == 1:
-        return known[0]
-    if not known:
-        raise ValidationError(
-            f"--sha {prefix!r} names no card of {hyp_id}",
-            remedy=f"`kanso research show {hyp_id} --json` lists what it has",
+def _subject(opened: StateStore, hyp_id: str, prefix: str | None) -> str:
+    """The bytes `--sha` names among the hypothesis's cards (`records.card_sha`), or its best
+    without one."""
+    if prefix is not None:
+        return records.card_sha(opened, hyp_id, prefix)
+    best, _ = records.best_of(opened, hyp_id)
+    if best is None:
+        raise PreconditionError(
+            f"{hyp_id} has no card kept, so there is no `best` to show",
+            remedy=f"kanso research run {hyp_id}",
         )
-    raise ValidationError(
-        f"--sha {prefix!r} is ambiguous: it names {', '.join(sha[:12] for sha in known)}",
-        remedy="pass more characters of the sha",
-    )
+    return best
 
 
 def _series(hyp_id: str, card: Card, measured: records.Measurement | None) -> list[dict[str, Any]]:

@@ -18,15 +18,15 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from kanso import hyp, replay
+from kanso import hyp, replay, rerun
 from kanso.certify import certificate, child
 from kanso.certify import run as run_module
 from kanso.errors import Exit, PreconditionError, ValidationError
 from kanso.forecast import panel as panels
-from kanso.forecast import records as forecast_records
-from kanso.research import forecasting, loop, records, scheduler
+from kanso.research import driver, forecasting, loop, records, scheduler
 from kanso.research.loop import RedundantError
 from kanso.research.passages import BEGUN
+from kanso.schemas import GateResult
 from kanso.state import StateStore
 from kanso.workspace import Workspace, find
 from tests.cli import mocked
@@ -136,15 +136,29 @@ def test_a_forecast_lane_begins_keeps_discards_refuses_a_repeat_and_crashes(
     assert (kept.status, kept.n_forecasts) == ("keep", scored)
     assert kept.metric == pytest.approx(0.0, abs=1e-12)
 
-    with pytest.raises(RedundantError, match="held the same book as"):
+    with pytest.raises(RedundantError, match="answered as") as repeated:
         card(ws, store, RESPELT, "the baseline, spelt again")
+    assert f"at {scored} of the {scored} scored origins they share (100%)" in str(repeated.value)
+    assert repeated.value.remedy is not None
+    assert "change what the forecaster reads" in repeated.value.remedy
     crashed = card(ws, store, OUT_OF_DOMAIN, "a negative variance")
     discarded = card(ws, store, REACHING, "reach for os")
+    for each, scored_there in ((kept, scored), (crashed, 0), (discarded, 0)):
+        row = store.connection.execute(
+            "SELECT strategy_sha, status, metric, metric_se, description, n_trades,"
+            " n_forecasts, venue_model, digest, gate_results FROM cards WHERE strategy_sha = ?",
+            (each.strategy_sha,),
+        ).fetchone()
+        shown = driver._summary(row)
+        assert shown["n_forecasts"] == scored_there and "n_trades" not in shown, shown
 
     cards = records.cards_of(store, FORECAST_ID)
     assert [c.status for c in cards] == ["keep", "keep", "redundant", "crash", "discard"]
     assert [c.n_forecasts for c in cards] == [scored, scored, scored, 0, 0]
-    assert crashed.crash_tail is not None and "origin" in crashed.crash_tail
+    first = reference.days[int(np.flatnonzero(reference.scored)[0])]
+    assert crashed.crash_tail is not None
+    assert f"answered -1.0 at {first} for 1 session(s) ahead" in crashed.crash_tail
+    assert "inside the qlike loss's domain" in crashed.crash_tail
     assert not discarded.gate_results[0].passed
     assert stored == [begun[forecasting.REFERENCE]], "no card stores a reference"
     for each in cards[:3]:
@@ -206,6 +220,93 @@ def test_a_resumed_run_builds_its_panel_again_and_refuses_one_the_catalog_moved(
     assert refused.value.remedy is not None and "research end" in refused.value.remedy
 
 
+def test_a_resumed_run_refuses_a_kanso_whose_forecast_arithmetic_moved(
+    lane: tuple[Workspace, StateStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lane building a begun run's panel again under a kanso whose naive library offers the
+    target other members, or whose target arithmetic moved, refuses the card with the command
+    that ends the run, rather than scoring it against a reference this kanso did not strike."""
+    ws, store = lane
+    run = loop.begin(ws, store, FORECAST_ID)
+    offered = forecasting.naive.offered
+    monkeypatch.setattr(forecasting.naive, "offered", lambda target: offered(target)[1:])
+    forecasting.forget(run.run_id)
+    with pytest.raises(PreconditionError, match="another kanso's forecast arithmetic") as moved:
+        card(ws, store, RESPELT, "under another naive library")
+    assert moved.value.remedy == (
+        f"end it with `kanso research end {FORECAST_ID}` and begin another"
+    )
+    monkeypatch.setattr(forecasting.naive, "offered", offered)
+    monkeypatch.setattr(forecasting, "target_digest", lambda target: "0" * 64)
+    with pytest.raises(PreconditionError, match="another kanso's forecast arithmetic"):
+        card(ws, store, RESPELT, "under another target arithmetic")
+    assert not [key for key in forecasting._BUILT if key[0] == run.run_id]
+
+
+def test_the_setup_of_an_ended_run_keeps_no_panel_in_the_process(
+    lane: tuple[Workspace, StateStore],
+) -> None:
+    """An exploration reads the setup of its parent's ended run after a stall; the panel it
+    builds for it is not kept, since nothing will forget a run that has already ended."""
+    ws, store = lane
+    run = loop.begin(ws, store, FORECAST_ID)
+    loop.end(ws, store, FORECAST_ID)
+    assert not [key for key in forecasting._BUILT if key[0] == run.run_id]
+    [ended] = [each for each in records.runs_of(store, FORECAST_ID) if each.run_id == run.run_id]
+    assert ended.ended_at is not None
+
+    setup = loop.setup_of(ws, store, ended)
+
+    assert setup.forecasting is not None
+    assert not [key for key in forecasting._BUILT if key[0] == run.run_id]
+
+
+def noisy(name: str, comment: str = "") -> bytes:
+    """A forecaster answering the naive member `name` times noise drawn from `history.seed`,
+    which is struck from its bytes: `comment`, which compiles to nothing, draws other noise."""
+    return f'''"""Answer the naive member {name}, times noise of the card's own seed."""
+
+import numpy as np
+
+from kanso.forecast.history import History
+
+{comment}
+def forecast(history: History, state: dict, config: None) -> list[float]:
+    if "rng" not in state:
+        state["rng"] = np.random.default_rng(history.seed)
+    noise = float(np.exp(0.3 * state["rng"].standard_normal()))
+    return [float(history.naive("{name}", h)[-1]) * noise for h in history.horizons]
+'''.encode()
+
+
+def test_a_forecaster_is_judged_on_a_stored_run_only_where_its_bytes_are_the_same(
+    lane: tuple[Workspace, StateStore],
+) -> None:
+    """A forecast card's seed is struck from its bytes, so two forecasters that are one program
+    but for a comment draw different numbers: the second is run and answers as itself, never
+    judged on the first's answers. The same bytes are judged on their stored run."""
+    ws, store = lane
+    run = loop.begin(ws, store, FORECAST_ID)
+    [baseline] = records.cards_of(store, FORECAST_ID)
+    name = strongest(store, run)
+    first, second = noisy(name), noisy(name, "# a comment, which compiles to nothing\n")
+    assert rerun.fingerprint(first) == rerun.fingerprint(second) is not None
+
+    drawn = card(ws, store, first, "noise")
+    commented = card(ws, store, second, "the same noise, commented")
+
+    assert store.events(kind=loop.SAME_PROGRAM, subject=FORECAST_ID) == []
+    mine, theirs = (records.measurement_of(store, each) for each in (commented, drawn))
+    assert mine is not None and mine.forecast is not None
+    assert theirs is not None and theirs.forecast is not None
+    assert not np.array_equal(mine.forecast.run.forecasts, theirs.forecast.run.forecasts)
+    assert commented.metric != drawn.metric
+    with pytest.raises(RedundantError):
+        card(ws, store, CONSTANT, "the baseline's bytes again")
+    [reused] = store.events(kind=loop.SAME_PROGRAM, subject=FORECAST_ID)
+    assert reused.detail["like"] == baseline.sha7
+
+
 def test_a_forecast_card_prints_its_origins_and_its_digest(
     lane: tuple[Workspace, StateStore],
 ) -> None:
@@ -232,6 +333,12 @@ def test_a_forecast_card_prints_its_origins_and_its_digest(
     assert found["digest"]["scored"] == scored == len(found["series"])
     first = found["series"][0]
     assert first["f"] == pytest.approx(first["bar"])
+    (directory / "strategy.py").write_bytes(OUT_OF_DOMAIN)
+    crashed = at(runner, ws.root, "research", "card", FORECAST_ID, "--desc", "below nought")
+    assert crashed.exit_code == Exit.OK, crashed.stdout
+    said = crashed.stdout.splitlines()
+    assert said[0].split()[3] == "crash"
+    assert said[1].endswith("· 0 forecast origin(s)"), said
 
 
 BLEND = b'''"""Answer the mean of the two longest trailing means of the variance."""
@@ -292,16 +399,94 @@ def test_a_forecast_s_stall_judges_its_research_gates_and_reads_no_window(
     stall = scheduler.on_stall(ws, store, FORECAST_ID)
 
     assert stall.certifiable is False and stall.verdict is None
-    assert stall.ready is not searched
+    assert (stall.ready, stall.unjudged) == (not searched, None)
     assert stall.precheck is not None
+    gates = {reading["gate"]: reading for reading in stall.precheck["gates"]}
     if searched:
         assert stall.precheck["gate"] == "deflated_skill" and stall.precheck["pass"] is False
         assert stall.precheck["evidence"]["trials"] == 2
+    else:
+        assert gates["walk_forward_consistency"]["judged"] is True
+        assert gates["research_plateau"]["reason"] == run_module.LEFT_AT_FORECAST_STALL
     reference = records.reference_of(store, str(forecasting.reference_sha(store, run)))
     assert all(window == reference.window for window in windows)
     recorded = store.events(kind=scheduler.STALLED, subject=FORECAST_ID)[-1].detail
     assert recorded["ready"] is not searched and recorded["certifiable"] is False
+    assert recorded["unjudged"] is None
+    assert stall.payload()["ready"] is not searched
+    last = scheduler.last_stall(store, FORECAST_ID)
+    assert last is not None and (last["ready"], last["unjudged"]) == (not searched, None)
     assert certificate.latest(store, FORECAST_ID) is None
+
+
+def test_a_forecast_s_stall_that_judged_nothing_is_not_ready_and_says_why(
+    lane: tuple[Workspace, StateStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A best measured under another criteria version is no reading of the arithmetic its
+    gates judge by: a trading stall's certification child would run it again, and a forecast's
+    stall runs nothing, so it is recorded neither ready nor spared, its `unjudged` saying why —
+    in the stall, its `stalled` event, the payload `research run --json` prints and
+    `last_stall`."""
+    ws, store = lane
+    seed = ws.root / "hypotheses" / FORECAST_ID / "strategy.py"
+    seed.write_bytes(CONSTANT)
+    loop.begin(ws, store, FORECAST_ID)
+    kept = card(ws, store, BLEND, "average the two longest means")
+    assert kept.status == "keep" and kept.metric > 0
+    mocked.scripted(ws.root, certify_plan=[deflated(0.999)])
+    installed = run_module.criteria_version
+    monkeypatch.setattr(run_module, "criteria_version", lambda: f"{installed()}-moved")
+
+    def started(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("a forecast's stall started a certification child")
+
+    monkeypatch.setattr(child, "certify_in_child", started)
+
+    stall = scheduler.on_stall(ws, store, FORECAST_ID)
+
+    assert stall.certifiable is False and stall.ready is None
+    assert stall.unjudged is not None
+    assert f"was measured under criteria_version {installed()}" in stall.unjudged
+    assert stall.precheck is not None and stall.precheck["judged"] is False
+    recorded = store.events(kind=scheduler.STALLED, subject=FORECAST_ID)[-1].detail
+    assert (recorded["ready"], recorded["unjudged"]) == (None, stall.unjudged)
+    assert (stall.payload()["ready"], stall.payload()["unjudged"]) == (None, stall.unjudged)
+    last = scheduler.last_stall(store, FORECAST_ID)
+    assert last is not None and (last["ready"], last["unjudged"]) == (None, stall.unjudged)
+
+
+@pytest.mark.parametrize(
+    ("readings", "ready", "unjudged"),
+    [
+        ([{"id": "walk_forward_consistency", "pass": True, "evidence": {}}], True, None),
+        ([{"id": "walk_forward_consistency", "pass": False, "evidence": {}}], False, None),
+        (
+            [{"id": "research_plateau", "pass": True, "evidence": {}, "skipped": "left"}],
+            None,
+            run_module.NOTHING_JUDGED,
+        ),
+        ([], None, run_module.NOTHING_JUDGED),
+    ],
+    ids=["judged and passed", "refused", "every reading skipped", "nothing read"],
+)
+def test_a_precheck_is_ready_only_where_a_gate_judged_what_the_lane_read(
+    readings: list[dict[str, Any]], ready: bool | None, unjudged: str | None
+) -> None:
+    """`ready` is what a forecast's stall records: true only where some reading judged the card
+    the lane read and none refused it."""
+    made = run_module.Precheck(
+        [GateResult.model_validate(reading) for reading in readings], measured=False
+    )
+    assert (made.ready, made.unjudged) == (ready, unjudged)
+    unread = run_module.Precheck(
+        [GateResult.model_validate(reading) for reading in readings],
+        measured=False,
+        unread="measured under other settings",
+    )
+    assert unread.ready is (False if ready is False else None)
+    assert unread.unjudged == (None if ready is False else "measured under other settings")
+    told = run_module.Precheck(measured=False, reason="planning raised")
+    assert (told.ready, told.unjudged) == (None, "planning raised")
 
 
 def test_cert_run_refuses_a_forecast_card_and_reads_no_window(
@@ -331,8 +516,9 @@ def test_forecast_show_prints_a_card_s_digest_and_refuses_what_answered_nothing(
     lane: tuple[Workspace, StateStore], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`forecast show` reads the best without `--sha` and a card's bytes with it; it refuses a
-    hypothesis with nothing kept, a sha that names no card or more than one, bytes no card
-    answered, and a series no measurement holds."""
+    hypothesis with nothing kept, a sha that is no prefix or names no card — as every command
+    taking `--sha` resolves one, each refusal's remedy a command that lists the cards — bytes no
+    card answered, and a series no measurement holds."""
     ws, store = lane
     runner = CliRunner()
 
@@ -342,6 +528,7 @@ def test_forecast_show_prints_a_card_s_digest_and_refuses_what_answered_nothing(
         payload(nothing)["error"]
         == f"{FORECAST_ID} has no card kept, so there is no `best` to show"
     )
+    assert payload(nothing)["remedy"] == f"kanso research run {FORECAST_ID}"
 
     loop.begin(ws, store, FORECAST_ID)
     crashed = card(ws, store, OUT_OF_DOMAIN, "a negative variance")
@@ -355,11 +542,16 @@ def test_forecast_show_prints_a_card_s_digest_and_refuses_what_answered_nothing(
     assert any(line.startswith("h 1") for line in lines)
     assert any(line.startswith("folds") for line in lines)
     unknown = at(runner, ws.root, "forecast", "show", FORECAST_ID, "--sha", "0" * 12, "--json")
+    listed = f"cut -f1 hypotheses/{FORECAST_ID}/results.tsv"
     assert unknown.exit_code == Exit.VALIDATION
-    assert "names no card" in payload(unknown)["error"]
-    both = at(runner, ws.root, "forecast", "show", FORECAST_ID, "--sha", "", "--json")
-    assert both.exit_code == Exit.VALIDATION
-    assert "is ambiguous" in payload(both)["error"]
+    assert f"no card of {FORECAST_ID} starts with" in payload(unknown)["error"]
+    assert payload(unknown)["remedy"] == listed
+    blank = at(runner, ws.root, "forecast", "show", FORECAST_ID, "--sha", "", "--json")
+    assert blank.exit_code == Exit.VALIDATION
+    assert "is not a strategy sha" in payload(blank)["error"]
+    assert payload(blank)["remedy"] == listed
+    sha7s = (ws.root / "hypotheses" / FORECAST_ID / "results.tsv").read_text().splitlines()
+    assert {row.split("\t")[0] for row in sha7s[1:]} == {baseline.sha7, crashed.sha7}
     unanswered = at(
         runner, ws.root, "forecast", "show", FORECAST_ID, "--sha", crashed.sha7, "--json"
     )
@@ -416,16 +608,30 @@ AVERAGED = (
 """`BLEND`'s answers, in one line."""
 
 
-@pytest.mark.parametrize("ready", [False, True], ids=["spared", "ready"])
+PASSED = GateResult.model_validate({"id": "deflated_skill", "pass": True, "evidence": {}})
+"""A correction's reading that judged the best and passed it."""
+
+
+@pytest.mark.parametrize(
+    ("judged", "said"),
+    [
+        (None, "spared · deflated_skill"),
+        (run_module.Precheck([PASSED], measured=False), "ready ·"),
+        (run_module.Precheck(measured=False, reason="none read"), "unjudged · none read;"),
+    ],
+    ids=["spared", "ready", "unjudged"],
+)
 def test_research_run_drives_a_forecast_to_its_stall_and_says_what_it_decided(
     lane: tuple[Workspace, StateStore],
     monkeypatch: pytest.MonkeyPatch,
     recorded: Recorder,
-    ready: bool,
+    judged: run_module.Precheck | None,
+    said: str,
 ) -> None:
     """The driver proposes on a forecaster's own texts and facts — the bar's losses among them
     — a keep and then a worse forecaster; the non-keep is a stall, which `run` reports spared by
-    the search correction, or ready where no research gate refuses the best."""
+    the search correction, ready where a research gate judged the best and none refused it, and
+    unjudged, with why, where none judged it — never ready."""
     ws, store = lane
     runner = CliRunner()
     mocked.scripted(
@@ -437,21 +643,22 @@ def test_research_run_drives_a_forecast_to_its_stall_and_says_what_it_decided(
         certify_plan=[deflated(0.9)],
     )
     mocked.tuned(ws.root, stall_k=1)
-    if ready:
-        monkeypatch.setattr(
-            run_module,
-            "precheck_at_stall",
-            lambda *_a, **_k: run_module.Precheck(measured=False, reason="none read"),
-        )
+    if judged is not None:
+        monkeypatch.setattr(run_module, "precheck_at_stall", lambda *_a, **_k: judged)
 
     ran = at(runner, ws.root, "research", "run", FORECAST_ID)
 
     assert ran.exit_code == Exit.OK, ran.stdout
-    said = [line.split(None, 1) for line in ran.stdout.splitlines()]
-    [certification] = [rest for key, *rest in said if key == "certification"]
-    assert certification[0].startswith("ready ·" if ready else "spared · deflated_skill")
+    lines = [line.split(None, 1) for line in ran.stdout.splitlines()]
+    [certification] = [rest for key, *rest in lines if key == "certification"]
+    assert certification[0].startswith(said)
+    ready = None if judged is None else judged.ready
     stalled = store.events(kind=scheduler.STALLED, subject=FORECAST_ID)[-1].detail
-    assert (stalled["ready"], stalled["certifiable"]) == (ready, False)
+    assert (stalled["ready"], stalled["certifiable"]) == (
+        False if judged is None else ready,
+        False,
+    )
+    assert stalled["unjudged"] == (None if judged is None else judged.unjudged)
     statuses = [card.status for card in records.cards_of(store, FORECAST_ID)]
     assert statuses == ["keep", "keep", "discard"]
     calls = recorded.of("propose")
@@ -460,11 +667,28 @@ def test_research_run_drives_a_forecast_to_its_stall_and_says_what_it_decided(
     assert all("n_forecasts" in call.user for call in calls[1:])
 
 
+@pytest.mark.parametrize(
+    "moved",
+    [
+        "reference",
+        "calendar",
+        "panel",
+        "folds",
+        "block",
+        "builder",
+        "numpy",
+        "python",
+        "system",
+        "machine",
+    ],
+)
 def test_a_forecast_card_is_measured_under_its_reference_panel_and_platform(
-    lane: tuple[Workspace, StateStore],
+    lane: tuple[Workspace, StateStore], monkeypatch: pytest.MonkeyPatch, moved: str
 ) -> None:
-    """A forecast's setup reads the run's panel and reference and charges nothing: its digest
-    moves with the reference, the panel, the calendar and the folds, and has no venue model."""
+    """A forecast's setup reads the run's panel and reference and charges nothing: its reading
+    moves with each thing a forecast card's number depends on beyond the run's pins — the
+    reference, the calendar, the panel and its builder, the folds, the forecast block, and the
+    numpy, Python and platform it is answered and scored on — and has no venue model."""
     ws, store = lane
     run = loop.begin(ws, store, FORECAST_ID)
     setup = loop.setup_of(ws, store, run)
@@ -472,13 +696,29 @@ def test_a_forecast_card_is_measured_under_its_reference_panel_and_platform(
     assert setup.venue_model is None and setup.forecasting is not None
     held = setup.forecasting
     assert held.sha == forecasting.reference_sha(store, run)
-    for moved in (
-        replace(held, sha="0" * 64),
-        replace(held, calendar="another"),
-        replace(held, panel=replace(held.panel, sha="0" * 64)),
-    ):
-        assert replace(setup, forecasting=moved).measured_under != setup.measured_under
-    assert replace(setup, folds=setup.folds + 1).measured_under != setup.measured_under
+    before = setup.measured_under
+    changed = setup
+    if moved == "reference":
+        changed = replace(setup, forecasting=replace(held, sha="0" * 64))
+    elif moved == "calendar":
+        changed = replace(setup, forecasting=replace(held, calendar="another"))
+    elif moved == "panel":
+        changed = replace(setup, forecasting=replace(held, panel=replace(held.panel, sha="0" * 64)))
+    elif moved == "folds":
+        changed = replace(setup, folds=setup.folds + 1)
+    elif moved == "block":
+        block = setup.hyp.forecast
+        assert block is not None
+        deeper = block.model_copy(update={"horizons": [*block.horizons, 2]})
+        changed = replace(setup, hyp=setup.hyp.model_copy(update={"forecast": deeper}))
+    elif moved == "builder":
+        monkeypatch.setattr(forecasting, "BUILDER", "another builder")
+    elif moved == "numpy":
+        monkeypatch.setattr(forecasting.np, "__version__", "0.0.0")
+    else:
+        named = "python_version" if moved == "python" else moved
+        monkeypatch.setattr(forecasting.platform, named, lambda: "another")
+    assert changed.measured_under != before
 
 
 def test_a_forecast_s_measurement_reads_whole_pairs_with_forecasts_and_folds_its_atoms(
@@ -520,30 +760,18 @@ def test_a_forecast_s_measurement_reads_whole_pairs_with_forecasts_and_folds_its
     records._REFERENCES.clear()
 
 
-def test_series_aligns_a_forecast_s_answers_and_refuses_two_readings_of_its_outcomes(
+def test_a_search_reads_only_the_cards_answered_against_its_subject_s_reference(
     lane: tuple[Workspace, StateStore],
 ) -> None:
-    """`series` lays every forecaster a card answered side by side at the scored origins, beside
-    the outcomes and every naive's forecasts; it refuses a hypothesis no card answered, and one
-    whose runs struck references that disagree on what was forecast."""
+    """A forecast's search series holds the cards answered against the reference its subject was
+    scored against: a run begun on another window struck another, and a card of the first run
+    is off its grid, as are folds its reference was not struck on."""
     ws, store = lane
-    with pytest.raises(PreconditionError, match="nothing to align"):
-        forecast_records.series(store, FORECAST_ID)
     run = loop.begin(ws, store, FORECAST_ID)
     name = strongest(store, run)
     kept = card(ws, store, follower(name), "answer the strongest naive")
     crashed = card(ws, store, OUT_OF_DOMAIN, "a variance below nought")
     assert crashed.status == "crash" and crashed.n_forecasts == 0
-    [baseline, _, _] = records.cards_of(store, FORECAST_ID)
-
-    found = forecast_records.series(store, FORECAST_ID)
-
-    reference = records.reference_of(store, str(forecasting.reference_sha(store, run)))
-    assert set(found.answers) == {baseline.strategy_sha, kept.strategy_sha}
-    assert len(found.days) == kept.n_forecasts and found.horizons == reference.horizons
-    assert found.strongest == reference.strongest == (name,)
-    assert np.array_equal(found.answers[kept.strategy_sha], found.naives[name])
-    assert found.y.shape == (len(found.days), 1)
     loop.end(ws, store, FORECAST_ID)
     runner = CliRunner()
     shorter = {"start": "2023-01-03", "end": "2023-06-30"}
@@ -551,9 +779,6 @@ def test_series_aligns_a_forecast_s_answers_and_refuses_two_readings_of_its_outc
     mocked.scripted(ws.root, classify=[CLASSIFICATION])
     assert at(runner, ws.root, "classify", FORECAST_ID).exit_code == Exit.OK
     loop.begin(ws, store, FORECAST_ID)
-    with pytest.raises(PreconditionError, match="disagree on the sessions scored") as refused:
-        forecast_records.series(store, FORECAST_ID)
-    assert refused.value.remedy is not None and "research end" in refused.value.remedy
 
     # The second run began from the best, so its baseline is the kept bytes under the new
     # reference; the constant's only card is the first run's, struck under the other.

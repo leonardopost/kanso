@@ -437,14 +437,14 @@ def card_sha(store: StateStore, hyp_id: str, sha: str) -> str:
 
     A prefix is resolved among this hypothesis's own cards, so a prefix that is unique here is
     accepted however many other blobs the store holds, and one naming a card of another
-    hypothesis is refused.
+    hypothesis is refused. A refusal's remedy lists the hypothesis's cards by their short sha,
+    the first column of the `results.tsv` kanso renders from the store.
     """
     prefix = sha.strip().lower()
     if not prefix or not set(prefix) <= _HEX:
         raise ValidationError(
             f"sha: {sha!r} is not a strategy sha or a prefix of one",
-            remedy=f"pass the hex prefix of a card's sha, as `kanso research show {hyp_id}` "
-            "prints it",
+            remedy=f"cut -f1 hypotheses/{hyp_id}/results.tsv",
         )
     rows = store.connection.execute(
         "SELECT DISTINCT strategy_sha FROM cards WHERE hyp_id = ? AND strategy_sha >= ?"
@@ -454,7 +454,7 @@ def card_sha(store: StateStore, hyp_id: str, sha: str) -> str:
     if not rows:
         raise ValidationError(
             f"sha: no card of {hyp_id} starts with {prefix!r}",
-            remedy=f"run `kanso research show {hyp_id}` to list its cards",
+            remedy=f"cut -f1 hypotheses/{hyp_id}/results.tsv",
         )
     if len(rows) > 1:
         raise ValidationError(
@@ -654,12 +654,12 @@ def n_trials(store: StateStore, hyp_id: str) -> int:
 
 def trial_metrics(store: StateStore, hyp_id: str, objective_id: str) -> list[float]:
     """The metric of every card of this hypothesis, and of every hypothesis it derives from,
-    that ran to a result, traded, and was scored under `objective_id`.
+    that ran to a result, acted (`ACTED`), and was scored under `objective_id`.
 
     The multiple-comparisons set: one entry per candidate the selection could have kept,
     so its count and its spread describe the same search. A crash produced no metric to
-    compare and a card that placed no order did not trade the hypothesis, and neither is
-    excluded from `n_trials`, which counts cards.
+    compare and a card that placed no order and answered no forecast did not act on the
+    hypothesis, and neither is excluded from `n_trials`, which counts cards.
 
     A card scored under another objective is excluded. A hypothesis re-pinned from a
     per-trade edge to a contribution has a search in basis points per trade behind it and one
@@ -694,8 +694,7 @@ def trial_metrics(store: StateStore, hyp_id: str, objective_id: str) -> list[flo
 
 def _trial_rows(store: StateStore, hyp_id: str) -> list[sqlite3.Row]:
     """Every card of the hypothesis's family that ran to a result and acted (`ACTED`), in the
-    order
-    they were recorded: its `card_id`, `strategy_sha`, `measured_sha` and `metric`, and the
+    order they were recorded: its `card_id`, `strategy_sha`, `measured_sha` and `metric`, and the
     `hypothesis_sha` its run pinned. The one set `trial_metrics` and `trial_folds` read, so the
     trials a deflation's spread is taken over and the trials a selection is ranked among are
     the same cards."""

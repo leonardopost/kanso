@@ -13,6 +13,9 @@ caller compares content addresses rather than guessing whether the file was edit
 forecast's stub is a forecaster, which attaches to nothing, so it takes no host either; a
 hypothesis scaffolded as a forecast gets it from the start, and its `program.md` is the
 forecast protocol (`program_forecast.md`), since a forecaster answers rather than trades.
+`program` renders either protocol, and `protocol_of` says which one a `program.md` still is,
+word for word, so classification can swap an untouched protocol for the one its hypothesis
+is researched by, as it swaps a stub.
 
 Scaffolding refuses to write over an existing directory. A hypothesis is scaffolded once
 and everything after that is an edit; silently overwriting a `strategy.py` would throw
@@ -21,6 +24,7 @@ away work no other copy holds until the first card stores it.
 
 from __future__ import annotations
 
+import re
 from importlib import resources
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -59,6 +63,10 @@ FORECAST_PROGRAM: Final = "program_forecast.md"
 """The research protocol a forecast's `program.md` is rendered from."""
 
 _ID: Final = TypeAdapter(HypId)
+
+_TAG_EXAMPLE: Final = re.compile(r"\(e\.g\. `(\d{8})-1`\)")
+"""Where both protocols write the day they were rendered: the run tag they give as an
+example."""
 
 
 def hypothesis_dir(ws: Workspace, hyp_id: str) -> Path:
@@ -125,12 +133,29 @@ def scaffold(ws: Workspace, hyp_id: str, *, forecast: bool = False) -> Path:
         )
     directory.mkdir(parents=True)
     _write(directory / HYPOTHESIS_FILE, render(HYPOTHESIS_FILE, hyp_id=identity))
-    _write(
-        directory / PROGRAM_FILE,
-        render(FORECAST_PROGRAM if forecast else PROGRAM_FILE, hyp_id=identity, today=utc_today()),
-    )
+    _write(directory / PROGRAM_FILE, program(identity, utc_today(), forecast=forecast))
     _write(directory / STRATEGY_FILE, stub(identity, FORECAST if forecast else SLEEVE))
     return directory
+
+
+def program(hyp_id: str, today: str, *, forecast: bool = False) -> str:
+    """The `program.md` a hypothesis is researched by, rendered for it on `today`
+    (`yyyymmdd`): the forecast protocol for a forecast, the trading protocol for any other."""
+    return render(FORECAST_PROGRAM if forecast else PROGRAM_FILE, hyp_id=hyp_id, today=today)
+
+
+def protocol_of(text: str, hyp_id: str) -> tuple[bool, str] | None:
+    """Which protocol `text` is, word for word as `program` renders it for this hypothesis —
+    whether it is the forecast's, and the day it was rendered on — or `None` for a file that
+    is neither: one written or edited since."""
+    found = _TAG_EXAMPLE.search(text)
+    if found is None:
+        return None
+    today = found.group(1)
+    for forecast in (False, True):
+        if text == program(hyp_id, today, forecast=forecast):
+            return forecast, today
+    return None
 
 
 def render(name: str, **values: str) -> str:

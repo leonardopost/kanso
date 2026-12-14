@@ -1402,7 +1402,7 @@ def test_a_failed_edge_per_trade_withholds_the_session_score(
     summary = driver._summary(
         store.connection.execute(
             "SELECT strategy_sha, status, metric, metric_se, description, n_trades, n_forecasts,"
-            " digest, gate_results FROM cards WHERE description = ?",
+            " venue_model, digest, gate_results FROM cards WHERE description = ?",
             ("fewer trades",),
         ).fetchone()
     )

@@ -20,6 +20,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
+from kanso import hyp
 from kanso.data import catalog
 from kanso.data.closures import US_EQUITY
 from kanso.data.loader import DatasetRef
@@ -157,6 +158,46 @@ def added(runner: CliRunner, root: Path, **changes: Any) -> None:
     """Write the forecast and register it, as an operator does."""
     result = at(runner, root, "hyp", "add", write_forecast(root, **changes))
     assert result.exit_code == Exit.OK, result.stdout
+
+
+@pytest.mark.parametrize("program_md", ["as rendered", "edited", "absent"])
+def test_classify_puts_a_forecast_scaffolded_without_the_flag_right(
+    runner: CliRunner, sessions: Path, program_md: str
+) -> None:
+    """`hyp new` without `--forecast` writes the trading protocol and the sleeve stub. Once its
+    file states a forecast block, classification writes the forecaster stub and swaps the
+    protocol for the forecast's, dated as `hyp new` dated it — while the file is still the one
+    kanso rendered; one an operator has written in since, or removed, is left as it is."""
+    assert at(runner, sessions, "hyp", "new", FORECAST_ID).exit_code == Exit.OK
+    directory = sessions / "hypotheses" / FORECAST_ID
+    program = directory / "program.md"
+    rendered = program.read_text(encoding="utf-8")
+    found = hyp.protocol_of(rendered, FORECAST_ID)
+    assert found is not None and found[0] is False
+    assert rendered == hyp.program(FORECAST_ID, found[1])
+    if program_md == "edited":
+        program.write_text(rendered + "\nRead the overnight gap first.\n", encoding="utf-8")
+    if program_md == "absent":
+        program.unlink()
+    before = program.read_text(encoding="utf-8") if program.is_file() else None
+    path = directory / "hypothesis.yaml"
+    path.write_text(yaml.safe_dump(FORECAST_FILE, sort_keys=False), encoding="utf-8")
+    assert at(runner, sessions, "hyp", "add", str(path)).exit_code == Exit.OK
+    mocked.scripted(sessions, classify=[CLASSIFICATION])
+
+    classified = at(runner, sessions, "classify", FORECAST_ID)
+
+    assert classified.exit_code == Exit.OK, classified.stdout
+    assert (directory / "strategy.py").read_text() == hyp.stub(FORECAST_ID, "forecast")
+    if program_md == "absent":
+        assert not program.exists()
+        return
+    after = program.read_text(encoding="utf-8")
+    swapped = hyp.program(FORECAST_ID, found[1], forecast=True)
+    assert after == (swapped if program_md == "as rendered" else before)
+    assert hyp.protocol_of(after, FORECAST_ID) == (
+        (True, found[1]) if program_md == "as rendered" else None
+    )
 
 
 def test_a_forecast_is_added_classified_and_its_baseline_struck(

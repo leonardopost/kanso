@@ -19,11 +19,12 @@ moves the hypothesis's best only when a keep beats it.
 `[research] baseline_budget_s` with memory uncapped, and what it costs becomes what a
 card is allowed: for memory, the lane's own share floored at three times what the
 baseline actually needed; for time, three times the wall of the run's first card that
-traded (never under a minute) — the baseline's own, when the baseline traded, and three
-times the baseline's until a card has — and the run records which card struck it
-(`RunRecord.budget_sha`). A turn that runs several cards at once allows each the same: its
-clock is the card budget times the cards the turn runs, because they share the lane's
-cores, and its memory is the share divided across them, never under that floor — a width
+acted, by trading or by answering a forecast's scored origins (never under a minute) — the
+baseline's own, when the baseline acted, and three times the baseline's until a card has —
+and the run records which card struck it (`RunRecord.budget_sha`). A turn that runs several
+cards at once allows each the same: its clock is the card budget times the cards the turn
+runs, because they share the lane's cores, and its memory is the share divided across them,
+never under that floor — a width
 whose part of the share would fall under it is refused before the turn is proposed
 (`mem_cap`). A baseline that times out or raises leaves no run record at all — a
 hypothesis whose starting point cannot run has nothing to research.
@@ -73,7 +74,8 @@ signature is already stored.
 
 **A program already run is judged on its run.** Before a card's backtest, its file is read
 as a program (`rerun.fingerprint`: its syntax tree without comments, layout or bare string
-statements, and none at all for a file that names a word by which it could read its own text)
+statements, and none at all for a file that names a word by which it could read its own text;
+a forecaster's program is its bytes, since its seed is struck from them, `_program`)
 and looked up among the cards replayed under the run's pins and the card's reading by the
 runner that would replay it now (`_runner`, `records.same_program`). When one is found, the
 card is judged on that card's stored run, which is the run a replay would build again,
@@ -86,7 +88,7 @@ byte is no match, nor is a run a replay under this card's limits could have been
 given it — most often redundant, since the book it repeats is stored with its number, and a
 keep where it beats the best, as a replay would have made it. What it does not cost is the
 backtest; a `same_program` event names the card whose run it was, and it strikes the run's card
-budget, when it is the run's first card that traded, from that card's backtest. A card
+budget, when it is the run's first card that acted, from that card's backtest. A card
 replayed to a result records the runner, its program and the width of its turn
 (`records.record_runner`); the baseline is always replayed, because it calibrates the run's
 budgets on the host as it is, and is recorded the same way. The runner is the code this
@@ -1267,7 +1269,7 @@ def _record(
     struck = wall_s if reused is None else reused.single_wall_s * max(1, slots)
     if n_trades > 0 or n_forecasts > 0:
         records.strike_budget(store, run, strategy_sha, _budget(struck))
-    program = None if runner is None or measured_sha is None else rerun.fingerprint(source)
+    program = None if runner is None or measured_sha is None else _program(setup, source)
     if reused is None and runner is not None and program is not None:
         records.record_runner(
             store,
@@ -1421,7 +1423,16 @@ def _judge(
         reused=reused,
     )
     if like is not None:
-        _same_book(store, run, made.strategy_sha, desc, metric, floor, like)
+        _same_book(
+            store,
+            run,
+            made.strategy_sha,
+            desc,
+            metric,
+            floor,
+            like,
+            forecast=setup.forecasting is not None,
+        )
     return made
 
 
@@ -1448,6 +1459,7 @@ def _same_book(
     like: records.Match,
     *,
     refuse: bool = True,
+    forecast: bool = False,
 ) -> None:
     """Name the book this card matched in an event, and refuse the caller when it repeats it.
 
@@ -1463,7 +1475,9 @@ def _same_book(
     counts it toward the stall, and an operator gets a non-zero exit — and it says both
     halves, because a reader told only that two books matched cannot tell this refusal
     from the one kanso used to make on a book alone. A match that did not agree refuses
-    nothing and returns: it was an experiment, and the record is all it owes.
+    nothing and returns: it was an experiment, and the record is all it owes. A `forecast`'s
+    book is its answers at the run's scored origins, and its refusal says so and names what
+    moves a forecaster's number.
     """
     store.event(
         REDUNDANT if like.agreed else SAME_BOOK,
@@ -1484,6 +1498,21 @@ def _same_book(
     )
     if not like.agreed or not refuse:
         return
+    if forecast:
+        raise RedundantError(
+            f"{strategy_sha[:7]} answered as {like.like[:7]} did, to three significant figures, "
+            f"at {like.matched} of the {like.shared} scored origins they share "
+            f"({like.pct:.0f}%) and scored {metric:.6g} against its {like.earned:.6g}, inside "
+            f"the {floor:.6g} that separates two results here, so its result is already known "
+            "and it is not an experiment; it is recorded as a redundant card and the lane copy "
+            "has been restored",
+            remedy=(
+                f"move the result further than {floor:.6g} — change what the forecaster reads "
+                "or how it combines it, not how its answers are spelt; "
+                f"`kanso forecast show {run.hyp_id} --sha {like.like[:7]}` prints the card it "
+                "repeats"
+            ),
+        )
     raise RedundantError(
         f"{strategy_sha[:7]} held the same book as {like.like[:7]} on {like.matched} of "
         f"{like.shared} sessions ({like.pct:.0f}%) and scored {metric:.6g} against its "
@@ -2045,7 +2074,7 @@ def _same_program(
     be sure of.
 
     There is one when `source` is one program with a strategy `runner` already ran under the
-    run's pins and the card's reading (`rerun.fingerprint`, `records.same_program`), and when
+    run's pins and the card's reading (`_program`, `records.same_program`), and when
     that strategy's run, scored again with this card's host-alone and benchmark runs by the
     installed objective, is its stored measurement to the byte. The second check is what lets
     nothing else the measurement holds — the objective, the folds, the two runs beside it, the
@@ -2061,7 +2090,7 @@ def _same_program(
     built to fail in.
     """
     started = time.monotonic()
-    found = rerun.fingerprint(source)
+    found = _program(setup, source)
     if found is None:
         return None
     stored = records.same_program(store, run, found, setup.measured_under, runner)
@@ -2079,6 +2108,17 @@ def _same_program(
         else backtest.RunResult(run=measured.run, wall_s=wall, peak_mem_gb=0.0, intents=())
     )
     return _Reused(stored, result, host_run, benchmark_run)
+
+
+def _program(setup: Setup, source: bytes) -> str | None:
+    """The program `source` is, as a stored run is matched by (`_same_program`): its syntax
+    tree for a strategy (`rerun.fingerprint`), and for a forecaster the digest of its bytes,
+    since a forecast card's seed is struck from those (`kanso.forecast.runner.seed_of`) and
+    `history.seed` hands it to the forecaster — two files differing in a comment draw
+    different numbers, and only the same bytes answer the same."""
+    if setup.forecasting is not None:
+        return sha256(source).hexdigest()
+    return rerun.fingerprint(source)
 
 
 def _same_program_event(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Any
 
@@ -101,6 +102,20 @@ def test_a_forecast_is_told_it_answers_where_a_strategy_trades() -> None:
     assert "forecast" in INSTRUCTIONS["classify"] and "skill_" in INSTRUCTIONS["classify"]
     assert "forecast_calibration" in INSTRUCTIONS["classify"]
     assert "places no order" in INSTRUCTIONS["certify_plan"]
+
+
+def test_a_forecast_explore_keeps_only_fields_a_forecast_may_state() -> None:
+    """The forecast `explore` text names the fields its candidate keeps from the parent; each
+    is one a forecast may state, so the model is never told to keep `bar_resolution`, which
+    `hyp validate` refuses beside a `forecast` block."""
+    from kanso.schemas.hypothesis import _NOT_A_FORECAST
+
+    text = instruction("explore", "forecast")
+    start = text.index("keeps its `forecast` block")
+    kept = re.findall(r"`(\w+)`", text[start : text.index(" — ", start)])
+    assert kept and "forecast" in kept
+    assert not set(kept) & set(_NOT_A_FORECAST), kept
+    assert "states no `bar_resolution`" in text
 
 
 def test_the_system_turn_is_byte_stable_across_a_subject() -> None:

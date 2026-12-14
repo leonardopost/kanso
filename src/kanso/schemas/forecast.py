@@ -380,7 +380,8 @@ class ForecastHorizon(KansoModel):
     read off its own influences at the reference's ladder of lags; `naive`, the strongest member
     there, and `naive_loss`, its weighted loss `c_h` on the research window, the bar; and the
     calibration reading's `p` and relative gap at it (`kanso.criteria.calibration`), the gap
-    `None` where it is not finite — a mean of nought over outcomes whose scale is nought."""
+    `None` where it is not finite — a mean other than nought over outcomes whose scale is
+    nought."""
 
     h: int = Field(ge=1, le=MAX_HORIZON, strict=True)
     skill: Finite
