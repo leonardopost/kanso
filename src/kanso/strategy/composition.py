@@ -51,7 +51,7 @@ card returns the version it already has. Under a new engine they are a new versi
 because a version is deployed only on the engine it was measured on. A certificate is
 composed under the scope its bytes were certified in, and an attached construct onto the
 host version its run measured against; either mismatch is a refusal that stands as a
-`deploy_blocked` escalation rather than a version that was never measured.
+`compose_blocked` escalation rather than a version that was never measured.
 """
 
 from __future__ import annotations
@@ -100,7 +100,6 @@ __all__ = [
     "compose",
     "expectation",
     "restruck",
-    "strategy_id_of",
 ]
 
 COMPOSED: Final = "composed"
@@ -309,16 +308,6 @@ def _certified(store: StateStore, version: StrategyVersion) -> Certificate | Non
     )
 
 
-def strategy_id_of(passed: Certificate, ws: Workspace | None = None) -> str:
-    """Which strategy this certificate belongs to: a new one of its own, or its host.
-
-    A sleeve is a strategy named after itself; everything else is a version of the host it
-    was classified onto, and an attached construct that names none has nowhere to go.
-    """
-    construct = construct_for(passed.construct.id, ws)
-    return _strategy_id(construct, passed, passed.hyp_id)
-
-
 def _strategy_id(construct: Any, passed: Certificate, hyp_id: str) -> str:
     """The strategy this certificate composes into: a new one, or the host it names."""
     if construct.needs_host == NO_HOST:
@@ -408,7 +397,7 @@ def _check_scope(
     under a moved file is refused. The one exception is a best kept across a change made
     before its field joined the scope — a `session_scope` moved under 0.12.0 to 0.13.x —
     whose certificate, when it is pinned to the run before the change, is refused here too;
-    on the daemon's path that is a `deploy_blocked` escalation.
+    on the daemon's path that is a `compose_blocked` escalation.
     """
     certified = parse_yaml(
         Hypothesis, store.get_blob(run.hypothesis_sha).decode("utf-8"), HYPOTHESIS_FILE
@@ -453,7 +442,7 @@ def _check_host(
     Every card of a run differences against one host version, and a sleeve certified again
     gives its strategy a new latest; a certificate earned against the old sleeve would then
     be appended to bytes it never ran with. The refusal names both, and stands as a
-    `deploy_blocked` escalation on the automatic path.
+    `compose_blocked` escalation on the automatic path.
     """
     if held is None or run.host_version is None:
         return

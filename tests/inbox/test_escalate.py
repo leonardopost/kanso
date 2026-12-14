@@ -73,13 +73,14 @@ def test_the_template_header_is_still_above_the_first_entry(
     assert inbox_file(ws).read_text(encoding="utf-8").startswith("# Escalations\n")
 
 
-def test_the_kinds_are_the_six_and_every_one_offers_something() -> None:
+def test_the_kinds_are_the_seven_and_every_one_offers_something() -> None:
     assert KINDS == (
         "misaligned",
         "cert_failed",
         "promotable",
         "demoted",
         "deploy_blocked",
+        "compose_blocked",
         "explored",
     )
     assert all(ACTIONS[kind] for kind in KINDS)

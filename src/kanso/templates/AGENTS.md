@@ -4,11 +4,11 @@ This directory is a kanso workspace. kanso is the CLI; you are the operator agen
 
 ## Session start
 1. `kanso doctor` — stop and report if any check fails; a `warn` names something to report, and is not a stop.
-2. `kanso inbox` — escalations needing the operator: `misaligned`, `cert_failed`, `promotable`, `demoted`, `deploy_blocked`, `explored`.
+2. `kanso inbox` — escalations needing the operator: `misaligned`, `cert_failed`, `promotable`, `demoted`, `deploy_blocked`, `compose_blocked`, `explored`.
 3. `kanso status` — lanes, cards/hour, best metric per hypothesis, spend today.
 
 ## Flow
-`kanso-screen` (is it worth a lane?) → `kanso-hypothesis` → `kanso-classify` → `kanso-research` → (automatic: stall → certification → paper) → `kanso-promote` for live approval. Data and instruments: `kanso-data`. Models: `kanso-models`. Machine: `kanso-env`. Drift: `kanso-align`. Certification plans and certificates: `kanso-certify`. What-would-it-have-done and parity: `kanso-replay`. Sending a workspace extension or fix to the framework: `kanso-upstream`.
+`kanso-screen` (is it worth a lane?) → `kanso-hypothesis` → `kanso-classify` → `kanso-research` → (automatic: stall → certification → composition) → `kanso-promote` to deploy paper and for live approval. Data and instruments: `kanso-data`. Models: `kanso-models`. Machine: `kanso-env`. Drift: `kanso-align`. Certification plans and certificates: `kanso-certify`. What-would-it-have-done and parity: `kanso-replay`. Sending a workspace extension or fix to the framework: `kanso-upstream`.
 
 ## Rules
 - Research happens in plain lane directories `runs/<lane>/<hyp>/`; kanso never runs git (no commits, branches, tags or worktrees). `hypotheses/<id>/strategy.py` is always the best-so-far; committing workspace files is the operator's choice, never yours to do on their behalf unless asked.

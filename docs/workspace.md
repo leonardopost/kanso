@@ -1200,7 +1200,7 @@ opens mid-week trades first in a week opened before it. A week the
 restart resumes past is let go, and the window's first week opens at the capital as any run's
 does; so does the week after a resumed one that the window was handed no point of. The week is
 the strategy's, not the version's: a new version that replaces one on the stage — which a
-passing certificate composes and deploys to paper with no one asked — resumes the week the
+passing certificate composes with no one asked, and `deploy` puts on paper — resumes the week the
 version before it left, read at its own share, while a strategy on a stage it has not run on
 begins no week, and a week stopped on one stage does not carry to the other at a promotion or a
 demotion. `monitor run` joins a version's windows' records, a stop
@@ -3438,7 +3438,7 @@ the node's session before the engine's, and compares the two once both are on di
 ## `escalations/inbox.md`
 
 Append-only, and kanso means it. One line per escalation — `misaligned`, `cert_failed`,
-`promotable`, `demoted`, `deploy_blocked`, `explored` — carrying an id, a timestamp, the kind, its
+`promotable`, `demoted`, `deploy_blocked`, `compose_blocked`, `explored` — carrying an id, a timestamp, the kind, its
 subject, a summary and the commands that kind offers.
 
 `kanso inbox ack <id>` marks one read, and **the line in the file does not change**: it stays

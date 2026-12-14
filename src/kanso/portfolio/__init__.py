@@ -4,8 +4,8 @@ A stage is a node. `deploy` admits what composition produced, funds it by the ca
 validates what the stage's execution client declares and restarts the node; `promote` and
 `demote` move a version between the two stages, the first only under a named operator's
 recorded approval, and `retire` ends a version's life; `show` reports the file, whether each
-node is current and what every deployed version has realised. `on_certified` is the pair of
-acts a passing certificate triggers by itself: compose, then take the paper stage.
+node is current and what every deployed version has realised. A passing certificate composes
+its version by itself (`kanso.certify.run`); deploying it is the operator's `deploy`.
 
 Two rules govern everything here. A version reaches real capital only through an approval
 recorded against that exact version, so editing `portfolio.yaml` by hand can never move
@@ -39,7 +39,6 @@ from kanso.portfolio.files import (
 )
 from kanso.portfolio.files import read as read_portfolio
 from kanso.portfolio.files import write as write_portfolio
-from kanso.portfolio.lifecycle import Adoption, on_certified
 from kanso.portfolio.promote import (
     PROMOTABLE,
     Demotion,
@@ -71,7 +70,6 @@ __all__ = [
     "RETIRED",
     "STAGE_RUN",
     "Admitted",
-    "Adoption",
     "Approval",
     "Declared",
     "Deployed",
@@ -94,7 +92,6 @@ __all__ = [
     "exec_client_declarations",
     "exec_clients",
     "halt",
-    "on_certified",
     "portfolio_file",
     "promote",
     "read_portfolio",
