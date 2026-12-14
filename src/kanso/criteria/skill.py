@@ -106,13 +106,16 @@ def grid(run: ForecastRun, folds: int) -> Layout | None:
 @dataclass(frozen=True)
 class Scored:
     """One forecaster's skill against its reference: the objective, each horizon's `S_h`, the
-    atoms `z` and influences `u` of the scored origins in order, and the grid they lie on."""
+    atoms `z` and influences `u` of the scored origins in order, each horizon's own influence
+    `u_th = (d_th − S_h · L(y_th, b_th)) / c_h` — scored origins by horizons, whose mean over the
+    horizons is `u` and whose error is `S_h`'s (`error`) — and the grid they lie on."""
 
     skill: float
     horizons: tuple[float, ...]
     z: Array
     u: Array
     grid: Layout
+    influences: Array
 
 
 def score(run: ForecastRun, reference: Reference) -> Scored:
@@ -160,6 +163,7 @@ def score(run: ForecastRun, reference: Reference) -> Scored:
     count = len(reference.horizons)
     z = np.zeros(len(origins))
     u = np.zeros(len(origins))
+    influences = np.zeros((len(origins), count))
     shares: list[float] = []
     for column, (name, scale) in enumerate(
         zip(reference.strongest, reference.normaliser, strict=True)
@@ -171,13 +175,15 @@ def score(run: ForecastRun, reference: Reference) -> Scored:
         shares.append(share)
         d = base - theirs
         z += d / scale
-        u += (d - share * base) / scale
+        influences[:, column] = (d - share * base) / scale
+        u += influences[:, column]
     return Scored(
         skill=fsum(shares) / count,
         horizons=tuple(shares),
         z=z / count,
         u=u / count,
         grid=laid,
+        influences=influences,
     )
 
 

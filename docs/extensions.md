@@ -181,17 +181,21 @@ boom            loaded · kanso_ext/boom
 
 ## A gate or an objective goes in the package
 
-`PROVIDES` refuses `gates`, `objectives` and `measures`; the last is a screen's, and goes in
-`src/kanso/screen/library/` on the same terms. Certification plans from, and judges by, the
-toolbox in the package: one YAML file per item under `src/kanso/criteria/library/`, naming
-the implementation it resolves, and nothing that builds that toolbox takes a workspace. A
-declaration is therefore refused where it is written:
+`PROVIDES` refuses `gates`, `objectives`, `measures`, `quantities` and `naive`. A measure is
+a screen's, and goes in `src/kanso/screen/library/` on the same terms; a quantity and a naive
+forecaster are a forecast's — what its target is computed as, and what it is scored against —
+and go in `src/kanso/forecast/library/quantities/` and `src/kanso/forecast/library/naive/`,
+each a YAML file naming the arithmetic it resolves in `kanso.forecast.targets` or
+`kanso.forecast.naive`, which nothing that scores a forecast reads from a workspace.
+Certification plans from, and judges by, the toolbox in the package: one YAML file per item
+under `src/kanso/criteria/library/`, naming the implementation it resolves, and nothing that
+builds that toolbox takes a workspace. A declaration is therefore refused where it is written:
 
 ```
 $ kanso ext show
 paths      kanso_ext
 house_rules     loaded · kanso_ext/house_rules.py
-                PROVIDES declares gates, objectives, which a workspace cannot provide: the toolbox a plan is drawn from and judged by, and the measures a screen measures by, are the package's own libraries, so a gate, an objective or a measure is written in the package (docs/extensions.md)
+                PROVIDES declares gates, objectives, which a workspace cannot provide: the toolbox a plan is drawn from and judged by, the measures a screen measures by, and the quantities and naive forecasters a forecast is scored on are the package's own libraries, so a gate, an objective, a measure, a quantity or a naive forecaster is written in the package (docs/extensions.md)
                 declares nothing
 1/1 loaded · 0 registered · 0 shadowed · 0 absent
 ```
@@ -211,6 +215,21 @@ lands **in** the package rather than in the workspace. Prototyping one under `ka
 still worth doing — a gate is a function of a `GateContext` and can be exercised against a
 real `CardRun` with nothing else running — but declare nothing for it, and the workspace
 will judge nothing with it until it is upstream.
+
+For the same reason an extension may not provide a construct that evaluates forecasts. A
+forecast is scored on the package's quantities, naive library and `skill_*` objectives, and
+the package's own `forecast` construct is the one a file stating a `forecast` block is
+(`docs/constructs.md`), so an item declaring `evaluates: forecast` is refused where it is
+declared, and the rest of the catalogue stands:
+
+```
+$ kanso ext show
+paths      kanso_ext
+house_forecast  loaded · kanso_ext/house_forecast.py
+                constructs   house_forecast      absent · refused: it evaluates forecasts, which only the package's own constructs do; the note below says why
+           house_forecast: the construct 'house_forecast' evaluates forecasts, which only the package's own constructs do: a forecast is scored on the package's quantity catalogue, naive library and skill objectives, so a construct that evaluates one is written in the package (docs/extensions.md)
+1/1 loaded · 0 registered · 0 shadowed · 1 absent
+```
 
 Two files make one item, and both go in the package. The YAML **is** the catalogue: nothing
 enumerates gates, so the file is the declaration the classifier and the planner read, and
@@ -562,7 +581,7 @@ house · data · extension · 0/1 credentials resolve · bars
 
 ## When an extension does not do anything
 
-Seven failures, in the order they are worth checking.
+Eight failures, in the order they are worth checking.
 
 | what you see | what happened |
 |---|---|
@@ -570,7 +589,8 @@ Seven failures, in the order they are worth checking.
 | `failed · …` and `the name … was already taken` | the extension's name is one an importable module already has. Rename the directory or file |
 | `loaded` and `declares nothing` | there is no `PROVIDES`, or nothing in it was usable |
 | `loaded` and `PROVIDES has unusable kinds` | a kind or an id list kanso cannot read. Its constructs and clients are lost with it; its loaders, adapters and types are not |
-| `loaded` and `PROVIDES declares gates` (or `objectives`) | a kind no registry reads. Delete it from the declaration; the criterion itself goes in the package |
+| `loaded` and `PROVIDES declares gates` (or `objectives`, `measures`, `quantities`, `naive`) | a kind no registry reads. Delete it from the declaration; the item itself goes in the package |
+| `absent · refused: it evaluates forecasts` on a declared construct | the construct declares `evaluates: forecast`, and the note below the extension names it. A forecast is the package's `forecast` construct; drop the item |
 | `absent` on a declared id | the registry for that kind found nothing under it; the reason is on the line |
 | `shadowed` on a declared id | a packaged id of that name exists, and the packaged one is what the workspace uses |
 

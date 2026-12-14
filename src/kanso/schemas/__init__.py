@@ -63,6 +63,8 @@ from kanso.schemas.forecast import (
     MAX_HORIZON,
     Decision,
     Family,
+    ForecastDigest,
+    ForecastHorizon,
     ForecastSpec,
     Functional,
     FunctionalKind,
@@ -112,6 +114,7 @@ from kanso.schemas.models import (
 from kanso.schemas.portfolio import Limits, Portfolio
 from kanso.schemas.run import (
     DIGEST_COLUMNS,
+    FORECAST_COLUMNS,
     RESULTS_COLUMNS,
     RESULTS_HEADER,
     TAGS,
@@ -154,6 +157,7 @@ from kanso.schemas.yamlio import dump_yaml, load_yaml, parse_yaml, write_yaml
 
 __all__ = [
     "DIGEST_COLUMNS",
+    "FORECAST_COLUMNS",
     "DURATION_PATTERN",
     "MAX_HORIZON",
     "RESOLUTION_PATTERN",
@@ -196,6 +200,8 @@ __all__ = [
     "Expectation",
     "Family",
     "FlattenFill",
+    "ForecastDigest",
+    "ForecastHorizon",
     "ForecastSpec",
     "FreeForm",
     "Functional",

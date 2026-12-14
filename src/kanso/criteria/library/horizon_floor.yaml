@@ -1,0 +1,10 @@
+id: horizon_floor
+kind: gate
+stage: card
+forecasts: only
+required: false
+together: true
+meaningful_when: "When no horizon may trail its naive though the average leads: every horizon's skill, less k_se of its own errors at the ladder's lags, must reach min_skill."
+params: {min_skill: float, k_se: float}
+ranges: {min_skill: [-0.5, 0.5], k_se: [0.0, 3.0]}
+impl: kanso.criteria.gates.forecast.horizon_floor

@@ -12,17 +12,20 @@ dictionary that starts empty and persists across the card's origins; `config` is
 `Config` built with the header's overrides, or `None` where the file declares none.
 
 **Every row is checked before anything reads it**, as a card's child checks every point against
-the window it was asked for: its date lies inside the span and after the row before it, and is
-the session the row before it named next; its open, decision and close are a session on the
-slot grid; every stamp in it lies inside the span's `[start, end)` and was public by the row's
-decision instant and not by the one before it — the previous session's slots after its
-decision, today's slots up to this one, the daily bars, the signals and the outcomes; and each
-outcome is of an origin `s` before this one, `t`, at a declared horizon `h` with `s + h ≤ t`,
-since no outcome reads less than session `s + h`'s first bar. A row that breaks any of these is
-refused (`kanso.forecast.wire.FeedError`) and the child exits 2 with the refusal on its standard
-error; nothing after it is read. The check reads only what the child holds and the forecaster
-never reaches: its own header, decoded apart from the one `History` holds, the row before, and
-its own count of the origins answered.
+the window it was asked for: its date lies inside the span and is a session the row before it
+named ahead, opening at the named open and closing no later than the named close, or one after
+every session it named (the sessions named are the calendar as published in advance, and the
+exchanges can close one of them, or close it early, by an order of their own, which the child
+cannot tell from a dropped row: `kanso.data.closures.Calendar.ordered`); its open, decision and
+close are a session on the slot grid; every stamp in it lies inside the span's `[start, end)`
+and was public by the row's decision instant and not by the one before it — the previous
+session's slots after its decision, today's slots up to this one, the daily bars, the signals
+and the outcomes; and each outcome is of an origin `s` before this one, `t`, at a declared
+horizon `h` with `s + h ≤ t`, since no outcome reads less than session `s + h`'s first bar. A
+row that breaks any of these is refused (`kanso.forecast.wire.FeedError`) and the child exits 2
+with the refusal on its standard error; nothing after it is read. The check reads only what the
+child holds and the forecaster never reaches: its own header, decoded apart from the one
+`History` holds, the row before, and its own count of the origins answered.
 
 **Exit codes**: 0 once the stream ends at a frame's boundary; 2 on a refused stream, and only
 then, since a refusal is the child's own reading of what the parent sent; 1 when anything the
@@ -164,10 +167,16 @@ def check(header: Header, row: Row, previous: Row | None, origin: int) -> None:
             "was asked for"
         )
     if previous is not None:
-        named = tuple(int(value) for value in previous.schedule[0])
-        if (day.toordinal(), row.open, row.close) != named:
+        named = {
+            int(ordinal): (int(opens), int(closes)) for ordinal, opens, closes in previous.schedule
+        }
+        hours = named.get(day.toordinal())
+        skipped = hours is None and day.toordinal() <= max(named)
+        moved = hours is not None and (row.open != hours[0] or row.close > hours[1])
+        if skipped or moved:
             raise FeedError(
-                f"the row of {day} is not the session the row of {previous.day} named next"
+                f"the row of {day} is no session the row of {previous.day} named ahead, nor one "
+                "after them"
             )
     span = row.close - row.open
     if (

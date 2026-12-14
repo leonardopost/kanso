@@ -48,7 +48,11 @@ run against the live vendor or the broker's public API, recorded in the pull req
 information became public and `ts_event` is its economic reference time; `ts_init >=
 ts_event` always, and the engine orders by `ts_init`. Never derive `ts_init` from
 `ts_event` or from ingest time. A delayed dataset whose `ts_init` does not come from a
-declared publication rule is refused at write (`data/publication.py`).
+declared publication rule is refused at write (`data/publication.py`). A forecast's decision
+instants are the calendar's scheduled closes — early closes among them, as measured dated
+facts — less the declared lead, never read off the data; a panel slot holds only the points
+whose `ts_init` falls in it; and a split rescales only the points stamped at or after it, so
+what a forecaster was handed at an origin never changes with the window's end.
 
 **Costs are applied once, by the runner, in the extraction.** Commission — in basis points
 and, where the model states it, per share — slippage — in basis points, and, on a fill that
@@ -76,14 +80,22 @@ resolved venue model, sets it beside a gross move, and books nothing. So is a ce
 timing null (`kanso.criteria.timing`): it charges every fill of the subject's trades, moved to
 other sessions, with `fill_cost` on the subject's venue model as the runner charges a fill
 struck at that close — never a maker's, touched where the quote says so and on a venue that
-matches a level-two book always, as the runner counts it — and books nothing either.
+matches a level-two book always, as the runner counts it — and books nothing either. A
+forecaster places no order and is charged nothing: its objective is a loss against a naive
+forecast, the forecast path books no fill, cost or equity return, and `nautilus/costs.py` is
+never called from it.
 
 **The embargo is code.** A backtest request may name only a window the hypothesis declares,
 and the card path accepts only the research window. A card runs in a child process with no
 path to any catalog — the parent reads the window and serialises the points across, and the
 child re-checks them against the window it was asked for. Never add a route by which
 research could reach the certification window, and never replace the refusal with an
-instruction to a model.
+instruction to a model. A forecaster's card is held the same way without the engine: the parent
+builds its decision panel from the window a card may name and streams it to a catalog-less child
+one decision instant at a time, writing what became public by an origin only after the child has
+answered the origin before it, so no later point is in the child or its pipe when it answers; no
+reference struck on a certification window is stored, and what research is shown of a
+certificate stays the ids of its failing gates.
 
 **Only `strategy.py` is mutable by the research loop.** Everything fixed lives in the
 package. A proposal that names another file, does not apply, changes nothing, or produces bytes
@@ -98,9 +110,14 @@ kanso wrote stays in the store, read by nothing.
 **One strategy class, one data model, one evaluation path.** Backtest and replay run the
 same generated implementation, and a version pins the engine version it was
 certified under. `kanso replay parity` compares the two code paths element by element and
-exists to be run at a tolerance of zero.
+exists to be run at a tolerance of zero. A forecaster is carded by the forecast runner
+(`forecast/runner.py`) alone, never through the engine, and both runners read the catalog
+through backtest's readers (`market_points`, `_custom_points`) at `ts_init`. No forecaster is
+certified in this version: `kanso cert run` refuses a forecast card before it reads anything.
 
 **A run optimises exactly one scalar.** Constraints are gates, never terms in an objective.
+A forecast hypothesis declares one target, and its horizons are averaged with equal weights in
+units of the strongest naive's loss — the objective's definition, not a choice.
 
 **Agents decide, the framework evaluates.** Which gates, which thresholds, which constraints
 and which construct are chosen at runtime by a model from catalogues that declare
@@ -156,7 +173,19 @@ stays the planner's. A cert gate that guards an objective is a plan's to carry a
 never one of a hypothesis's card gates (`required_card_gates` reads the card stage alone).
 A fourth is that a plan holds what certification judges: its gates are cert gates, a planner
 naming or excluding a paper or live gate is refused, and a plan pinned before that holds them
-is read as not naming them (`pinned_complaints`), never refused or replanned for them.
+is read as not naming them (`pinned_complaints`), never refused or replanned for them. Another
+is that a forecast is scored by a loss consistent for the functional its target declares —
+strictly so where the target's law is continuous — the `applies.functional` and
+`applies.support` clauses bound the set and `tests/forecast/test_losses.py` fails when a pair
+the catalogue admits is not consistent — against the strongest forecaster of the package's
+same-information naive library on the window being read, chosen per horizon after the fact
+under the objective's own weights, which can only favour the naive (`forecast/naive.py`), and
+never a naive a model or an operator names. `holdout_skill` is declared `required_for` every
+forecast objective and judges at the plan's `max_p` divided by the size of the forecast family
+the operator declares, and `forecast_calibration` is `required_for` the quantile and
+probability objectives; their thresholds stay the planner's and the classifier's. A forecaster
+is never certified at a stall: a stall judges its research gates on research data and reads no
+certification window, and in this version nothing else reads one either.
 
 **Runtime dependencies are exhaustive.** `nautilus_trader`, `pydantic`, `typer`, `pyyaml`,
 `httpx`, `numpy`, and the standard library. `pyarrow`, `pandas` and `msgspec` are reachable
@@ -274,6 +303,7 @@ happens to run at.
 | `criteria/` | objectives and gates, with the declared toolbox in `library/` |
 | `hyp/`, `research/` | registration, the loop, the driver, the daemon, alignment |
 | `screen/` | screens: the measure library, the measurements, the data a screen needs |
+| `forecast/` | the forecast path: targets, losses, the decision panel, the naive library, the lock-step runner and its child |
 | `certify/`, `strategy/` | the planner, certificates, composition and versions |
 | `replay/` | the two code paths |
 | `models/` | the register, the router, the two wire protocols and the mock |
