@@ -808,8 +808,7 @@ def _record(ws: Workspace, unread: Unread | None) -> Check:
     session index. That is a fresh workspace that inherits certified files, and this check
     says so once, rather than leaving a reader to discover it one refusal at a time. A
     warning and never a failure: everything on disk is usable, and what did not travel is
-    re-established by the commands named — approvals deliberately not among them, since real
-    capital always needs a person to say so again, on the machine that will trade.
+    re-established by the commands named.
     """
     if unread is not None:
         return unread.check("record")
