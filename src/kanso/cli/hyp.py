@@ -48,9 +48,20 @@ PathArgument = Annotated[Path, typer.Argument(metavar="PATH", help="A `hypothesi
 
 @app.command("new")
 @declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=False)
-def new_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False) -> None:
+def new_command(
+    ctx: typer.Context,
+    hyp_id: IdArgument,
+    forecast: Annotated[
+        bool,
+        typer.Option(
+            "--forecast",
+            help="Scaffold a forecast: the forecast protocol and a forecaster as the stub.",
+        ),
+    ] = False,
+    as_json: JsonOption = False,
+) -> None:
     """Scaffold `hypotheses/<id>/` with the hypothesis, the program and a strategy stub."""
-    emit(as_json or global_json(ctx), lambda: _new(open_workspace(ctx), hyp_id))
+    emit(as_json or global_json(ctx), lambda: _new(open_workspace(ctx), hyp_id, forecast))
 
 
 @app.command("validate")
@@ -104,8 +115,8 @@ def explore_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption 
 # -- command bodies ---------------------------------------------------------------
 
 
-def _new(ws: Workspace, hyp_id: str) -> Report:
-    directory = hyp.scaffold(ws, hyp_id)
+def _new(ws: Workspace, hyp_id: str, forecast: bool) -> Report:
+    directory = hyp.scaffold(ws, hyp_id, forecast=forecast)
     files = sorted(path.name for path in directory.iterdir())
     data: dict[str, Any] = {"id": hyp_id, "dir": str(directory), "files": files}
     lines = (

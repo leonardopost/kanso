@@ -111,7 +111,7 @@ before the window was read, so nothing the window shows spares or moves them.
 
 **A search is priced in full, or no certificate is written.** The deflation a plan must carry
 from the search's second draw prices the selection over every card of the hypothesis's family
-that ran and traded, under any objective (`kanso.criteria.gates._searched`), against the null
+that ran and acted, under any objective (`kanso.criteria.gates._searched`), against the null
 the stored series of the cards scored under the subject's own resample, or the expected
 maximum from those cards' spread where they cannot price it: a hypothesis re-pinned to another
 objective carries across the strategy the earlier search selected, and it is that search
@@ -195,7 +195,7 @@ from kanso.criteria import (
 )
 from kanso.criteria import catalogue as toolbox
 from kanso.criteria.book import PICKS, SelectionNull, combine, selection_null
-from kanso.criteria.context import Gate, MovedRunError, skipped, verdict
+from kanso.criteria.context import ForecastReading, Gate, MovedRunError, skipped, verdict
 from kanso.criteria.digest import session_edge
 from kanso.criteria.library import (
     SEARCH_TRIALS,
@@ -215,6 +215,7 @@ from kanso.data.snapshot import read as read_snapshot
 from kanso.data.types import type_id_of
 from kanso.env.envelope import engine_version
 from kanso.errors import Exit, KansoError, PreconditionError
+from kanso.forecast.panel import BUILDER
 from kanso.hyp import HYPOTHESIS_FILE, Registration, host_resolution, host_sizing, set_status
 from kanso.hyp import show as registration_of
 from kanso.inbox import escalate
@@ -258,7 +259,9 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
 __all__ = [
     "CERTIFIABLE",
     "CERT_STAGE",
+    "LEFT_AT_FORECAST_STALL",
     "LEFT_TO_CHILD",
+    "NOTHING_JUDGED",
     "RESEARCH_FAILED",
     "TIMING_SPARED",
     "UNIMPLEMENTED",
@@ -348,6 +351,18 @@ LEFT_TO_CHILD: Final = (
     "before it reads the certification window"
 )
 """Why the lane's precheck records a re-running research gate without judging it."""
+
+LEFT_AT_FORECAST_STALL: Final = (
+    "a forecast's stall re-runs nothing and starts no certification child, so this gate is "
+    "judged only when the forecaster is certified, on the research window before the "
+    "certification window"
+)
+"""Why a forecast's stall records a re-running research gate without judging it: it starts no
+certification child to judge it, and no forecaster is certified at a stall."""
+
+NOTHING_JUDGED: Final = "no research gate the lane read judged the subject"
+"""Why a precheck that refused nothing and could read the subject's card is not `ready`: every
+reading it made skipped, or was left to certification."""
 
 WINDOW_FAILED: Final = (
     "embargoed_window failed and a certificate whose window failed cannot pass, so the "
@@ -472,6 +487,10 @@ class _Researched:
     benchmark: CardRun | None = None
     members: tuple[_Researched, ...] = ()
     """A sleeve book's members' own research runs, in its members' order; empty otherwise."""
+    forecast: ForecastReading | None = None
+    """A forecast's answers over the research window with the reference they are scored
+    against, `research` then the empty run that stands for the window (`ForecastRun.card`);
+    `None` otherwise."""
 
 
 @dataclass(frozen=True, init=False)
@@ -494,11 +513,17 @@ class Precheck:
     certification runs no window at all: its precheck there judges nothing, carries the
     snapshot's reasons as its evidence, and is `False`. A stall that certifies records the
     child's precheck, so it records `True` unless its certificate failed on such a snapshot.
+
+    `unread` is why the lane judged none of the gates that read the subject card's own
+    measurement — measured under other settings, no measurement kept, a snapshot that cannot
+    support a claim — and `None` where it read it: what a forecast's stall, which starts no
+    child to read it instead, records as `ready` turns on it (`ready`, `unjudged`).
     """
 
     readings: tuple[GateResult, ...]
     measured: bool
     cause: str | None
+    unread: str | None
 
     def __init__(
         self,
@@ -506,10 +531,12 @@ class Precheck:
         *,
         measured: bool,
         reason: str | None = None,
+        unread: str | None = None,
     ) -> None:
         object.__setattr__(self, "readings", tuple(readings))
         object.__setattr__(self, "measured", measured)
         object.__setattr__(self, "cause", reason)
+        object.__setattr__(self, "unread", unread)
 
     @property
     def deciding(self) -> GateResult | None:
@@ -522,6 +549,34 @@ class Precheck:
         """Whether a research gate judged the subject and refused it, so no certificate is
         made."""
         return any(_refused(found) for found in self.readings)
+
+    @property
+    def unjudged(self) -> str | None:
+        """Why the research gates did not judge the subject on what the lane read, or `None`
+        where they did, or one refused it: the subject card's measurement unread (`unread`),
+        no reading made at all (`reason`), or every reading skipped or left to certification
+        (`NOTHING_JUDGED`). A gate that read the card and skipped on its own terms — a
+        correction with one draw to price — judged what certification would judge, and is no
+        cause."""
+        if self.spared:
+            return None
+        if self.unread is not None:
+            return self.unread
+        if not self.readings:
+            return self.cause or NOTHING_JUDGED
+        if all(reading.skipped is not None for reading in self.readings):
+            return NOTHING_JUDGED
+        return None
+
+    @property
+    def ready(self) -> bool | None:
+        """What a forecast's stall records of its best, which no child certifies: `False`
+        where a research gate judged it and refused it (`spared`); `True` where the lane read
+        its card's measurement, some reading judged it and none refused; `None` where they did
+        not judge it, and `unjudged` says why."""
+        if self.spared:
+            return False
+        return None if self.unjudged is not None else True
 
     @property
     def gate(self) -> str | None:
@@ -765,7 +820,7 @@ def unpriced(store: StateStore, hyp_id: str, objective_id: str, n_trials: int) -
     """Why the search behind a card scored under `objective_id` cannot be priced, or `None`.
 
     The search is priced from `SEARCH_TRIALS` trials on, by the deflation gate the toolbox
-    says `deflates` the objective: over every card of the family that ran and traded and the
+    says `deflates` the objective: over every card of the family that ran and acted and the
     settings the family declares tried outside kanso (`records.prior_trials`), with the
     spread of the cards scored in the objective's units. A search of two such draws with
     fewer than two cards in those units has no spread to price it by, and a deflation that
@@ -785,7 +840,7 @@ def unpriced(store: StateStore, hyp_id: str, objective_id: str, n_trials: int) -
         return None
     beside = f", beside {prior} settings its family declares tried outside kanso" if prior else ""
     return (
-        f"{hyp_id} has {searched} cards that ran and traded behind it and {scored} of them "
+        f"{hyp_id} has {searched} cards that ran and acted behind it and {scored} of them "
         f"scored under {objective_id}{beside}, so {gate} cannot read the spread of the search "
         "that selected this card: it prices the search from two cards in its units"
     )
@@ -868,7 +923,9 @@ def precheck(
     carries none, a reading saying so — and the others follow in the plan's order, stopping at
     the first that refuses;
     `research_plateau` is recorded as left to the child (`LEFT_TO_CHILD`), since it costs
-    backtests of the research window and the lane runs nothing.
+    backtests of the research window and the lane runs nothing — for a forecast, whose stall
+    starts no child, as left to its certification (`LEFT_AT_FORECAST_STALL`). What the lane could
+    not read is the precheck's `unread`.
 
     The same run is what certification makes only where nothing moved since the card was
     measured that the guards cannot see. A run upgraded mid-way to a build that changed a
@@ -905,12 +962,22 @@ def precheck(
             plan, hyp, f"the newest card of {sha[:7]} kept no measurement to judge it from"
         )
     research = ws.config.research
-    expected = (
-        ("objective", measured.objective.id, hyp.objective.id),
-        ("folds", measured.folds, research.folds),
-        ("return_period", measured.run.period, research.return_period),
-        ("capital", measured.run.capital, hyp.capital or research.capital),
-        ("criteria_version", measured.criteria_version, criteria_version()),
+    reading = measured.forecast
+    expected: tuple[tuple[str, object, object], ...] = (
+        (
+            ("objective", measured.objective.id, hyp.objective.id),
+            ("folds", measured.folds, research.folds),
+            ("panel builder", reading.reference.builder, BUILDER),
+            ("criteria_version", measured.criteria_version, criteria_version()),
+        )
+        if reading is not None
+        else (
+            ("objective", measured.objective.id, hyp.objective.id),
+            ("folds", measured.folds, research.folds),
+            ("return_period", measured.traded.period, research.return_period),
+            ("capital", measured.traded.capital, hyp.capital or research.capital),
+            ("criteria_version", measured.criteria_version, criteria_version()),
+        )
     )
     moved = next(
         (
@@ -927,18 +994,23 @@ def precheck(
         # Certification fails every gate on this snapshot without judging a research gate,
         # and that failing certificate is how such a snapshot reaches the operator.
         return _unsupported(plan, hyp, snapshot, blocked)
+    researched = (
+        _Researched(reading.run.card(), forecast=reading)
+        if reading is not None
+        else _Researched(measured.traded, measured.host, measured.benchmark)
+    )
     readings = _research_readings(
         store,
         plan,
         hyp,
         run.snapshot_id,
         sha,
-        _Researched(measured.run, measured.host, measured.benchmark),
+        researched,
         measured.folds,
         stop_at_refusal=True,
         unread=moved,
     )
-    return Precheck(readings, measured=False)
+    return Precheck(readings, measured=False, unread=moved)
 
 
 def _research_order(plan: CertificationPlan, hyp: Hypothesis) -> list[PlannedGate]:
@@ -983,6 +1055,7 @@ def _unjudged(plan: CertificationPlan, hyp: Hypothesis, reason: str) -> Precheck
             *(skipped(gate.id, reason) for gate in _research_order(plan, hyp)),
         ],
         measured=False,
+        unread=reason,
     )
 
 
@@ -1048,6 +1121,8 @@ def _research_context(
         tunable=dict(tunable or {}),
         rerun=rerun,
         selection=selection,
+        forecast=researched.forecast,
+        research_forecast=researched.forecast,
     )
 
 
@@ -1071,7 +1146,9 @@ def _research_readings(
 
     A plan that carries no search correction is read as saying so first (`_uncorrected`). A
     gate nothing implements is recorded as skipped (`UNIMPLEMENTED`). One that re-runs the
-    subject is recorded as left to the child where no `rerun` is given (`LEFT_TO_CHILD`), and
+    subject is recorded as left to the child where no `rerun` is given (`LEFT_TO_CHILD`) — for
+    a forecast, whose stall starts no child, as left to its certification
+    (`LEFT_AT_FORECAST_STALL`) — and
     as spared once a reading before it has refused the subject (`RESEARCH_FAILED`), so no
     backtest is made for a certificate that cannot pass. With `stop_at_refusal` — at a stall —
     the readings end at the first that judged and refused. `unread`, where given, is why the
@@ -1094,7 +1171,8 @@ def _research_readings(
             readings.append(skipped(gate.id, UNIMPLEMENTED))
             continue
         if gate.id in RERUNNING and rerun is None:
-            readings.append(skipped(gate.id, LEFT_TO_CHILD))
+            left = LEFT_TO_CHILD if hyp.forecast is None else LEFT_AT_FORECAST_STALL
+            readings.append(skipped(gate.id, left))
             continue
         if gate.id in RERUNNING and any(_refused(reading) for reading in readings):
             readings.append(skipped(gate.id, RESEARCH_FAILED))
@@ -1220,8 +1298,15 @@ def _subject_of(
             "to certify it as",
             remedy=f"run `kanso classify {hyp_id}` and research it again",
         )
+    if card.venue_model is None:
+        raise PreconditionError(
+            f"{hyp_id}@{chosen[:7]} is a forecast card, and this version certifies no "
+            "forecast: a stall judges its research gates on research data and reads no "
+            "certification window, and nothing else reads one",
+            remedy=f"`kanso forecast show {hyp_id} --sha {chosen[:7]}` prints what it answered",
+        )
     if hyp.construct.id == BOOK:
-        return _book_subject(ws, store, hyp, chosen, card, run)
+        return _book_subject(ws, store, hyp, chosen, card.venue_model, run)
     harness = construct_for(hyp.construct.id, ws).harness(
         hyp, _host(ws, hyp.construct), version=run.host_version
     )
@@ -1259,11 +1344,16 @@ def _subject_of(
 
 
 def _book_subject(
-    ws: Workspace, store: StateStore, hyp: Hypothesis, chosen: str, card: Card, run: RunRecord
+    ws: Workspace,
+    store: StateStore,
+    hyp: Hypothesis,
+    chosen: str,
+    venue_model: VenueModel,
+    run: RunRecord,
 ) -> Subject:
     """A sleeve book's card as a subject: its composition's members, each read off the run
     the composition names exactly as that member's own certification would read it, with the
-    weight the book's rule struck."""
+    weight the book's rule struck, under the venue model its card was charged under."""
     composition = composition_of(store, chosen)
     members: list[tuple[Subject, float]] = []
     for pinned in composition.members:
@@ -1300,7 +1390,7 @@ def _book_subject(
             base="",
             template="",
         ),
-        venue_model=card.venue_model,
+        venue_model=venue_model,
         capital=composition.capital,
         folds=ws.config.research.folds,
         period=ws.config.research.return_period,
@@ -2304,6 +2394,7 @@ def _unsupported(
             for gate in ids
         ],
         measured=False,
+        unread=reason,
     )
 
 

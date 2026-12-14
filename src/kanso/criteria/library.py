@@ -16,7 +16,8 @@ trading less once every trade loses, and the gate that refuses that is part of w
 objective means, not a choice about this hypothesis. A cert gate whose `required_for` names
 it is carried by every certification plan for such a hypothesis, in the same way
 (`required_cert_gates`): an absolute objective credits a drift held as if it were timed, and
-`entry_timing` is what tells the two apart.
+`entry_timing` is what tells the two apart; a forecast's skill is certified only where the
+window it is judged on reads it, and `holdout_skill` is what tests it there.
 
 A cert gate whose file says `reads: research` claims that what it judges is the research
 window's runs, the card measurements the store keeps and the trial counts, never the
@@ -68,6 +69,7 @@ from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kanso import __version__
+from kanso.criteria.calibration import MIN_ATTAINABLE_P
 from kanso.criteria.context import Gate
 from kanso.criteria.gates import PENDING
 from kanso.criteria.objectives import (
@@ -97,6 +99,10 @@ NO_IMPLEMENTATION: Final = "this version of kanso has no implementation for it"
 
 COST_SCENARIO: Final = "cost_scenario"
 """The gate that re-prices a run's recorded fills under a schedule its parameters state."""
+
+HOLDOUT_SKILL: Final = "holdout_skill"
+"""The gate that tests a forecast's skill on its hold-out, at `max_p` over the size of the
+forecast family its hypothesis declares."""
 
 LIBRARY: Final = Path(__file__).resolve().parent / "library"
 """One YAML file per toolbox item, named by its id."""
@@ -561,7 +567,7 @@ def plan_complaints(
     and with every parameter it declares set — because the result a certificate judges is
     then the best of a search, nothing else in a plan prices one, and a deflation gate with
     no threshold skips, which passes. The threshold's value stays the planner's. The gate
-    itself takes its expected maximum over every card that ran and traded and every setting
+    itself takes its expected maximum over every card that ran and acted and every setting
     the family declares, and its spread from the narrower set of `trial_metrics`;
     certification refuses a subject behind two such draws — one card behind a declared grid
     among them — with fewer than two of these (`kanso.certify.run.unpriced`), since that
@@ -576,6 +582,11 @@ def plan_complaints(
     scenario's parameters are numbers and cannot carry a table, and one that leaves the width
     out, or states it at zero, charges no spread, so it would re-price every fill of a run that
     paid its table's at none.
+
+    A `holdout_skill` judges at its `max_p` over the size of the forecast family the hypothesis
+    declares, and its p is never under `MIN_ATTAINABLE_P`, so one whose level falls under that
+    would fail every forecaster, as if none had skill, and spend a look at the hold-out doing it
+    (`_unpassable`).
 
     A gate this version has no implementation for is not part of the toolbox a plan may
     draw on. It is neither offered to the planner, nor accepted from one, nor required of
@@ -669,6 +680,47 @@ def plan_complaints(
             for gate in included
             if gate.id == COST_SCENARIO and not _positive(gate.params.get("fixed_bps"))
         )
+    complaints.extend(_unpassable(included, hyp, folds))
+    return complaints
+
+
+def _unpassable(included: Sequence[Any], hyp: Hypothesis, folds: int) -> list[str]:
+    """A `holdout_skill` named at a `max_p` inside its range whose share of the forecast family
+    the hypothesis declares — the level the gate judges at, struck by the gate's own arithmetic
+    — falls under the smallest p its test reads, with the smallest `max_p` the family admits, or
+    the fact that the range holds none. The numbers are written as they round-trip, so the
+    smallest `max_p` named is one the gate can pass to the last bit."""
+    if hyp.forecast is None:
+        return []
+    family = hyp.forecast.family
+    size = 1 if family is None else family.size
+    low, high = (
+        resolve_bound(bound, hyp, folds) for bound in _catalogue()[HOLDOUT_SKILL].ranges["max_p"]
+    )
+    declared = (
+        "declares no forecast family"
+        if family is None
+        else f"declares the forecast family {family.id} of {size}"
+    )
+    smallest = size * MIN_ATTAINABLE_P
+    way = (
+        f"; a max_p of {smallest!r} or more can pass{_YOURS_ONE}"
+        if smallest <= high
+        else f", and no max_p in [{low:g}, {high:g}] can pass: a family of {size} asks more of "
+        "one hold-out than its test resolves"
+    )
+    complaints: list[str] = []
+    for gate in included:
+        max_p = gate.params.get("max_p")
+        if gate.id != HOLDOUT_SKILL or not _positive(max_p) or not low <= max_p <= high:
+            continue
+        level = max_p / size
+        if level < MIN_ATTAINABLE_P:
+            complaints.append(
+                f"gates.{HOLDOUT_SKILL}.max_p: is {max_p!r}, and {hyp.id} {declared}, so the "
+                f"gate judges at {level!r}, under {MIN_ATTAINABLE_P!r}, the smallest p its test "
+                f"reads, and would fail every forecaster{way}"
+            )
     return complaints
 
 

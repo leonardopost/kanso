@@ -7,9 +7,11 @@ model the register has and checked against the catalogues before anything is wri
 
 What it reports is what changed: the construct it chose and whether that construct can be
 run by this version, the objective and its keep rule, the constraints every card will be
-judged by, and whether a strategy stub was rendered. A stub is rendered only when the
-hypothesis's `strategy.py` is still one kanso wrote, so the line is a fact about the file
-rather than a promise about it.
+judged by, and the `strategy.py` a stub is rendered into — only while that file is still one
+kanso wrote, as its `program.md` is swapped for the protocol the hypothesis is researched by
+only while it is still kanso's rendering of the other (`kanso.classify.classify`). The `next`
+line names what to run next: `research begin` for a construct this build runs, a forecast
+among them, and `ext show` for any construct it cannot run.
 
 An objective the file already named is reported either way: kept, because the construct
 chosen is measured in its mode, or replaced — the `replaced` line names it and says why, and
@@ -76,12 +78,15 @@ def _classify(ws: Workspace, hyp_id: str) -> Report:
     lines.append(field("gates", ", ".join(item.id for item in hyp.constraints or []) or "none"))
     if hyp.construct is not None and hyp.construct.rationale:
         lines.append(indent(hyp.construct.rationale))
-    lines.append(
-        field("next", f"kanso research begin {hyp.id}")
-        if runnable
-        else field("next", f"this build cannot run a {_construct(hyp)}; see `kanso ext show`")
-    )
+    lines.append(field("next", _next(hyp, runnable)))
     return Report(data=data, lines=tuple(lines))
+
+
+def _next(hyp: Hypothesis, runnable: bool) -> str:
+    """What to run next: research it, or see what this build runs."""
+    if runnable:
+        return f"kanso research begin {hyp.id}"
+    return f"this build cannot run a {_construct(hyp)}; see `kanso ext show`"
 
 
 def _construct(hyp: Hypothesis) -> str:

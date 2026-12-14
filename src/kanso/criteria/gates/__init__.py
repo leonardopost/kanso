@@ -879,7 +879,7 @@ class _DeflatedSharpe:
     rather than candidates the selection could have chosen, the third a number in other
     units — and includes one refused as redundant, which is a candidate the selection ranked
     and declined. The count is the larger of that set's and `trials`, every card that ran
-    and traded under any objective and every setting the family declares tried outside
+    and acted under any objective and every setting the family declares tried outside
     kanso (`_searched`). The
     estimate's own error is the objective's, the one its card carried: Mertens' variance of a
     Sharpe for skewed and fat-tailed returns, fold by fold, widened for serial correlation,
@@ -1344,7 +1344,7 @@ class _DeflatedContribution:
     per-period net returns in basis points of the capital over the research window, of the
     paired per-period differences against the host's for the marginal form, widened for
     serial correlation — and its t is held to the search's null maximum over as many draws as
-    the selection took the maximum over (`_searched`, every card that ran and traded under
+    the selection took the maximum over (`_searched`, every card that ran and acted under
     any objective and every setting a declared grid adds): the reality check of the trials'
     stored series where they can price the search (`_resampled`), and otherwise the expected
     maximum from the distribution of the trials' own metrics in the same units

@@ -56,6 +56,14 @@ requests that measured it, the sessions no 1m series was held for, and the publi
 a calendar that holds no hours, so a decision timed off a close is refused there rather than
 guessed.
 
+**What was known ahead of a day.** The closures by order and 2003-12-26's early close are the
+exchanges' own decisions outside the standing rule both lists follow (`Calendar.ordered`), so
+no calendar published ahead named them: the exchanges announced 2018-12-05's closure on
+2018-12-01, after a former president died the night before. `closed_in_advance` and
+`close_in_advance` read the calendar as that rule has it — each such day a full session —
+which is the calendar a decision made before the order could have read; `closed` and
+`close_at` read what happened.
+
 **Exact or nothing.** Outside the span on file, and for an asset class and venue with no
 calendar on file, no day is closed, so coverage there is what it always was. That is the
 direction in which a wrong answer costs a refusal, where the other direction would let a
@@ -114,7 +122,10 @@ class Calendar:
     in words, so whatever reports a closure can say where it came from. `hours` is the
     regular session's open and close on a full day, in the zone, and `early_closes` the
     days it closed sooner, each with its close; a calendar without hours times no close.
-    A calendar pickles and copies whole, so it crosses to a child process as it stands.
+    `ordered` holds the days among `closures` and `early_closes` the market's exchanges
+    closed, or closed early, by a decision of their own outside the standing rule the rest
+    follow, which no calendar published ahead of them named. A calendar pickles and copies
+    whole, so it crosses to a child process as it stands.
     """
 
     authority: str
@@ -125,12 +136,19 @@ class Calendar:
     closures: frozenset[date]
     hours: tuple[time, time] | None = None
     early_closes: Mapping[date, time] = field(default_factory=dict, hash=False)
+    ordered: frozenset[date] = frozenset()
 
     def closed(self, day: date) -> bool:
         """Whether the market was closed on `day`; never outside the span on file."""
         return self.first <= day <= self.last and (
             day.weekday() in self.weekend or day in self.closures
         )
+
+    def closed_in_advance(self, day: date) -> bool:
+        """Whether `day` was closed on the calendar as published ahead of it: a weekend day or
+        a closure of the standing rule, never one the exchanges ordered. False outside the span
+        on file, as `closed` is."""
+        return self.closed(day) and day not in self.ordered
 
     def close_at(self, day: date) -> datetime | None:
         """The instant `day`'s regular session closed, in the calendar's zone: its early
@@ -139,6 +157,19 @@ class Calendar:
         if self.hours is None or not self.first <= day <= self.last or self.closed(day):
             return None
         closing = self.early_closes.get(day, self.hours[1])
+        return datetime.combine(day, closing, tzinfo=ZoneInfo(self.zone))
+
+    def close_in_advance(self, day: date) -> datetime | None:
+        """The instant `day`'s regular session was to close on the calendar as published ahead
+        of it, in the calendar's zone: its early close where the standing rule named one, else
+        the full day's, a day the exchanges closed or closed early by order being a full day
+        there. `None` outside the span on file, on a day closed in advance, and on a calendar
+        that holds no hours."""
+        if self.hours is None or not self.first <= day <= self.last or self.closed_in_advance(day):
+            return None
+        closing = (
+            self.hours[1] if day in self.ordered else self.early_closes.get(day, self.hours[1])
+        )
         return datetime.combine(day, closing, tzinfo=ZoneInfo(self.zone))
 
 
@@ -208,6 +239,21 @@ US_EQUITY_EARLY_CLOSES: Final[dict[int, str]] = {
 Measured to 2026-12-11 and published after it; no early close falls in 2027 before 2027-09-06,
 the end of the span `US_EQUITY` holds them for."""
 
+US_EQUITY_ORDERED: Final = frozenset(
+    date.fromisoformat(day)
+    for day in (
+        "2003-12-26",
+        "2004-06-11",
+        "2007-01-02",
+        "2012-10-29",
+        "2012-10-30",
+        "2018-12-05",
+        "2025-01-09",
+    )
+)
+"""The closures and the early close the US equity exchanges decided outside their standing
+rule: the day after Christmas 2003, closed early, and the days closed by order."""
+
 US_EQUITY: Final = Calendar(
     authority=(
         "the US equity exchanges' published holidays and early closes, which every one of "
@@ -228,6 +274,7 @@ US_EQUITY: Final = Calendar(
         for year, days in US_EQUITY_EARLY_CLOSES.items()
         for day in days.split()
     },
+    ordered=US_EQUITY_ORDERED,
 )
 
 CALENDARS: Final[dict[tuple[str, str], Calendar]] = {("EQUITY", ANY): US_EQUITY}

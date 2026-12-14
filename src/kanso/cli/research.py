@@ -49,14 +49,16 @@ from kanso.certify.plan import read_plan
 from kanso.certify.run import pinned_sha
 from kanso.cli.commands import declares
 from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
+from kanso.cli.forecast import digest_lines as forecast_digest_lines
 from kanso.cli.render import Report, emit, field, indent, stopped
 from kanso.criteria import criteria_version
+from kanso.criteria.run import ForecastRun
 from kanso.env.envelope import engine_version
 from kanso.errors import PreconditionError, ValidationError
 from kanso.research import daemon, records
 from kanso.research.lanes import DEFAULT_LANE
 from kanso.research.passages import BEGUN, WITHOUT_TERMS
-from kanso.schemas import Card, CardDigest, Certificate, GateResult
+from kanso.schemas import Card, CardDigest, Certificate, ForecastDigest, GateResult
 from kanso.state import StateStore
 from kanso.workspace import Workspace
 
@@ -256,9 +258,12 @@ def _card(ws: Workspace, hyp_id: str, desc: str) -> Report:
     struck = "the baseline's" if run.budget_sha is None else f"struck by {run.budget_sha[:7]}"
     lines = [
         field("card", f"{card.sha7} · {card.status} · {desc}"),
-        field("metric", f"{card.metric:.6f} ± {card.metric_se:.6f} · {card.n_trades} trade(s)"),
-        *_digest_lines(card.digest),
-        *_timing_lines(card.digest),
+        field("metric", f"{card.metric:.6f} ± {card.metric_se:.6f} · {_acted(card)}"),
+        *(
+            forecast_digest_lines(card.digest)
+            if isinstance(card.digest, ForecastDigest)
+            else [*_digest_lines(card.digest), *_timing_lines(card.digest)]
+        ),
         field("cost", f"{card.wall_s:.1f}s · {card.peak_mem_gb:.2f} GB · trial {trials}"),
         field("budget", f"{run.card_budget_s:.0f}s · {struck}"),
         field("best", "none yet" if run.best_sha is None else f"{run.best_sha[:7]}"),
@@ -270,6 +275,15 @@ def _card(ws: Workspace, hyp_id: str, desc: str) -> Report:
     if card.crash_tail:
         lines += [indent(line) for line in card.crash_tail.splitlines()[-5:]]
     return Report(data=data, lines=tuple(lines))
+
+
+def _acted(card: Card) -> str:
+    """What a card did: the scored origins a forecast card answered — none, where it crashed
+    or was refused before it ran — else the trades. A forecast card is the one charged under no
+    venue model, since it fills nothing."""
+    if card.venue_model is None:
+        return f"{card.n_forecasts} forecast origin(s)"
+    return f"{card.n_trades} trade(s)"
 
 
 def _digest_lines(digest: CardDigest | None) -> list[str]:
@@ -395,6 +409,8 @@ def _run(ws: Workspace, hyp_id: str, cards: int | None) -> Report:
             "precheck": stall.precheck,
             "parked": stall.parked,
             "stalls_on_best": stall.stalls_on_best,
+            "ready": stall.ready,
+            "unjudged": stall.unjudged,
         },
     }
     best = (
@@ -421,6 +437,22 @@ def _run(ws: Workspace, hyp_id: str, cards: int | None) -> Report:
         lines.append(
             field(
                 "certification", f"spared · {spared} on research data, so the window was not read"
+            )
+        )
+    elif stall is not None and stall.ready:
+        lines.append(
+            field(
+                "certification",
+                "ready · its research gates judged it on research data and none refused it; a "
+                "forecast is not certified at a stall, so the window was not read",
+            )
+        )
+    elif stall is not None and stall.unjudged is not None:
+        lines.append(
+            field(
+                "certification",
+                f"unjudged · {stall.unjudged}; a forecast is not certified at a stall, so the "
+                "window was not read",
             )
         )
     if stall is not None and stall.parked:
@@ -743,13 +775,36 @@ def _measurement(
             "before or during its backtest and a card recorded before cards kept one have none",
             remedy=f"kanso research show {hyp_id} --sha {subject[:7]} --json",
         )
-    run = found.run
     data: dict[str, Any] = {
         "id": hyp_id,
         "sha": subject,
         "card": card.model_dump(mode="json", by_alias=True),
         "measurement": found.payload(),
     }
+    installed = criteria_version()
+    scored = found.criteria_version
+    if scored != installed:
+        scored = f"{scored}, not this kanso's {installed}"
+    newer = "" if passed == 0 else f" · {passed} newer card(s) of these bytes kept none"
+    if isinstance(found.run, ForecastRun):
+        answered = int(sum(found.run.scored))
+        lines = [
+            field("card", f"{card.sha7} · {card.status} · {card.desc}{newer}"),
+            field(
+                "measured",
+                f"{found.objective.id} over {found.folds} fold(s) · against the reference "
+                f"{found.run.reference_sha[:12]} · criteria {scored}",
+            ),
+            field(
+                "metric",
+                f"{card.metric:.6f} ± {card.metric_se:.6f} · {answered} forecast origin(s) of "
+                f"{len(found.run.origins_ns)} · horizons "
+                f"{', '.join(str(h) for h in found.run.horizons)}",
+            ),
+            field("next", f"`kanso forecast show {hyp_id} --sha {subject[:7]} --series`"),
+        ]
+        return Report(data=data, lines=tuple(lines))
+    run = found.traded
     against = [
         name
         for name, other in (("host", found.host), ("benchmark", found.benchmark))
@@ -758,11 +813,6 @@ def _measurement(
     instants = [datetime.fromtimestamp(ts // 1_000_000_000, tz=UTC) for ts in run.period_ends_ns]
     dated = len({instant.date() for instant in instants}) == len(instants)
     stamp = "%Y-%m-%d" if dated else "%Y-%m-%d %H:%M:%S"
-    newer = "" if passed == 0 else f" · {passed} newer card(s) of these bytes kept none"
-    installed = criteria_version()
-    scored = found.criteria_version
-    if scored != installed:
-        scored = f"{scored}, not this kanso's {installed}"
     lines = [
         field("card", f"{card.sha7} · {card.status} · {card.desc}{newer}"),
         field(
