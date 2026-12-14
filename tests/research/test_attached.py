@@ -13,13 +13,13 @@ from typing import Any
 
 import pytest
 
+from kanso.classify.construct import SLEEVE, module_name
 from kanso.env.envelope import engine_version
 from kanso.errors import PreconditionError
 from kanso.hyp.registry import hypothesis_of
 from kanso.research import loop, records
 from kanso.schemas import StrategyFile, resolve_venue_model, write_yaml
 from kanso.state import StateStore
-from kanso.strategy import impl
 from kanso.workspace import Workspace
 from tests.own_bar_size import REFUSED, version_remedy
 
@@ -273,7 +273,7 @@ def test_a_host_version_whose_config_gives_bar_resolution_a_default_is_refused_a
     with pytest.raises(PreconditionError) as refused:
         loop.begin(ws, store, hyp_id)
 
-    module = impl.module_name(impl.SLEEVE, HOST, DECLARING_HOST)
+    module = module_name(SLEEVE, HOST, DECLARING_HOST)
     assert f"host: {HOST} version 1 did not run over the research window" in (refused.value.message)
     assert f"{module}.py: {REFUSED}" in refused.value.message
     assert refused.value.remedy == version_remedy(HOST)
