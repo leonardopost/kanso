@@ -138,7 +138,7 @@ from math import fsum
 from operator import attrgetter
 from pathlib import Path
 from types import ModuleType
-from typing import IO, Any, Final
+from typing import IO, Any, Final, Protocol
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -3452,7 +3452,18 @@ def run_subprocesses(
     return [replace(result, firsts_ns=noted) for result in results]
 
 
-def _research_only(request: RunRequest) -> None:
+class Windowed(Protocol):
+    """What the embargo reads of a request: the hypothesis and the window asked for — of a
+    card's `RunRequest`, and of a forecaster's (`kanso.forecast.runner.ForecastRequest`)."""
+
+    @property
+    def hyp(self) -> Hypothesis: ...
+
+    @property
+    def window(self) -> tuple[date, date]: ...
+
+
+def _research_only(request: Windowed) -> None:
     """Refuse a card over any window but the research window: the embargo."""
     stage = stage_of(request.hyp, request.window)
     if stage != RESEARCH:
@@ -4067,19 +4078,22 @@ def watched(
     budget_s: float | None,
     mem_cap_gb: float | None,
     feed: Iterator[bytes] | None = None,
+    exited: Callable[[int], None] | None = None,
 ) -> tuple[str | None, float, float]:
     """Start a child in a session of its own, watch it as a card is watched, and say how
     it ended: the breach that killed it (`None` when it exited by itself), the peak resident
     memory it reached in gibibytes, and its wall time.
 
-    Whatever it writes to a stream goes to `errors`. `env` is the environment it starts with,
-    the parent's own when `None`. The watch is `_watch`'s: the wall-time and resident-memory
-    bounds, this process's stop, and the `wanted` checks it is inside; a process told to drain
-    starts none (`DrainedError`). A card is one child watched this way, a stall's certification
-    another (`kanso.certify.child`). `feed`, when given, is written to the child's standard
-    input between the watch's polls (`_Feed`), and anything it raises kills the child first; a
-    child given none reads nothing. The child inherits the descriptors this process hands down
-    (`handed_down`) and no other.
+    Whatever it writes to a stream goes to `errors`. `env` is the environment it starts with, the
+    parent's own when `None`. The watch is `_watch`'s: the wall-time and resident-memory bounds,
+    this process's stop, and the `wanted` checks it is inside; a process told to drain starts none
+    (`DrainedError`). A card is one child watched this way, a stall's certification another
+    (`kanso.certify.child`). `feed`, when given, is written to the child's standard input between
+    the watch's polls (`_Feed`), and anything it raises kills the child first; a child given none
+    reads nothing. The child inherits the descriptors this process hands down (`handed_down`) and
+    no other. `exited`, when given, is told the child's exit status once the watch has reaped it,
+    as `Popen.returncode` reads it — negative for the signal that ended it — for a caller whose
+    child says how it ended by its code (`kanso.forecast.runner`).
     """
     _refuse_if_drained()
     started = time.monotonic()
@@ -4101,6 +4115,8 @@ def watched(
         finally:
             if fed is not None:
                 fed.close()
+    if exited is not None:
+        exited(child.returncode)
     return breach, peak_gb, time.monotonic() - started
 
 

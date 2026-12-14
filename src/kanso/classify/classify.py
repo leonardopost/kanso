@@ -60,7 +60,11 @@ strips the classification to make the hypothesis classifiable again.
 
 The stub it does write replaces the hypothesis's `strategy.py` only while that file is
 still one kanso rendered — compared by content address against every stub it could have
-written for this hypothesis — so a classification never overwrites work.
+written for this hypothesis — so a classification never overwrites work. Its `program.md` is
+swapped the same way, for the protocol the hypothesis is researched by — the forecast's for a
+forecast, the trading one for any other — only while it is still the other protocol word for
+word as kanso rendered it, on the day it was rendered, so a hypothesis scaffolded without
+`--forecast` that states a forecast block is not researched under a protocol for orders.
 """
 
 from __future__ import annotations
@@ -80,11 +84,14 @@ from kanso.criteria import check_params, required_card_gates
 from kanso.criteria.library import forecast_refusal
 from kanso.errors import PreconditionError, ValidationError
 from kanso.hyp import (
+    PROGRAM_FILE,
     STRATEGY_FILE,
     Registration,
     hypothesis_dir,
     hypothesis_file,
     pin,
+    program,
+    protocol_of,
     read_source,
     set_status,
     show,
@@ -228,6 +235,7 @@ def classify(
             },
         )
     _render_stub(ws, updated, chosen, computed["certified"])
+    _render_program(ws, updated)
     return Classified(hyp=updated, stated=chosen.stated)
 
 
@@ -734,9 +742,10 @@ def _render_stub(
 ) -> bool:
     """Write the construct's stub, unless the file holds something kanso did not write.
 
-    Reports whether it wrote. A construct this version cannot run gets no stub: the two
-    templates kanso ships are a strategy and a modifier, and a construct that is neither
-    would be misdescribed by both. Nor does a sleeve book, which runs no strategy of its own.
+    Reports whether it wrote. A construct this version cannot run gets no stub: the templates
+    kanso ships are a strategy, a modifier and a forecaster, and a construct that is none of
+    them would be misdescribed by each. Nor does a sleeve book, which runs no strategy of its
+    own.
     """
     construct = catalogue(ws).entries[chosen.construct.id]
     if not construct.item.runnable or chosen.construct.id == BOOK:
@@ -751,10 +760,27 @@ def _render_stub(
     return True
 
 
+def _render_program(ws: Workspace, hyp: Hypothesis) -> bool:
+    """Swap `program.md` for the protocol `hyp` is researched by, while it is still kanso's
+    rendering of the other one, dated as it was rendered; reports whether it wrote. A file
+    written or edited since is never touched."""
+    path = hypothesis_dir(ws, hyp.id) / PROGRAM_FILE
+    if not path.is_file():
+        return False
+    found = protocol_of(path.read_text(encoding="utf-8"), hyp.id)
+    forecast = hyp.forecast is not None
+    if found is None or found[0] == forecast:
+        return False
+    write_atomic(path, program(hyp.id, found[1], forecast=forecast).encode("utf-8"))
+    return True
+
+
 def _renderable(ws: Workspace, hyp_id: str, certified: Sequence[Mapping[str, Any]]) -> set[str]:
-    """The content address of every stub kanso could have written for this hypothesis."""
+    """The content address of every stub kanso could have written for this hypothesis: the
+    sleeve's and the forecaster's, which take no host, and each layered construct's on every
+    host it could name."""
     hosts = [str(spec["id"]) for spec in certified] + [PORTFOLIO]
-    addresses = {_address(stub(hyp_id))}
+    addresses = {_address(stub(hyp_id)), _address(stub(hyp_id, FORECAST))}
     for entry in catalogue(ws).entries.values():
         if entry.item.needs_host == NO_HOST or not entry.item.runnable:
             continue
