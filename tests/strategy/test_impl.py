@@ -387,9 +387,9 @@ def test_a_manifest_an_earlier_kanso_wrote_for_such_a_sleeve_is_refused_where_a_
     ws: Workspace, store: StateStore, config: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A version composed before the refusal existed has a manifest naming the class, and a
-    stage node builds its sleeve from it (an earlier kanso's deployment loaded every version it
-    placed this way); the class is refused there as composition now refuses it, rather than built to read
-    bars at its own size."""
+    stage node builds its sleeve from it (an earlier kanso's deployment loaded every version
+    it placed this way); the class is refused there as composition now refuses it, rather
+    than built to read bars at its own size."""
     from kanso.nautilus import strategy
 
     from .conftest import draft_hypothesis, draft_version
