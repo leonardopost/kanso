@@ -69,15 +69,14 @@ class Pins(KansoModel):
 
 
 class Expectation(KansoModel):
-    """What composition measured, and what monitoring judges the realised result by.
+    """What composition measured over the certification window.
 
     `value` is the objective over the certification window and `ci90` the bootstrap's
-    ninety-percent band of it; `se` is the value's standard error as the objective reads
-    it and `periods` the return periods the window held, which together are the
-    per-period dispersion a paper or live window's own band is struck from
-    (`kanso.criteria.band`); `capital` is the capital all of it was struck at, which a
-    stage that funds the version with another share strikes it again at. The three are
-    absent from an expectation composed before kanso recorded them.
+    ninety-percent band of it; `se` is the value's standard error as the objective reads it and
+    `periods` the return periods the window held, which together are its per-period dispersion;
+    `capital` is the capital all of it was struck at, which a stage that funds the version with
+    another share strikes it again at. The three are absent from an expectation composed before
+    kanso recorded them.
     """
 
     objective_id: CatalogueId

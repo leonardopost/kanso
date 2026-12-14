@@ -368,8 +368,7 @@ subject:
   so. Running a book on the paper and live paths — each member as its own sleeve at its weight
   of the book's capital, the same generated implementation every card and certificate ran,
   with the book's realised objective struck by this combination from their realised runs — is
-  the next version's, and until then the plan's paper and live gates are pinned and judge
-  nothing.
+  the next version's.
 
 **Its search is priced in full.** A book inherits its members' selection: each member is the
 maximum of its own search, and a sum of maxima over-reads as a sum of means does not. Three
@@ -485,12 +484,6 @@ error: execution is classifiable but not runnable in this version; the seam is N
 remedy: classify onto a runnable construct, or implement the execution seam
 ```
 
-Worth knowing before you plan on it: the same subject has an open measurement gap on the
-deployed side. A fill recorded in a run carries the cost kanso's extraction charged, not the
-price the order gave up against a reference, which is why the `fill_quality_drift` live gate
-skips on every stage today: no client records an order's reference price at submission, so
-nothing sets the realised slippage the gate reads.
-
 ### `allocation`
 
 Capital or risk allocation across the deployed sleeves — risk parity, regime switching, a
@@ -550,8 +543,8 @@ forecast is certified, never composed` — composing with the remedy `kanso cert
 a forecast ends, and a host run with the remedy of dropping `construct.host`. No file reaches
 the construct in this version: one stating a `forecast` block is refused at validation, before
 classification (`docs/workspace.md`). A forecast's plan is offered the card and cert gates
-whose library file claims forecasts — `forecasts: also` or `forecasts: only` — beside every paper
-and live gate, as a sleeve book's is offered the ones that claim books; a trading hypothesis's
+whose library file claims forecasts — `forecasts: also` or `forecasts: only` — as a sleeve
+book's is offered the ones that claim books; a trading hypothesis's
 plan is offered every card and cert gate but the `only` ones, and a plan naming a gate across
 that line is sent back with the complaint.
 
@@ -696,9 +689,8 @@ host (every attached construct but `alpha`) have no objective that measures a ho
 series: `templates/strategy_hold.py` through the same runner, so its costs, splits, book and
 warmup are the strategy's own arithmetic. The bootstrap band a certificate and an expectation
 record for it is the resampled Sharpe of the strategy's trades less the hold's fold-wise
-Sharpe, a band of differences; the paper and live gates compare a realised difference with
-the band they strike from the expectation's value — a difference — and its paired error.
-The band's width is the strategy's alone: the hold's fold-wise Sharpe is a constant under the
+Sharpe, a band of differences. The band's width is the strategy's alone: the hold's fold-wise
+Sharpe is a constant under the
 resample, since a hold that never sells closes no trade to draw beside the strategy's. On a
 stage the hold is sized to the sleeve's budget, so a version carrying a sized overlay is set
 against a hold of the sleeve's share; and `first_leg` is the one hold, so a pair, a basket or

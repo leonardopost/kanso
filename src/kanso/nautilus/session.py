@@ -342,7 +342,7 @@ def signals_kept() -> Iterator[None]:
 
     A node built here is driven to its end by the feed and stopped by kanso, never by a
     signal, and the process that builds one answers its own: a lane stops at its next safe
-    point, the monitor at the end of its pass. So the handlers the kernel installs are taken
+    point. So the handlers the kernel installs are taken
     back as soon as it is built, and again once it is disposed of, together with the
     descriptor a signal wakes. Measured on 2026-10-01 on an operator's workspace: lanes
     that had replayed a certification's parity on a node did not exit within a minute of

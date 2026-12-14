@@ -1052,14 +1052,14 @@ def test_embargoed_window_without_its_context_judges_nothing(overrides: Any) -> 
 
 
 def test_embargoed_window_does_not_tell_the_planner_it_is_the_one_out_of_sample_test() -> None:
-    """Every plan carries `forward_holdout`, which asks the same of the forward window, and
-    `bootstrap` and `cost_stress` judge the same certification run; the text the planner reads
-    once called this gate the one out-of-sample test."""
+    """`bootstrap` and `cost_stress` judge the same certification run; the text the planner
+    reads once called this gate the one out-of-sample test, and later named `forward_holdout`,
+    which the toolbox has since retired."""
     told = catalogue()["embargoed_window"].meaningful_when
 
     assert told is not None
     assert "keep min_fraction of what research measured" in told
-    assert "forward_holdout asks the same of the forward window" in told
+    assert "forward_holdout" not in told
     assert "out-of-sample test" not in told
 
 

@@ -123,7 +123,7 @@ STAGE_GATES: list[dict[str, Any]] = [
     {"id": "live_drift", "stage": "live", "params": {}, "rationale": "expectation holds"},
 ]
 """The paper and live gates of a plan pinned before plans held cert gates alone, which the
-monitor still holds a deployed version to (`stage_shortfall`)."""
+toolbox has since retired."""
 
 
 def plan(**changes: Any) -> dict[str, Any]:
@@ -146,7 +146,7 @@ def replacing(gate_id: str, **fields: Any) -> dict[str, Any]:
 
 def test_the_catalogue_is_the_shipped_yaml() -> None:
     items = catalogue()
-    assert len(items) == 47
+    assert len(items) == 42
     assert all(isinstance(item, CriteriaItem) for item in items.values())
     assert sum(1 for item in items.values() if item.kind == "objective") == 13
     assert sorted(criteria.objectives()) == sorted(
@@ -173,7 +173,7 @@ def test_every_item_tells_the_planner_when_it_is_informative() -> None:
 def test_every_gate_declares_its_stage_and_every_objective_its_priority() -> None:
     for item in catalogue().values():
         if item.kind == "gate":
-            assert item.stage in ("card", "cert", "paper", "live")
+            assert item.stage in ("card", "cert")
             assert item.applies is None
         else:
             assert item.priority is not None
@@ -182,15 +182,11 @@ def test_every_gate_declares_its_stage_and_every_objective_its_priority() -> Non
 
 def test_the_structural_invariants_are_the_only_required_gates() -> None:
     """Including the ones this version cannot yet run — the catalogue is the declaration,
-    and what a plan is held to is a separate question `plannable` answers. The two paper gates
-    are the ones the monitor holds a plan pinned before plans held cert gates alone to; no plan
-    written now carries them."""
+    and what a plan is held to is a separate question `plannable` answers."""
     required = {item.id for item in catalogue().values() if item.required}
     assert required == {
         "strategy_integrity",
         *REQUIRED_CERT_GATES,
-        "forward_holdout",
-        "paper_forward",
         *criteria.pending_required(),
     }
 
@@ -373,9 +369,11 @@ def test_a_research_gate_reads_nothing_of_the_certification_window(
     assert reran, "the plateau moved the subject"
 
 
-def test_the_toolbox_reaches_every_stage() -> None:
+def test_the_toolbox_judges_cards_and_certificates_alone() -> None:
+    """The paper and live gates left with the monitor that judged by them."""
     stages = {item.stage for item in catalogue().values() if item.kind == "gate"}
-    assert stages == {"card", "cert", "paper", "live"}
+    assert stages == {"card", "cert"}
+    assert not {"paper_forward", "forward_holdout", "live_drift"} & set(catalogue())
 
 
 def test_every_item_resolves_or_is_declared_pending() -> None:
@@ -417,10 +415,22 @@ def test_a_fold_bound_follows_the_workspace_fold_count() -> None:
 
 
 def test_a_duration_parameter_is_measured_in_seconds() -> None:
-    item = catalogue()["paper_forward"]
-    assert check_params(item, {"min_duration": "30d", "horizon_mult": 1}, make_hyp(), FOLDS) == []
-    (problem,) = check_params(item, {"min_duration": "400d", "horizon_mult": 1}, make_hyp(), FOLDS)
+    item = CriteriaItem.model_validate(
+        {
+            "id": "example",
+            "kind": "gate",
+            "stage": "card",
+            "meaningful_when": "an example with a parameter that is a duration",
+            "params": {"min_duration": "duration"},
+            "ranges": {"min_duration": ["1d", "365d"]},
+            "impl": "kanso.criteria.gates.example",
+        }
+    )
+    assert check_params(item, {"min_duration": "30d"}, make_hyp(), FOLDS) == []
+    (problem,) = check_params(item, {"min_duration": "400d"}, make_hyp(), FOLDS)
     assert "outside the range" in problem
+    (problem,) = check_params(item, {"min_duration": "soon"}, make_hyp(), FOLDS)
+    assert "is not a duration" in problem
 
 
 @pytest.mark.parametrize(
@@ -536,66 +546,6 @@ def test_a_pinned_plan_naming_a_retired_gate_is_read_as_not_naming_it(where: str
 def test_a_plan_missing_a_required_gate_is_refused(gate_id: str) -> None:
     with pytest.raises(ValidationError, match=f"{gate_id} is a structural invariant"):
         validate_plan(without(gate_id), make_hyp(), FOLDS)
-
-
-@pytest.mark.parametrize(
-    ("params", "missing"),
-    [
-        ({}, ["horizon_mult", "min_duration"]),
-        ({"min_duration": "30d"}, ["horizon_mult"]),
-        ({"horizon_mult": 10.0}, ["min_duration"]),
-    ],
-)
-def test_a_pinned_plan_s_paper_gates_are_the_monitor_s_to_hold_and_not_the_plan_check_s(
-    params: dict[str, Any], missing: list[str]
-) -> None:
-    """`paper_forward` skips unless both are set, and a skip passes. A plan pinned before plans
-    held cert gates alone may name it without them: the plan is not refused for that, and the
-    monitor, which still judges a deployed version by such a plan's paper gates, holds it to
-    both (`stage_shortfall`)."""
-    item = catalogue()["paper_forward"]
-    gates = [
-        {**gate, "params": params} if gate["id"] == "paper_forward" else gate
-        for gate in STAGE_GATES
-    ]
-    bare = plan(gates=[*PLAN["gates"], *gates])
-
-    assert (item.stage, item.required, item.together) == ("paper", True, True)
-    validate_plan(bare, make_hyp(), FOLDS)
-    shortfall = lib.stage_shortfall(
-        "paper", CertificationPlan.model_validate(bare).gates, make_hyp(), FOLDS
-    )
-    assert sorted(problem.split(":")[0] for problem in shortfall) == [
-        f"names paper_forward, but {name}" for name in missing
-    ]
-    assert all("yours" not in problem for problem in shortfall), "the monitor's, not the planner's"
-
-
-def test_a_stage_s_shortfall_is_its_required_gates_alone() -> None:
-    """What the monitor holds a pinned plan to: the paper stage's required gates, with every
-    parameter inside its range — and not another stage's, however short of it the plan is."""
-    hyp = make_hyp()
-    gates = [*PLAN["gates"], *STAGE_GATES]
-    absent = [gate for gate in gates if gate["id"] not in ("forward_holdout", "publication_lag")]
-    loose = [
-        {**gate, "params": {"resolve": 9.0}} if gate["id"] == "forward_holdout" else gate
-        for gate in gates
-    ]
-
-    def short(listed: list[dict[str, Any]], stage: str = "paper") -> list[str]:
-        return lib.stage_shortfall(
-            stage, CertificationPlan.model_validate(plan(gates=listed)).gates, hyp, FOLDS
-        )
-
-    assert short(gates) == [] and short(gates, "live") == []
-    assert short(absent) == ["lacks forward_holdout"]
-    assert short(absent, "cert") == ["lacks publication_lag"]
-    problems = short(loose)
-    assert [problem.split(":")[0] for problem in problems] == [
-        "names forward_holdout, but min_fraction",
-        "names forward_holdout, but resolve",
-    ]
-    assert "outside the range [1, 3]" in problems[1]
 
 
 def test_a_cost_scenario_on_a_dated_hypothesis_states_its_width() -> None:
@@ -729,7 +679,7 @@ def test_every_problem_in_a_plan_is_reported_at_once() -> None:
         gates=[
             {"id": "vibes", "stage": "cert", "rationale": "hunch"},
             {"id": "bootstrap", "stage": "paper", "params": {"n": 1}, "rationale": "wrong twice"},
-            {"id": "live_drift", "stage": "live", "params": {}, "rationale": "kept"},
+            {"id": "positive_folds", "stage": "cert", "params": {}, "rationale": "a card's"},
         ]
     )
     with pytest.raises(ValidationError) as raised:
@@ -1245,7 +1195,7 @@ def test_why_a_gate_does_not_judge_a_hypothesis_is_read_off_its_file() -> None:
 
     assert lib.forecast_refusal(items["bootstrap"], forecast) == lib.NOT_A_FORECAST
     assert lib.forecast_refusal(items["deflated_skill"], trading) == lib.ONLY_FORECASTS
-    assert lib.forecast_refusal(items["paper_forward"], forecast) is None
+    assert lib.forecast_refusal(items["wf_sharpe_net"], forecast) is None, "an objective"
     assert lib.forecast_refusal(items["skill_qlike"], trading) is None
     assert lib.forecast_refusal(items["positive_folds"], forecast) is None
     assert lib.forecast_refusal(items["positive_folds"], trading) is None

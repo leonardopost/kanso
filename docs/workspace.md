@@ -158,8 +158,8 @@ that is wrong; exit 4 is an operator act that is missing rather than a fault.
 | `hyp add` while the hypothesis has an active run | 2 · a run is pinned to the bytes it began with |
 | `research begin` on a hypothesis already running | 2 · one active run per hypothesis |
 | `research start` twice in one workspace | 2 · the pid file is the lock |
-| `research start` or `state prune` while a lane or the monitor of a daemon that is gone still runs | 2 · naming each; `kanso research stop` ends it |
-| `state prune` while a card, certification or demotion a lane or the monitor of a daemon that is gone started still runs | 2 · naming the lane or monitor that started it; `kanso research stop` waits for it to end |
+| `research start` or `state prune` while a lane of a daemon that is gone, or a monitor an earlier kanso's daemon started, still runs | 2 · naming each; `kanso research stop` ends it |
+| `state prune` while a card or certification a lane of a daemon that is gone started still runs | 2 · naming the lane that started it; `kanso research stop` waits for it to end |
 | `data load` over a dataset a snapshot names | 2 · **with or without `--replace`** |
 | `data load` over unpinned data | 2 · until you pass `--replace` |
 | `data load --replace` or `--supersedes` over a dataset no run of whose files both hashes to the checksum its manifest recorded and holds its `row_count` — files altered or removed by hand, damaged by a replace on kanso 0.13 or earlier, come between by another write of its series, or recorded with a file another write of its series landed meanwhile, or a dataset kanso 0.13 or earlier recorded while another write ran in the workspace, whose checksum covers that write's files too — and whose span cannot say which files are its own: it is not `realtime`, a file of its series runs across an edge of its span, or a dataset of its series before it is not `realtime` | 2 · nothing is removed: a removal by span can reach the dataset beside it. Remove its manifest and its files by hand, then load again — without `--supersedes`, which names only a held dataset |
@@ -189,12 +189,14 @@ remedy: run `kanso skills sync` and `kanso env detect` to refresh this workspace
 (exit 2). Refreshing an existing workspace is `skills sync` and `env detect`; there is no
 `init --force`, because the file it would overwrite is the one you have been editing.
 
-The rendered file is the reference for the keys and their defaults: each is commented where
-it is defined. The sections are `[extensions]`, `[skills]`, `[research]`, `[screen]`,
-`[certify]`, `[data]`, `[env]`, `[monitor]`, `[webhook]`, and `[adapters.<id>]`; `[data]` is rendered
-commented out, header included, because its two keys — `reference`, naming the adapter that
-resolves instruments (default `none`), and `adjusted` (default `false`) — are the defaults
-until a vendor is configured, and the table you then append is not declared twice.
+The rendered file is the reference for the keys and their defaults: each is commented where it
+is defined. The sections are `[extensions]`, `[skills]`, `[research]`, `[screen]`, `[certify]`,
+`[data]`, `[env]`, `[webhook]`, and `[adapters.<id>]`; `[data]` is rendered commented out,
+header included, because its two keys — `reference`, naming the adapter that resolves
+instruments (default `none`), and `adjusted` (default `false`) — are the defaults until a vendor
+is configured, and the table you then append is not declared twice. A `[monitor]` table an
+earlier kanso rendered is still read, and its `interval` still has to be a duration, but nothing
+runs on it.
 
 `[research] baseline_budget_s` is the wall a baseline card may take. A lane whose baseline was
 killed for it passes the hypothesis over until it, or another of what that baseline ran on,
@@ -1020,24 +1022,23 @@ benchmark:                         # scope: adding or changing it clears `best`
 
 The hold is not arithmetic on prices. It is a sleeve kanso ships
 (`src/kanso/templates/strategy_hold.py`) run by the same runner as the strategy — the same
-window, snapshot, venue model, costs, splits, capital, sizing budget, warmup and `book`
-policy, with every order in the warmup dropped like the strategy's — and never gated by `max_hold`, because it
-is a benchmark rather than a card. Classification is then offered `wf_sharpe_vs_hold` instead
-of `wf_sharpe_net` (`docs/constructs.md`): the strategy's fold-wise Sharpe minus the hold's,
-fold by fold, with the paired error of a difference of Sharpes on the same periods — the
+window, snapshot, venue model, costs, splits, capital, sizing budget, warmup and `book` policy,
+with every order in the warmup dropped like the strategy's — and never gated by `max_hold`,
+because it is a benchmark rather than a card. Classification is then offered `wf_sharpe_vs_hold`
+instead of `wf_sharpe_net` (`docs/constructs.md`): the strategy's fold-wise Sharpe minus the
+hold's, fold by fold, with the paired error of a difference of Sharpes on the same periods — the
 strategy's of its returns on the room an entry is sized off, the lesser of the capital and its
 equity, and the hold's of its returns on its own equity, since it keeps what it bought and its
-book compounds where the strategy's positions stop growing at the capital. The hold is run on every
-path that measures the objective — each card of a run (once per run, in a child of the lane
-as a card is, then reused), both
-certification windows (a `param_plateau` perturbation moves the strategy and never the
-hold), the expectation composition measures, and every window a stage node closes, where it
-is stored beside the version's realised run for the paper and live gates. `kanso hyp
-validate` and `kanso hyp add` refuse (exit 3), naming `benchmark`, a benchmark on a horizon
-under a day, which is measured per trade — on a draft as on a classified file, so
-`kanso classify` is never asked to classify one — and, on a classified file, on a construct
-measured relative to its host (every attached construct but `alpha`). The leg held is scope
-with the key: reordering the universe of a hypothesis that declares one clears `best`.
+book compounds where the strategy's positions stop growing at the capital. The hold is run on
+every path that measures the objective — each card of a run (once per run, in a child of the
+lane as a card is, then reused), both certification windows (a `param_plateau` perturbation
+moves the strategy and never the hold), the expectation composition measures, and every window a
+stage node closes, where it is stored beside the version's realised run. `kanso hyp validate`
+and `kanso hyp add` refuse (exit 3), naming `benchmark`, a benchmark on a horizon under a day,
+which is measured per trade — on a draft as on a classified file, so `kanso classify` is never
+asked to classify one — and, on a classified file, on a construct measured relative to its host
+(every attached construct but `alpha`). The leg held is scope with the key: reordering the
+universe of a hypothesis that declares one clears `best`.
 
 On a file already classified, the key is adopted in the same edit as `objective.id:
 wf_sharpe_vs_hold`, its parameters unchanged — or by clearing `construct`, `objective` and
@@ -1161,7 +1162,7 @@ flatten is a fill like any other, charged once by the runner. It is the same cod
 certificate, a replay and a stage node, and each records what it did as `period_stops` — every
 week traded in (handed a point in, whether or not the sleeve placed an order, or on a stage
 restart resumed in), each stop with
-its flatten's fills, and the week open at the last point (`docs/concepts.md`, Card) — which `research show --measured`, `cert show`, `monitor run` and
+its flatten's fills, and the week open at the last point (`docs/concepts.md`, Card) — which `research show --measured`, `cert show` and
 `kanso replay` print, and `kanso replay parity` compares.
 
 On a paper or live stage the node restarts flat at the version's capital every window, and the
@@ -1203,8 +1204,7 @@ the strategy's, not the version's: a new version that replaces one on the stage 
 passing certificate composes with no one asked, and `deploy` puts on paper — resumes the week the
 version before it left, read at its own share, while a strategy on a stage it has not run on
 begins no week, and a week stopped on one stage does not carry to the other at a promotion or a
-demotion. `monitor run` joins a version's windows' records, a stop
-two windows list as one.
+demotion.
 
 What the rule does not do, said here so a card is read as it ran:
 
@@ -3018,7 +3018,7 @@ runs/<lane>/<hyp>/         hypothesis.yaml, program.md, strategy.py — and noth
 runs/<lane>/<hyp>/.card/   a card's report and output, only while the card runs
 runs/daemon.pid            the supervisor's pid, and its lock
 runs/daemon.drains         the same pid, written by a supervisor that answers `research stop --drain`
-runs/<child>.<pid>.lock    held by a lane or the monitor, named for it and its pid, while it lives
+runs/<child>.<pid>.lock    held by a lane, named for it and its pid, while it lives
 runs/<child>.<pid>.work    held by it and by every card it starts, until the last of them exits
 runs/daemon.log            whatever the daemon and its children write to a stream
 runs/state-<instant>.db    a copy of state.db `kanso state prune` made before it deleted anything
@@ -3073,11 +3073,11 @@ remedy: run `kanso research stop` first
 (exit 2). A pid file naming a process that is gone reads as "not running" and the next
 `start` overwrites it. `daemon.log` survives a stop; `daemon.pid` does not.
 
-Each lane and the monitor holds `runs/<child>.<pid>.lock` (`l1.58102.lock`,
-`monitor.58105.lock`) under the same kind of lock for as long as it lives, and removes it when
-it exits. That is how a child still running after its supervisor is gone is seen: `research
-status` and `status` name it beside the stopped daemon, `research stop` ends it, and
-`research start` refuses until it has:
+Each lane holds `runs/<child>.<pid>.lock` (`l1.58102.lock`, and `monitor.58105.lock` for a
+monitor an earlier kanso's daemon started) under the same kind of lock for as long as it lives,
+and removes it when it exits. That is how a child still running after its supervisor is gone is
+seen: `research status` and `status` name it beside the stopped daemon, `research stop` ends it,
+and `research start` refuses until it has:
 
 ```
 error: still running from a daemon that is gone: lane l1 (pid 58102)
@@ -3117,9 +3117,10 @@ runs       left open, with their lane directories
 (exit 0 both, the stop after 11.45 s). With a child that exited eight seconds after it
 started, the same `stop` returned once it had, after 5.29 s, with no `ending` line.
 
-A certification or a demotion writes the store itself until it sees its parent gone, so
-`kanso state prune` refuses while one holds the `.work` of a lane or monitor that is gone.
-Here the monitor was killed outright inside a demotion that slept on:
+A certification writes the store itself until it sees its parent gone, so `kanso state prune`
+refuses while one holds the `.work` of a lane that is gone, or of a monitor an earlier kanso's
+daemon started. Measured under that earlier kanso, the monitor killed outright inside a demotion
+that slept on:
 
 ```
 $ kanso state prune
@@ -3145,24 +3146,23 @@ certificates/<hyp>/<sha7>-h<pin7>-<n_trials>-p<plan>-e<engine>.yaml
 certificates/<hyp>/<sha7>.py
 ```
 
-The plan is what would count as proof for this hypothesis — the cert gates with their
-parameters and a rationale each, and, on a plan pinned before plans held cert gates alone, the
-paper and live gates the monitor still reads — pinned once, re-minted only by `cert plan
+The plan is what would count as proof for this hypothesis — the cert gates with their parameters
+and a rationale each, and, on a plan pinned before plans held cert gates alone, the paper and
+live gates it was planned with, which nothing reads — pinned once, re-minted only by `cert plan
 --replan`. A certificate is the verdict, its evidence and its pins, the `power` it states and
 the `net_per_trade` of its window: `net_per_trade_bp`, `net_se_session`, `net_t`,
-`sessions_with_trades` and `trades`, struck from the certification run, or `null` for a
-window that closed no trade (`docs/concepts.md`, *Certification*); under a
-`period_target`, the `period_stops` that same run recorded (`docs/concepts.md`, Card); and
-`holdout` — `window_start`, `window_end`, `look` and `lineage` — which look of the
-hypothesis's lineage at its certification window it was — the window the file the run that
-carded its subject pinned declares — counted when it was written and judging nothing
-(`docs/concepts.md`, *Hold-out looks*), or `null` on a certificate written before kanso
-counted looks and on one struck on a snapshot that cannot support a claim, which read no
-window. The count is struck from `state.db` each time, so a certificate
-file moved or deleted does not move it. A certificate whose
-`net_per_trade` holds a NaN or an infinity, or a value over its error past the largest
-float, is refused. The `.py` beside it is the certified source, byte for byte, so a
-certified subject travels with the files even where `state.db` does not:
+`sessions_with_trades` and `trades`, struck from the certification run, or `null` for a window
+that closed no trade (`docs/concepts.md`, *Certification*); under a `period_target`, the
+`period_stops` that same run recorded (`docs/concepts.md`, Card); and `holdout` —
+`window_start`, `window_end`, `look` and `lineage` — which look of the hypothesis's lineage at
+its certification window it was — the window the file the run that carded its subject pinned
+declares — counted when it was written and judging nothing (`docs/concepts.md`, *Hold-out
+looks*), or `null` on a certificate written before kanso counted looks and on one struck on a
+snapshot that cannot support a claim, which read no window. The count is struck from `state.db`
+each time, so a certificate file moved or deleted does not move it. A certificate whose
+`net_per_trade` holds a NaN or an infinity, or a value over its error past the largest float, is
+refused. The `.py` beside it is the certified source, byte for byte, so a certified subject
+travels with the files even where `state.db` does not:
 
 ```
 $ shasum -a 256 certificates/demo_mr/f729a53.py
@@ -3308,11 +3308,11 @@ record, so it marks the entry rather than printing it as a deployed version: it 
 neither the stage's `allocated` nor its P&L, the stage is not `up` for it, and `--json` gives
 it `"recorded": false`.
 
-`deploy` reads that record too, so the two never disagree. A version the record does not know
-— one `strategies/<id>/strategy.yaml` marks deployed while `state.db` never travelled, which
-is the state of a fresh clone — is admitted by neither: `deploy` runs no node for it (so the
-monitor finds no window to judge) and `portfolio show` reports the stage down, rather than one
-command trusting the file while the other trusts the record.
+`deploy` reads that record too, so the two never disagree. A version the record does not know —
+one `strategies/<id>/strategy.yaml` marks deployed while `state.db` never travelled, which is
+the state of a fresh clone — is admitted by neither: `deploy` runs no node for it and
+`portfolio show` reports the stage down, rather than one command trusting the file while the
+other trusts the record.
 
 ```
 $ kanso portfolio show                    # the paper stage and the limits line are elided
@@ -3438,8 +3438,9 @@ the node's session before the engine's, and compares the two once both are on di
 ## `escalations/inbox.md`
 
 Append-only, and kanso means it. One line per escalation — `misaligned`, `cert_failed`,
-`promotable`, `demoted`, `deploy_blocked`, `compose_blocked`, `explored` — carrying an id, a timestamp, the kind, its
-subject, a summary and the commands that kind offers.
+`demoted`, `deploy_blocked`, `compose_blocked`, `explored`, and `promotable` from an earlier
+kanso's monitor — carrying an id, a timestamp, the kind, its subject, a summary and the commands
+that kind offers.
 
 `kanso inbox ack <id>` marks one read, and **the line in the file does not change**: it stays
 an unchecked `- [ ]` forever, because the file is never rewritten and read-state lives in

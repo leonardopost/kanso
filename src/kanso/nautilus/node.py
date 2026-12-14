@@ -87,7 +87,7 @@ Engine facts this module relies on (nautilus_trader 1.231.0):
   raises stops the node instead of the interpreter.
 * A kernel handed a loop takes the process's stop signals for it and closing the loop does
   not give them back (`kanso.nautilus.session`), so the stage node is built and disposed of
-  inside `signals_kept` too, and the monitor running it answers a stop.
+  inside `signals_kept` too, and the process running it answers a stop.
 """
 
 from __future__ import annotations
@@ -324,8 +324,7 @@ class StageNode:
 
         The engine keeps one account per venue and no cross-venue book, so a venue is
         funded once with the whole stage capital however many versions trade it; what
-        bounds a version's exposure is the capital injected into it and the limits the
-        monitor enforces over the stage as a whole.
+        bounds a version's exposure is the capital injected into it.
         """
         return venues_for(self.placements, self.capital)
 
@@ -346,8 +345,8 @@ def max_notional_per_order(
 
     The cap is `per_strategy_max_pct` of the stage capital: no single order may commit more
     than one strategy's whole allowance. It is a backstop and never the limit itself, since
-    the engine can express neither a per-strategy nor a net exposure bound — those are
-    enforced where the size is chosen and by the monitor, which sees every version at once.
+    the engine can express neither a per-strategy nor a net exposure bound — the first is
+    enforced where the size is chosen, and nothing in this kanso enforces the second.
     """
     ceiling = int(limits.per_strategy_max_pct / 100.0 * capital)
     return {

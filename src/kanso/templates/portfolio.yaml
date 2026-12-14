@@ -7,8 +7,8 @@ stages:
     data: replay                   # replay (catalog from forward.start) | a live data adapter id. A broker exec id requires a live feed and speed 1.
     speed: 1                       # replay speed, 0 = as fast as possible; a wall-clock exec needs 1. In this version a stage node replays unpaced whatever this says (only `kanso replay run --speed` paces)
     capital: 100000                # stage capital; limits.*_pct are percentages of this
-    kill_switch: false             # true = cancel, flatten, halt; set by the operator or by daily_loss_kill; reset by hand
-    strategies: []                 # [{id, version, capital, joined_at}] — appended automatically on certification
+    kill_switch: false             # true = cancel, flatten, halt; set and reset by the operator
+    strategies: []                 # [{id, version, capital, joined_at}] — appended by `kanso portfolio deploy`
   live:
     exec: sandbox                  # only a real-capital exec id may be set here, and only `kanso promote --live --as NAME` moves a version onto it
     data: replay
@@ -17,10 +17,10 @@ stages:
     kill_switch: false
     strategies: []                 # only `kanso promote <strategy> --live --as NAME` adds here
 limits:
-  max_gross_pct: 100               # gross and net are computed per stage on each monitor pass; a breach halts the stage
+  max_gross_pct: 100               # gross and net: enforced by nothing in this version, which runs no monitor
   max_net_pct: 100
   per_strategy_max_pct: 40         # enforced where size is chosen, with the engine's per-order cap as a backstop
-  daily_loss_pct: 3
+  daily_loss_pct: 3                # read by nothing in this version
 
 # venues:                          # optional. Account type, currency and costs are inherited from the broker behind the
 #   XNAS:                          # stage's exec client (and from kanso.toml research.broker for research). Override per venue.

@@ -223,9 +223,9 @@ def test_prune_is_refused_while_a_lane_of_a_daemon_that_is_gone_still_runs(
 def test_prune_is_refused_while_what_a_child_of_a_daemon_that_is_gone_started_still_runs(
     runner: CliRunner, ws: Path
 ) -> None:
-    """A demotion the monitor started, or a certification a lane did, writes the store itself
-    until it sees its parent gone, which one killed outright leaves it to do: the lock it
-    inherited from its parent is what refuses the prune."""
+    """A certification a lane started — or a demotion an earlier kanso's monitor did — writes
+    the store itself until it sees its parent gone, which one killed outright leaves it to do:
+    the lock it inherited from its parent is what refuses the prune."""
     work = daemon.work_path(find(ws), daemon.MONITOR, 4242)
     work.parent.mkdir(parents=True, exist_ok=True)
     with work.open("ab") as demotion:  # the monitor that handed it down is gone

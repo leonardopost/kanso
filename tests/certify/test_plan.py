@@ -384,8 +384,8 @@ def test_the_prompt_carries_the_idea_the_toolbox_and_the_invariants(
         assert stated in call.system
     for catalogued in ("embargoed_window", "publication_lag", "bootstrap"):
         assert catalogued in call.system
-    for staged in ("paper_forward", "forward_holdout", "live_drift"):
-        assert f'"id": "{staged}"' not in call.system, "a plan holds cert gates alone"
+    for retired in ("paper_forward", "forward_holdout", "live_drift"):
+        assert f'"id": "{retired}"' not in call.system, "the toolbox no longer holds it"
     assert "meaningful_when" in call.system
     assert "required_gates" in call.system
     assert "every gate is a cert gate, and the plan includes at least one" in call.system
@@ -964,7 +964,7 @@ def test_a_gate_with_no_implementation_is_not_offered_to_the_planner(
     assert withheld not in plan_module.plannable()
     assert withheld not in seen[0].system
     assert "bootstrap" in plan_module.plannable()
-    assert "paper_forward" not in plan_module.plannable(), "a plan holds cert gates alone"
+    assert "max_drawdown" not in plan_module.plannable(), "a plan holds cert gates alone"
 
 
 # --- data availability -------------------------------------------------------
@@ -1075,7 +1075,7 @@ def test_without_a_scripted_answer_the_step_refuses(ws: Workspace, store: StateS
                     {"id": "live_drift", "stage": "cert", "params": pairs(), "rationale": "drift"}
                 )
             },
-            "gates.live_drift: it judges a paper or live stage, and a plan holds cert gates alone",
+            "gates.live_drift: is not a gate in the toolbox",
         ),
         ({"gates": replacing("bootstrap", params=pairs({"n": 5}))}, "outside the range"),
         (
@@ -1397,8 +1397,9 @@ def test_a_plan_pinned_with_paper_and_live_gates_is_read_and_kept_whatever_they_
     ws: Workspace, store: StateStore
 ) -> None:
     """A plan pinned before plans held cert gates alone carries paper and live gates — one of
-    them half set, another missing, one excluded — and none of that is held against it: it is
-    read and kept, never refused or replanned for a gate it may no longer hold."""
+    them half set, another missing, one excluded — which the toolbox has since retired, and
+    none of that is held against it: it is read and kept, never refused or replanned for a
+    gate it no longer holds."""
     script(ws, certify_plan=[answer()])
     plan(ws, store, HYP_ID)
     document = yaml.safe_load(plan_file(ws, HYP_ID).read_text(encoding="utf-8"))
@@ -1425,8 +1426,8 @@ def test_a_plan_pinned_with_paper_and_live_gates_is_read_and_kept_whatever_they_
 def test_a_planner_naming_or_excluding_a_paper_gate_is_sent_back(
     ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A plan holds what certification judges: a paper gate is neither the planner's to name
-    nor to exclude."""
+    """A plan holds what certification judges, and the toolbox has retired every paper and live
+    gate: one is neither the planner's to name nor to exclude."""
     named = gates_of(
         {"id": "forward_holdout", "stage": "cert", "params": pairs(), "rationale": "r"}
     )
@@ -1437,9 +1438,8 @@ def test_a_planner_naming_or_excluding_a_paper_gate_is_sent_back(
     written = plan(ws, store, HYP_ID)
 
     told = seen[1].user
-    assert "gates.forward_holdout: it judges a paper or live stage" in told
-    assert "excluded.paper_forward: it judges a paper or live stage" in told
-    assert "a plan neither names nor excludes it" in told
+    assert "gates.forward_holdout: is not a gate in the toolbox" in told
+    assert "excluded.paper_forward: is not a gate in the toolbox" in told
     assert written.stage_gates("paper") == []
 
 

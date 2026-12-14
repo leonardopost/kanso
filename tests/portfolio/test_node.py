@@ -441,22 +441,22 @@ def test_each_version_runs_under_an_identity_of_its_own(placement: Placement) ->
 
 
 def _stopping(*_: object) -> None:
-    """The stop handler the monitor installs before its pass runs a stage node."""
+    """The stop handler a process installs before it runs a stage node."""
 
 
 @pytest.mark.parametrize("loop", ["asyncio", "uvloop"])
-def test_a_stage_node_leaves_the_monitor_its_stop_signals(
+def test_a_stage_node_leaves_its_process_its_stop_signals(
     ws: Workspace,
     store: StateStore,
     composed_strategy: StrategyFile,
     loop: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The monitor still answers its own `SIGTERM` once a pass has run a node.
+    """A process still answers its own `SIGTERM` once it has run a stage node.
 
     The kernel takes the stop signals for the loop it is handed and closing the loop does
-    not give them back (`kanso.nautilus.session.signals_kept`): the monitor would otherwise
-    ignore a stop after its first pass over a deployed stage, or be killed by it outright.
+    not give them back (`kanso.nautilus.session.signals_kept`): the process would otherwise
+    ignore a stop after its first deploy of a stage, or be killed by it outright.
     """
     if loop == "uvloop":
         monkeypatch.setattr(asyncio, "new_event_loop", uvloop.new_event_loop)

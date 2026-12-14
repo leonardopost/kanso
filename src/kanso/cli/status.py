@@ -230,10 +230,9 @@ def _forward_looks(
     declared: Declared,
 ) -> int | None:
     """The looks this hypothesis's lineage has taken at its own forward window — the one its
-    registered pin declares, which `forward_holdout` judges its versions on
-    (`kanso.certify.looks.forward_looks`); `None` where that file is not held or declares no
-    forward start that reads. Counted once for each lineage and start, as `_holdout_looks`,
-    and the file read once with its certification window (`declared`)."""
+    registered pin declares (`kanso.certify.looks.forward_looks`); `None` where that file is
+    not held or declares no forward start that reads. Counted once for each lineage and start,
+    as `_holdout_looks`, and the file read once with its certification window (`declared`)."""
     start = forward_start(opened, pin, declared)
     if start is None:
         return None

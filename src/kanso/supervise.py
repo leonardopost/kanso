@@ -1,7 +1,7 @@
 """What every watched child does for itself, with no engine import: end when its parent goes,
 and load the code it was handed.
 
-A child a lane watches — a card, a stall's certification, a monitor's demotion, a forecaster —
+A child a lane watches — a card, a stall's certification, a forecaster —
 leads a session of its own, so that its watcher can kill it without killing the lane; which also
 means the lane cannot take it down by dying (`end_with`). And a child that runs an author's file
 loads it from the bytes it was handed rather than from a path, under a name made of their digest

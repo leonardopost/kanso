@@ -269,9 +269,14 @@ def test_a_wall_clock_client_fed_a_replay_is_refused(runner: CliRunner, deployed
 
 
 def promotable(runner: CliRunner, root: Path) -> Path:
-    """The paper version moved to `promotable`, which is what a monitor pass does."""
-    outcome = payload(at(runner, root, "monitor", "run", "--json"))
-    assert "promotable" in outcome["actions"], outcome
+    """The paper version moved to `promotable`, as an earlier kanso's monitor moved one: nothing
+    in this kanso does."""
+    from kanso.portfolio import set_state
+    from kanso.state import StateStore
+    from kanso.workspace import find
+
+    with StateStore(root / "state.db") as store:
+        set_state(find(root), store, HYP_ID, 1, "promotable")
     return root
 
 

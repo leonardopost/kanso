@@ -426,6 +426,11 @@ def _onto_live_by_hand(root: Path) -> None:
 
 
 def _promotable(runner: CliRunner, root: Path) -> None:
-    """The paper version moved to `promotable`, which is what a monitor pass does."""
-    outcome = payload(at(runner, root, "monitor", "run", "--json"))
-    assert "promotable" in outcome["actions"], outcome
+    """The paper version moved to `promotable`, as an earlier kanso's monitor moved one: nothing
+    in this kanso does."""
+    from kanso.portfolio import set_state
+    from kanso.state import StateStore
+    from kanso.workspace import find
+
+    with StateStore(root / "state.db") as store:
+        set_state(find(root), store, HYP_ID, 1, "promotable")

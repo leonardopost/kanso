@@ -1,8 +1,9 @@
 """Escalations: the few things kanso interrupts an operator for, and where they land.
 
 An autonomous loop that asked for guidance would not be autonomous, so kanso asks for
-almost nothing: seven kinds of event, each one a decision the operator alone can make or a
-fact they alone can act on. Everything else is decided by a rule and recorded.
+almost nothing: six kinds of event, each one a decision the operator alone can make or a
+fact they alone can act on, and a seventh, `promotable`, that only an earlier kanso's monitor
+wrote and that still reads. Everything else is decided by a rule and recorded.
 
 Each escalation is three writes that say the same thing three ways, in this order. A row
 in the state store, so `status` can count what is unread without reading a file. A line

@@ -626,8 +626,7 @@ def certify_sleeve(root: Path, cards: int = 6) -> None:
     before the certification, so the workspace this leaves is one nothing is running in and
     a later `hyp add` is free to re-pin. A passing verdict composes the version on its own,
     and the paper stage is deployed as an operator would, so this returns with something
-    already deployed. The plan is given the paper and live gates of one pinned before plans
-    held cert gates alone, which the monitor still judges a deployed version by.
+    already deployed.
     """
     runner = CliRunner()
     path = write_hypothesis(root, mocked.SEED, base=DRAFT, windows=E2E_WINDOWS)
@@ -638,7 +637,6 @@ def certify_sleeve(root: Path, cards: int = 6) -> None:
     assert at(runner, root, "research", "end", HYP_ID).exit_code == 0
     verdict = payload(at(runner, root, "cert", "run", HYP_ID, "--json"))
     assert verdict["verdict"] == "pass", verdict
-    mocked.pin_stage_gates(root, HYP_ID)
     assert at(runner, root, "portfolio", "deploy", "--stage", "paper").exit_code == 0
 
 

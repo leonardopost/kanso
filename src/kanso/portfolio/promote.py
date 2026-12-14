@@ -9,23 +9,21 @@ record, so an approval written after the move would leave a window in which the 
 one thing and the record says another.
 
 Everything that can refuse the promotion is asked before the approval is recorded: the live
-stage's switch and capital, its venues, and the version's expectation struck again at the
-share the live stage will fund it with — the band `live_drift` judges it by is in that
-share's units. A book that falls through its maintenance floor at that share refuses the
-promotion there, with nothing recorded and nothing moved, rather than inside the live
-deploy with the approval written and the version on neither stage. The expectation is
+stage's switch and capital, its venues, and the version's expectation struck again at the share
+the live stage will fund it with. A book that falls through its maintenance floor at that share
+refuses the promotion there, with nothing recorded and nothing moved, rather than inside the
+live deploy with the approval written and the version on neither stage. The expectation is
 written with the move, so the live deploy that follows does not measure it again.
 
-A demotion is the mirror, and it must never deadlock. The monitor demotes a version when a
-live gate fails, and one of those gates — the daily loss — halts the stage instead. A
-demotion that insisted on restarting every stage would then be trying to start a node the
-kill switch exists to keep stopped. So the move is made first and only the stages whose
-switch is off are redeployed; a halted stage is named in the escalation together with the
-command that resumes it, and it stays halted until the operator says otherwise. The live
-stage is redeployed before the paper one: a version returning to paper is funded with the
-paper share and has its expectation measured again there — one run over its certification
-window — and the stage holding the money is not made to wait for it. A measurement that
-refuses blocks that version on paper (`deploy_blocked`), never the live redeploy.
+A demotion is the mirror, and it must never deadlock. The operator demotes a version, and may
+have halted its stage first; a demotion that insisted on restarting every stage would then be
+trying to start a node the kill switch exists to keep stopped. So the move is made first and
+only the stages whose switch is off are redeployed; a halted stage is named in the escalation
+together with the command that resumes it, and it stays halted until the operator says
+otherwise. The live stage is redeployed before the paper one: a version returning to paper is
+funded with the paper share and has its expectation measured again there — one run over its
+certification window — and the stage holding the money is not made to wait for it. A measurement
+that refuses blocks that version on paper (`deploy_blocked`), never the live redeploy.
 
 A demoted version returns to the paper stage — unless a newer version of the same strategy
 is already there, in which case it retires. A stage holds one version of a strategy, and the
@@ -230,9 +228,10 @@ def set_state(
     """Move one version to a state in the file and in the store, without moving a stage.
 
     What a version *is* lives in two places that must agree — the strategy file an operator
-    reads and the row the portfolio queries — so the pair is written together. The monitor
-    marks a version `promotable` this way when its paper gates pass; a change of stage is
-    `promote` or `demote`, which move money as well as state.
+    reads and the row the portfolio queries — so the pair is written together. An earlier
+    kanso's monitor marked a version `promotable` this way when its paper gates passed, and
+    nothing in this one does; a change of stage is `promote` or `demote`, which move money as
+    well as state.
     """
     file = strategies.require(ws, strategy_id)
     written = restated(file, {version: state})

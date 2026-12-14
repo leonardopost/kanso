@@ -98,7 +98,9 @@ class EnvConfig(BaseModel):
 
 
 class MonitorConfig(BaseModel):
-    """Monitoring cadence."""
+    """`[monitor]`, which an earlier kanso's monitor read its cadence from. Nothing reads it
+    now; a workspace that still holds it parses, and `interval` is still held to a duration.
+    """
 
     model_config = _STRICT
 

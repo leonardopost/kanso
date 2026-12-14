@@ -523,12 +523,15 @@ def test_the_research_skill_says_a_forward_replay_is_a_look() -> None:
     assert "is a counted look at the lineage's forward window" in text
 
 
-def test_the_promote_skill_reports_a_promotable_version_with_its_forward_look() -> None:
-    """A version is promotable at any look, so the agent reports which look it was, and offers
-    the parity that is no look rather than the replay that is one."""
+def test_the_promote_skill_says_nothing_marks_a_version_and_offers_the_parity() -> None:
+    """kanso runs no monitor, so the agent is told nothing marks a version `promotable`, demotes
+    one or sets a kill switch, and it offers the parity that is no look rather than the replay
+    that is one."""
     text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-promote"))
-    assert "Its evidence also carries `look`, `looks` and `lineage`, a skip's too" in text
-    assert 'Report a `promotable` version with "look k of n" beside it' in text
+    assert "Nothing moves a version to `promotable` in this version of kanso" in text
+    assert "Demotion is the operator's" in text
+    assert "nothing in this version of kanso sets it" in text
+    assert "`daily_loss_kill`" not in text and "look k of n" not in text
     assert "offer `kanso replay run --strategy <id>@<v>` over the paper period" not in text
     assert "`kanso replay parity --strategy <id>@<v> --from … --to …`" in text
     assert "is a counted look at the forward window" in text

@@ -447,7 +447,7 @@ def test_a_version_the_record_forgot_is_not_deployed_and_agrees_with_show(
 
     `deploy` reads the record, as `portfolio show` does, so it admits nothing and runs no
     node for a version the record does not know — rather than admitting from the file, which
-    left `show` calling the stage down while `deploy` and the monitor called it deployed.
+    left `show` calling the stage down while `deploy` called it deployed.
     """
     from kanso.portfolio.deploy import restated
     from kanso.strategy import files as strategy_files
@@ -463,7 +463,7 @@ def test_a_version_the_record_forgot_is_not_deployed_and_agrees_with_show(
     made = deploy(ws, store, "paper")
 
     assert made.admitted == (), "deploy admits nothing the record does not know"
-    assert made.session is None, "and runs no node, so the monitor finds no book to judge"
+    assert made.session is None, "and runs no node"
     after = show(ws, store).stage("paper")
     assert after.held == () and after.live is False
     assert (

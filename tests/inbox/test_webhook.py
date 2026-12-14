@@ -153,7 +153,7 @@ def test_anything_but_an_http_endpoint_is_refused_unsent(
 def test_a_network_failure_is_recorded_and_does_not_propagate(
     ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A monitor pass is not stopped by a notification."""
+    """A command that escalates is not stopped by a notification."""
     sender(monkeypatch, raises=TimeoutError("connecting to " + ENDPOINT))
     configure(ws, ENDPOINT)
 

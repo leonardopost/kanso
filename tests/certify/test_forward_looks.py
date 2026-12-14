@@ -506,8 +506,7 @@ def test_a_replay_of_an_attached_construct_s_card_is_a_look_of_its_host_sleeve_s
     ws: Workspace, store: StateStore
 ) -> None:
     """The construct's card runs on its host version, so it shows the host sleeve's forward
-    days, which `forward_holdout` judges the sleeve on: two reads of one session, one look in
-    each lineage."""
+    days: two reads of one session, one look in each lineage."""
     carded(ws, store)
     composed(ws, store, HYP_ID)
     construct = carded(
@@ -679,8 +678,8 @@ def test_a_forward_read_event_kanso_did_not_write_reads_without_raising(
 ) -> None:
     """A detail missing every key, holding values of other types or days that do not parse
     reads as empty text, no day and no `shown`: it counts at every start, as a replay's look of
-    its own, and exempts nothing — the monitor catches only kanso's own errors, so one corrupt
-    event would otherwise end its whole pass."""
+    its own, and exempts nothing — `kanso status` catches only kanso's own errors, so one
+    corrupt event would otherwise end the read that counts it."""
     found = ForwardRead.of_event(
         Event(event_id=9, ts="then", kind=FORWARD_READ, subject=HYP_ID, detail=detail)
     )

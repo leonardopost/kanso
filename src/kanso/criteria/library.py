@@ -41,7 +41,8 @@ read, and a gate written for a forecast's answers has nothing of a trading run t
 
 Plan validation enforces the structural invariants and nothing else. Every gate exists, is
 a cert gate, and carries values inside its ranges — a plan holds what certification judges,
-and a paper or live gate is neither offered nor accepted; every gate the toolbox marks
+and a gate a plan pinned before names that the toolbox has since retired is read as not named
+(`RETIRED`); every gate the toolbox marks
 required is present and none of them is excluded; every cert gate `required_for` the
 hypothesis's objective is present, with every parameter it declares set, and not excluded;
 and once the hypothesis's `n_trials` — every card it has, the count a certificate is stamped
@@ -93,8 +94,18 @@ from kanso.schemas.screen import hours_minutes
 NO_IMPLEMENTATION: Final = "this version of kanso has no implementation for it"
 """Why a declared-but-unbuilt gate is refused, in the words the planner is retried with."""
 
-RETIRED: Final = frozenset({"parity_replay"})
-"""Gate ids an earlier kanso shipped and this one does not. A plan pinned before one left still
+RETIRED: Final = frozenset(
+    {
+        "parity_replay",
+        "paper_forward",
+        "forward_holdout",
+        "live_drift",
+        "daily_loss_kill",
+        "fill_quality_drift",
+    }
+)
+"""Gate ids an earlier kanso shipped and this one does not: `parity_replay`, and the five paper
+and live gates a monitor judged a deployed version by. A plan pinned before one left still
 names it, and is read as if it named nothing there: `validate_plan` holds the rest of the plan
 to the toolbox and certification records the gate skipped (`RETIRED_SKIP`), so an operator is
 never made to replan for it. The planner is offered none of them, and a plan it answers naming
@@ -203,8 +214,8 @@ def plannable() -> dict[str, CriteriaItem]:
 
     A cert-stage gate the library declares but this version cannot run is absent: the
     plan's cert gates are run by certification itself, so planning one with no
-    implementation would pin a proof that can never be produced. A paper or live gate is
-    absent too: a plan holds what certification judges, and nothing else.
+    implementation would pin a proof that can never be produced. A card gate is absent too:
+    a plan holds what certification judges, and nothing else.
     """
     runnable = _gates()
     return {
@@ -229,12 +240,6 @@ def plannable_for(hyp: Hypothesis) -> dict[str, CriteriaItem]:
     return {gate_id: item for gate_id, item in offered.items() if bool(item.books)}
 
 
-STAGE_GATES: Final = ("paper", "live")
-"""The stages whose gates a plan written by this version holds none of."""
-
-STAGE_GATE: Final = "it judges a paper or live stage, and a plan holds cert gates alone"
-"""Why a paper or live gate a plan names is refused, in the words the planner is retried with."""
-
 NOT_A_BOOK: Final = "its library file does not declare that it judges a sleeve book"
 """Why a gate a book's plan names is refused, in the words the planner is retried with."""
 
@@ -246,8 +251,8 @@ ONLY_FORECASTS: Final = "its library file declares that it judges a forecast alo
 def forecast_refusal(item: CriteriaItem, hyp: Hypothesis) -> str | None:
     """Why a card or cert gate does not judge this hypothesis, as its `forecasts` declares —
     a forecast is judged only by a gate claiming forecasts, and a hypothesis that trades by no
-    gate claiming them alone — or `None` where it does. A paper or live gate judges both."""
-    if item.kind != "gate" or item.stage not in ("card", "cert"):
+    gate claiming them alone — or `None` where it does."""
+    if item.kind != "gate":
         return None
     if hyp.forecast is not None and item.forecasts is None:
         return NOT_A_FORECAST
@@ -451,8 +456,8 @@ states no width above zero, and left off what is said of a plan already pinned
 def as_pinned(problem: str) -> str:
     """A complaint of `check_params` or `plan_complaints` as said of a plan already pinned,
     without telling its reader a value is theirs: the values are the planner's, and the way
-    out is a replan. What the monitor's outcome and `cert plan`'s, `cert run`'s and
-    `validate_plan`'s refusal of a pinned plan say. A complaint ends with one of the three at
+    out is a replan. What `cert plan`'s, `cert run`'s and `validate_plan`'s refusal of a
+    pinned plan say. A complaint ends with one of the three at
     most."""
     for owned in (_YOURS, _YOURS_ONE, _YOURS_WIDTH):
         problem = problem.removesuffix(owned)
@@ -678,38 +683,9 @@ def plan_complaints(
 
 def _unoffered(item: CriteriaItem, hyp: Hypothesis, runnable: Mapping[str, CriteriaItem]) -> str:
     """Why a gate of the toolbox is not one this hypothesis's plan may name."""
-    if item.stage in STAGE_GATES:
-        return STAGE_GATE
     if item.id not in runnable:
         return NO_IMPLEMENTATION
     return forecast_refusal(item, hyp) or NOT_A_BOOK
-
-
-def stage_shortfall(stage: str, included: Sequence[Any], hyp: Hypothesis, folds: int) -> list[str]:
-    """How a plan's gates fall short of the ones the toolbox requires at one stage: each such
-    gate it lacks, and each it names without every parameter it declares or outside a range.
-
-    The part of `plan_complaints` a stage holds a pinned plan to. The monitor reads a plan
-    nothing has checked against this toolbox since it was pinned, and judges a deployed
-    version by its own stage's gates alone, so a complaint about another stage — a search
-    correction the lineage has since outgrown — is not one that should stop it. What it says
-    is read by whoever reads the monitor's outcome, so it leaves out what `check_params` tells
-    the planner about whose values they are.
-    """
-    named = {gate.id: gate for gate in included if gate.stage == stage}
-    shortfall: list[str] = []
-    for item in _catalogue().values():
-        if item.kind != "gate" or item.stage != stage or not item.required:
-            continue
-        gate = named.get(item.id)
-        if gate is None:
-            shortfall.append(f"lacks {item.id}")
-            continue
-        shortfall.extend(
-            f"names {item.id}, but {as_pinned(problem)}"
-            for problem in check_params(item, gate.params, hyp, folds)
-        )
-    return shortfall
 
 
 def pinned_complaints(
@@ -717,21 +693,15 @@ def pinned_complaints(
 ) -> list[str]:
     """`plan_complaints` of a plan already pinned, behind a search of `n_trials` draws.
 
-    A gate the toolbox has retired since the plan was pinned (`RETIRED`), and a paper or live
-    gate, which a plan pinned before plans held cert gates alone may name or exclude, are read
-    as neither included nor excluded, so a plan is never refused, nor its operator made to
-    replan, for a gate it may no longer hold: the rest of it is held to the toolbox as any
+    A gate the toolbox has retired since the plan was pinned (`RETIRED`) — the paper and live
+    gates a plan pinned before plans held cert gates alone names or excludes among them — is
+    read as neither included nor excluded, so a plan is never refused, nor its operator made
+    to replan, for a gate it may no longer hold: the rest of it is held to the toolbox as any
     plan is.
     """
-    named = [gate for gate in plan.gates if gate.id not in RETIRED and not _staged(gate.id)]
-    left = [gate for gate in plan.excluded if gate.id not in RETIRED and not _staged(gate.id)]
+    named = [gate for gate in plan.gates if gate.id not in RETIRED]
+    left = [gate for gate in plan.excluded if gate.id not in RETIRED]
     return plan_complaints(named, left, hyp, folds, n_trials)
-
-
-def _staged(gate_id: str) -> bool:
-    """Whether the toolbox runs this gate at a paper or live stage."""
-    item = _catalogue().get(gate_id)
-    return item is not None and item.stage in STAGE_GATES
 
 
 def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, folds: int) -> None:
@@ -741,8 +711,8 @@ def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, 
     had to agree would eventually not. The search it is checked against is the one the plan
     records it was made behind, `inputs.n_trials` and `inputs.prior_trials` together. Its
     reader did not choose the plan's values, so it is not told they are theirs (`as_pinned`).
-    A gate the toolbox has retired, and a paper or live gate, is read as neither included nor
-    excluded (`pinned_complaints`).
+    A gate the toolbox has retired is read as neither included nor excluded
+    (`pinned_complaints`).
     """
     model = plan if isinstance(plan, CertificationPlan) else CertificationPlan.model_validate(plan)
     searched = model.inputs.n_trials + model.inputs.prior_trials

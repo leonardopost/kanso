@@ -90,8 +90,9 @@ becomes a card.
 
 **Real capital moves only on a named, recorded approval.** `promote --live --as NAME` is the
 only path, `--as` has no default and no environment fallback, and the approval is recorded
-against the exact version before anything moves. Paper promotion and demotion are automatic;
-this one is not, and no convenience is worth making it so.
+against the exact version before anything moves. Nothing marks a version promotable and
+nothing demotes one by itself; this move above all is never automatic, and no convenience is
+worth making it so.
 
 **One strategy class, one data model, one evaluation path.** Backtest, replay, paper and
 live run the same generated implementation, and a version pins the engine version it was
@@ -273,7 +274,7 @@ happens to run at.
 | `hyp/`, `research/` | registration, the loop, the driver, the daemon, alignment |
 | `screen/` | screens: the measure library, the measurements, the data a screen needs |
 | `certify/`, `strategy/` | the planner, certificates, composition and versions |
-| `portfolio/`, `monitor/`, `replay/` | stages, deployment, promotion, surveillance, the two code paths |
+| `portfolio/`, `replay/` | stages, deployment, promotion, the two code paths |
 | `models/` | the register, the router, the two wire protocols and the mock |
 | `inbox/` | the escalation kinds and the append-only file |
 | `skills/`, `templates/` | what ships into an operator's workspace |

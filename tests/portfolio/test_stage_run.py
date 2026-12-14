@@ -1388,11 +1388,9 @@ def test_a_window_a_halt_ends_after_a_re_pin_joins_the_week_it_resumed(
 ) -> None:
     """Re-pinned with the week opening at Sunday 18:00, a restart after Tuesday's close resumes
     the week its window before left open at Monday 04:00, and a halt on Thursday ends the
-    window inside it: the two windows' records join as one week, the one both traded in, where
-    reading the week from the new rule would have opened the newer window's before the older's
-    and left the joined record no last week that is its newest."""
-    from kanso.monitor import combined
-
+    window inside it: the halted window's record opens on the week both traded in, where
+    reading the week from the new rule would have opened the newer window's before the
+    older's."""
     deployable(ws, store, "weekly", sleeve=RETRYING, doc=WEEKLY)
     first = deploy(ws, store, "paper").results[0]
     ended_tuesday(store, first, pnl=0.06 * first.capital)
@@ -1404,10 +1402,8 @@ def test_a_window_a_halt_ends_after_a_re_pin_joins_the_week_it_resumed(
     *_, before, halted = records.stage_results(store, strategy_id="weekly", stage="paper")
     record = halted.run.period_stops
     assert record is not None and record.openings == [WEEK_NS]
-    joined = combined([before, halted])
-    assert joined is not None and joined.period_stops is not None
-    assert joined.period_stops.openings == [WEEK_NS]
-    assert joined.period_stops.last == record.last
+    assert before.run.period_stops is not None
+    assert before.run.period_stops.openings == [WEEK_NS], "the week the window before opened"
 
 
 NEXT_BEST = RETRYING + b"\n# the next best snapshot the loop kept\n"

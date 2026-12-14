@@ -2,18 +2,16 @@
 
 One test, one workspace, one sequence, and nothing mocked but the model: a thesis is
 classified as a sleeve, researched, certified, composed by nothing but the certificate
-passing, deployed to paper by the operator, judged promotable by the monitor under the paper
-gates of a plan pinned before plans held cert gates alone, refused the live stage without a
-name, promoted with one, and then demoted when the market it was promoted into stops being the
-market it was measured on. A filter is then attached to that same sleeve and
-certified, which gives the host a second version on paper.
+passing, and deployed to paper by the operator. Nothing in this kanso marks a paper version
+`promotable` — the monitor that did is gone — so the version is marked as an earlier kanso's
+monitor marked it, and is then refused the live stage without a name, promoted with one, and
+demoted by the operator once the live stage has caught up on a month of data it had not seen.
+A filter is then attached to that same sleeve and certified, which gives the host a second
+version on paper.
 
-**The drift is injected as data, not as a stub.** A second synthetic dataset, differently
-seeded and with a downward drift, is loaded for the days after the ones the first one
-covered. The live stage catches up on it the next time it is deployed, the rolling live
-objective falls through the bottom of the band composition measured, and the version is
-demoted with an entry in the inbox. Nothing here patches a gate or writes a verdict by hand:
-what is asserted is that the loaded data is enough to make the machinery act.
+**The month is loaded as data, not stubbed.** A second synthetic dataset, differently seeded
+and with a downward drift, is loaded for the days after the ones the first one covered, and
+the live stage catches up on it the next time it is deployed.
 
 The filter carries a price ceiling as a parameter, and on this series the sleeve's weakest
 entries are the ones it takes above the long-run level, so the filter's marginal edge over
@@ -30,6 +28,9 @@ from typing import Any
 from typer.testing import CliRunner
 
 from kanso.errors import Exit
+from kanso.portfolio import set_state
+from kanso.state import StateStore
+from kanso.workspace import find
 from tests.params import pairs
 
 from . import mocked
@@ -141,9 +142,6 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert certificate["verdict"] == "pass", certificate
     assert certificate["strategy_sha"] == researched["best_sha"]
     assert ok(runner, root, "hyp", "show", HYP_ID)["status"] == "certified"
-    # A plan holds cert gates alone; the monitor judges by the paper and live gates of a plan
-    # pinned before, so the sleeve's is given them.
-    mocked.pin_stage_gates(root, HYP_ID)
 
     # -- composed without being asked, and deployed to paper by the operator --------
     assert state_of(runner, root, HYP_ID, 1) == "composed"
@@ -154,12 +152,11 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert paper["strategies"][0]["capital"] == 40_000, "the per-strategy limit, of the stage"
     assert paper["live"] is True
 
-    # -- the paper gates pass, so the version becomes promotable -------------------
-    watched = ok(runner, root, "monitor", "run")
-    assert watched["actions"] == ["promotable"]
+    # -- marked promotable, as an earlier kanso's monitor marked one ---------------
+    with StateStore(root / "state.db") as store:
+        set_state(find(root), store, HYP_ID, 1, "promotable")
     assert state_of(runner, root, HYP_ID, 1) == "promotable"
-    unread = ok(runner, root, "inbox")["entries"]
-    assert [entry["kind"] for entry in unread] == ["promotable"]
+    assert ok(runner, root, "inbox")["entries"] == [], "nothing in this kanso escalates it"
 
     # -- the live stage refuses a version nobody named -----------------------------
     reconfigure(root, "live", capital=100_000)
@@ -174,23 +171,18 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert [one["strategy"] for one in stage_of(runner, root, "live")["strategies"]] == [HYP_ID]
     assert stage_of(runner, root, "paper")["strategies"] == []
 
-    # -- a month of drift arrives as data, and the live gate fails on it -----------
+    # -- a month arrives as data, the live stage catches up, and the operator demotes
     spec = write_spec(root, name="drift.yaml", **DRIFT)
     loaded_drift = ok(runner, root, "data", "load", "--loader", "synthetic", "--spec", spec)
     assert loaded_drift["datasets"][0]["span"] == ["2024-07-01", "2024-07-31"]
     caught_up = ok(runner, root, "portfolio", "deploy", "--stage", "live")
     assert caught_up["session"], "the live node replayed the days it had not seen"
 
-    demoted = ok(runner, root, "monitor", "run")
-    assert demoted["actions"] == ["demoted"]
-    failing = next(one for one in demoted["outcomes"] if one["stage"] == "live" and one["gates"])
-    drift = next(gate for gate in failing["gates"] if gate["id"] == "live_drift")
-    assert drift["pass"] is False
-    assert drift["evidence"]["realised"] < drift["evidence"]["floor"]
+    ok(runner, root, "demote", HYP_ID)
     assert state_of(runner, root, HYP_ID, 1) == "paper", "a demoted version returns to paper"
     assert stage_of(runner, root, "live")["strategies"] == []
     kinds = [entry["kind"] for entry in ok(runner, root, "inbox")["entries"]]
-    assert kinds == ["promotable", "demoted"]
+    assert kinds == ["demoted"]
 
     # -- a filter attached to that sleeve gives the host a second version ----------
     filter_path = write_hypothesis(root, CEILING, base=FILTER_DRAFT)

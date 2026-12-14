@@ -85,12 +85,11 @@ stored:
   when later looks arrive; a re-pin that joins or splits the lineage can move it, as it moves
   a certificate's.
 
-The count judges nothing. It is shown on `forward_holdout`'s evidence, to the planner
-(`PlanInputs.forward_looks`), on `kanso status` — at the forward start of each hypothesis's
-registered pin (`forward_start`) — and by `kanso replay`. A read is read back totally
-(`ForwardRead.of_event`): a detail kanso did not write — a key missing, a value of another
-type, a day that does not parse — reads as an empty text, no day and no `shown`, never as an
-exception, so one corrupt event never ends the pass that counts it.
+The count judges nothing. It is shown on `kanso status` — at the forward start of each
+hypothesis's registered pin (`forward_start`) — and by `kanso replay`. A read is read back
+totally (`ForwardRead.of_event`): a detail kanso did not write — a key missing, a value of
+another type, a day that does not parse — reads as an empty text, no day and no `shown`, never
+as an exception, so one corrupt event never ends the pass that counts it.
 
 **A reading of the research window.** The search correction judges the search behind a subject
 at every stall's precheck and on every certificate, each time on the research window and on

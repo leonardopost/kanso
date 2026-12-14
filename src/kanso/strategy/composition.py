@@ -13,12 +13,10 @@ deployment can refuse a version whose engine has moved and a number can be trace
 the conditions that produced it.
 
 **The expectation is measured, not assumed.** The generated implementation is run over the
-sleeve hypothesis's certification window, and what that run produces is what the paper and
-live gates later judge the realised result against: the objective's value, its standard
-error and the return periods it was read over — from which a gate strikes the band for the
-window it judges (`kanso.criteria.band`) — the bootstrap's ninety-percent interval around
-the value, the ninety-fifth percentile of the resampled drawdown, and the window all of it
-was measured over.
+sleeve hypothesis's certification window, and what that run produces is recorded beside the
+version: the objective's value, its standard error and the return periods it was read over, the
+bootstrap's ninety-percent interval around the value, the ninety-fifth percentile of the
+resampled drawdown, and the window all of it was measured over.
 
 **It is measured at the capital the stage will hold the version at.** A stage funds a
 version with a share of its capital and the realised objective is read on that share, so an

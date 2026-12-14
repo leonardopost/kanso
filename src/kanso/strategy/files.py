@@ -3,7 +3,7 @@
 A strategy is a directory: `strategies/<id>/strategy.yaml` lists every version in order,
 and `strategies/<id>/impl/<version>/` holds the sources that version runs. The file is the
 record an operator reads and an agent classifies against; the state rows are the index the
-portfolio and the monitor query, and they carry the same facts. Nothing here decides what a
+portfolio queries, and they carry the same facts. Nothing here decides what a
 version is — that is the construct's — and nothing here deploys one, which is the
 portfolio's: this module is the filing cabinet both of them open.
 

@@ -69,10 +69,9 @@ def write(ws: Workspace, portfolio: Portfolio) -> Path:
 def halt(ws: Workspace, stage: str, *, on: bool = True) -> Portfolio:
     """Set or clear one stage's kill switch and write the file.
 
-    The switch is written by the operator or by the monitor, never by a gate, which is a
-    pure evaluator in another process. A running node reads it from the state store on its
-    own timer rather than being told, so setting it here halts the stage within one monitor
-    interval rather than instantly.
+    The switch is written by the operator, never by a gate, which is a pure evaluator in
+    another process. A running node reads it from the state store on its own timer rather
+    than being told, so setting it here halts the stage on that timer rather than instantly.
     """
     portfolio = read(ws)
     halted = with_stage(

@@ -63,7 +63,8 @@ class Stages(KansoModel):
 
 
 class Limits(KansoModel):
-    """Percentages of the stage capital, enforced by the monitor on every pass."""
+    """Percentages of the stage capital. `per_strategy_max_pct` sizes each version's share;
+    gross and net were enforced by a monitor pass, and this kanso runs none."""
 
     max_gross_pct: float = Field(gt=0)
     max_net_pct: float = Field(gt=0)

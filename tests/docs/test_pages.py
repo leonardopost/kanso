@@ -241,7 +241,7 @@ def test_the_cli_page_says_the_daemon_starts_a_child_that_died_again() -> None:
     rows = page("cli.md").splitlines()
     start = next(line for line in rows if line.startswith("| `kanso research start`"))
     assert "started again under the same name" in start
-    assert "`lane_died`" in start and "`monitor_died`" in start
+    assert "`lane_died`" in start and "`monitor_died`" not in start, "kanso runs no monitor"
     assert "doubling" in start and "five minutes" in start
     stop = next(line for line in rows if line.startswith("| `kanso research stop"))
     assert "is not started again" in stop
@@ -363,12 +363,12 @@ def test_the_cli_page_says_stop_sees_the_cards_it_left_end() -> None:
     assert "`stop` prints nothing until it is done" in stop
     assert "since the supervisor's pid is on its command line" in stop
     # Read while a lane it had just killed still held its lock, they read as the lane's own.
-    assert "It reads them only once every lane and monitor it killed has let go of its own" in stop
+    assert "It reads them only once every lane it killed has let go of its own" in stop
     assert "one killed with the supervisor's group is not one of them" in stop
     status = next(line for line in rows if line.startswith("| `kanso research status`"))
     assert "(`ending`, the same shape)" in status
     prune = next(line for line in rows if line.startswith("| `kanso state prune"))
-    assert "a certification or a demotion writes the store itself" in prune
+    assert "since a certification writes the store itself" in prune
     assert "runs/<child>.<pid>.work" in page("workspace.md")
     assert "Stop the daemon before you upgrade kanso" in prose(page("maintainers.md"))
 
@@ -655,12 +655,6 @@ def test_every_page_stating_the_bound_says_a_skipped_correction_judged_its_look_
     assert "one whose certification window cannot be read counts as one that did" in cli, (
         "a look whose window cannot be read is counted, and the planner's page says so"
     )
-
-
-def test_the_cli_page_states_both_sides_of_the_paper_gate() -> None:
-    monitoring = prose(section(page("cli.md"), "Monitoring"))
-    assert "a short window is a fail" in monitoring
-    assert "a result above the band fails exactly as one below it does" in monitoring
 
 
 # -- docs/workspace.md and docs/concepts.md -------------------------------------------
@@ -1552,94 +1546,29 @@ def test_the_who_writes_what_table_lists_the_mock_script() -> None:
     assert "| `mock/responses.yaml` | `init --demo` |" in table
 
 
-def test_the_concepts_page_states_both_sides_of_the_paper_gate() -> None:
-    promotion = prose(section(page("concepts.md"), "Promotion and demotion"))
-    assert "a shorter window is a `fail`, not a skip" in promotion
-    assert "above the band as much a fail as below it" in promotion
-
-
-def test_the_pages_state_the_band_a_paper_window_is_judged_by_and_its_coverage() -> None:
-    """The band is a prediction band for the paper window, and what its evidence records is
-    what the gate records; the bootstrap's three statistics are the ones it names."""
-    from kanso.criteria.band import COVERAGE, SHARPE_FOLD
+def test_the_pages_say_kanso_runs_no_monitor_and_judges_no_deployed_version() -> None:
+    """The monitor and the five paper and live gates are gone: no page keeps a section or a row
+    for `kanso monitor run`, the promotion section says nothing marks a version `promotable` or
+    demotes one, the workspace page says a `[monitor]` table is read and drives nothing, the
+    certification page still names every band a certificate records, and the demo's
+    `cert plan` transcript prints what this kanso prints."""
     from kanso.criteria.gates import CONTRIBUTION_BAND, EDGE_BAND, SHARPE_BAND
-    from kanso.criteria.gates.paper_forward import gate
-    from tests.monitor.builders import gate_context, stage_record
 
-    promotion = prose(section(page("concepts.md"), "Promotion and demotion"))
-    assert "expected ± 1.645 × √(se² + se² × N × Σ w(m_k) / K²)" in promotion
-    assert SHARPE_FOLD == 4 and "fewer than four periods strikes no band" in promotion
-    assert "Its coverage is nominal" in promotion
-    assert "whatever the window's length" not in promotion
-    monitoring = prose(section(page("cli.md"), "Monitoring"))
-    evidence = gate.evaluate(
-        gate_context(params={"min_duration": "5d", "horizon_mult": 5.0}, record=stage_record())
-    ).evidence
-    for key in ("expected", "band", "coverage", "n_periods", "fold_periods", "fold_minimum"):
-        assert key in evidence and f"`{key}`" in monitoring, key
-    assert evidence["coverage"] == COVERAGE == 0.9 and "nominally nine times" in monitoring
-    assert "`floor_of: ci90`" in monitoring
-    certification = prose(
-        section(page("concepts.md"), "Certification, the plan and the certificate")
-    )
+    concepts, cli, workspace = page("concepts.md"), page("cli.md"), page("workspace.md")
+    assert "## Monitoring" not in cli
+    assert "`kanso monitor run`" not in cli and "`monitor run`" not in concepts
+    promotion = prose(section(concepts, "Promotion and demotion"))
+    assert "Nothing in this kanso judges a deployed version: it runs no monitor" in promotion
+    assert "no version is marked `promotable`, none is demoted on a verdict" in promotion
+    assert "the gross and net limits in `portfolio.yaml` are enforced by nothing" in promotion
+    assert "**Demotion is the operator's.**" in promotion
+    assert "A `[monitor]` table an earlier kanso rendered is still read" in prose(workspace)
+    certification = prose(section(concepts, "Certification, the plan and the certificate"))
     for name in (CONTRIBUTION_BAND, EDGE_BAND, SHARPE_BAND):
         assert f"(`{name}`" in certification, name
-
-
-def test_the_pages_state_the_forward_check_and_every_key_its_evidence_records() -> None:
-    """The forward check fails until it can judge, never skips, and the monitoring section
-    names every key its evidence carries, from the gate's own output."""
-    from kanso.criteria.gates.forward_holdout import gate
-    from tests.monitor.builders import gate_context, stage_record
-
-    promotion = prose(section(page("concepts.md"), "Promotion and demotion"))
-    assert "The forward window is an extra check, never a replacement." in promotion
-    assert "Before that the gate **fails** — it does not skip" in promotion
-    monitoring = prose(section(page("cli.md"), "Monitoring"))
-    evidence = gate.evaluate(
-        gate_context(params={"resolve": 1.0, "min_fraction": 0.0}, record=stage_record())
-    ).evidence
-    for key in set(evidence) - {"objective", "expected", "resolve", "min_fraction"}:
-        assert f"`{key}`" in monitoring, key
-
-
-def test_the_pages_say_what_the_forward_check_reads_and_what_it_leaves_promotable() -> None:
-    """The monitor joins every window a version closed on a stage (`kanso.monitor.realised`),
-    so a redeploy restarts nothing the paper gates read, and `paper_forward`'s library text,
-    which the planner reads, says a redeploy keeps that window and claims no more, so no page
-    says it says otherwise; a pass marks and never unmarks, so a version marked before the
-    gate existed stays `promotable`; both paper gates were required of a plan pinned before
-    plans held cert gates alone; and the demo's `cert plan` and `inbox` transcripts carry what
-    this kanso prints for them."""
-    from kanso.criteria import catalogue as toolbox
-
-    concepts, cli = page("concepts.md"), page("cli.md")
-    promotion = prose(section(concepts, "Promotion and demotion"))
-    monitoring = prose(section(cli, "Monitoring"))
-    promote = prose(next(line for line in cli.splitlines() if line.startswith("| `kanso promote")))
-    told = toolbox()["paper_forward"].meaningful_when
-
-    for text in (promotion, monitoring):
-        assert "a redeploy adds a window and restarts nothing" in text
-        assert "a redeploy restarts it" not in text
-        assert "says otherwise" not in text
-    assert told is not None and "a redeploy keeps that window" in told
-    assert "restarts nothing" not in told
-    assert "a redeploy restarts it" not in told
-    assert (
-        "such a plan is judged only where it carries two, both required then: "
-        "`paper_forward` and `forward_holdout`"
-    ) in promotion
-    assert "one marked before it stays `promotable` (below), and `promote --live` takes it" in (
-        promotion
-    )
-    assert "one already `promotable` before this release stays so, and this command takes it" in (
-        promote
-    )
     plan_block = concepts[concepts.index("$ kanso cert plan demo_mr ") :].split("```")[0]
     lines = [line.split()[0] for line in plan_block.splitlines()[1:] if line.strip()]
     assert lines == ["power"], lines
-    assert "passed every paper gate (paper_forward, forward_holdout)" in concepts
 
 
 def test_the_cert_plan_row_says_a_pinned_plan_s_refusal_calls_no_value_its_reader_s() -> None:
@@ -1701,37 +1630,10 @@ def test_the_card_gate_rows_say_what_min_trades_and_max_hold_read() -> None:
     assert "a floor on the hold" not in gates
 
 
-def test_the_pages_say_which_objectives_the_forward_check_drops_an_earlier_trade_under() -> None:
-    """`_forward` drops a trade opened before the forward start from `trades`, which only a
-    per-trade edge reads; a returns objective counts every period from the start, whatever was
-    open across it. Every page that says what the check credits says which, and none says no
-    trade opened before the start is counted at all."""
-    from kanso.criteria.gates import forward_holdout
-
-    texts = {
-        "concepts": prose(page("concepts.md")),
-        "cli": prose(section(page("cli.md"), "Monitoring")),
-        "CHANGELOG": prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8")),
-        "gate": prose(str(forward_holdout.__doc__)),
-    }
-    for name, text in texts.items():
-        assert "per-trade objective" in text, name
-        assert "returns objective" in text, name
-        assert "closed inside a period not counted" in text, name
-    for unscoped in (
-        "nor with a trade that opened before it or a period",
-        "A trade opened before that midnight is not counted",
-        "on — no trade opened before it,",
-        "A trade opened before it is not counted, wherever it closed.",
-    ):
-        assert all(unscoped not in text for text in texts.values()), unscoped
-
-
 def test_the_pages_state_no_forward_wait_and_no_fresh_memory_the_code_does_not_keep() -> None:
     """A plan holds cert gates alone, so `cert plan` states no forward wait and `cert run`
     refuses no plan for its paper gates. An open run keeps the pins it began under across an
-    upgrade, so the proposer's memory starts afresh only at each hypothesis's next run. The
-    monitor's outcome is quoted as it prints it."""
+    upgrade, so the proposer's memory starts afresh only at each hypothesis's next run."""
     cli = page("cli.md")
     skill = (ROOT / "src/kanso/skills/kanso-certify/SKILL.md").read_text(encoding="utf-8")
     for name, text in {"cli": cli, "skill": skill}.items():
@@ -1746,9 +1648,6 @@ def test_the_pages_state_no_forward_wait_and_no_fresh_memory_the_code_does_not_k
     assert "a run left open across the upgrade keeps its pins and its window" in entry
     run_row = next(line for line in cli.splitlines() if line.startswith("| `kanso cert run"))
     assert "paper_forward" not in run_row and "forward_holdout" not in run_row
-    monitoring = prose(section(cli, "Monitoring"))
-    assert "``its plan lacks forward_holdout; run `kanso cert plan ID --replan` ``" in monitoring
-    assert "`skipped` reads `ID has no plan naming a paper gate`" in monitoring
 
 
 def test_the_concepts_page_says_the_venue_holds_every_point() -> None:
@@ -2176,24 +2075,6 @@ def test_the_pages_say_a_lane_runs_its_benchmark_hold_in_a_child() -> None:
     assert "each card of a run (once per run, in a child of the lane as a card is" in hold
 
 
-def test_the_pages_say_the_monitor_demotes_in_a_child() -> None:
-    """A monitor pass that demoted ran its stages' nodes in a process that runs all day; the
-    pages say a child makes it, and that a stop leaves it to finish."""
-    stages = prose(section(page("concepts.md"), "Stages"))
-    assert "**except a demotion the monitor makes**, which runs in a child of the monitor" in stages
-    moves = prose(section(page("concepts.md"), "Promotion and demotion"))
-    assert "**The monitor demotes in a child of its own process.**" in moves
-    assert "leaves it to finish" in moves
-    monitoring = prose(section(page("cli.md"), "Monitoring"))
-    assert (
-        "A pass demotes in a child of its own process, exactly as `kanso demote` does" in monitoring
-    )
-    stop = next(
-        line for line in page("cli.md").splitlines() if line.startswith("| `kanso research stop")
-    )
-    assert "A demotion the monitor is making is not: it is left to finish" in stop
-
-
 def test_the_screen_ranges_the_docs_state_are_the_library_s() -> None:
     """`docs/workspace.md` tables every measure parameter's range; the library is the source,
     so a range changed in one and not the other fails here."""
@@ -2591,14 +2472,11 @@ def test_the_pages_say_how_forward_looks_are_counted_and_that_they_move_no_bar()
         assert name in cli, name
     assert "a replay that reads any day of it is counted as a look at it" in cli
     assert "The judgements at the forward window are counted nowhere" not in concepts
-    assert "`forward_holdout`'s evidence says which look the version is" in concepts
-    assert "whatever look it is" in concepts
-    assert "`forward_holdout`'s evidence records `look`, which look this version is" in cli
-    assert "`looks`, how many the lineage has taken" in cli
+    assert "and no gate reads the forward window" in concepts
     assert "the planner is shown no paper or live gate and no count of looks at the forward" in (
         cli
     )
-    assert "its planner is not shown the count: `inputs.forward_looks` is 0 on it" in concepts
+    assert "its planner is not shown the count — `inputs.forward_looks` is 0 on it" in concepts
     assert "the planner is shown `forward_looks` beside `n_trials` and `looks`" in changelog
     assert "`kanso status` prints `N forward look(s)`" in changelog
     assert "demo_mr researching 9.986730 4 card(s) · 1 forward look(s)" in concepts
@@ -2665,11 +2543,3 @@ def test_the_pages_say_a_replay_s_read_is_written_before_its_session_s_files() -
     ):
         assert anchor in cli, anchor
     assert "recorded as soon as the session's files are written" not in cli
-
-
-def test_the_pages_say_forward_holdout_carries_its_look_on_a_skip() -> None:
-    """A skip passes, so the version it passes is promotable at a look the evidence must name."""
-    assert (
-        "whether the gate judged or skipped, since a skip passes and its version is promotable "
-        "at its look" in prose(page("cli.md"))
-    )
