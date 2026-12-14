@@ -62,8 +62,8 @@ print or a bar's close inside the quote, or with no quote before it, pays both �
 fill that rested on the book under a venue model that states a maker's schedule, `maker_bps`
 of its notional and `maker_per_share` on each share alone —
 plus, on a sale, the sell-side fees the model states, maker or taker —
-are deducted per fill in `nautilus/backtest.py` and nowhere else. One application means one number: a card, a certification gate and a composition
-expectation all read the same arithmetic, and a cost model
+are deducted per fill in `nautilus/backtest.py` and nowhere else. One application means one number: a card and a certification gate
+read the same arithmetic, and a cost model
 can be re-applied to recorded fills without re-running anything. The per-fill arithmetic
 lives in `nautilus/costs.py`, and the harness calls it to keep its balance equal to the
 equity the runner strikes; the reserve it sizes with is a separate and deliberately larger
@@ -97,14 +97,12 @@ kanso wrote stays in the store, read by nothing.
 
 **kanso places no order.** The engine runs only as a backtest over a window the catalog
 holds: no trading node, no live feed, no data or execution client and no paper or live
-session. A card, a certificate and a version's measurement strike every fill on kanso's own
-simulated venue. `tests/nautilus/test_no_order.py` reads every module of the package and
+session. A card and a certificate strike every fill on kanso's own simulated venue. `tests/nautilus/test_no_order.py` reads every module of the package and
 fails the moment one imports `nautilus_trader.live` or `nautilus_trader.system`, names a
 trading node or a live client, or derives a class from a data or an execution client.
 
-**One strategy class, one data model, one evaluation path.** A card, a certificate and a
-version's measurement run one strategy class on one runner, and a version pins the engine
-version it was certified under.
+**One strategy class, one data model, one evaluation path.** A card and a certificate run one
+strategy class on one runner, and a version pins the engine version it was certified under.
 
 **A run optimises exactly one scalar.** Constraints are gates, never terms in an objective.
 

@@ -29,7 +29,7 @@ from kanso.errors import PreconditionError, ValidationError
 from kanso.schemas import ConstructItem, SleeveRef
 from kanso.state import StateStore
 from kanso.workspace import Workspace
-from tests.classify.conftest import EXPECTATION, PINS, hypothesis, item, strategy
+from tests.classify.conftest import PINS, hypothesis, item, strategy
 from tests.classify.test_classify_features import workspace
 from tests.criteria.forecasts import make_forecast_hyp
 
@@ -79,7 +79,7 @@ def test_a_forecast_is_certified_never_composed() -> None:
     refusal of a host run to the host the file should not name."""
     construct = get("forecast")
     with pytest.raises(PreconditionError, match="never composed: it places no order") as composed:
-        construct.compose(None, "rv_forecast", "a" * 64, pins=PINS, expectation=EXPECTATION)
+        construct.compose(None, "rv_forecast", "a" * 64, pins=PINS)
     assert composed.value.message.startswith("rv_forecast: a forecast is certified, never composed")
     assert composed.value.remedy == "kanso cert show rv_forecast"
     host = HostRef("demo_sleeve", 1, SleeveRef(hyp_id="demo_sleeve", strategy_sha="b" * 64))

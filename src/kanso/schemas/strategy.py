@@ -3,8 +3,9 @@
 A strategy is composed from certified hypotheses, never written by hand: a sleeve becomes
 version 1, and its next version each time it is certified again; every attached construct
 — a filter, an overlay, an exit rule — becomes the host's next version. Each version records
-what it was certified under (`pins`) and what composition measured of it over the sleeve's
-certification window (`expectation`).
+what it was certified under (`pins`). A version an earlier kanso composed also carries what it
+measured of that version over the sleeve's certification window (`expectation`); this kanso
+measures none, and reads one it finds.
 
 This kanso moves a version only from `composed` to `retired`. A file an earlier kanso
 deployed from may hold `paper`, `promotable` and `live` versions, and it still reads: a stage
@@ -69,14 +70,13 @@ class Pins(KansoModel):
 
 
 class Expectation(KansoModel):
-    """What composition measured over the certification window.
+    """What an earlier kanso's composition measured over the certification window.
 
     `value` is the objective over the certification window and `ci90` the bootstrap's
     ninety-percent band of it; `se` is the value's standard error as the objective reads it and
     `periods` the return periods the window held, which together are its per-period dispersion;
-    `capital` is the capital all of it was struck at, which a stage that funds the version with
-    another share strikes it again at. The three are absent from an expectation composed before
-    kanso recorded them.
+    `capital` is the capital all of it was struck at. The three are absent from an expectation
+    composed before kanso recorded them.
     """
 
     objective_id: CatalogueId
@@ -104,7 +104,7 @@ class StrategyVersion(KansoModel):
     attached: list[AttachedRef] = Field(default_factory=list)
     config: FreeForm = Field(default_factory=dict)
     pins: Pins
-    expectation: Expectation
+    expectation: Expectation | None = None
     state: VersionState
     created_at: datetime
 

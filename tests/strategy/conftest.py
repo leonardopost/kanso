@@ -116,11 +116,6 @@ class Modifier(KansoModifier):
         return Decision(allow=True)
 '''
 
-BLOCKING = ALLOWING.replace(b"Decision(allow=True)", b"Decision(allow=False)").replace(
-    b"Allows every entry, so the host runs exactly as it would alone.",
-    b"Refuses every entry, so the host never trades.",
-)
-
 CERT_GATES: list[dict[str, Any]] = [
     {
         "id": "embargoed_window",
@@ -155,14 +150,6 @@ CERT_GATES: list[dict[str, Any]] = [
 ]
 """The five cert gates every plan must carry, since all five are structural invariants, and
 the one every plan for the demo's Sharpe carries beside them."""
-
-BOOTSTRAP_GATE: dict[str, Any] = {
-    "id": "bootstrap",
-    "stage": "cert",
-    "params": {"n": 400},
-    "rationale": "how deep the drawdown could have been in another order",
-}
-
 
 FILTER_CONSTRUCT: dict[str, Any] = {
     "id": "filter",
@@ -346,13 +333,6 @@ def draft_version(
                 "plan_version": 1,
                 "snapshot_id": "s",
                 "venue_model": resolve_venue_model("XNAS", max_leverage=1.0),
-            },
-            "expectation": {
-                "objective_id": "wf_sharpe_net",
-                "value": 1.0,
-                "ci90": [0.5, 1.5],
-                "mdd_p95": 0.1,
-                "window": {"start": "2024-01-01", "end": "2024-01-31"},
             },
             "state": "composed",
             "created_at": NOW,

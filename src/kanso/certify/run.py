@@ -1409,7 +1409,7 @@ def _request(
         strategy, own = subject.host_source, {}
         host = subject.harness.host
         assert host is not None
-        version_source, version_hyp = host.sleeve_file(strategy), host.sleeve.hyp_id
+        version_source, version_hyp = host.sleeve_file, host.sleeve.hyp_id
         attached = (
             subject.host_modifiers
             if host_only

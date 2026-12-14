@@ -863,7 +863,9 @@ def strategy_versions(draw: st.DrawFn, version: int, state: str) -> StrategyVers
             snapshot_id=draw(IDENTIFIERS),
             venue_model=draw(venue_models()),
         ),
-        expectation=Expectation(
+        expectation=None
+        if draw(st.booleans())
+        else Expectation(
             objective_id=draw(CATALOGUE_IDS),
             value=draw(FINITE),
             ci90=(low, low + draw(NON_NEGATIVE)),

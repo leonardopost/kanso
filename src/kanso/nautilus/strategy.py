@@ -85,9 +85,9 @@ token, where an exit takes one the bucket holds (`_command_spend`); a deferred c
 order has closed, or whose cancel has gone another way, waits no longer (`_waiting`), and the
 exit owed behind one is asked for again as soon as it goes (`_pay_rated`). Under the rate an
 order the engine was never handed — an entry it dropped, one a filter refused — is nothing to
-cancel or to move, and its cancel or modify is no command (`_never_sent`). A card, a
-certificate and a version's measurement run the same code, so they hold one strategy to one
-rate and drop the same entries. Where no layer states either key, the broker's declaration
+cancel or to move, and its cancel or modify is no command (`_never_sent`). A card and a
+certificate run the same code, so they hold one strategy to one rate and drop the same
+entries. Where no layer states either key, the broker's declaration
 included, nothing is held back or dropped: a run sends, fills and refuses what it did before
 the keys existed, its count of the commands it sent aside. So a cancel of an order the engine
 was never handed is held back and sent once the strategy submits that same object, as
@@ -449,17 +449,14 @@ def refuse_own_bar_resolution(
 ) -> None:
     """Refuse a `KansoConfig` class whose `bar_resolution` default is not `None`.
 
-    kanso sets the field from the hypothesis: on a card always, `None` where the file states
-    none, and in a version's manifest only where the file states one. So a default of the
-    class's own would stand in the version and not on its card. It is refused where the class is
-    built — in the card's child (`kanso.nautilus.backtest._sleeve`, which a version's
-    expectation hands the file its implementation holds the bytes in, as a construct's card and
-    certification hand the file its host's version holds them in, with the host's hypothesis as
-    `hyp_id`), and where a version's manifest is written and loaded (`kanso.strategy.impl`) —
-    since whatever spelling made the class, the class holds the default: `strategy_integrity`
-    reads only the body of a top-level class of the file that names `KansoConfig` among its
-    bases, and not a class in an `if`, one deriving from a base held under another name or read
-    off `KansoStrategy.config_cls`, nor one `type()` builds.
+    kanso sets the field from the hypothesis on every run, `None` where the file states none, so the
+    file is the one statement of the size and a default of the class's own is refused where the
+    class is built — in the card's child (`kanso.nautilus.backtest._sleeve`, which a construct's
+    card and certification hand the copy of the host's sleeve its certificate keeps, with the host's
+    hypothesis as `hyp_id`) — since whatever spelling made the class, the class holds the default:
+    `strategy_integrity` reads only the body of a top-level class of the file that names
+    `KansoConfig` among its bases, and not a class in an `if`, one deriving from a base held under
+    another name or read off `KansoStrategy.config_cls`, nor one `type()` builds.
 
     The default is read off the class's own struct metadata, which resolves no annotation, so a
     class annotating a field with a name that exists only for a type checker is read as any

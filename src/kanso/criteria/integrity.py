@@ -142,10 +142,9 @@ such binding (`kanso.nautilus.strategy._BAR_RESOLUTION`). A top-level class of t
 instances are a `KansoConfig` — reached as the base classes above are — is refused here for binding
 the name in its body, in a nested block too (`KANSO_FIELDS`, `_class_names`), with the line and the
 remedy to rename it. No other class is read: a default declared by a class this scan does
-not reach (*What the scan does not see*, below) is refused where the runner builds the class,
-in the card's child and wherever a version's sleeve is built
-(`kanso.nautilus.strategy.refuse_own_bar_resolution`), and a binding that hides the field
-there is read past as any other.
+not reach (*What the scan does not see*, below) is refused where the runner builds the class, in the
+card's child (`kanso.nautilus.strategy.refuse_own_bar_resolution`), and a binding that hides the
+field there is read past as any other.
 
 **The harness's sends are its own.** A sleeve hands the engine an order through the base's
 `submit_order`, `submit_order_list` and `modify_order`, which record the intent, ask the
@@ -1196,13 +1195,10 @@ WHY_SEND: Final = (
 
 KANSO_FIELDS: Final = frozenset({"bar_resolution"})
 """The one field of `KansoConfig` the body of a top-level `Config` may not bind
-(`_config_problems`): `bar_resolution`, which a card sets from the file whatever it states and a
-stage only where the file states one. A `Config` the scan does not reach is held to it where
-the runner builds the class, and for a default alone
-(`kanso.nautilus.strategy.refuse_own_bar_resolution`). Not every field kanso sets from the file
-is held here: a `Config` default of `depth`, `data_by_instrument` or `session_scope` stands on a
-stage and not on a card too, and a binding that hides any other field is read in kanso's
-place."""
+(`_config_problems`): `bar_resolution`, which a run sets from the file whatever it states. A
+`Config` the scan does not reach is held to it where the runner builds the class, and for a
+default alone (`kanso.nautilus.strategy.refuse_own_bar_resolution`). Not every field kanso sets
+from the file is held here: a binding that hides any other field is read in kanso's place."""
 
 BODIED: Final = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 """The nodes whose body binds in a scope of its own, while their decorators, defaults,

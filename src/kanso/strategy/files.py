@@ -1,9 +1,10 @@
 """Where a composed strategy lives, and the rows that index it.
 
-A strategy is a directory: `strategies/<id>/strategy.yaml` lists every version in order,
-and `strategies/<id>/impl/<version>/` holds the sources that version runs. The file is the
-record an operator reads and an agent classifies against; the state rows are the index
-`kanso doctor` and the forward-look count query, and they carry the same facts. Nothing here
+A strategy is a directory: `strategies/<id>/strategy.yaml` lists every version in order. The
+file is the record an operator reads and an agent classifies against; the state rows are the
+index `kanso doctor` queries, and they carry the same facts. An earlier kanso also wrote each
+version's sources under `strategies/<id>/impl/<version>/`; this one writes none there and reads
+the directory only to find a copy of a certificate's bytes. Nothing here
 decides what a version is — that is the construct's — and nothing here deploys one, since
 this kanso deploys nothing: this module is the filing cabinet composition writes and
 `kanso strat retire` closes a drawer of.
@@ -34,7 +35,6 @@ __all__ = [
     "STRATEGY_FILE",
     "Retirement",
     "appended",
-    "impl_dir",
     "read",
     "record",
     "require",
@@ -50,7 +50,7 @@ STRATEGIES: Final = "strategies"
 
 STRATEGY_FILE: Final = "strategy.yaml"
 IMPL: Final = "impl"
-"""One subdirectory per version, holding the sources that version runs."""
+"""Where an earlier kanso wrote each version's sources, one subdirectory per version."""
 
 _VERSION_COLUMNS: Final = (
     "strategy_id",
@@ -60,9 +60,10 @@ _VERSION_COLUMNS: Final = (
     "attached",
     "config",
     "pins",
-    "expectation",
     "created_at",
 )
+"""The columns a composed version fills. `expectation` is not among them: composition measures
+nothing, so the column holds what an earlier kanso measured and is NULL for a version since."""
 
 _INSERT_VERSION: Final = (
     f"INSERT INTO strategy_versions ({', '.join(_VERSION_COLUMNS)}) "
@@ -78,11 +79,6 @@ def strategy_dir(ws: Workspace, strategy_id: str) -> Path:
 def strategy_file(ws: Workspace, strategy_id: str) -> Path:
     """Where one strategy's versions are listed."""
     return strategy_dir(ws, strategy_id) / STRATEGY_FILE
-
-
-def impl_dir(ws: Workspace, strategy_id: str, version: int) -> Path:
-    """Where one version's generated implementation lives."""
-    return strategy_dir(ws, strategy_id) / IMPL / str(version)
 
 
 def read(ws: Workspace, strategy_id: str) -> StrategyFile | None:
@@ -146,7 +142,6 @@ def record(store: StateStore, strategy_id: str, version: StrategyVersion) -> Non
             _dump([ref.model_dump(mode="json", by_alias=True) for ref in version.attached]),
             _dump(version.config),
             _dump(version.pins.model_dump(mode="json")),
-            _dump(version.expectation.model_dump(mode="json")),
             version.created_at.isoformat(),
         ),
     )

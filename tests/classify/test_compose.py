@@ -9,9 +9,9 @@ import pytest
 from kanso.classify import get
 from kanso.errors import PreconditionError, ValidationError
 from kanso.schemas import StrategyFile
-from tests.classify.conftest import EXPECTATION, HOST_SHA, NOW, PINS, SHA, strategy
+from tests.classify.conftest import HOST_SHA, NOW, PINS, SHA, strategy
 
-COMPOSED = {"pins": PINS, "expectation": EXPECTATION, "created_at": NOW}
+COMPOSED = {"pins": PINS, "created_at": NOW}
 
 
 def refile(strategy_id: str, *versions: object) -> StrategyFile:
@@ -27,7 +27,7 @@ def test_a_sleeve_composes_a_new_strategy_at_version_1() -> None:
     assert (version.sleeve.hyp_id, version.sleeve.strategy_sha) == ("demo_mr", SHA)
     assert version.attached == []
     assert version.state == "composed"
-    assert (version.pins, version.expectation) == (PINS, EXPECTATION)
+    assert (version.pins, version.expectation) == (PINS, None), "nothing is measured"
     assert refile("demo_mr", version).latest().version == 1
 
 
@@ -102,9 +102,9 @@ def test_composition_checks_the_parameters_it_records() -> None:
 
 def test_a_version_is_stamped_now_unless_the_caller_says_when() -> None:
     before = datetime.now(UTC)
-    version = get("sleeve").compose(None, "demo_mr", SHA, pins=PINS, expectation=EXPECTATION)
+    version = get("sleeve").compose(None, "demo_mr", SHA, pins=PINS)
     assert before <= version.created_at <= datetime.now(UTC)
-    attached = get("exit").compose(strategy(), "time_stop", SHA, pins=PINS, expectation=EXPECTATION)
+    attached = get("exit").compose(strategy(), "time_stop", SHA, pins=PINS)
     assert before <= attached.created_at
 
 

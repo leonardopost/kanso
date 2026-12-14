@@ -313,9 +313,8 @@ that lane reads the file as it starts; `kanso research run` by hand reads it as 
 **A passing verdict composes by itself, and stops there.** The construct's version is made,
 because that act follows from the certificate with no decision left in it and a loop that
 runs indefinitely cannot stop at every certificate to ask for a command with only one
-possible form. A version that cannot be composed — its book falls below the
-`book.maintenance_pct` its hypothesis declares, its scope moved since the run, its host is not
-the one it was measured against — escalates `compose_blocked` naming the hypothesis and the
+possible form. A version that cannot be composed — its scope moved since the run, its host is
+not the one it was measured against — escalates `compose_blocked` naming the hypothesis and the
 certificate still stands. Nothing is deployed: kanso deploys nothing.
 
 ## Strategies
@@ -330,22 +329,17 @@ construct, sizing rule, warmup, benchmark or book policy is refused (exit 2) by 
 moved, and so is a construct
 whose host's latest sleeve is not the one its run was pinned to. The fields compared are the
 scope a re-pin clears the best on when it moves (`kanso hyp add`, above), and no others: a
-version is generated, and its expectation measured, under the file as the registry pins it
-now, so a capital, a risk limit or a window that moved since the run that earned the
-certificate is not refused, and the version carries the registry's. A version whose own book,
-run over the sleeve's certification window, falls below the `book.maintenance_pct` its
-hypothesis declares is refused (exit 2) with the worst ratio and the floor, whether or not any
-card was held to `maintenance_margin`: no version is written to `strategy.yaml`, and the
-implementation generated to measure it stays in `impl/<version>/` until the next compose
-replaces it.
+capital, a risk limit or a window that moved since the run that earned the certificate is not
+refused. Composition runs nothing, so a version is not held to `book.maintenance_pct` again;
+the floor is judged where a plan or a hypothesis's constraints name `maintenance_margin`.
 
 `STRATEGY[@V]` is the notation every command below shares: a strategy id, optionally a
 version. Leaving the version out means the latest.
 
 | command | what it does |
 |---|---|
-| `kanso strat compose ID` | turn this hypothesis's newest passing certificate into a version: version 1 of a new strategy for a sleeve composed the first time and its own strategy's version n+1 when it is certified again, the host's version n+1 for a construct attached to one. A sleeve's new version puts every idle hypothesis attached to it back in the queue (`host_composed`), so its next run pins the new version. Writes `strategies/<id>/strategy.yaml` and generates `strategies/<id>/impl/<version>/` — a verbatim copy of every certified source plus a manifest naming the classes — which is the one directory a version's backtest loads. Runs that implementation over the sleeve's certification window — warmed on the sessions before it when the hypothesis declares a `warmup`, as certification was — to measure the version's `expectation`: the objective's value, its error and the return periods it was read over, the bootstrap's ninety-percent interval and the ninety-fifth-percentile drawdown, all at the version's book — the capital its certificate measured at — which the expectation records as `capital` |
-| `kanso strat show [STRATEGY[@V]]` | with no argument, every composed strategy and the state of each version; with a strategy, its versions and their bands; with a version, what it is made of, what is expected of it and what it was certified under |
+| `kanso strat compose ID` | turn this hypothesis's newest passing certificate into a version: version 1 of a new strategy for a sleeve composed the first time and its own strategy's version n+1 when it is certified again, the host's version n+1 for a construct attached to one. A sleeve's new version puts every idle hypothesis attached to it back in the queue (`host_composed`), so its next run pins the new version. Writes `strategies/<id>/strategy.yaml` and indexes the version, with the pins its certificate was struck under; it runs nothing, generates no implementation and measures no expectation, since the certificate is the measurement |
+| `kanso strat show [STRATEGY[@V]]` | with no argument, every composed strategy and the state of each version; with a strategy, its versions; with a version, what it is made of and what it was certified under. A version an earlier kanso composed also prints the expectation it measured then, on an `expect` line, and carries it under `--json` |
 | `kanso strat retire STRATEGY[@V]` | end a version: mark it retired in its strategy file and in the record, from whatever state it is in, and record a `retired` event. A version an earlier kanso left on a stage is taken off it in the record; `portfolio.yaml` is not touched. A version already retired, or one the strategy does not have, is refused (exit 2) |
 
 ## Models

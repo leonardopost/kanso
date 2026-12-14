@@ -993,10 +993,16 @@ def test_certificates_fail_only_when_a_subject_s_bytes_are_held_nowhere(
 def test_a_source_file_holding_other_bytes_is_no_copy_of_the_subject(
     runner: CliRunner, composed: Path
 ) -> None:
+    """The copy an earlier kanso wrote under a version's `impl/` is still a place the bytes
+    are found."""
     sha = _certified_sha(composed)
     _drop_blob(composed, sha)
+    earlier = composed / "strategies" / HYP_ID / "impl" / "1"
+    earlier.mkdir(parents=True)
+    best = composed / "hypotheses" / HYP_ID / "strategy.py"
+    shutil.copy(best, earlier / f"kanso_impl_sleeve_{HYP_ID}_{sha[:12]}.py")
     (composed / "certificates" / HYP_ID / f"{sha[:7]}.py").write_text("# not it\n")
-    (composed / "hypotheses" / HYP_ID / "strategy.py").unlink()
+    best.unlink()
 
     result = at(runner, composed, "doctor", "--json")
 

@@ -888,9 +888,9 @@ def _certified_subjects(
 def _copy_of(ws: Workspace, hyp_id: str, sha: str) -> str | None:
     """A file in the workspace still holding these bytes, relative to the root, or `None`.
 
-    The best-so-far file and the verbatim copies under `impl/` are where the same bytes
-    are written on purpose, so they are the places to look before telling an operator
-    the subject is gone.
+    The best-so-far file and the verbatim copies an earlier kanso wrote under a version's
+    `impl/` are where the same bytes were written on purpose, so they are the places to look
+    before telling an operator the subject is gone.
     """
     candidates = [
         hypothesis_dir(ws, hyp_id) / STRATEGY_FILE,

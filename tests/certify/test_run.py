@@ -28,7 +28,6 @@ from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.certify import certificate, run
 from kanso.certify.run import certify, show
-from kanso.classify.construct import SLEEVE, module_name
 from kanso.config import CertifyConfig
 from kanso.criteria import library
 from kanso.criteria.digest import session_edge
@@ -1408,8 +1407,8 @@ def test_an_attached_construct_s_certification_runs_its_host_as_the_version_it_i
     ws: Workspace, store: StateStore
 ) -> None:
     """The sleeve under a construct's certification is the host version's certified bytes, so a
-    `Config` there giving `bar_resolution` a default is refused naming the module the host's
-    implementation holds them in, with the host's version remedy."""
+    `Config` there giving `bar_resolution` a default is refused naming the copy of them the
+    host's certificate keeps, with the host's version remedy."""
     compose_host(ws, store, DECLARING_HOST)
     classify(ws, store, FILTER, ALLOWING)
     a_card(ws, store, ALLOWING, hyp_id=str(FILTER["id"]), document=FILTER)
@@ -1419,9 +1418,9 @@ def test_an_attached_construct_s_certification_runs_its_host_as_the_version_it_i
     with pytest.raises(ValidationError) as refused:
         backtest._sleeve(request)
 
-    module = module_name(SLEEVE, HOST, DECLARING_HOST)
-    assert (request.version_source, request.version_hyp) == (f"{module}.py", HOST)
-    assert refused.value.message == f"{module}.py: {REFUSED}"
+    copy = f"certificates/{HOST}/{sha256(DECLARING_HOST).hexdigest()[:7]}.py"
+    assert (request.version_source, request.version_hyp) == (copy, HOST)
+    assert refused.value.message == f"{copy}: {REFUSED}"
     assert refused.value.remedy == version_remedy(HOST)
 
 
@@ -1773,9 +1772,9 @@ def test_both_windows_are_measured_against_their_own_hold_and_a_perturbation_mov
     monkeypatch.setattr(run.backtest, "benchmark", counted)
     made = certify(ws, store, HYP_ID)
 
-    assert derived == [(date(2024, 1, 1), date(2024, 1, 31)), CERTIFICATION, CERTIFICATION], (
+    assert derived == [(date(2024, 1, 1), date(2024, 1, 31)), CERTIFICATION], (
         "one hold per window for the certificate, the research window's first, whatever "
-        "param_plateau moved, and one for the expectation of the version the pass composed"
+        "param_plateau moved; composing the pass runs nothing"
     )
     subject = run._subject(ws, store, HYP_ID, None)
     measured = run._measure(subject)

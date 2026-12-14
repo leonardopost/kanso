@@ -10,7 +10,9 @@ anything to say.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+import yaml
 from typer.testing import CliRunner
 
 from kanso.errors import Exit
@@ -29,7 +31,8 @@ def test_compose_returns_the_version_certification_already_made(
     assert version["strategy"] == HYP_ID
     assert version["version"] == 1
     assert version["sleeve"]["hyp_id"] == HYP_ID
-    assert Path(version["impl"]).is_dir(), "the version's implementation is on disk"
+    assert version["expectation"] is None, "composition measures nothing"
+    assert "impl" not in version, "and generates no implementation"
     assert Path(version["path"]).is_file()
     listed = payload(at(runner, composed, "strat", "show", "--json"))
     assert [one["id"] for one in listed["strategies"]] == [HYP_ID]
@@ -44,7 +47,7 @@ def test_compose_reads_as_the_version_and_where_it_was_written(
     assert result.exit_code == Exit.OK
     assert f"{HYP_ID}@1" in result.stdout
     assert "sleeve" in result.stdout
-    assert "impl" in result.stdout
+    assert not any(line.startswith(("impl", "expect")) for line in result.stdout.splitlines())
 
 
 def test_compose_refuses_a_hypothesis_with_no_passing_certificate(
@@ -73,35 +76,67 @@ def test_show_of_a_strategy_is_every_version_it_has(runner: CliRunner, composed:
     document = payload(result)
     assert document["id"] == HYP_ID
     assert [one["version"] for one in document["versions"]] == [1]
-    assert document["versions"][0]["expectation"]["objective_id"] == "net_edge_bps"
+    assert document["versions"][0]["expectation"] is None
 
 
-def test_show_of_one_version_carries_its_band_and_its_pins(
-    runner: CliRunner, composed: Path
-) -> None:
+def test_show_of_one_version_carries_its_pins(runner: CliRunner, composed: Path) -> None:
     result = at(runner, composed, "strat", "show", f"{HYP_ID}@1", "--json")
 
     version = payload(result)
     assert version["version"] == 1
     assert version["pins"]["nautilus_version"]
-    low, high = version["expectation"]["ci90"]
-    assert low <= version["expectation"]["value"] <= high
-    assert version["expectation"]["capital"] == 100_000.0, "the version's book"
+    assert version["expectation"] is None
 
 
-def test_show_of_one_version_says_what_its_stage_band_is_struck_from(
+EARLIER: dict[str, Any] = {
+    "objective_id": "net_edge_bps",
+    "value": 1.5,
+    "ci90": [0.5, 2.5],
+    "mdd_p95": 3.0,
+    "window": {"start": "2024-02-06", "end": "2024-02-29"},
+    "se": 0.25,
+    "periods": 17,
+    "capital": 100_000.0,
+}
+"""What an earlier kanso's composition measured of a version and recorded beside it."""
+
+
+def _measured_by_an_earlier_kanso(root: Path, **expectation: Any) -> None:
+    path = root / "strategies" / HYP_ID / "strategy.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document["versions"][0]["expectation"] = {**EARLIER, **expectation}
+    path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+
+
+def test_an_earlier_kansos_version_still_shows_the_expectation_it_measured(
     runner: CliRunner, composed: Path
 ) -> None:
     """The value's error, the periods it was read over and the book it was struck at."""
+    _measured_by_an_earlier_kanso(composed)
+
     version = payload(at(runner, composed, "strat", "show", f"{HYP_ID}@1", "--json"))
-    expected = version["expectation"]
+    one = at(runner, composed, "strat", "show", f"{HYP_ID}@1")
+    every = at(runner, composed, "strat", "show", HYP_ID)
+
+    assert version["expectation"]["capital"] == 100_000.0
+    assert one.exit_code == every.exit_code == Exit.OK
+    line = next(line for line in one.stdout.splitlines() if line.startswith("expect"))
+    assert "net_edge_bps 1.500000 ± 0.250000 [0.500000, 2.500000] · mdd_p95 3.00%" in line
+    assert line.endswith(" · 17 periods at 100,000")
+    assert "2024-02-06..2024-02-29 · 17 periods at 100,000" in every.stdout
+
+
+def test_an_expectation_recorded_before_its_error_shows_without_it(
+    runner: CliRunner, composed: Path
+) -> None:
+    _measured_by_an_earlier_kanso(composed, se=None, periods=None, capital=None)
 
     result = at(runner, composed, "strat", "show", f"{HYP_ID}@1")
 
-    assert result.exit_code == Exit.OK
     line = next(line for line in result.stdout.splitlines() if line.startswith("expect"))
-    assert f"{expected['value']:.6f} ± {expected['se']:.6f} [" in line
-    assert line.endswith(f" · {expected['periods']} periods at 100,000")
+    assert line.endswith(
+        "net_edge_bps 1.500000 [0.500000, 2.500000] · mdd_p95 3.00% · 2024-02-06..2024-02-29"
+    )
 
 
 def test_a_version_the_strategy_does_not_have_is_refused(runner: CliRunner, composed: Path) -> None:

@@ -3,8 +3,8 @@
 A strategy is not written, it is composed: `compose` turns a hypothesis's passing
 certificate into a version — version 1 of a new strategy for a sleeve composed the first
 time and its own strategy's next version when it is certified again, the host's next version
-for anything attached to one — and generates the implementation its measurement loads.
-Certification already does this by itself, so the command is the hand-driven form of an
+for anything attached to one — and records what it was certified under. Certification
+already does this by itself, so the command is the hand-driven form of an
 automatic act, and repeating it on the same bytes under the same engine returns the version
 that exists rather than making a second.
 
@@ -30,7 +30,7 @@ from kanso.strategy import compose as compose_version
 from kanso.strategy.files import retire as retire_version
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
-    from kanso.schemas import StrategyFile, StrategyVersion
+    from kanso.schemas import Expectation, StrategyFile, StrategyVersion
     from kanso.workspace import Workspace
 
 app = typer.Typer(help="Composed strategies and their versions.", no_args_is_help=True)
@@ -106,17 +106,14 @@ def _compose(ws: Workspace, hyp_id: str) -> Report:
         # A strategy is named after the hypothesis whose sleeve it was built from, so a
         # construct composed onto a host lands under the host's id without being told it.
         file = strategies.require(ws, version.sleeve.hyp_id)
-    directory = strategies.impl_dir(ws, file.id, version.version)
     data: dict[str, Any] = {
         "strategy": file.id,
         **version.model_dump(mode="json", by_alias=True),
-        "impl": str(directory),
         "path": str(strategies.strategy_file(ws, file.id)),
     }
     lines = (
         field("composed", f"{file.id}@{version.version} · {version.state}"),
         *_version_lines(version),
-        field("impl", directory),
         field("written", strategies.strategy_file(ws, file.id)),
         field("next", f"kanso strat show {file.id}@{version.version}"),
     )
@@ -187,36 +184,36 @@ def _strategy(ws: Workspace, file: StrategyFile) -> Report:
     lines = [field("strategy", f"{file.id} · {len(file.versions)} version(s)")]
     for version in file.versions:
         lines.append(f"{version.state:<{STATE}}{f'@{version.version}':<{LABEL}}{_shape(version)}")
-        lines.append(indent(_band(version), STATE + LABEL))
+        if version.expectation is not None:
+            lines.append(indent(_band(version.expectation), STATE + LABEL))
     lines.append(field("written", strategies.strategy_file(ws, file.id)))
     return Report(data=data, lines=tuple(lines))
 
 
 def _version(ws: Workspace, file: StrategyFile, version: StrategyVersion) -> Report:
-    """One version: what it is made of, what is expected of it and what it was pinned to."""
-    directory = strategies.impl_dir(ws, file.id, version.version)
+    """One version: what it is made of and what it was pinned to."""
     data: dict[str, Any] = {
         "strategy": file.id,
         **version.model_dump(mode="json", by_alias=True),
-        "impl": str(directory),
     }
     lines = (
         field("version", f"{file.id}@{version.version} · {version.state}"),
         *_version_lines(version),
-        field("impl", directory),
     )
     return Report(data=data, lines=lines)
 
 
 def _version_lines(version: StrategyVersion) -> tuple[str, ...]:
-    """The three facts every view of a version prints: its shape, its band, its pins."""
+    """What every view of a version prints: its shape, an earlier kanso's band where it
+    carries one, and its pins."""
     lines = [
         field("sleeve", f"{version.sleeve.hyp_id} · {version.sleeve.strategy_sha[:7]}"),
     ]
     lines += [
         indent(f"{ref.construct} {ref.hyp_id} · {ref.strategy_sha[:7]}") for ref in version.attached
     ]
-    lines.append(field("expect", _band(version)))
+    if version.expectation is not None:
+        lines.append(field("expect", _band(version.expectation)))
     lines.append(
         field(
             "pins",
@@ -233,12 +230,11 @@ def _shape(version: StrategyVersion) -> str:
     return f"sleeve {version.sleeve.hyp_id}" + (f" + {attached}" if attached else "")
 
 
-def _band(version: StrategyVersion) -> str:
-    """What composition measured of a version, over which window, and at what capital: the
-    value and its error, the bootstrap's band, the drawdown, and the periods and capital a
-    stage's own band is struck from — which a version composed before kanso recorded them
-    does not carry."""
-    expected = version.expectation
+def _band(expected: Expectation) -> str:
+    """What an earlier kanso's composition measured of a version, over which window, and at
+    what capital: the value and its error, the bootstrap's band, the drawdown, and the periods
+    and capital it was struck from — which a version composed before kanso recorded them does
+    not carry."""
     low, high = expected.ci90
     error = "" if expected.se is None else f" ± {expected.se:.6f}"
     struck = (

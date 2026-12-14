@@ -32,8 +32,8 @@ nothing with the answer.
 
 The consequence is that **committing is yours**. kanso versions the files it owns by content
 instead: `hypothesis.yaml` is pinned by the sha256 of its bytes, every card's `strategy.py` is
-stored as a blob under that sha, certificates carry the certified bytes beside them and
-`impl/<version>/` holds verbatim copies. That is enough to answer "which code produced this
+stored as a blob under that sha, and certificates carry the certified bytes beside them. That
+is enough to answer "which code produced this
 number" without a repository, and it is not a substitute for one. A tool that committed on
 your behalf would be deciding for you what a revision means and when a piece of work is
 finished, which are the two decisions least worth automating.
@@ -399,8 +399,7 @@ answered. Coverage is untouched: it is read off the manifests and the market's
 calendar, never off an answer.
 What survives is what is file-backed: `catalog/` still serves its data, `certificates/<hyp>/`
 still holds the certificate YAML and the certified `<sha7>.py`, `strategies/<id>/` still holds
-`strategy.yaml` and its `impl/` directories, and `kanso strat show` answers from those
-files without the record. Re-running `kanso hyp add` re-registers
+`strategy.yaml`, and `kanso strat show` answers from those files without the record. Re-running `kanso hyp add` re-registers
 the hypothesis as `classified` with no best and no certificate. Two things the record kept
 are enforced by the files instead: re-certifying the same bytes under the same plan and
 engine is refused by the certificate already on disk, not only by the row that is gone (so
@@ -983,7 +982,7 @@ equity, and the hold's of its returns on its own equity, since it keeps what it 
 book compounds where the strategy's positions stop growing at the capital. The hold is run on
 every path that measures the objective — each card of a run (once per run, in a child of the
 lane as a card is, then reused), both certification windows (a `param_plateau` perturbation
-moves the strategy and never the hold) and the expectation composition measures. `kanso hyp validate`
+moves the strategy and never the hold). `kanso hyp validate`
 and `kanso hyp add` refuse (exit 3), naming `benchmark`, a benchmark on a horizon under a day,
 which is measured per trade — on a draft as on a classified file, so `kanso classify` is never
 asked to classify one — and, on a classified file, on a construct measured relative to its host
@@ -1025,10 +1024,8 @@ floor the `maintenance_margin` gate holds: each period's end-of-period holdings 
 the period's adverse extreme — longs at the lowest low, shorts at the highest high since the
 previous end, read in the shares held at the end, so a price printed before a split inside the
 period is divided by the split's ratio — over their gross. A card is refused below it when its constraints include
-`maintenance_margin` (list it in `required_constraints` to hold every card to it), and a
-composed version whenever the floor is declared: `strat
-compose` refuses (exit 2) a version whose own run over the certification window falls
-through it. `kanso hyp validate` refuses (exit 3) a floor above
+`maintenance_margin` (list it in `required_constraints` to hold every card to it); composition
+runs nothing, so a version is not held to it again. `kanso hyp validate` refuses (exit 3) a floor above
 `100 / max_leverage`, which a book levered to the ceiling breaches at entry; a reset or a
 carry on a venue whose account is `cash`, which can neither fund a restore nor hold a
 borrowed notional; and an attached construct whose `book` is not its host's, because its
@@ -3030,33 +3027,19 @@ tamper-check — it is that the file was never the authority.
 ## `strategies/`
 
 ```
-strategies/<id>/strategy.yaml          the versions, their pins, their expectation, their state
-strategies/<id>/impl/<version>/        the manifest and a verbatim copy of every certified source
+strategies/<id>/strategy.yaml          the versions, their pins, their state
 ```
 
 `strategy.yaml` gains a version each time a construct attaches and each time the sleeve
 itself is certified with different bytes; earlier versions are never rewritten, only their
 `state` moves, by `kanso strat retire`.
 
-`kanso strat compose` writes both, and a passing certificate composes on its own, so these
-are usually not commands you type. `impl/<version>/` is the **one directory a version's
-backtest loads from**, so the code a version was judged with and the code its backtest runs
-cannot drift apart. Each source file is named after the module it
-defines, and that module name carries a digest of the file's own bytes — which is why the
-sha of that file, the `strategy_sha` in `manifest.yaml`, the sha of the certificate's
-`<sha7>.py` and the `<sha7>` in the certificate's own name are all one number.
-
-That number is checked every time the directory is used, so **what a version's backtest
-runs is what was certified or nothing at all.** Reading a version's sources hashes every file
-first and refuses the version by name when a digest is not the one its manifest records,
-naming the certified copy beside the certificate to restore it from. A deleted or truncated
-source is refused the same way, which matters because a module imported once in a process
-would otherwise keep running out of the interpreter's cache. Treat the directory as
-generated: change `strategy.py`, research it, certify it, and let composition write the next
-version.
-
-`__pycache__` appears inside it the first time a version is imported. It is the interpreter's,
-not the version's, and the template gitignores it.
+`kanso strat compose` writes it, and a passing certificate composes on its own, so it is
+usually not a command you type. A version names its sources by `strategy_sha`, which is the sha
+of the certificate's `<sha7>.py` and the `<sha7>` in the certificate's own name. A strategy file
+an earlier kanso composed also carries each version's `expectation`, and the directory an
+`impl/<version>/` of the sources it ran; both still read, and nothing writes or runs either.
+The template still gitignores the `__pycache__` an import left inside such a directory.
 
 ## `portfolio.yaml`
 

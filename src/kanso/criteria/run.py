@@ -2,8 +2,8 @@
 
 A `CardRun` is the single subject every objective and every gate is evaluated on. It is
 extracted by the runner from its own fills rather than read from the engine's analyser,
-so one definition of a return, a trade and an equity curve serves cards, certification
-gates, composition expectations and the realised paper and live objectives alike.
+so one definition of a return, a trade and an equity curve serves cards and certification
+gates alike.
 
 The shapes are deliberately flat and immutable: a `Fill` is one execution with the cost
 the runner applied to it, a `Trade` is a closed position with the fills that made it, a

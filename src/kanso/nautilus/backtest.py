@@ -2,8 +2,8 @@
 
 A run is a request and its extraction. The request names the hypothesis, the bytes of the
 sleeve, the window, the snapshot those bytes are judged on, the resolved venue model and
-the capital; the extraction is the single measured object every objective, every gate and
-every expectation is computed from. Between the two sits an engine built in process: the
+the capital; the extraction is the single measured object every objective and every gate is
+computed from. Between the two sits an engine built in process: the
 venues of the universe, the resolved instruments, the window's data, the sleeve and any
 attached modifiers.
 
@@ -25,10 +25,10 @@ every other charge zero: a market buy filled at 10.01 and a market sell at 9.99,
 10 bp on top, so a flat round trip whose cost was one spread was booked at two. The rule was
 read per name until 0.20, which charged a name fed bars beside its quotes the half-spread on
 the fills its quotes made, and a taker that landed on a print at the near side none. One
-application means one number: a card, a certification gate, a composition expectation and a
-realised paper objective all read the same arithmetic, and a cost model can be re-applied to
-recorded fills without re-running anything, because each fill records whether it was a
-maker's, whether it was struck at the touch, the instrument's increment and the order's
+application means one number: a card and a certification gate read the same arithmetic, and a cost
+model can be re-applied to recorded fills without re-running anything, because each fill records
+whether it was a maker's, whether it was struck at the touch, the instrument's increment and the
+order's
 limit. A perpetual's funding is booked
 here too, once, at each settlement, on what was held then (`_equity`) — never by the venue —
 and the runner configures the sleeve to book the same amount into the balance it sizes from
@@ -475,15 +475,12 @@ class RunRequest:
     computes. `bounds` stays the measured window; `delivered` is what the engine is fed.
     The upper bound is the same in both. A prefix ends before the window opens.
 
-    `version_source` is the file a composed version's implementation holds the sleeve's bytes
-    in (`kanso.strategy.impl`), set by the measurement of a version's expectation
-    (`kanso.strategy.composition`), so that a `Config` giving `bar_resolution` a default of its
-    own is refused there naming that file, with the remedy of a version, whose certified bytes
-    no edit of `strategy.py` changes; None elsewhere. A card and a certification of an
-    attached construct set it too, to the file its host's version holds the sleeve in, since
-    the sleeve they run is the host's certified bytes, and `version_hyp` to the host's
-    hypothesis, whose file holds the class, so that the remedy names it rather than the
-    construct's own; None names `hyp`.
+    `version_source` is set by a card and a certification of an attached construct to the copy of
+    its host's sleeve the host's certificate keeps, since the sleeve they run is the host's
+    certified bytes, so that a `Config` giving `bar_resolution` a default of its own is refused
+    there naming that file, with the remedy of a version, whose certified bytes no edit of
+    `strategy.py` changes; None elsewhere. `version_hyp` is the host's hypothesis, whose file holds
+    the class, so that the remedy names it rather than the construct's own; None names `hyp`.
     """
 
     hyp: Hypothesis
@@ -1503,9 +1500,8 @@ def _sleeve(request: RunRequest) -> tuple[Any, Any]:
 
     `bar_resolution` is passed whatever the file states, `None` where it states none, and a
     configuration class that gives the field a default of its own is refused before anything
-    is built (`kanso.nautilus.strategy.refuse_own_bar_resolution`): a version's manifest
-    carries the field only where the file states one, so that default would stand there and
-    not here. The refusal names the request's
+    is built (`kanso.nautilus.strategy.refuse_own_bar_resolution`): the file is the one
+    statement of the size. The refusal names the request's
     `version_source`, with a version's remedy for `version_hyp` — a construct's host — or the
     request's hypothesis, where it carries one, and `strategy.py`, with a card's, where it does
     not.
@@ -1907,7 +1903,7 @@ def targeted(strategy: object, request: RunRequest, struck: Struck | None = None
     `kanso.nautilus.struck`), which the run's venue keeps wherever a target is declared.
 
     Every run of a sleeve calls this beside `booked`, with the request its run is extracted
-    from, so a card, a certificate and a version's measurement hold one sleeve to one rule,
+    from, so a card and a certificate hold one sleeve to one rule,
     applied by the harness (`kanso.nautilus.strategy.KansoStrategy.period_stopped`), and
     record each fill of a stopped week at the instant the venue struck its price at, which no
     stream a sleeve is handed can say: in nautilus_trader 1.231.0 the venue fills a resting

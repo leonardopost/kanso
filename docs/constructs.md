@@ -157,8 +157,8 @@ print.
 
 When the overlay's resolution is finer than the host's, the runner loads both grains and
 the host's `on_bar` still runs only on the host grain; the host's orders then fill on the
-finer book (`docs/concepts.md`, Delivery). A composed version records the overlay's grain
-and its budget in its manifest, so a version's backtest loads what a card did.
+finer book (`docs/concepts.md`, Delivery). A composed version records the overlay by its bytes,
+with its budget in its attached ref.
 
 Several modifiers may be attached to one sleeve, and they compose without conferring: an
 entry needs **every** filter to allow it, scales multiply, hedge legs are the union, and
@@ -360,12 +360,8 @@ subject:
 * a member whose snapshot cannot support a claim fails the book's certificate as it would
   fail its own; the certificate records the members' snapshots joined by `+` and writes the
   composition's bytes beside itself as `<sha7>.py`, where every certificate keeps its subject's;
-* **a passing book is certified and composes nothing.** No version is written, nothing is
-  offered to the paper stage, and `promote` has nothing to move: a `book_certified` event says
-  so. Running a book on the paper and live paths — each member as its own sleeve at its weight
-  of the book's capital, the same generated implementation every card and certificate ran,
-  with the book's realised objective struck by this combination from their realised runs — is
-  the next version's.
+* **a passing book is certified and composes nothing.** No version is written: a
+  `book_certified` event says so.
 
 **Its search is priced in full.** A book inherits its members' selection: each member is the
 maximum of its own search, and a sum of maxima over-reads as a sum of means does not. Three

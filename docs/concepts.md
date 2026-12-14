@@ -3853,40 +3853,31 @@ funding, which is a payment on what was held rather than a cost of trading it.
 What a passing certificate composes: a **sleeve** becomes version 1 of a new strategy, or
 version n+1 of its own when it is certified again with different bytes or under another
 engine; an attached construct becomes its host's version n+1 with itself appended. A version is not a
-pointer to source that might change — it is a closed record of four things.
+pointer to source that might change — it is a closed record of two things, and composition runs
+nothing to make it: the certificate is the measurement.
 
-- **What it is made of**: the sleeve's `strategy_sha` and each attached construct's, by sha.
-- **`impl/<version>/`**: a verbatim copy of every certified source plus a manifest naming
-  the classes and the configuration they are constructed with. This is the one directory a
-  version's backtest loads — one class everywhere, so the thing that was measured and the
-  thing that is run again cannot drift apart.
+- **What it is made of**: the sleeve's `strategy_sha` and each attached construct's, by sha,
+  whose bytes the state store and the certificate's copy hold.
 - **`pins`**: what it was certified under — the kanso version, the engine version, the
   criteria version, the plan version, the data snapshot and the resolved venue model, whose
   `account`, `currency` and `costs` each record the origin of the last layer that stated them,
   as `default`, `config` (`[research]` in `kanso.toml`), `broker`, `venue_override`
   (`venues.<MIC>` in `portfolio.yaml`) or `hypothesis`.
-- **`expectation`**: what composition measured by running that implementation over the sleeve's
-  certification window — the objective's value and its error (`se`), the return periods it was
-  read over (`periods`), the bootstrap's ninety-percent interval and the ninety-fifth-percentile
-  drawdown — and the capital all of it was struck at (`capital`). It is measured rather than
-  declared, at the version's book: the capital its certificate measured at. A version an
-  earlier kanso composed may record a paper stage's share instead. A sleeve measured against a
-  `benchmark` has the hold run over the same window, and its value and its band are
-  differences from it.
+
+A version an earlier kanso composed also carries an **`expectation`**: what it measured by
+running a generated implementation of the version over the sleeve's certification window — the
+objective's value and its error (`se`), the return periods (`periods`), the bootstrap's
+ninety-percent interval, the ninety-fifth-percentile drawdown and the capital it was struck at
+(`capital`) — beside an `impl/<version>/` directory of the sources it ran. Both still read, and
+nothing writes or runs either again.
 
 The identity really is the bytes. In a workspace that has just certified and composed:
 
 ```
-$ shasum -a 256 hypotheses/demo_mr/strategy.py certificates/demo_mr/f729a53.py \
-      strategies/demo_mr/impl/1/*.py
+$ shasum -a 256 hypotheses/demo_mr/strategy.py certificates/demo_mr/f729a53.py
 f729a538831e3ea8f80c46b68c5993ed4662c168bd9c56541cdf570619b6f6e9  hypotheses/demo_mr/strategy.py
 f729a538831e3ea8f80c46b68c5993ed4662c168bd9c56541cdf570619b6f6e9  certificates/demo_mr/f729a53.py
-f729a538831e3ea8f80c46b68c5993ed4662c168bd9c56541cdf570619b6f6e9  strategies/demo_mr/impl/1/kanso_impl_sleeve_demo_mr_f729a538831e.py
 ```
-
-kanso checks that last line itself, every time it loads the directory: a source that no
-longer hashes to what the manifest records is refused by name and nothing runs, so a version
-is the bytes it was certified with or it is nothing.
 
 A version's life is `composed → retired`, and only `kanso strat retire` moves it: a newer
 version retires nothing. A version an earlier kanso deployed may stand `paper`, `promotable` or
@@ -3915,8 +3906,8 @@ version beyond that is the operator's.
 
 **kanso places no order.** The engine runs only as a backtest over a window the catalog holds:
 no trading node, no live feed, no data or execution client, no paper or live session and no
-account a broker keeps. A card, a certificate and a version's measurement strike their fills on
-kanso's own simulated venue, and nothing kanso runs sends a command anywhere else.
+account a broker keeps. A card and a certificate strike their fills on kanso's own simulated
+venue, and nothing kanso runs sends a command anywhere else.
 `tests/nautilus/test_no_order.py` reads every module of the package and fails the moment one
 imports the engine's live layer or the kernel a node runs on, names a trading node or a live
 client, or derives a class from a data or an execution client.

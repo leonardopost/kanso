@@ -517,7 +517,7 @@ def test_no_skill_deploys_promotes_or_demotes_and_the_flow_ends_at_composition()
     assert not (PACKAGED / "kanso-promote").exists()
     certify = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
     assert "kanso deploys nothing: `kanso strat show <id>` reads the version" in certify
-    assert "report the worst ratio and the floor to the operator" in certify
+    assert "maintenance floor" not in certify, "composition runs nothing to judge a floor by"
 
 
 def test_the_certify_skill_says_the_planner_is_shown_no_forward_look() -> None:
