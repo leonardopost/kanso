@@ -80,6 +80,12 @@ than the table they are in."""
 
 UNSOUND: Final = "the declaration above did not read, and this registry skips such an extension"
 
+FORECASTS: Final = (
+    "refused: it evaluates forecasts, which only the package's own constructs do; the note "
+    "below says why"
+)
+"""Why a construct the module's table does yield is absent: the catalogue refused it."""
+
 UNBUILT: Final = "the construct catalogue could not be built at all; the note below says why"
 """Why every construct is absent when one implementation took the catalogue down with it."""
 
@@ -121,7 +127,8 @@ def _show(ws: Workspace) -> Report:
     # catalogue and raised by nothing, so a malformed one is invisible until a
     # classification asks for a construct that is not there. This is where it surfaces.
     notes = [*constructs.errors, *([] if failure is None else [failure])]
-    rows = [(one, _provisions(one, held, shipped, why)) for one in found]
+    refused = {"constructs": constructs.forecasts}
+    rows = [(one, _provisions(one, held, shipped, why, refused)) for one in found]
     counts = {
         state: sum(1 for _, items in rows for item in items if item.state == state)
         for state in STATES
@@ -198,10 +205,11 @@ def _provisions(
     held: Mapping[str, frozenset[str]],
     shipped: Mapping[str, frozenset[str]],
     why: Mapping[str, str],
+    refused: Mapping[str, frozenset[str]],
 ) -> list[Provision]:
     """Every id this extension declares, in kind then id order, with its verdict."""
     return [
-        _provision(kind, item, held, shipped, why, extension.error)
+        _provision(kind, item, held, shipped, why, extension.error, refused)
         for kind in sorted(extension.provides)
         for item in sorted(extension.provides[kind])
     ]
@@ -214,6 +222,7 @@ def _provision(
     shipped: Mapping[str, frozenset[str]],
     why: Mapping[str, str],
     error: str | None,
+    refused: Mapping[str, frozenset[str]],
 ) -> Provision:
     if item in shipped.get(kind, frozenset()):
         return Provision(kind, item, SHADOWED, "the packaged one is what this workspace uses")
@@ -221,6 +230,8 @@ def _provision(
         return Provision(kind, item, REGISTERED)
     if error is not None and kind in SKIPS_UNSOUND:
         return Provision(kind, item, ABSENT, UNSOUND)
+    if item in refused.get(kind, frozenset()):
+        return Provision(kind, item, ABSENT, FORECASTS)
     return Provision(kind, item, ABSENT, why[kind])
 
 

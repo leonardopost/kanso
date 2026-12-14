@@ -126,6 +126,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from kanso.classify.construct import PORTFOLIO
 from kanso.criteria.integrity import scan
+from kanso.criteria.run import CardRun
 from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.hyp import (
     HYPOTHESES,
@@ -140,6 +141,7 @@ from kanso.inbox import escalate
 from kanso.models import CallInputs, route
 from kanso.nautilus import backtest
 from kanso.research import align, driver, lanes, loop, records
+from kanso.research import forecasting as fc
 from kanso.research.scheduler import STALLED
 from kanso.schemas import Hypothesis, RunRecord, embargo_days, parse_yaml
 
@@ -209,8 +211,9 @@ class Seed:
     pins and reading, from its own stored book, or `None` where it was not, so two numbers
     struck two ways are never set side by side. `inherited_trials` is the count every number
     the draft's search is priced by starts from (`records.inherited`): the cards of the
-    families its `derived_from` names that ran and traded, and the settings their grids
-    declared — to which each card of its own that trades adds one.
+    families its `derived_from` names that ran and acted, and the settings their grids
+    declared — to which each card of its own that acts adds one. `forecasts` is the scored
+    origins a forecast's seed answered, and nought for a seed that trades.
     """
 
     metric: float
@@ -225,6 +228,7 @@ class Seed:
     same_book: records.Match | None
     parent_best: float | None
     inherited_trials: int
+    forecasts: int = 0
 
     def payload(self) -> dict[str, object]:
         """The seed as one JSON object: the `explored` event's and `hyp explore --json`'s."""
@@ -233,6 +237,7 @@ class Seed:
             "metric": self.metric,
             "se": self.se,
             "trades": self.trades,
+            "forecasts": self.forecasts,
             "objective": self.objective,
             "window": [self.window[0].isoformat(), self.window[1].isoformat()],
             "snapshot": self.snapshot,
@@ -253,9 +258,10 @@ class Seed:
         where nothing was stored."""
         best = "" if self.parent_best is None else f" (best {self.parent_best:.4g})"
         none = "; no book of it stored to compare" if self.books == 0 else ""
+        acted = f"{self.forecasts} forecast origins" if self.forecasts else f"{self.trades} trades"
         return (
             f"as its card the seed scored {self.metric:.4g} ± {self.se:.2g} on "
-            f"{self.trades} trades{best}, {self.inherited_trials} trials inherited{none}"
+            f"{acted}{best}, {self.inherited_trials} trials inherited{none}"
         )
 
 
@@ -386,6 +392,7 @@ def _attempt(
         },
         dynamic=_dynamic(ws, store, newest, parent),
         check=check,
+        variant=fc.variant(ws, parent),
     )
     try:
         lanes.prepare(directory)
@@ -722,7 +729,7 @@ def _measured(
     result = found.result
     start, end = found.request.window
     card = f"strategy_py: run as a card of {parent.id}"
-    refused = result.refused
+    refused = result.refused if isinstance(result, backtest.RunResult) else None
     if refused is not None:
         return [
             f"{card} over {start}..{end}, the seed's order was refused by sizing rule "
@@ -744,11 +751,12 @@ def _measured(
         ]
     if result.crashed:
         tail = _tail(result.traceback_tail or result.reason or "no output")
-        if result.remedy is not None:
+        remedy = result.remedy if isinstance(result, backtest.RunResult) else None
+        if remedy is not None:
             raise PreconditionError(
                 f"the seed of {candidate} could not be measured as a card of {parent.id}: "
                 f"{result.reason}: {tail}",
-                remedy=result.remedy,
+                remedy=remedy,
             )
         return [
             f"{card}, the seed raised:\n{tail}\nfix the fault; a seed that does not run has "
@@ -758,7 +766,7 @@ def _measured(
     if like is None or not like.agreed:
         return []
     named = _named(store, parent.id, like.like)
-    if not result.run.fills:
+    if isinstance(result.run, CardRun) and not result.run.fills:
         return [
             f"{card} over {start}..{end}, the seed placed no order, and the parent's card "
             f"{named} already measured an empty book; write a seed that trades the parent's "
@@ -918,7 +926,8 @@ def _seed(
     return Seed(
         metric=found.metric,
         se=found.se,
-        trades=len(found.result.run.trades),
+        trades=len(found.result.run.trades) if isinstance(found.result.run, CardRun) else 0,
+        forecasts=0 if isinstance(found.result.run, CardRun) else fc.answered(found.result.run),
         objective=measured.objective.id,
         window=found.request.window,
         snapshot=found.request.snapshot_id,

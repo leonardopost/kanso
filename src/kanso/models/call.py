@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import ClassVar, Protocol
+from typing import ClassVar, Literal, Protocol
 
 from kanso.schemas.models import ModelSpec
 
@@ -107,6 +107,10 @@ class CallInputs:
     output cap is what one answer may spend, thinking included, so the call is sent with the
     cap times `answers`: a cap that fits one diff does not fit eight, and an answer cut off
     by its cap is not JSON and climbs the ladder as a wrong one, never as a short one.
+
+    `variant` picks the instruction a task class sends for a subject of another kind:
+    `forecast` for a hypothesis whose construct evaluates a forecast's answers rather than a
+    backtest (`kanso.models.tasks.VARIANTS`), `None` for every other.
     """
 
     subject: str
@@ -115,6 +119,7 @@ class CallInputs:
     check: Callable[[Mapping[str, object]], Sequence[str]] | None = None
     answer_schema: Mapping[str, object] | None = None
     answers: int = 1
+    variant: Literal["forecast"] | None = None
 
 
 class Client(Protocol):

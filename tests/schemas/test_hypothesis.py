@@ -990,21 +990,14 @@ def test_a_forecast_warms_past_the_naive_library_s_longest_window() -> None:
         forecast(forecast=deep)
 
 
-@pytest.mark.parametrize(
-    ("functional", "scored_by"),
-    [({"quantile": 0.05}, "skill_pinball"), ("probability", "skill_brier or skill_log")],
-)
-def test_a_forecast_whose_calibration_this_version_cannot_check_is_refused(
-    functional: Any, scored_by: str
-) -> None:
-    """A quantile and a probability are scored only by objectives `forecast_calibration` is
-    required for, and this version ships no such gate, so the file is refused, naming them."""
+@pytest.mark.parametrize("functional", [{"quantile": 0.05}, "probability"])
+def test_a_quantile_or_a_probability_forecast_is_admitted(functional: Any) -> None:
+    """The objectives that score a quantile or a probability carry `forecast_calibration`, which
+    classification and validation hold them to, so the file is admitted as a mean is."""
     spec = {**FORECAST["forecast"], "functional": functional}
-    with pytest.raises(ValidationError, match=f"scored by {scored_by}") as caught:
-        forecast(forecast=spec)
-    assert caught.value.remedy == (
-        "forecast the mean (functional: mean) until a version ships forecast_calibration"
-    )
+    admitted = forecast(forecast=spec)
+    assert admitted.forecast is not None
+    assert admitted.forecast.kind == ("quantile" if isinstance(functional, dict) else functional)
 
 
 @given(forecast_hypotheses())

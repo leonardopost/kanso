@@ -146,10 +146,19 @@ that is wrong; exit 4 is an operator act that is missing rather than a fault.
 | declare `period_target` without one of its keys, in a zone other than `America/New_York`, with an `opens` that is not a weekday and `HH:MM` or that a change of clocks skips or repeats on a date of the windows, with a `target_bp` at or below zero, or beside `book.reset: monthly`, a `benchmark` or `book` in `data_requirements` | 3 · at `hyp validate` and wherever the file is read, naming the key and its remedy: every key is yours, the weeks are New York's, and the rest would move the balance the target reads, flatten a hold for good, or change a book the target is never read at |
 | declare `period_target` under a `[research] return_period` of whole weeks with a window that opens on another weekday, or on an attached construct that does not state its host's | 3 · at `hyp validate`, naming the window or the host: the objective's weeks would be cut across the target's, or a construct's cards would run its host under another rule than its version |
 | run a version that declares `period_target` as a member of a shared book | 2 · naming the member; leave it out of the book |
-| declare `forecast` at all, in a file the rows below admit | 3 · at `hyp validate` and `hyp add`, and at `classify` of a registered id whose file has gained the block, with no remedy: `forecast: this version checks a forecast only as far as the file itself answers, not its target, panel, signals or calendar against the workspace, so it validates, registers and classifies no forecast hypothesis` |
+| declare a `forecast` whose target names a quantity the catalogue does not hold, a parameter its quantity does not declare, of another type, outside its choices or range, or missing with no default, a grid that is no whole number of `panel.grid`, or a signal the panel does not declare | 3 · at `hyp validate`, `hyp add` and `classify`, and wherever the block is checked again, naming the parameter and the remedy — the quantities to name, the type, the choices, the range in `kanso/forecast/library/quantities/<id>.yaml`, or a grid that is a whole multiple of `forecast.panel.grid` |
+| declare a functional no loss scores on its target's support — a mean or a quantile of a binary target | 3 · as above, naming the functional and the support; the remedy is to state `functional: probability`, a binary target's one functional |
+| declare a `forecast` naming, in `panel.instruments` or `panel.daily`, an instrument outside the universe, or one under a universe key the instrument store holds by another id | 3 · as above, naming the field and the instrument: add it to `universe` or drop it from the block, or name the id the store holds in both, since the panel reads the store by an instrument's own id |
+| declare a `forecast` whose `panel.grid` is no whole number of the hypothesis's `resolution` | 3 · as above; remedy: a grid that is a whole multiple of the resolution, or a resolution that divides the grid |
+| name a market type (`bar`, `quote`, `trade`, `book`) or a type the workspace does not register in `forecast.panel.signals`, or leave `bar` or a signal's type out of `data_requirements` | 3 · as above, naming the type: a signal is a custom series an extension registers, and `data_requirements` names `bar` and every signal's type |
+| forecast an instrument whose market kanso holds no session hours for | 3 · as above; the remedy names, by asset class and venue, each market whose calendar holds hours: `EQUITY on any venue` in this version |
+| declare a forecast's research or certification window, or its warmup sessions before the research window, past the span the calendar holds closures and early closes for (2003-09-10 to 2027-09-06 for US equities) | 3 · as above, naming the span: declare windows inside it, or start the research window later; the forward window is never read and may run past it |
+| declare a `panel.grid` that does not divide every session from the first warmup session to the certification window's end, or a `decision.before_close` as long as the shortest | 3 · as above, naming the first such session and its length; the remedy names, from the calendar, the longest grid that divides every session the span holds and the shortest session's length, with every length it holds — `30m`, and a lead under `210m`, for US equities' 390 and 210 minutes |
+| declare a forecast's `horizon` shorter than the most calendar days from a session to the session its deepest horizon later, in either window | 3 · as above, naming the two sessions; remedy: the days to write, `horizon: 11d` for five sessions across a Christmas |
+| register a forecast of a target a registered hypothesis already forecasts — the same digest: instrument, quantity, parameters, functional and horizons, and the decision lead where the target reads it — with neither deriving from the other | 3 · at `hyp validate`, `hyp add` and `classify`, naming the registered id; remedy: add it to `derived_from`, so one question is one search, priced once |
+| declare a `forecast.family` whose `size` differs from a registered member's, or is below the members registered with this file | 3 · as above, naming the member and its size: state that size, or name another family id; a size is fixed once two members are registered |
 | declare `forecast` beside `sizing`, `costs`, `capital`, `book`, `members`, `period_target`, `depth`, `benchmark`, `session_scope`, `risk_limits`, `bar_resolution` or `data_by_instrument`, or with a `data_requirements` entry other than `bar` and its panel's signals | 3 · at `hyp validate` and wherever the file is read, naming every such field and the remedy of dropping it: a forecaster places no order, and nothing but its answers reaches its score |
 | declare `forecast` with a `warmup` under 505 sessions plus its deepest horizon, or none | 3 · at `hyp validate` and wherever the file is read, naming the sessions to write: below them a naive is undefined at a scored origin |
-| declare a `{quantile: τ}` or `probability` forecast | 3 · at `hyp validate` and wherever the file is read: its objectives need `forecast_calibration`, which this version does not ship; forecast the mean |
 | leave out `risk_limits` on a hypothesis without `forecast` | 3 · at `hyp validate` and wherever the file is read, naming the three limits to state |
 | declare `depth` on a hypothesis whose `data_requirements` does not list `book`, or lists `quote` | 3 · at `hyp validate`: depth is a view of a book the hypothesis holds, and level one reaches `on_quote_tick` from it alone |
 | bind a name the strategy's base class owns in `strategy.py` — `self._close = 3`, `def _fund(...)`, `size = 10` in the class body | 3 · at `hyp validate`, naming the name and the line; a warning in `doctor`'s `base names`; the baseline refused at `research begin` (2), and any card that carries it a `discard` by `strategy_integrity` |
@@ -395,6 +404,13 @@ stored again in the blob of every card scored against it. Measured: 77,803 bytes
 fills; 704,643 for a synthetic run of 12,000 fills alone, which is about 0.7 GB a thousand
 cards of that size; 1,409,471 for the same run beside a host-alone run of its size, about
 1.4 GB a thousand; and 707,664 beside a hold of one fill over the same 98 periods.
+
+A forecast card stores its answers — one float32 per origin and horizon — and the sha of its
+run's reference, which `research begin` stores once for the run: the outcomes, every offered
+naive member's forecasts, the scored origins and their fold weights, and the strongest member
+and its loss per horizon. Its row's `n_forecasts` is the scored origins it answered, and
+`venue_model` holds `{}`, since it fills nothing; on every other card `n_forecasts` is 0
+(migration `0020_card_forecasts`).
 
 **Deleting `state.db` is not a reset — it is a loss.** The next command creates an empty
 database, reports it behind by every migration this kanso ships, and after `kanso migrate`
@@ -1319,7 +1335,7 @@ forecast:                          # scope: adding or changing it clears `best`
     instrument: SOXL.ARCX          # in the universe; its bars are what every target is computed from
     quantity: realised_variance    # an id of the quantity catalogue, kanso/forecast/library/quantities/
     params: {grid: 5m, gap: true, span: day}
-  functional: mean                 # mean; a {quantile: τ} or a probability is refused in this version
+  functional: mean                 # mean, {quantile: τ} or probability
   horizons: [1, 2, 3, 4, 5]        # strictly increasing whole sessions, 1 to 10
   decision: {before_close: 10m}    # each origin's decision instant: the calendar's close less this
   panel:
@@ -1341,28 +1357,79 @@ is required of every file without the block and refused beside it. The warmup ho
 505 sessions — the naive library's longest window, 500 known values and the five sessions its
 scale reads — before the deepest horizon, so every naive is defined at every scored origin:
 510 at horizons to five, refused below that with the number to write. A `{quantile: τ}` or a
-`probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, which need
-`forecast_calibration`, a gate this version does not ship, so either is refused with the remedy
-of forecasting the mean.
+`probability` is scored only by `skill_pinball`, `skill_brier` or `skill_log`, and a file scored
+on one carries `forecast_calibration` with `min_p` and `max_gap` both set, in `constraints` or
+`required_constraints`: `kanso classify` sends an answer back without it, and validation
+refuses it missing (`docs/constructs.md`). The `family`, where stated, is the forecast family
+the hypothesis is one of and how many it holds, and `holdout_skill` judges its hold-out at the
+plan's `max_p` divided by that size (`docs/concepts.md`).
 
-A file those rules admit is refused anyway in this version (exit 3), with no remedy, by
-`kanso hyp validate` and `kanso hyp add`, and by `kanso classify` of a registered id whose file
-has gained the block since it was pinned:
+Those rules are the file's own, and the schema asks them of every command that reads it.
+The rest is the workspace's to answer, and `kanso hyp validate` asks it of a file that states
+the block once its own rules pass, as `kanso hyp add` and `kanso classify` do, each refusal
+exiting 3 with its remedy (the table above):
+
+- the target's quantity is one the catalogue holds, each parameter declared by it, typed, in
+  its choices or range, a duration a whole number of `panel.grid`, a signal one the panel
+  declares; and a loss scores the functional on the target's support, and a `skill_*`
+  objective of the toolbox scores it;
+- every `panel.instruments` and `panel.daily` name is in the universe and is the id the
+  instrument store holds it under, since the panel reads the store by that id; `panel.grid` is
+  a whole number of the `resolution` the panel's bars are read at; every signal is a custom
+  type the workspace registers, never `bar`, `quote`, `trade` or `book`; and
+  `data_requirements` names `bar` and every signal's type;
+- the target's market has session hours on a calendar kanso holds — US equities, closures and
+  early closes from 2003-09-10 to 2027-09-06 — that holds both windows and every warmup
+  session before the research window; `panel.grid` divides every session from the first of
+  those to the certification window's end, early closes included, and
+  `decision.before_close` is shorter than the shortest of them;
+- `horizon`, the span the embargo is struck from, is at least the most calendar days any
+  origin's deepest horizon reaches in either window: five sessions from the Friday before a
+  Christmas reach eleven days, so `horizon: 11d`;
+- no registered hypothesis forecasts the same target — its instrument, quantity, parameters,
+  functional and horizons, and the decision lead where the quantity reads it — unless one of
+  the two derives from the other, so one question is searched once and priced once; and a
+  `family` states the size its registered members state, and no fewer than them.
 
 ```
 $ kanso hyp validate hypotheses/fc_rv/hypothesis.yaml
-error: forecast: this version checks a forecast only as far as the file itself answers, not its target, panel, signals or calendar against the workspace, so it validates, registers and classifies no forecast hypothesis
+error: horizon: 1w is shorter than the 11 calendar days from the session of 2022-12-23 to the session 5 later, 2023-01-03, which an origin's deepest outcome reads, so the embargo it sets would not cover it
+remedy: set horizon to 11d or more
 ```
 
-What it does not check is everything the workspace answers: whether the target's quantity
-exists with its parameters typed and in range, whether its instrument carries bars on the
-grids the target and the panel name, whether the daily instruments and signals are ones the
-workspace holds, and whether the calendar holds the windows' sessions and early closes.
-Admitted unchecked, the file would be registered half-checked, and every venue, sizing and
-cost check after it asks the risk limits a forecast does not state. So no forecast is
-registered, classified or researched in this version. A file without the block is classified
-onto any construct but `forecast`, and never scored on a `skill_*` objective
-(`docs/constructs.md`).
+A forecast is asked no venue model, cost, tick cost, funding or risk limit, since it trades
+nothing. What validation does not ask is the data: whether the catalog holds the panel's bars,
+its daily bars and its signals is read where a panel is built — by `kanso forecast baseline`
+(`docs/cli.md`, Forecasts), which strikes the strongest naive on the research window — and a
+file admitted with nothing loaded is registered all the same. An admitted file is registered
+as a draft and classified onto the `forecast` construct and a `skill_*` objective whose loss
+scores its functional on its target's support (`docs/constructs.md`), and `kanso research
+begin` runs it. A file without the block is classified onto any construct but `forecast`, and
+never scored on a `skill_*` objective.
+
+**A forecast's `strategy.py` is a forecaster, and its `program.md` the forecast protocol.** The
+file defines `forecast(history, state, config)` and returns one value per declared horizon, in
+order, each finite and inside the domain of the objective's loss — above nought under QLIKE and
+the Poisson deviance, strictly inside (0, 1) under the log score and inside [0, 1] under Brier's,
+any real number under the squared and pinball losses — at every origin; an answer that is not,
+at a scored origin, is a crash naming the origin, the horizon and the value. `history`
+(`kanso.forecast.history.History`) is the one name of kanso it may import: what had become
+public by the origin's decision instant — the panel's bars in today's share basis, its daily bars
+and signals as of that instant, the outcomes known, every naive member's forecasts and the
+file's own earlier answers — and nothing later. Its allowed imports are `numpy`, `math`,
+`statistics`, `collections`, `dataclasses`, `itertools` and that one name, and
+`strategy_integrity` discards a card that reaches for anything else. `state` is the card's own
+dictionary, kept across its origins; `config` is the file's `Config`, where it declares one, built
+from its defaults. `kanso hyp new ID --forecast` writes the forecaster stub — per horizon the
+mean of the naive members the target admits, a combination that may score above the strongest
+of them or below it, since an average of forecasts can beat its best member — and renders
+`program.md` from the forecast protocol (`program_forecast.md`), which says what is scored, what
+`history` holds and what a card may not do. A file scaffolded without the flag and given a
+`forecast` block is put right by `kanso hyp classify`: it writes the forecaster stub over a
+`strategy.py` that is still a stub kanso rendered, and the forecast protocol over a
+`program.md` that is still the trading protocol word for word as `hyp new` rendered it, on the
+day it rendered it — and the other way round for a file scaffolded with the flag whose block was
+dropped. Either file written or edited since is yours, and classification leaves it alone.
 
 `costs` is optional, with one case the scaffold's comment names: a hypothesis whose
 `data_requirements` do not include `quote` has no quotes to take a spread from, so it must
@@ -2297,7 +2364,10 @@ its return periods it filled (`docs/concepts.md`, Card) — appended after `desc
 first nine columns sit where they always sat, and the timing after the twelve that came before
 it. A digest number with nothing to be read off, and every digest cell of a crash, of a card
 refused before or during its backtest and of a card recorded before 0.17, is empty; so are the
-three timing cells of a card recorded before the digest timed its fills.
+three timing cells of a card recorded before the digest timed its fills. A forecast card
+fills two more columns after those, `skill_h` and `calibration_p_h`: each horizon's skill and
+its calibration p, comma-joined in the order of its horizons. Its `n_trades` is 0 and its
+trading digest cells empty, and on a trading card the two forecast cells are empty.
 
 ## `screens/<id>/`
 

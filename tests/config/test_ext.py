@@ -187,6 +187,24 @@ def test_a_gate_or_an_objective_is_refused_where_it_is_declared(tmp_path: Path) 
     assert "docs/extensions.md" in found.error
 
 
+def test_a_quantity_or_a_naive_forecaster_is_refused_where_it_is_declared(
+    tmp_path: Path,
+) -> None:
+    """A forecast is scored on a target from the package's quantity catalogue against the
+    package's naive library, and neither reads a workspace, so an extension claiming either
+    is refused as a gate is, with the message saying where one goes."""
+    package(
+        tmp_path / "kanso_ext",
+        "ext_forecasts",
+        'PROVIDES = {"quantities": ["vix_close"], "naive": ["har_rv"]}\n',
+    )
+    (found,) = discover(tmp_path, ["kanso_ext"])
+    assert not found.ok
+    assert found.provides == {}
+    assert found.error == REFUSAL.format(kinds="naive, quantities")
+    assert "a quantity or a naive forecaster is written in the package" in found.error
+
+
 def test_a_refused_kind_leaves_the_kinds_beside_it_readable(tmp_path: Path) -> None:
     """Refusing one kind is not refusing the table: the rest is read as it always was."""
     package(
