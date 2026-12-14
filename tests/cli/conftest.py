@@ -624,8 +624,9 @@ def certify_sleeve(root: Path, cards: int = 6) -> None:
     Every step is the command an operator would type, because what the deployment slice is
     built on has to be what the earlier commands actually leave behind. The run is ended
     before the certification, so the workspace this leaves is one nothing is running in and
-    a later `hyp add` is free to re-pin. A passing verdict composes the version and offers
-    it to the paper stage on its own, so this returns with something already deployed.
+    a later `hyp add` is free to re-pin. A passing verdict composes the version on its own,
+    and the paper stage is deployed as an operator would, so this returns with something
+    already deployed.
     """
     runner = CliRunner()
     path = write_hypothesis(root, mocked.SEED, base=DRAFT, windows=E2E_WINDOWS)
@@ -636,6 +637,7 @@ def certify_sleeve(root: Path, cards: int = 6) -> None:
     assert at(runner, root, "research", "end", HYP_ID).exit_code == 0
     verdict = payload(at(runner, root, "cert", "run", HYP_ID, "--json"))
     assert verdict["verdict"] == "pass", verdict
+    assert at(runner, root, "portfolio", "deploy", "--stage", "paper").exit_code == 0
 
 
 @pytest.fixture(scope="session")

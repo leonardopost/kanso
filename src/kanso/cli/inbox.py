@@ -37,7 +37,7 @@ app = typer.Typer(help="Unread escalations, and acknowledging one.", invoke_with
 KIND, SUBJECT = max(map(len, inbox.KINDS)) + 1, 20
 """Widths of the kind and subject columns of the human list.
 
-The kind column is one wider than the longest kind, so every kind — `deploy_blocked`
+The kind column is one wider than the longest kind, so every kind — `compose_blocked`
 included — keeps a space before its subject.
 """
 

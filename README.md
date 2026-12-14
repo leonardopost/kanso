@@ -39,7 +39,7 @@ prompt.
 | strategy version | the closed record a certificate composes: the code by hash, a verbatim copy of it, the kanso and engine versions it was certified under, and what it is expected to earn |
 | stage | `paper` or `live`: a capital allocation, limits, an execution client, a data client and a kill switch |
 | promotion, demotion | moving a version between stages; paper to live is the one step that needs a named person |
-| escalation | one of six things kanso puts in your inbox: `misaligned`, `cert_failed`, `promotable`, `demoted`, `deploy_blocked`, `explored` |
+| escalation | one of seven things kanso puts in your inbox: `misaligned`, `cert_failed`, `promotable`, `demoted`, `deploy_blocked`, `compose_blocked`, `explored` |
 | model register | `models.yaml`: the LLMs kanso may call, their cost tiers, and which tier serves each task |
 | adapter | one outside party — a data vendor or a broker — and everything kanso reaches it through; enabled by its credentials |
 
