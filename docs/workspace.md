@@ -1440,8 +1440,8 @@ out and no number moves. It is
 applied where every cost is, once, in the runner's extraction, and `self.balance` books the
 same rate. `cost_stress` multiplies a charge and divides a rebate, so a stress of one or more
 never lets a fill earn more. What a sleeve reserves when it sizes is the larger of the maker
-rate and the others, since an order cannot know whether it will rest. A fill a broker reports
-with no liquidity side is charged as a taker's. The key is inherited like the rest of the
+rate and the others, since an order cannot know whether it will rest. A fill with no
+liquidity side is charged as a taker's. The key is inherited like the rest of the
 block, and a layer can restate it but not remove it.
 
 `costs.commission_per_share` states a commission per share beside the one in basis points:
@@ -1497,10 +1497,8 @@ as every sale does. It is applied where every cost is, once, in the runner's ext
 `commission_per_share` at the price it sizes at, since an order cannot know whether it will
 rest, and a rebate reserves nothing of its own; `cost_stress` multiplies it with the rest and
 divides it where it is a rebate; `cost_scenario` states it key for key. A screen's hurdle is
-two taker fills, so neither maker key moves it. A fill a broker reports with no liquidity
-side is charged as a taker's, and the `alpaca` adapter reports every fill so, since the order
-updates it reads carry no side: a maker's schedule never applies to a fill it reports. No such
-fill reaches kanso, which deploys nothing. Unset unless a layer states it, so
+two taker fills, so neither maker key moves it. A fill with no liquidity side is charged as a
+taker's. Unset unless a layer states it, so
 no number moves for a model that does not name it.
 
 `costs.slippage_ticks` charges a fill that took liquidity in the instrument's own ticks, the way
@@ -1928,12 +1926,12 @@ hypothesis's scope, so a re-pin that changes it starts the search again.
 
 `costs.orders_per_minute` is the third key that is not a charge: how many of the account's
 requests a minute the sleeve's orders may spend. `costs.requests_per_cancel` is the fourth: how
-many of them a cancel of one order spends, the requests the broker's client sends for one.
+many of them a cancel of one order spends, the requests an account's API counts for one.
 
 ```yaml
 costs:
   orders_per_minute: 166           # unset unless stated: no rate holds the sleeve
-  requests_per_cancel: 2           # one unless stated; a broker states its client's
+  requests_per_cancel: 2           # one unless stated; a broker states its own
 ```
 
 A command is what the sleeve asks of the venue: a submit of each order — every order of a
@@ -1954,9 +1952,9 @@ that cancels only what went does. With neither key stated such a cancel is held 
 counted, as before the keys existed (below). Under a stated rate each command takes its tokens
 from a bucket of that many — a submit and a modify one, a cancel `requests_per_cancel` — full
 when the run starts and refilled at that many a minute **on the data clock** — `data_time`,
-held so a point published late refills nothing — and never past full: the shape of the quota
-kanso's broker clients hold themselves to, a burst of the rate and the rate after it, so a
-rolling minute can hold up to twice the figure. It is the same code on every path, so a card,
+held so a point published late refills nothing — and never past full: the shape of a client's
+quota, a burst of the rate and the rate after it, so a rolling minute can hold up to twice the
+figure. It is the same code on every path, so a card,
 `kanso replay` on either path and a stage node hold one strategy to one rate, and `kanso replay
 parity` compares the orders that came of it and the commands counted. A rate below what one
 cancel spends — an `orders_per_minute` under `requests_per_cancel` — is refused wherever the
@@ -2057,14 +2055,13 @@ not a rate is stated, and its digest carries the counts, the busiest 60 s and wh
 dropped (`docs/concepts.md`, Card), which is how a rate is chosen: from the `peak_60s` of the
 cards that ran without one, and, under one, from how many entries and modifies it dropped.
 
-The figure is the sleeve's own. A broker states the figure its client holds the account's
-requests to, and what its client sends for a cancel, for the venues it serves —
-`docs/adapters.md` names each — and a workspace states its plan's figure as
+The figure is the sleeve's own. A broker states the figure an account's requests are held to,
+and what a cancel spends of them, for the venues it serves — `docs/adapters.md` names each — and a workspace states its plan's figure as
 `venues.<MIC>.costs.orders_per_minute` in `portfolio.yaml`; a hypothesis states the share it
 may use. Several sleeves on one account share the account's rate, so each states a share. The
-figure bounds what the sleeve's orders spend and nothing else: a broker's client also spends
-its quota on the engine's polling of orders and positions and on a feed's sweeps, which leave
-the orders less of it and which the bucket does not count.
+figure bounds what the sleeve's orders spend and nothing else: whatever else a client asks of
+the account — polling its orders and positions, a feed's sweeps — spends the same quota and
+leaves the orders less of it, and the bucket does not count it.
 Like every cost it is part of the hypothesis's scope, and a re-pin that states or changes
 either key clears `best`; a broker's or `venues.<MIC>` figure moves the venue model every stored
 number is measured under, so no card struck under another rate is matched against one struck

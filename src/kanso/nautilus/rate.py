@@ -27,14 +27,13 @@ it holds the order and sends the order itself, uncounted, when it releases it.
 that many tokens, full at the start, refilled at that many a minute on the data clock and
 never past full, from which every command takes its tokens as the sleeve sends it — a submit
 and a modify one, a cancel the venue model's `requests_per_cancel`, so that a broker whose
-client spends two requests on a cancel declares two. It is the shape of the quota kanso's own
-broker clients throttle themselves with — in nautilus_trader 1.231.0
-`nautilus_pyo3.Quota.rate_per_minute(max_burst)` names the burst it admits and the per-minute
-rate as one number (`core/nautilus_pyo3.pyi`) — so a sleeve whose bucket never empties sends
-its orders no faster than that quota lets their requests through. It holds the sleeve's
-order commands and nothing else: a broker's client also spends its quota on requests no
-order makes — its polling of orders and positions, a feed's sweeps — which leave the orders
-less (`docs/adapters.md` names what each broker spends). What the sleeve does with a command
+account counts two requests for a cancel declares two. It is the shape of a client's quota —
+in nautilus_trader 1.231.0 `nautilus_pyo3.Quota.rate_per_minute(max_burst)` names the burst it
+admits and the per-minute rate as one number (`core/nautilus_pyo3.pyi`) — so a sleeve whose
+bucket never empties sends its orders no faster than such a quota lets their requests
+through. It holds the sleeve's order commands and nothing else: whatever else a client asks
+of the account — polling its orders and positions, a feed's sweeps — spends the same quota
+and leaves the orders less. What the sleeve does with a command
 no token is available to is the strategy base's (`kanso.nautilus.strategy.KansoStrategy`):
 an entry or a modify is dropped and counted (`Tally.refuse`), and the run goes on; an exit
 `submit_exit` sized is owed, and any other exit refused; a cancel is deferred, and while it

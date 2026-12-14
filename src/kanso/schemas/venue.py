@@ -1,8 +1,8 @@
 """The venue model: account type, account currency and cost model, and where each came from.
 
 A venue's trading model is inherited, never invented. The workspace's `[research]`
-table states an account type and an account currency for every venue; the broker behind
-the configured execution client declares them, and its costs, for the venues it serves; a
+table states an account type and an account currency for every venue; the broker
+`[research] broker` names declares them, and its costs, for the venues it serves; a
 per-venue entry in the portfolio overrides any field; a hypothesis's own `costs` overrides
 the cost model for that hypothesis alone. Where nothing is declared the shipped defaults
 apply: a margin account whose leverage is the hypothesis's `max_leverage`, USD, zero
@@ -61,8 +61,8 @@ pessimistic the simulation is about execution — and is stated at the same thre
 `orders_per_minute` is how many of the account's requests a minute the sleeve's orders may
 spend: the sleeve holds itself to it on the data clock, on every path (`kanso.nautilus.rate`),
 each submit and each modify spending one and each cancel of an order `requests_per_cancel`,
-the requests the broker's client sends for one (one unless stated), and with it unset nothing
-holds a sleeve to any rate. A broker states its figure and its client's cancel for its venues
+the requests an account counts for one (one unless stated), and with it unset nothing
+holds a sleeve to any rate. A broker states its figure and a cancel's count for its venues
 and a workspace its plan's figure; it is the sleeve's own figure, so sleeves sharing one
 account state shares of it. A rate below what one cancel spends is refused where the model is
 resolved, naming the venue, and by the model itself: the sleeve's bucket holds no more than the

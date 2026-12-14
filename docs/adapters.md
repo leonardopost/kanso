@@ -3,10 +3,12 @@
 An **adapter** is one outside party's whole presence in kanso. There are two kinds and the
 rules are the same for both. A **data adapter** offers datasets, the credential names it
 needs, the loaders that fetch through it and the provider that resolves its instruments. A
-**broker adapter** offers execution clients, the live market data client that goes with
-them, the venue model it declares for the venues it serves, and the credential names each of
-its accounts needs. Either is the only way the rest of kanso reaches that party, and it is
-the same interface for an adapter this package ships and one you write in `kanso_ext/`.
+**broker adapter** declares the venue model of the venues it serves — the account type, the
+currency and the costs research is measured under — and its package may carry that party's
+public reference and history as a data adapter. kanso places no order, so no broker adapter
+holds an execution client, a live feed or an account's credential. Either is the only way the
+rest of kanso reaches that party; a data adapter is the same interface whether this package
+ships it or you write it in `kanso_ext/`, and a broker adapter ships with kanso.
 
 Two rules hold for every adapter and are worth stating before any particular one.
 
@@ -31,7 +33,7 @@ and where each resolves from, and reaches nothing to say so.
 | `kanso data adapters` | what is registered: id, kind, capabilities, quota, loader ids, and per credential the name and where it resolves from — never a value. No network I/O |
 | `kanso data adapters --check` | what your key *actually reaches*: one authenticated lookup first, then one entitlement probe per dataset and one history-floor measurement per entitled price series. It reports the number of requests it made, and exits 2 if a configured key does not authenticate |
 | `kanso doctor` | the same registration facts, graded. Green whether or not an adapter is configured |
-| `kanso doctor --check-adapters` | the same probe, graded. A dataset your plan excludes is reported and never graded down — it is a subscription, not a fault in the workspace; a credential that does not authenticate fails. Each broker is also asked what its account says of the terms its venue declaration states: OKX reads the real account's fee tier, account mode and position mode when its three names resolve, and fails a workspace that charges the account less than it pays (*The account's own tier*, below) |
+| `kanso doctor --check-adapters` | the same probe, graded. A dataset your plan excludes is reported and never graded down — it is a subscription, not a fault in the workspace; a credential that does not authenticate fails. No broker's account is read: kanso places no order |
 
 `--check` asks a different question from the plain command, and the difference is the whole
 design. What an adapter *offers* is a constant. What your key *reaches* — whether a dataset
@@ -562,67 +564,38 @@ layout, and a wrong one is a mis-signed request rather than a redirect.
 
 ## The Alpaca adapter
 
-A broker this package ships, for US equities, in two accounts: a paper one and a real one.
-It ships an execution client and the live market data client that would feed it, which no
-command of this kanso builds — kanso deploys nothing — and declares the venue model kanso
-costs a backtest with, so a card is measured the way the account that would trade it is
-charged.
-
-### Credentials
-
-Four names under the standard scheme, two per account, resolved independently at the moment
-of use:
-
-| variable | what it opens |
-|---|---|
-| `KANSO_ALPACA_PAPER_API_KEY` · `KANSO_ALPACA_PAPER_API_SECRET` | the paper account |
-| `KANSO_ALPACA_API_KEY` · `KANSO_ALPACA_API_SECRET` | the real account |
-
-The adapter knows these four spellings and no others. It never reads, mentions or falls back
-to whatever else a machine happens to export, because a fallback is how a key intended for
-one tool ends up trading through another. No value reaches a log, an error message, a repr,
-a manifest, a session or a commit.
-
-**A key belongs to an account, and the adapter checks that before it opens a socket.** A
-paper key carries a prefix a real key does not, so a paper key configured for the real
-account is refused, and a key without the prefix configured for the paper account is refused
-too. The message names the variable and the account, never the value or the prefix. The
-broker answers `401` to the mismatch it can see; this refuses it earlier and more clearly.
-
-### The two execution clients
-
-| client | `capital` | `clock` |
-|---|---|---|
-| `alpaca_paper` | `broker_paper` | `wall` |
-| `alpaca` | `real` | `wall` |
-
-There is no switch anywhere in the adapter that turns one into the other: the id chooses the
-account, the variables and the host together.
+A broker this package ships, for US equities. In this kanso it is one thing: the venue model
+kanso costs a backtest with when `[research] broker` is `alpaca`, so a card is measured the
+way the account that would trade it is charged. kanso places no order, so the package holds
+no execution client, no live feed and no credential, and no command reads an
+`[adapters.alpaca]` table; one an earlier kanso's clients read is left alone rather than
+called an orphan.
 
 ### The venue model it declares
 
-For every listing venue it serves, one declaration: a `margin` account in `USD`, a
-`commission_bps` of zero — the broker's published US equity commission, which leaves out the
-regulatory fees passed through on a sale — an `orders_per_minute` of 190 and a
+For every listing venue it serves — `XNAS`, `XNYS`, `ARCX`, `XASE`, `BATS`, `IEXG` and
+`OTC`, the market identifier codes of the exchanges the broker names, `NASDAQ` measured on a
+live asset row and the rest its documented values — one declaration: a `margin` account in
+`USD`, a `commission_bps` of zero — the broker's published US equity commission, which leaves
+out the regulatory fees passed through on a sale — an `orders_per_minute` of 190 and a
 `requests_per_cancel` of 2. Slippage and the spread are not declared, since the broker
 publishes neither. The commission is published, not measured here.
 
-The rate is what this adapter's client sends at. The broker publishes 200 trading API requests
-a minute per account on its standard plan and 1,000 on its Elite plan, and the client holds
-every request it sends to `requests_per_minute` (below), 190 by default, under the 200. A
-submit is one request and a modify one, and a cancel two: the `DELETE`, and then a read of the
-order, since no order stream reports what the cancel came to. So a workspace whose
-`[research] broker` is `alpaca` researches every card with its orders held to those requests —
-a burst of 190 and then 190 a minute, a cancel two of them (`docs/workspace.md`,
-`costs.orders_per_minute`) — which is what the client lets through, unless it states its
-plan's figure. Past it a card drops the entries and modifies no request is available to —
-fewer left than they cost, an entry's list one for each of its orders, all or none, or a cancel
-waiting for its two or an exit owed waiting for one — and counts them on its `commands`, running on; it owes
-the exits `submit_exit` sized and defers its cancels, and while a cancel waits for its two
-requests, or an owed exit for one, no entry or modify takes one that comes back; and it is refused only for an exit kanso
-did not size — one the strategy built itself, or an overlay's leg or clip — sent with no
-request left for it. An account on the Elite plan states, beside a
-`requests_per_minute` raised to match,
+The rate is what the client an earlier kanso shipped sent at, kept so that no card's venue
+model moves. The broker publishes 200 trading API requests a minute per account on its
+standard plan and 1,000 on its Elite plan, and that client held every request it sent to 190,
+under the 200. A submit was one request and a modify one, and a cancel two: the `DELETE`, and
+then a read of the order, since no order stream reported what the cancel came to. So a
+workspace whose `[research] broker` is `alpaca` researches every card with its orders held to
+those requests — a burst of 190 and then 190 a minute, a cancel two of them
+(`docs/workspace.md`, `costs.orders_per_minute`) — unless it states its plan's figure. Past it
+a card drops the entries and modifies no request is available to — fewer left than they cost,
+an entry's list one for each of its orders, all or none, or a cancel waiting for its two or an
+exit owed waiting for one — and counts them on its `commands`, running on; it owes the exits
+`submit_exit` sized and defers its cancels, and while a cancel waits for its two requests, or
+an owed exit for one, no entry or modify takes one that comes back; and it is refused only for
+an exit kanso did not size — one the strategy built itself, or an overlay's leg or clip — sent
+with no request left for it. An account on the Elite plan states
 
 ```yaml
 venues:
@@ -630,132 +603,17 @@ venues:
     costs: {orders_per_minute: 1000}
 ```
 
-in `portfolio.yaml`, for each venue its universe lists; the cancel's two are inherited. What the
-figure does not hold is what the client spends on no order: the engine's polling of orders and
-positions (`open_check_interval_secs`, `position_check_interval_secs`) and the feed's sweeps
-share the one quota and leave the orders less of it.
-
-### The feed is declared, never defaulted
-
-The market data host serves two tapes and they are **different series for the same day**.
-Measured for one session of one US equity: the consolidated tape reported an open of 309.58,
-a close of 303.42 and 75,314,280 shares; the single-venue tape reported 309.765, 303.41 and
-3,242,233. A card researched on one and traded on the other is not the same strategy.
-
-So `feed` has no default. Set it in `[adapters.alpaca]`, matching the tape the strategy was
-researched on, and the data client refuses to open without it (exit 2, naming both). The tape
-is part of the engine client id, so every log line and every response says which one is being
-read. Nothing in this version records the tape a client ran on, so nothing compares one
-run's declaration with the last.
-
-### Configuration
-
-`[adapters.alpaca]` in `kanso.toml` is validated by the adapter's own model, which accepts
-these keys and no others, wherever the adapter reads it. It holds no credential.
-
-| key | default | what it does |
-|---|---|---|
-| `feed` | *none* | `sip` or `iex`; the tape the data client reads. Required before a data client opens |
-| `requests_per_minute` | `190` | the rate limit every request through this adapter shares, under the published 200, and the `orders_per_minute` the broker declares |
-| `timeout_s` | `30` | per-request timeout |
-| `poll_interval_s` | `15` | seconds between the live feed's sweeps; `1` to `3600`, and a value outside that is refused when the table is read |
-| the six URLs | the broker's own hosts | the paper, live and market-data REST hosts and their stream endpoints |
-
-**The cadence and the quota together bound the universe a feed may carry.** The live feed
-sweeps every subscribed series on each tick of `poll_interval_s`, one request per series, so
-`requests_per_minute` divided by the sweeps in a minute is how many series it can carry: at
-the defaults, 190 a minute at four sweeps a minute is 47. One subscription past that is
-refused when the feed starts — a bound rather than a throttle, because a sweep the quota
-cannot finish drops the series at the end of it and a feed that silently stopped seeing half
-its universe is worse than one that refused to start. Set the cadence to the resolution the
-strategy trades: a bar reaches the strategy at worst one sweep after it closes, which is a
-third of a minute bar's life and nothing at all on a daily one.
-
-**One connection is meant to carry all of it.** The rate limit belongs to the account, not to
-any one caller, so the execution client, the live data client and the tradability overlay
-each take a transport, and are meant to be handed the same object: three connections would
-be three times the limit. Nothing in this version builds more than one of the three in a
-process, so the sharing is a contract the components honour and not a thing the code
-enforces. `AlpacaBroker.transport`
-builds a new connection each time it is called: the execution client factory calls it for
-every client it builds, and the data client and the overlay whenever they are handed none.
-
-### What it will and will not do
-
-**Order shapes it cannot honour are refused by name, before anything is sent.** A deny table
-names the field that produced the refusal — a venue on the order, post-only, reduce-only, a
-display quantity, a quote quantity, a contingency, a trigger type or a trailing-offset type
-the wire has no field for — and the parser's own tables refuse a side, an order type or a
-time in force the same way. A denied order never reaches the wire.
-
-**A restart produces no duplicate fill.** The client order id is kanso's own, sent verbatim
-and returned verbatim, and the trade id is derived from it and the cumulative filled quantity
-alone, so the same fill read twice is the same trade id twice and reconciliation skips it. A
-genuinely new fill reports the difference under a different id.
-
-**The tradability overlay says what the broker will actually allow.** Whether an asset is
-tradable, shortable and easy to borrow is a fact about the account on a day, so it is fetched
-and held with its age, and a flag missing from a row the broker sent is not a flag with a
-default: the instrument is recorded as undescribed with the field named, and every permission
-that flag would have granted is withheld. The flags live beside the instrument definition and
-never inside it — a definition is content-addressed, and a daily-changing borrow flag inside
-one would re-key the instrument every day.
-
-### What is not wired yet
-
-The adapter and its declarations are tested, and no command of this kanso builds one of its
-clients: kanso deploys nothing. Nor is there an order stream: the execution client reads fills
-by polling the broker's REST endpoints, because the stream's endpoint and frames were never
-measured, and a parser written from the published documentation would encode what was
-expected rather than what is served.
+in `portfolio.yaml`, for each venue its universe lists; the cancel's two are inherited.
 
 ## The OKX adapter
 
-A crypto exchange, for perpetual swaps, in two accounts: a demo-trading one and a real one.
-In this version the package holds the broker's **declarations** — the two execution clients,
-the data client id, the six credential names, `[adapters.okx]` and the venue model — and the
-exchange's **public data**, a data adapter with id `okx` that resolves a listed swap into an
-instrument and loads its bars, trade prints and realised funding into the catalog, with no
-credential at all. The execution clients arrive in a later version on top of what is
-declared here; nothing the package ships can place an order.
-
-### Credentials
-
-Six names under the standard scheme, three per account — the exchange signs every private
-request with a key, a secret and a passphrase — resolved independently at the moment of use:
-
-| variable | what it opens |
-|---|---|
-| `KANSO_OKX_DEMO_API_KEY` · `KANSO_OKX_DEMO_API_SECRET` · `KANSO_OKX_DEMO_PASSPHRASE` | the demo-trading account |
-| `KANSO_OKX_API_KEY` · `KANSO_OKX_API_SECRET` · `KANSO_OKX_PASSPHRASE` | the real account |
-
-An account counts as configured only when all three of its names resolve. The package knows
-these six spellings and no others. That matters more here than for any other broker,
-because **the engine falls back on its own names**: measured on `nautilus_trader 1.231.0`,
-its OKX HTTP client and its credentialed stream read `OKX_API_KEY`, `OKX_API_SECRET` and
-`OKX_API_PASSPHRASE` from the process environment for any credential they are handed as
-`None`. So the rule the client factory will follow is fixed now: resolve all three of the
-client's own `KANSO_OKX_*` names, refuse if one is unset, hand every one to the engine
-explicitly, and never call a `from_env` constructor. `kanso doctor` re-checks the fallback
-among its engine facts, in a child process whose environment holds the engine's three
-variables set to a marker and none of yours, so the check neither reads nor changes an
-`OKX_*` key you export for another tool; setting those variables configures nothing.
-
-The engine does not choose a stream's url for kanso either: its credentialed stream handed
-no url connects to `wss://ws.okx.com:8443/ws/v5/public`, the global host's public stream,
-whatever the account's region. The client factory will pass the private url for the
-account's environment and declared region, as the engine's own execution client does, and
-`kanso doctor` re-checks that default too.
-
-### The two execution clients
-
-| client | `capital` | `clock` |
-|---|---|---|
-| `okx_demo` | `broker_paper` | `wall` |
-| `okx` | `real` | `wall` |
-
-The live data client id is `okx`: the exchange's market data is public, so one feed serves
-both accounts. No command of this kanso builds either: kanso deploys nothing.
+A crypto exchange, for perpetual swaps. The package holds the exchange's **venue model** —
+what research is costed under when `[research] broker` is `okx` — and its **public data**, a
+data adapter with id `okx` that resolves a listed swap into an instrument and loads its bars,
+trade prints, book archives and realised funding into the catalog, with no credential at all.
+kanso places no order, so the package holds no execution client, no live feed and no
+account's credential: every command works with every `OKX` and `KANSO_OKX_*` variable unset,
+and none of them configures anything.
 
 ### The region is declared, never defaulted
 
@@ -763,7 +621,8 @@ The exchange serves accounts from regional hosts, and **a key is accepted by one
 only**. Measured on 2026-09-30 with a signed `GET /api/v5/account/config`: an Australian
 retail account's key was accepted by `us.okx.com` alone, and `www.okx.com`, `my.okx.com`
 and `eea.okx.com` each answered "API key doesn't exist" — a refusal that reads like a
-revoked key. The engine's regions and the hosts it maps them to:
+revoked key. The public reference reads the same host, so it is declared once, for the
+account the workspace's research is for. The engine's regions and the hosts it maps them to:
 
 | `region` | REST host |
 |---|---|
@@ -772,9 +631,10 @@ revoked key. The engine's regions and the hosts it maps them to:
 | `us` | `https://us.okx.com` |
 
 So **an Australian account states `region = "us"`**. Because the engine's default is the
-global host, kanso gives `region` no default: the client will refuse to open until the
-table states one. No engine region maps to `my.okx.com` or `app.okx.com`; an account served
-only by one of those has no region to state.
+global host, kanso gives `region` no default: the public reference refuses to resolve or load
+until the table states one. No engine region maps to `my.okx.com` or `app.okx.com`; an account
+served only by one of those has no region to state. `kanso doctor` re-checks the regions and
+the hosts among its engine facts.
 
 ### Configuration
 
@@ -783,21 +643,19 @@ these keys and no others, wherever the adapter reads it. It holds no credential.
 
 | key | default | what it does |
 |---|---|---|
-| `region` | *none* | `global`, `eea` or `us`, in any case; the regional host that accepts the account's key |
+| `region` | *none* | `global`, `eea` or `us`, in any case; the regional host the public reference reads |
 | `rate_per_second` | `5` | the flat quota kanso's own public requests to the API share — the reference's and the public-history loaders', however many are in flight; `1` to `1000` |
 
-`rate_per_second` governs kanso's own requests only. The engine's own clients meter
-themselves — its compiled client carries a global rate-limit bucket and one per endpoint —
-and take no quota from their caller. Five a second is a conservative default, not a measured
-ceiling. Every request kanso sends to the API names one rate-limit key, and that is what
-holds it to the rate: the engine's client holds a request to its default quota only under a
-key the request names, and a request that names none is held to nothing (measured on
-`nautilus_trader 1.231.0`; `kanso doctor` re-checks among its engine facts that a named key
-is held, from every thread that sends under it). The quota admits a burst as large as the
-rate and then one request every `1/rate_per_second` seconds, however many threads send. An
-archive fetched from the exchange's file host is not an API request and is not metered. One
-endpoint is metered on a quota of its own as well, whatever the table's rate: the
-trade-archive listing, at one request a second after a two-second pause (below).
+Five a second is a conservative default, not a measured ceiling. Every request kanso sends to
+the API names one rate-limit key, and that is what holds it to the rate: the engine's client
+holds a request to its default quota only under a key the request names, and a request that
+names none is held to nothing (measured on `nautilus_trader 1.231.0`; `kanso doctor`
+re-checks among its engine facts that a named key is held, from every thread that sends
+under it). The quota admits a burst as large as the rate and then one request every
+`1/rate_per_second` seconds, however many threads send. An archive fetched from the
+exchange's file host is not an API request and is not metered. One endpoint is metered on a
+quota of its own as well, whatever the table's rate: the trade-archive listing, at one
+request a second after a two-second pause (below).
 
 ### The public reference
 
@@ -833,9 +691,8 @@ authenticate", because nothing it sends could fail to: a host that does not answ
 the probe's failure.
 `kanso data adapters --check` stops with exit 1 and that error, and `kanso doctor
 --check-adapters` grades its `adapters` check `fail` with the same message; both carry a
-network remedy — re-run, lower `rate_per_second`, or check the exchange's status page. A table that states no `region` — valid for the
-broker, which refuses it only when a client opens — gives the reference no host, so it counts
-as unconfigured: both probes pass it by without a request and go on to every other adapter.
+network remedy — re-run, lower `rate_per_second`, or check the exchange's status page. A table that states no `region` — valid, since `rate_per_second` alone is
+a table — gives the reference no host, so it counts as unconfigured: both probes pass it by without a request and go on to every other adapter.
 
 What the listing's row becomes, measured on `BTC-USDT-SWAP` and `ETH-USDT-SWAP`:
 
@@ -1201,67 +1058,13 @@ for the account's tier, was the global one, and a workspace costed on the declar
 that account 3 bp too little on every fill that rested and 2 bp on every one that took. The
 same call for `SPOT` answered 0.70 %, the Australian retail spot schedule, which is not
 declared because the package declares perpetuals. The account read `posMode` as
-`net_mode` on both days; the client will require net mode when it connects.
+`net_mode` on both days.
 
 **The tier is declared, not fetched:** a card is costed before any account is opened, and a
 tier is a fact about one account on one day. An account on another tier states its own rates
 under `venues.OKX.costs` in `portfolio.yaml`, and the origin is recorded as
-`venue_override`. Which rates those are, `kanso doctor --check-adapters` reads from the
-account itself.
-
-### The account's own tier
-
-`kanso doctor --check-adapters` reads the real account (`okx`, the three `KANSO_OKX_*`
-names without `DEMO`) when all three resolve and `[adapters.okx]` states a region. It is the
-only command that sends this exchange a credential. Two signed, read-only requests on the
-table's host:
-
-| request | what is read |
-|---|---|
-| `GET /api/v5/account/trade-fee?instType=SWAP` | the USDT-margined `takerU` and `makerU` — or `taker` and `maker` when either is not a number — and the fee `level` |
-| `GET /api/v5/account/config` | `acctLv`, the account mode, and `posMode`, the position mode |
-
-Each is signed as the exchange documents: `OK-ACCESS-KEY`, `OK-ACCESS-PASSPHRASE`,
-`OK-ACCESS-TIMESTAMP` and `OK-ACCESS-SIGN`, the base64 HMAC-SHA256 of the timestamp, the
-method and the path with its query, keyed by the secret. The key and passphrase travel in
-those headers and nowhere else; the secret is never sent; no credential is in a url or in
-anything `doctor` prints. The names are resolved with kanso's own resolver, from `.env` and
-then the environment — never from the engine's `OKX_*` variables. The demo account is not
-read: its money is simulated.
-
-What the account pays is set against what a fill on `OKX` is charged before a hypothesis's
-own `costs`: the declaration, with any `venues.OKX.costs` rate in `portfolio.yaml` over it,
-field by field. The `adapters` check lists both, with the account's `level`, `acctLv` and
-`posMode`, and grades them:
-
-| the account | grade |
-|---|---|
-| pays what is charged, on both sides | `ok` |
-| pays more than is charged on either side | `fail` — every card is costed below what the account pays |
-| pays less than is charged on both sides | `warn` — conservative, and perhaps a stress you meant |
-| is in spot mode (`acctLv` 1) | `fail`, whatever it answered — it trades no perpetual, and its answer for swaps changed when its mode did |
-| answers either request with anything but the API's success | `fail`, naming the request and the answer; check the three names and that `region` is the account's entity's host |
-
-Where the rates differ, the lines to state are printed, ready to merge into
-`portfolio.yaml` — for the account measured above:
-
-```
-okx: state this in portfolio.yaml, merged into any venues.OKX entry already there:
-  venues:
-    OKX:
-      costs:
-        commission_bps: 7
-        maker_bps: 5
-```
-
-Nothing is written for you, and a hypothesis that states its own `commission_bps` or
-`maker_bps` keeps charging it, so change it there too. With any of the three names unset
-the check sends nothing and lists the declaration, what `portfolio.yaml` states and what
-is charged, and which names did not resolve; with the keys set and no `region`, it sends
-nothing and warns, because a key is accepted only by its own entity's host. The fee
-answer's `feeGroup`, the per-group rates the exchange documents beside the account-wide
-ones, is not read, so for a swap the exchange prices in a fee group of its own the check
-reads the account-wide rate rather than the swap's own.
+`venue_override`. Which rates those are is the operator's to read off the account's fee page:
+kanso opens no account.
 
 ## Writing your own
 
@@ -1279,15 +1082,14 @@ its ids in `PROVIDES["adapters"]` and exposes them in an `ADAPTERS` mapping, exa
 declares loaders; an id that ships from either directory wins over it.
 
 A **broker adapter** is a package under `nautilus/adapters/` exposing a module-level `BROKER`
-with `id`, `kind`, `exec_clients` (each an `ExecutionClientSpec` declaring `capital` and
-`clock`), `data_clients`, and the methods the registry calls: `credentials(client_id)`,
-`credential_origins(ws, client_id)`, `configured(ws, client_id)`,
-`venue_declaration(venue)` and `config(ws)` — its `[adapters.<id>]` table read through its own
-model — plus `engine_facts`, the claims about the engine's own adapter its package rests on,
-each a `(claim, check)` pair that `kanso doctor` re-checks among the engine facts. Those
-declarations are the whole of what the core is allowed to know about a broker. A workspace
-extension declares no execution client: `exec_clients` is not an extension kind, and an
-extension that names it in `PROVIDES` is reported as declaring an unusable kind.
+with an `id`, `venue_declaration(venue)` — what it declares about a venue it serves, or
+`None` — and `engine_facts`, the claims about the engine its package rests on, each a
+`(claim, check)` pair that `kanso doctor` re-checks among the engine facts;
+`nautilus.adapters.Venues` builds one from the three. That is the whole of what the core is
+allowed to know about a broker. kanso places no order, so a broker adapter holds no
+execution client, no live feed and no credential, and a workspace extension declares none:
+`exec_clients` is not an extension kind, and an extension that names it in `PROVIDES` is
+reported as declaring an unusable kind.
 
 Four more members are optional, and are what a screen asks (`docs/concepts.md`, Screen):
 `timestamps`, a word saying what the adapter's points' `ts_init` is — `exchange` for an

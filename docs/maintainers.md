@@ -33,7 +33,7 @@ or `editable` — and from where.
 The suite is offline in its entirety: no test reaches a vendor, a broker or a model, and
 there is no `tests/live/` tree and no `live` marker to select one with. **Credentialed
 acceptance is a maintainer-driven CLI run, recorded in the pull request** — an adapter
-change is driven by hand against the live vendor or the paper account with the shipped
+change is driven by hand against the live vendor or the broker's public API with the shipped
 commands, and the commands, what they printed and what was found go in the PR body, where
 the M5 and M7 bodies are the precedent. A test that needed a credential to collect would be
 a test CI never runs and a promise nobody keeps.

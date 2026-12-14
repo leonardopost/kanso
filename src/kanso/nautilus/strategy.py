@@ -1018,8 +1018,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         self._command_bucket: Bucket | None = None if rate is None else Bucket(int(rate))
         """The account's rate as a token bucket, when the venue model states one."""
         self._cancel_tokens = int(self._charges.get("requests_per_cancel") or 1)
-        """The tokens a cancel of one order takes: the requests the broker's client sends for
-        one, a submit and a modify taking one each."""
+        """The tokens a cancel of one order takes: the requests an account counts for one, a
+        submit and a modify taking one each."""
         self._command_ns = 0
         """The data clock the tally and the bucket read: `data_time`, never run backwards."""
         self._command_deferred: dict[object, tuple[Any, Any, dict[str, object] | None]] = {}
@@ -3280,8 +3280,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
 
         Under a stated `orders_per_minute` they take their tokens from the bucket, all of them
         or none (`kanso.nautilus.rate.Bucket`) — one for a submit or a modify, and for a cancel
-        the venue model's `requests_per_cancel`, the requests the broker's client sends for
-        one; with no rate stated every command may go. Read on the data clock, `data_time`
+        the venue model's `requests_per_cancel`, the requests an account counts for one;
+        with no rate stated every command may go. Read on the data clock, `data_time`
         held so it never runs backwards, so both paths count the same commands at the same
         instants. A command is what the sleeve asks of the venue, counted where the sleeve
         decides to send it: a cancel kanso holds back until the venue has the order, or behind

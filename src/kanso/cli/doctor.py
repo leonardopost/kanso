@@ -62,7 +62,6 @@ from kanso.env import envelope as envelope_module
 from kanso.env import host
 from kanso.errors import KansoError, ValidationError
 from kanso.hyp import HYPOTHESES, HYPOTHESIS_FILE, PROGRAM_FILE, STRATEGY_FILE, hypothesis_dir
-from kanso.nautilus import adapters as brokers
 from kanso.nautilus import facts
 from kanso.research.daemon import active_runs
 from kanso.schemas import Hypothesis, InstrumentEntry, InstrumentsFile, parse_yaml
@@ -72,7 +71,6 @@ from kanso.schemas.yamlio import load_yaml
 from kanso.state import StateStore, migrations
 from kanso.strategy import IMPL, STRATEGIES
 from kanso.strategy.files import strategies as composed_strategies
-from kanso.venues import venue_overrides
 from kanso.workspace import LANE_ROOT, Workspace, gitignore_entries, in_git_repo
 
 Status = Literal["ok", "warn", "fail"]
@@ -481,13 +479,6 @@ def _adapters(ws: Workspace, check_adapters: bool) -> Check:
     dataset the plan excludes is reported and not graded down: it is a fact about a
     subscription, not a fault in this workspace. A credential that does not authenticate
     is a failure, because every later command through that adapter will stop on it.
-
-    Each broker is asked, too, what its account says of the terms its declaration states,
-    and is handed the operator's `venues` entries to compare with: a broker reads its account
-    only when its credentials resolve, and reports its declaration either way. An account
-    that pays more than the workspace charges — every card costed below what it pays — or
-    that cannot trade what the broker declares fails; one the broker could not read for a
-    reason the workspace can fix warns.
     """
     known = registry.adapters(ext.discover(ws.root, ws.config.extensions_paths))
     configured = {name: adapter for name, adapter in known.items() if adapter.configured(ws)}
@@ -503,47 +494,27 @@ def _adapters(ws: Workspace, check_adapters: bool) -> Check:
             remedy=None if not configured else "run `kanso doctor --check-adapters` to probe them",
         )
     surveys = [adapter.survey(ws) for _, adapter in sorted(configured.items())]
-    overrides = venue_overrides(ws)
-    accounts = [
-        found
-        for _, broker in sorted(brokers.packaged().items())
-        if (found := broker.check_account(ws, overrides)) is not None
-    ]
     items += [line for survey in surveys for line in _survey_items(survey)]
-    items += [line for account in accounts for line in account.items]
-    spent = sum(survey.requests for survey in surveys) + sum(one.requests for one in accounts)
+    spent = sum(survey.requests for survey in surveys)
     reach = [item for survey in surveys for item in survey.reach]
     refused = [survey.adapter for survey in surveys if not survey.reachable]
-    flagged = [account for account in accounts if account.status != "ok"]
     if refused:
         reached = f"{', '.join(refused)} did not authenticate"
     elif surveys:
         reached = f"{sum(1 for item in reach if item.ok)}/{len(reach)} datasets included"
     else:
         reached = "--check-adapters had no configured adapter to reach"
-    said = " · ".join(
-        [
-            reached,
-            *(account.detail for account in flagged),
-            f"{spent} request(s)" if spent else "made no network call",
-        ]
-    )
-    remedies = [
-        *(
-            ["check the credential named above; every command through that adapter stops"]
-            if refused
-            else []
-        ),
-        *(account.remedy for account in flagged if account.remedy),
-    ]
-    statuses = {account.status for account in flagged} | ({"fail"} if refused else set())
-    status: Status = "fail" if "fail" in statuses else "warn" if statuses else "ok"
+    said = f"{reached} · {f'{spent} request(s)' if spent else 'made no network call'}"
     return Check(
         "adapters",
-        status,
+        "fail" if refused else "ok",
         f"{detail}; {said}",
         items=tuple(items),
-        remedy="; ".join(remedies) or None,
+        remedy=(
+            "check the credential named above; every command through that adapter stops"
+            if refused
+            else None
+        ),
     )
 
 

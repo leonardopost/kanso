@@ -1,7 +1,7 @@
 """Workspace extension discovery.
 
-A workspace may carry packages of its own that provide constructs, loaders, adapters,
-execution clients and custom data types through the same interfaces the shipped ones use.
+A workspace may carry packages of its own that provide constructs, loaders, adapters and
+custom data types through the same interfaces the shipped ones use.
 They live under the directories the configuration lists (`kanso_ext` by default), and they
 are found at startup: every package or single-module file directly under such a directory
 is imported, and what it declares is collected.

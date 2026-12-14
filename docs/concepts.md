@@ -2881,8 +2881,8 @@ one. So the sleeve counts what it asks of the venue, on the data clock, on every
 order the engine's emulator holds when the strategy submits it, and its cancel when the
 strategy sends it — and under a venue model that states `costs.orders_per_minute` takes tokens
 for each command from a bucket of that many, refilled at that many a minute of the data clock
-— one for a submit or a modify, and for a cancel the `requests_per_cancel` the broker's client
-sends for one, which no resolved model lets exceed the rate (`docs/workspace.md`). The
+— one for a submit or a modify, and for a cancel the `requests_per_cancel` an account counts
+for one, which no resolved model lets exceed the rate (`docs/workspace.md`). The
 engine's own risk engine throttles on its own clock — a test clock on one path, the wall on the
 other — and is left unbounded on both for that reason; the account's rate is the sleeve's,
 where both paths read the same instants. With no token available — the bucket holding fewer

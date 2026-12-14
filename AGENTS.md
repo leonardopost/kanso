@@ -25,11 +25,13 @@ mutates is kanso's own, content-addressed in the state store. `tests/workspace/t
 and `tests/cli/test_no_git.py` spy on every process launch and fail the moment one is git.
 
 **The core knows no vendor and no broker.** One package per outside party:
-`data/adapters/<vendor>/` for a pure data vendor, `nautilus/adapters/<broker>/` for a broker,
-which may also carry that party's public-history loaders and reference provider, exposed as
-an `ADAPTER` the data registry discovers. Nothing outside that package names a vendor, an
-endpoint, a vendor field or a vendor symbology. Mapping to engine types and kanso schemas happens at the
-adapter boundary. Provider specifics stay inside `models/` the same way. The isolation
+`data/adapters/<vendor>/` for a pure data vendor, `nautilus/adapters/<broker>/` for a broker.
+A broker's package declares venues and nothing else that trades: the venue model research
+inherits for each venue it serves, and the engine claims that rests on — never an execution
+client, a live feed or an account's credential. It may also carry that party's public-history
+loaders and reference provider, exposed as an `ADAPTER` the data registry discovers. Nothing
+outside that package names a vendor, an endpoint, a vendor field or a vendor symbology.
+Mapping to engine types and kanso schemas happens at the adapter boundary. Provider specifics stay inside `models/` the same way. The isolation
 tests (`tests/data/adapters/`, `tests/nautilus/adapters/`, `tests/models/`) are a source
 scan and an import-graph check, and they read the names from the adapter directories rather
 than from a list, so a new adapter is scanned without anyone remembering to add it.
@@ -39,7 +41,7 @@ The full suite, `kanso doctor` and the demo are green with every vendor and brok
 credential unset, and CI has no credential at all, which is what proves it. The suite is
 offline in its entirety: there is no `live` marker and no credentialed test, because a test
 CI never runs is a promise nobody keeps. Credentialed acceptance is a maintainer-driven CLI
-run against the live vendor or the paper account, recorded in the pull request body
+run against the live vendor or the broker's public API, recorded in the pull request body
 (`docs/maintainers.md` §2).
 
 **Availability, not observation.** Every catalog point's `ts_init` is the instant its
@@ -165,7 +167,7 @@ admissible.
 
 **Pure Python.** kanso ships no compiled artefact of its own. The only Rust it executes is
 NautilusTrader's, through `nautilus_trader.core.nautilus_pyo3` — adapter network I/O uses
-its `HttpClient` and `WebSocketClient` with `Quota` rate limits.
+its `HttpClient` with `Quota` rate limits.
 
 **Secrets live only in environment variables**, resolved by standard name from the
 workspace `.env` and then the ambient environment, sent in a request header and never in a

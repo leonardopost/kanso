@@ -116,8 +116,6 @@ def test_every_broker_package_registers_itself_under_its_own_directory_name() ->
     assert sorted(adapters.packaged()) == list(brokers())
     for broker_id, broker in adapters.packaged().items():
         assert broker.id == broker_id
-        assert broker.kind == "execution"
-        assert broker.exec_clients
 
 
 def test_a_data_adapter_a_broker_package_exposes_is_a_data_or_reference_adapter() -> None:
@@ -130,16 +128,20 @@ def test_a_data_adapter_a_broker_package_exposes_is_a_data_or_reference_adapter(
         assert type(adapter).__module__.startswith(f"{adapters.PACKAGE}.")
 
 
-def test_every_broker_client_declares_what_the_core_is_allowed_to_know() -> None:
-    """Two declarations per client, and the credential names each account needs.
+ORDER_PATH = re.compile(
+    r"\b(?:ExecutionClient|ExecClient|LiveDataClient|WebSocketClient|TradingNode|"
+    r"submit_order|cancel_order|modify_order)\w*"
+)
+"""What a package that could place an order, or stream a live feed, would have to name."""
 
-    The core reasons about a broker through exactly these: how the capital is funded, which
-    clock it runs on, and which variables would open it. Everything else about a broker is
-    behind the adapter, and reading these costs no credential and opens no socket.
-    """
-    for broker in adapters.packaged().values():
-        for one in broker.exec_clients:
-            assert one.capital in {"simulated", "broker_paper", "real"}
-            assert one.clock in {"replay", "wall"}
-            assert one.credentials, f"{one.id} names no variable to open an account with"
-            assert all(name.startswith("KANSO_") for name in one.credentials)
+
+def test_no_broker_package_holds_an_execution_client_or_a_live_feed() -> None:
+    """kanso places no order: a broker's package declares venues, and may read the party's
+    public reference and history, and holds nothing that submits, cancels or streams."""
+    root = Path(adapters.__file__).parent
+    found = [
+        f"{path.relative_to(root)}: {match.group(0)}"
+        for path in sorted(root.rglob("*.py"))
+        for match in ORDER_PATH.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert found == []
