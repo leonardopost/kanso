@@ -224,19 +224,6 @@ def test_a_cancel_is_the_two_requests_the_declaration_says_it_is() -> None:
     assert len(requests("_submit_order")) == len(requests("_modify_order")) == 1
 
 
-def test_the_requests_a_minute_doctor_reads_are_the_table_s_own(tmp_path: Path) -> None:
-    from kanso.workspace import find
-
-    ws = init(tmp_path / "ws")
-    assert BROKER.requests_per_minute(ws) == configuration.DEFAULT_REQUESTS_PER_MINUTE
-    path = ws.path("kanso.toml")
-    path.write_text(
-        path.read_text(encoding="utf-8") + "\n[adapters.alpaca]\nrequests_per_minute = 950\n",
-        encoding="utf-8",
-    )
-    assert BROKER.requests_per_minute(find(ws.root)) == 950
-
-
 def test_slippage_and_the_spread_are_left_to_the_shipped_defaults() -> None:
     """The broker publishes neither, so it declares neither and nothing invents one."""
     declared = venues.US_EQUITY

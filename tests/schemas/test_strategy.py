@@ -51,8 +51,6 @@ def build(*versions: dict[str, Any]) -> StrategyFile:
 def test_a_single_version() -> None:
     strategy = build(version(1, "paper"))
     assert strategy.latest().version == 1
-    assert strategy.deployed("paper") is not None
-    assert strategy.deployed("live") is None
 
 
 def test_versions_are_numbered_in_order() -> None:

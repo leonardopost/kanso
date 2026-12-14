@@ -1,15 +1,15 @@
-"""`strategy.yaml`: a deployable strategy and its versions.
+"""`strategy.yaml`: a composed strategy and its versions.
 
 A strategy is composed from certified hypotheses, never written by hand: a sleeve becomes
 version 1, and its next version each time it is certified again; every attached construct
 — a filter, an overlay, an exit rule — becomes the host's next version. Each version records
 what it was certified under (`pins`) and what composition measured of it over the sleeve's
-certification window (`expectation`), which is the band the paper and live gates later
-judge the realised objective against.
+certification window (`expectation`).
 
-A stage holds at most one version of a strategy, so at most one version is `live` and at
-most one is on paper — `paper` and `promotable` being the same stage seen before and after
-its gates passed.
+This kanso moves a version only from `composed` to `retired`. A file an earlier kanso
+deployed from may hold `paper`, `promotable` and `live` versions, and it still reads: a stage
+held at most one version of a strategy, so at most one version is `live` and at most one is on
+paper — `paper` and `promotable` being the same stage seen before and after its gates passed.
 """
 
 from __future__ import annotations
@@ -127,10 +127,6 @@ class StrategyFile(Versioned):
     def latest(self) -> StrategyVersion:
         """The highest-numbered version."""
         return self.versions[-1]
-
-    def deployed(self, state: VersionState) -> StrategyVersion | None:
-        """The version in the given state, if one is."""
-        return next((v for v in self.versions if v.state == state), None)
 
     @model_validator(mode="after")
     def _versions_are_a_sequence(self) -> StrategyFile:

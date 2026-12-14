@@ -276,7 +276,7 @@ class OpenPeriod(KansoModel):
     node's own flatten, or on a window a halt ended, which nothing flattens, where the halt left
     the sleeve, what it holds never closed and marked at the last price it was handed — and
     whether the week itself was stopped. What a stage restart inside the week resumes from
-    (`kanso.portfolio.records.target_seed`); on a window that resumed it, the anchor is the
+    (`RunRequest.target_seed`); on a window that resumed it, the anchor is the
     window's capital less what the week had made before it, so the P&L is the week's across
     both."""
 

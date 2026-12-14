@@ -7,8 +7,9 @@ whole output into one object: the result on success, the error envelope on failu
 the exit code unchanged either way.
 
 Exit codes are the contract with the operator agent: 0 success, 1 error, 2 precondition
-failed, 3 validation failed, 4 approval missing. A command raises the kanso error that
-carries its code and this layer renders it; `doctor` is the one command whose success
+failed, 3 validation failed, 4 reserved (no command of this kanso exits with it). A command
+raises the kanso error that carries its code and this layer renders it; `doctor` is the one
+command whose success
 still carries a code, since a workspace that fails a check exits 2 with the diagnosis on
 standard output rather than an error envelope.
 """
@@ -32,7 +33,6 @@ from kanso.cli import ext as ext_commands
 from kanso.cli import hyp as hyp_commands
 from kanso.cli import inbox as inbox_commands
 from kanso.cli import models as models_commands
-from kanso.cli import portfolio as portfolio_commands
 from kanso.cli import replay as replay_commands
 from kanso.cli import research as research_commands
 from kanso.cli import screen as screen_commands
@@ -75,7 +75,6 @@ app.add_typer(align_commands.app, name="align")
 app.add_typer(cert_commands.app, name="cert")
 app.add_typer(inbox_commands.app, name="inbox")
 app.add_typer(strat_commands.app, name="strat")
-app.add_typer(portfolio_commands.app, name="portfolio")
 app.add_typer(replay_commands.app, name="replay")
 app.add_typer(ext_commands.app, name="ext")
 app.add_typer(state_commands.app, name="state")
@@ -84,8 +83,6 @@ app.add_typer(state_commands.app, name="state")
 # other command modules, and the application is where the command line is assembled.
 app.command("classify")(classify_commands.classify_command)
 app.command("status")(status_commands.status_command)
-app.command("promote")(portfolio_commands.promote_command)
-app.command("demote")(portfolio_commands.demote_command)
 
 
 @app.callback(invoke_without_command=True)

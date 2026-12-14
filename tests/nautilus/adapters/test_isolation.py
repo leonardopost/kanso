@@ -33,7 +33,6 @@ from pathlib import Path
 import kanso
 from kanso.data import registry
 from kanso.nautilus import adapters
-from kanso.portfolio import clients
 
 PACKAGE = Path(kanso.__file__).resolve().parent
 BROKERS = PACKAGE / "nautilus" / "adapters"
@@ -138,9 +137,9 @@ def test_every_broker_client_declares_what_the_core_is_allowed_to_know() -> None
     clock it runs on, and which variables would open it. Everything else about a broker is
     behind the adapter, and reading these costs no credential and opens no socket.
     """
-    for one in clients.declared():
-        assert one.capital in {"simulated", "broker_paper", "real"}
-        assert one.clock in {"replay", "wall"}
-        if one.source in adapters.packaged():
+    for broker in adapters.packaged().values():
+        for one in broker.exec_clients:
+            assert one.capital in {"simulated", "broker_paper", "real"}
+            assert one.clock in {"replay", "wall"}
             assert one.credentials, f"{one.id} names no variable to open an account with"
             assert all(name.startswith("KANSO_") for name in one.credentials)

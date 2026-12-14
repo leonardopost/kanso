@@ -942,9 +942,9 @@ def resolve(
     """Resolve ids into the catalog's instrument store and the cache.
 
     With no ids, every id the cache names. `refresh` re-resolves rather than answering
-    from the cache and is refused while a run is active or while a deployed version
-    depends on a snapshot that pins one of these instruments: both would move the
-    definitions under something already recorded.
+    from the cache and is refused while a run is active, which it would move the
+    definitions under. A version an earlier kanso left on a stage refuses nothing: this one
+    runs no stage.
     """
     when = as_of or datetime.now(tz=UTC).date()
     wanted = list(ids) if ids else sorted(reference.read_cache(ws).root)
@@ -954,38 +954,22 @@ def resolve(
             remedy="name the ids to resolve, or add them to instruments.yaml",
         )
     if refresh:
-        _refuse_refresh(ws, store, wanted)
+        _refuse_refresh(store)
     resolved = reference.resolve_universe(ws, wanted, when, refresh=refresh)
     store.event(RESOLVED, ",".join(wanted), {"as_of": str(when), "refresh": refresh})
     return when, [Resolved(name, resolved[name]) for name in wanted]
 
 
-def _refuse_refresh(ws: Workspace, store: StateStore, ids: Sequence[str]) -> None:
-    """Refuse a refresh that would move definitions a run or a deployment depends on."""
+def _refuse_refresh(store: StateStore) -> None:
+    """Refuse a refresh that would move definitions an active run depends on."""
     active = store.connection.execute(
         "SELECT hyp_id, run_id FROM runs WHERE ended_at IS NULL ORDER BY run_id"
     ).fetchall()
-    blocking = [f"{row['hyp_id']} has an active run ({row['run_id']})" for row in active]
-    held = manifests(ws)
-    for row in store.connection.execute(
-        "SELECT strategy_id, version, stage, pins FROM strategy_versions"
-        " WHERE stage IS NOT NULL ORDER BY strategy_id, version"
-    ).fetchall():
-        pins = json.loads(str(row["pins"]))
-        snapshot_id = pins.get("snapshot_id")
-        if snapshot_id is None:
-            continue
-        pinned = snapshots.read(ws, str(snapshot_id))
-        names = {held[name].instrument for name in pinned.datasets if name in held}
-        if names & set(ids):
-            blocking.append(
-                f"{row['strategy_id']}@{row['version']} is deployed to {row['stage']} on "
-                f"snapshot {snapshot_id}"
-            )
-    if blocking:
+    if active:
         raise PreconditionError(
-            "--refresh is refused: " + "; ".join(blocking),
-            remedy="end the run, or demote the version, before re-resolving",
+            "--refresh is refused: "
+            + "; ".join(f"{row['hyp_id']} has an active run ({row['run_id']})" for row in active),
+            remedy="end the run before re-resolving",
         )
 
 

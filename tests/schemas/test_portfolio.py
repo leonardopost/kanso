@@ -1,18 +1,15 @@
-"""`portfolio.yaml`: the two stages and their limits."""
+"""`portfolio.yaml`: the venue overrides, and what an earlier kanso's stages left beside them."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 
 from kanso.errors import ValidationError
-from kanso.schemas import Portfolio
+from kanso.schemas import Limits, Portfolio
 
-NOW = datetime(2026, 1, 1, tzinfo=UTC)
-
-BASE: dict[str, Any] = {
+EARLIER: dict[str, Any] = {
     "schema": 1,
     "stages": {
         "paper": {
@@ -21,16 +18,9 @@ BASE: dict[str, Any] = {
             "speed": 1,
             "capital": 100000,
             "kill_switch": False,
-            "strategies": [],
+            "strategies": [{"id": "demo_mr", "version": 1, "capital": 40000}],
         },
-        "live": {
-            "exec": "sandbox",
-            "data": "replay",
-            "speed": 1,
-            "capital": 0,
-            "kill_switch": False,
-            "strategies": [],
-        },
+        "live": {"exec": "alpaca", "data": "alpaca", "speed": 1, "capital": 0, "strategies": []},
     },
     "limits": {
         "max_gross_pct": 100,
@@ -39,62 +29,42 @@ BASE: dict[str, Any] = {
         "daily_loss_pct": 3,
     },
 }
+"""A file an earlier kanso rendered and deployed into."""
 
 
-def build(**changes: Any) -> Portfolio:
-    return Portfolio.model_validate({**BASE, **changes})
+def test_the_file_needs_nothing_but_its_schema() -> None:
+    portfolio = Portfolio.model_validate({"schema": 1})
+    assert (portfolio.venues, portfolio.stages, portfolio.limits) == (None, None, None)
 
 
-def test_the_template_is_valid() -> None:
-    portfolio = build()
-    assert portfolio.stages.paper.exec == "sandbox"
-    assert portfolio.stages.live.capital == 0
-    assert portfolio.venues is None
-
-
-def test_a_third_stage_is_refused() -> None:
-    stages = {**BASE["stages"], "shadow": BASE["stages"]["paper"]}
-    with pytest.raises(ValidationError, match="Extra inputs"):
-        build(stages=stages)
-
-
-def test_a_stage_holds_one_version_of_a_strategy() -> None:
-    deployments = [
-        {"id": "demo_mr", "version": 1, "capital": 100, "joined_at": NOW},
-        {"id": "demo_mr", "version": 2, "capital": 100, "joined_at": NOW},
-    ]
-    stages = {**BASE["stages"], "paper": {**BASE["stages"]["paper"], "strategies": deployments}}
-    with pytest.raises(ValidationError, match="at most one version"):
-        build(stages=stages)
-
-
-def test_allocated_capital_stays_inside_the_stage() -> None:
-    deployments = [{"id": "demo_mr", "version": 1, "capital": 200000, "joined_at": NOW}]
-    stages = {**BASE["stages"], "paper": {**BASE["stages"]["paper"], "strategies": deployments}}
-    with pytest.raises(ValidationError, match="allocate"):
-        build(stages=stages)
-
-
-def test_a_deployment_respects_the_per_strategy_limit() -> None:
-    deployments = [{"id": "demo_mr", "version": 1, "capital": 50000, "joined_at": NOW}]
-    stages = {**BASE["stages"], "paper": {**BASE["stages"]["paper"], "strategies": deployments}}
-    with pytest.raises(ValidationError, match="per_strategy_max_pct"):
-        build(stages=stages)
-    deployments[0]["capital"] = 40000
-    assert build(stages=stages).stages.paper.strategies[0].capital == 40000
+def test_an_earlier_kanso_s_stages_and_limits_are_read_and_held_to_nothing() -> None:
+    """A workspace upgraded in place keeps its file: the blocks this kanso deploys nothing
+    with are read as they stand, whatever they hold, and nothing reads them."""
+    portfolio = Portfolio.model_validate(EARLIER)
+    assert portfolio.stages == EARLIER["stages"]
+    assert portfolio.limits == EARLIER["limits"]
+    assert Portfolio.model_validate({**EARLIER, "stages": {"shadow": {}}}).stages == {"shadow": {}}
 
 
 def test_venue_overrides_are_optional_and_typed() -> None:
-    portfolio = build(venues={"XNAS": {"account": "margin", "currency": "USD"}})
+    portfolio = Portfolio.model_validate(
+        {**EARLIER, "venues": {"XNAS": {"account": "margin", "currency": "USD"}}}
+    )
     assert portfolio.venues is not None
     assert portfolio.venues["XNAS"].currency == "USD"
     with pytest.raises(ValidationError, match="venues"):
-        build(venues={"xnas": {"currency": "USD"}})
+        Portfolio.model_validate({"schema": 1, "venues": {"xnas": {"currency": "USD"}}})
     with pytest.raises(ValidationError, match="Extra inputs"):
-        build(venues={"XNAS": {"leverage": 2}})
+        Portfolio.model_validate({"schema": 1, "venues": {"XNAS": {"leverage": 2}}})
 
 
-def test_speed_and_capital_are_non_negative() -> None:
-    stages = {**BASE["stages"], "paper": {**BASE["stages"]["paper"], "speed": -1}}
-    with pytest.raises(ValidationError, match="speed"):
-        build(stages=stages)
+def test_any_other_key_is_refused() -> None:
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        Portfolio.model_validate({"schema": 1, "deployments": []})
+
+
+def test_a_stage_node_s_limits_are_percentages() -> None:
+    limits = Limits(max_gross_pct=100, max_net_pct=50, per_strategy_max_pct=40, daily_loss_pct=3)
+    assert limits.per_strategy_max_pct == 40
+    with pytest.raises(ValidationError, match="per_strategy_max_pct"):
+        Limits(max_gross_pct=100, max_net_pct=50, per_strategy_max_pct=101, daily_loss_pct=3)

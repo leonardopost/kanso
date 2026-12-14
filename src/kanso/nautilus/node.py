@@ -181,8 +181,8 @@ class Placement:
     """Where this strategy's `period_target` stood when its newest window on the stage that had
     a week open closed, whichever of its versions ran it, a newer one that had none passed over:
     the week open at that window's last point, with its stop when it had stopped, stated at
-    `capital` (`kanso.portfolio.records.target_seed`), which the next window resumes when it
-    resumes trading inside that week (`RunRequest.resumed`)."""
+    `capital`, which the next window resumes when it resumes trading inside that week
+    (`RunRequest.resumed`)."""
 
     @property
     def tag(self) -> str:
@@ -755,7 +755,7 @@ def _components(built: TradingNode, placements: Sequence[Placement]) -> tuple[An
         # A stage node executes against a simulated venue, whose account settles no
         # funding, so each sleeve's balance books it as the extraction does. An account a
         # broker keeps settles its own and would leave the flag off; no stage node attaches
-        # one in this version (`portfolio deploy` refuses a `clock: wall` client).
+        # one in this version, which deploys nothing.
         config = _reconfigured(
             loaded.sleeve.config,
             capital=placed.capital,

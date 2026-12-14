@@ -4,10 +4,9 @@
 same run, losing nothing a gate or an objective reads: every series, every trade with the
 fills that made it, every fill with its cost, maker flag, multiplier, increment, limit and
 whether the venue struck it at the touch, the holdings, the book series and the funding.
-Two records keep runs this way — the window a stage realised (`kanso.portfolio.records`)
-and what a research card was measured from (`kanso.research.records`) — and they keep them
-through this one pair, so a field added to `CardRun` is added once and read back the same
-by both.
+The record of what a research card was measured from (`kanso.research.records`) keeps runs
+this way, as an earlier kanso's record of the windows its stages realised did, through this
+one pair, so a field added to `CardRun` is added once and read back the same everywhere.
 
 A key added to the encoding is read with a default stating what a record written before it
 measured, so every record already in a store still decodes: a fill recorded before fills

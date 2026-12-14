@@ -751,6 +751,30 @@ def composed(
     return file
 
 
+def second_version(
+    ws: Workspace, store: StateStore, strategy_id: str, *, sleeve: bytes | None = None
+) -> int:
+    """A second composed version of a strategy, as a later certification produces one.
+
+    With `sleeve`, the version carries those bytes as its sleeve — what a sleeve certified
+    again composes — rather than the first version's.
+    """
+    held = strategy.require(ws, strategy_id)
+    latest = held.latest()
+    update: dict[str, Any] = {
+        "version": latest.version + 1,
+        "state": "composed",
+        "created_at": datetime.now(tz=UTC),
+    }
+    if sleeve is not None:
+        update["sleeve"] = latest.sleeve.model_copy(update={"strategy_sha": store.put_blob(sleeve)})
+    made = latest.model_copy(update=update)
+    strategy.files.write(ws, strategy.files.appended(held, strategy_id, made))
+    strategy.files.record(store, strategy_id, made)
+    generate_impl(ws, store, strategy_id, made, hypothesis(id=strategy_id), CAPITAL)
+    return made.version
+
+
 @pytest.fixture
 def carded_hyp(ws: Workspace, store: StateStore) -> str:
     """The demo hypothesis with a kept card of the reverting sleeve."""

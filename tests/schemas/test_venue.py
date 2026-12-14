@@ -9,16 +9,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from kanso.errors import ApprovalError, Exit, PreconditionError, ValidationError
+from kanso.errors import Exit, ValidationError
 from kanso.schemas import (
     SANDBOX,
     Costs,
     CostsOverride,
-    ExecutionClientSpec,
     VenueDeclaration,
     VenueModel,
     VenueOverride,
-    check_execution_client,
     resolve_venue_model,
     single_currency,
 )
@@ -331,28 +329,6 @@ def test_an_empty_universe_has_no_currency() -> None:
 def test_the_sandbox_is_simulated_and_replayed() -> None:
     assert SANDBOX.capital == "simulated"
     assert SANDBOX.clock == "replay"
-    check_execution_client("paper", SANDBOX, data_client="replay", speed=0)
-
-
-def test_real_capital_belongs_on_the_live_stage() -> None:
-    real = ExecutionClientSpec(id="house", capital="real", clock="wall")
-    with pytest.raises(ApprovalError) as caught:
-        check_execution_client("paper", real, data_client="feed", speed=1)
-    assert caught.value.code is Exit.APPROVAL
-    with pytest.raises(ApprovalError, match="approval"):
-        check_execution_client("live", real, data_client="feed", speed=1)
-    check_execution_client("live", real, data_client="feed", speed=1, approved=True)
-
-
-def test_a_wall_clock_client_needs_a_live_feed_at_real_time() -> None:
-    broker_paper = ExecutionClientSpec(id="house_paper", capital="broker_paper", clock="wall")
-    with pytest.raises(PreconditionError) as caught:
-        check_execution_client("paper", broker_paper, data_client="replay", speed=1)
-    assert caught.value.code is Exit.PRECONDITION
-    assert "live data client" in caught.value.message
-    with pytest.raises(PreconditionError, match="speed 1"):
-        check_execution_client("paper", broker_paper, data_client="feed", speed=0)
-    check_execution_client("paper", broker_paper, data_client="feed", speed=1)
 
 
 def test_costs_refuse_a_fixed_spread_without_a_width() -> None:

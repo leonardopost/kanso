@@ -1,16 +1,16 @@
 """Composition: what a passing certificate turns into, and what is measured of it.
 
-A certificate says a hypothesis survived its embargo. Composition turns that into
-something a stage can hold. The construct decides the shape and this module decides
+A certificate says a hypothesis survived its embargo. Composition turns that into a
+recorded version of a strategy. The construct decides the shape and this module decides
 nothing about it: a sleeve becomes version 1 of a new strategy — or version n+1 of its
 own when it is certified again with different bytes or under another engine — an attached construct
 becomes its host's next version with itself appended, and everything else here serves
 those two.
 
 **The version records what it was certified under.** `pins` are copied from the
-certificate — the engine, the toolbox, the plan, the snapshot and the venue model — so
-deployment can refuse a version whose engine has moved and a number can be traced back to
-the conditions that produced it.
+certificate — the engine, the toolbox, the plan, the snapshot and the venue model — so a
+version whose engine has moved is told apart and a number can be traced back to the
+conditions that produced it.
 
 **The expectation is measured, not assumed.** The generated implementation is run over the
 sleeve hypothesis's certification window, and what that run produces is recorded beside the
@@ -18,18 +18,10 @@ version: the objective's value, its standard error and the return periods it was
 bootstrap's ninety-percent interval around the value, the ninety-fifth percentile of the
 resampled drawdown, and the window all of it was measured over.
 
-**It is measured at the capital the stage will hold the version at.** A stage funds a
-version with a share of its capital and the realised objective is read on that share, so an
-expectation struck at the hypothesis's own capital would be a number in another unit for any
-strategy whose dollar result does not scale with the capital it is handed — a fixed
-notional, or a sizing budget — which a contribution in basis points of the capital is not:
-the demo's sleeve, 10,000 of notional capped at a fifth of the template's 40% share of a
-100,000 paper stage, realised twice on paper the contribution it was certified at over
-100,000 (8.34 against 4.09 bp a day, measured in October 2026). So the run is made at the
-share the paper stage would fund the strategy with now, and at the hypothesis's own book
-only when the stage would fund it with nothing; `deploy` measures it again at the share a
-stage actually gives (`restruck`) whenever the two differ — the live stage's, after a
-promotion — and the expectation records the capital it was struck at.
+**It is measured at the version's book**: the largest capital any sized part of it declares,
+which is the capital its certificate measured at. A version an earlier kanso composed may
+carry an expectation struck at a paper stage's share instead, and the expectation records
+the capital it was struck at either way.
 
 When the certificate already holds the bootstrap's evidence — the plan included the gate,
 it judged this same subject on this same snapshot, it resampled the statistic this objective
@@ -46,7 +38,7 @@ its band is a band of differences from that hold.
 **The same bytes under the same engine are one version**, whatever position or state that
 version is in: certification is automatic and so is this, so a plan re-run on the same
 card returns the version it already has. Under a new engine they are a new version,
-because a version is deployed only on the engine it was measured on. A certificate is
+because a version is measured only on the engine it was certified on. A certificate is
 composed under the scope its bytes were certified in, and an attached construct onto the
 host version its run measured against; either mismatch is a refusal that stands as a
 `compose_blocked` escalation rather than a version that was never measured.
@@ -57,7 +49,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import UTC, date, datetime
 from functools import partial
-from math import isclose
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from kanso import __version__, ext
@@ -93,19 +84,14 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
 __all__ = [
     "BOOTSTRAP",
     "COMPOSED",
-    "EXPECTED",
     "REPLICATIONS",
     "compose",
     "expectation",
-    "restruck",
     "strategy_id_of",
 ]
 
 COMPOSED: Final = "composed"
 """The state a fresh version is in, and the event kind composition appends."""
-
-EXPECTED: Final = "expected"
-"""The event kind a version's expectation struck again at another capital appends."""
 
 BOOTSTRAP: Final = "bootstrap"
 """The gate whose evidence an expectation's band is: the certificate's, or a fresh one."""
@@ -115,8 +101,6 @@ REPLICATIONS: Final = 1000
 ninety-percent interval and a ninety-fifth percentile to be stable to the eye."""
 
 CERT_STAGE: Final = "cert"
-CERT_TO_PAPER: Final = "paper"
-"""The stage a passing certificate's version is deployed to, and the share it is measured at."""
 NO_HOST: Final = "none"
 """What a construct that is a strategy of its own declares it attaches to."""
 
@@ -177,9 +161,8 @@ def compose(ws: Workspace, store: StateStore, hyp_id: str) -> StrategyVersion:
         manifest,
         draft,
         sleeve_hyp,
-        _struck_at(ws, strategy_id, manifest, book),
+        book,
         passed,
-        book=book,
     )
     version = composed(expectation=measured)
     files.write(ws, files.appended(held, strategy_id, version))
@@ -212,17 +195,13 @@ def expectation(
     hyp: Hypothesis,
     capital: float,
     passed: Certificate | None,
-    *,
-    book: float | None = None,
 ) -> Expectation:
-    """Run the implementation over the sleeve's certification window at `capital` and band
-    the result.
+    """Run the implementation over the sleeve's certification window at `capital`, the
+    version's book, and band the result.
 
     The run is the files in the implementation directory, not the blobs they were copied
-    from, so what the expectation describes is what a stage will load. `book` is the capital
-    the certificate measured at: its bootstrap evidence is reused only for an expectation
-    struck at that capital, and `passed` is consulted for nothing else but the planner's
-    replication count.
+    from, so what the expectation describes is what the version holds. `passed` lends its
+    bootstrap evidence where it judged this subject, and its planner's replication count.
     """
     if hyp.objective is None:
         raise PreconditionError(
@@ -235,10 +214,9 @@ def expectation(
     _check_margin(hyp, run)
     objective = objectives()[hyp.objective.id]
     value, se = objective.compute(run, ws.config.research.folds, benchmark=benchmark)
-    reusable = book is not None and isclose(capital, book)
     low, high, worst = _bands(
         ws,
-        passed if reusable else None,
+        passed,
         version,
         hyp,
         run,
@@ -259,26 +237,6 @@ def expectation(
     )
 
 
-def restruck(
-    ws: Workspace, store: StateStore, strategy_id: str, version: StrategyVersion, capital: float
-) -> Expectation:
-    """This version's expectation measured again at `capital`.
-
-    What a stage that funds a version with a share other than the one its expectation was
-    struck at — or that holds a version composed before an expectation recorded its capital
-    — needs before it can judge it: the same run over the same window, at the money the
-    stage gives it. The certificate the version's newest bytes were certified by supplies
-    the replication count, and its band where it was measured at this capital.
-    """
-    sleeve_hyp = _hypothesis(ws, store, version.sleeve.hyp_id)
-    manifest = impl.read_manifest(ws, strategy_id, version.version)
-    # Only a sleeve's own version reuses its certificate's band, measured at the sleeve's book.
-    book = sleeve_hyp.capital or ws.config.research.capital
-    return expectation(
-        ws, manifest, version, sleeve_hyp, capital, _certified(store, version), book=book
-    )
-
-
 # --- what is being composed ---------------------------------------------------
 
 
@@ -291,20 +249,6 @@ def _certificate(store: StateStore, hyp_id: str) -> Certificate:
             remedy=f"run `kanso cert run {hyp_id}` until it passes",
         )
     return passed[0]
-
-
-def _certified(store: StateStore, version: StrategyVersion) -> Certificate | None:
-    """The passing certificate of the bytes this version was last composed from: its newest
-    attached construct's, or its sleeve's; `None` where this record holds none."""
-    subject = version.attached[-1] if version.attached else version.sleeve
-    return next(
-        (
-            held
-            for held in certificate.of(store, subject.hyp_id)
-            if held.verdict == "pass" and held.strategy_sha == subject.strategy_sha
-        ),
-        None,
-    )
 
 
 def strategy_id_of(passed: Certificate, ws: Workspace | None = None) -> str:
@@ -337,8 +281,8 @@ def _composed(
     """The version this certificate already composed, when it composed one.
 
     The same bytes under the same engine are one version, whatever position or state that
-    version is in; under another engine they are a new one, because a version is deployed
-    only on the engine it was measured on. A sleeve's is the bare version of its bytes —
+    version is in; under another engine they are a new one, because a version is measured
+    only on the engine it was certified on. A sleeve's is the bare version of its bytes —
     an attached version copies the sleeve's sha and would otherwise shadow it — and an
     attached construct's is the version on the host's current sleeve that carries it.
     """
@@ -426,9 +370,9 @@ def _check_margin(hyp: Hypothesis, run: CardRun) -> None:
     """A version whose own book breaches the declared maintenance floor is not composed.
 
     Whether or not the plan held a card to `maintenance_margin`, the floor is the operator's
-    and the expectation run is the version a stage would load, over the sleeve's
-    certification window: a book that falls through it there would be margin-called on
-    paper, so it is refused here rather than measured into a band.
+    and the expectation run is the version as it is held, over the sleeve's certification
+    window: a book that falls through it there would be margin-called, so it is refused here
+    rather than measured into a band.
     """
     floor = None if hyp.book is None else hyp.book.maintenance_pct
     worst = worst_margin(run)
@@ -521,30 +465,6 @@ def _book(
         if attached.sizing is not None:
             books.append(attached.capital or default)
     return max(books)
-
-
-def _struck_at(ws: Workspace, strategy_id: str, manifest: impl.ImplManifest, book: float) -> float:
-    """The capital a fresh version's expectation is struck at: the share the paper stage
-    would fund the strategy with were it deployed now — the share its version on paper
-    holds, or the largest slice the limits leave, the capital rule `deploy` applies
-    (`kanso.portfolio.capital.assign`) — or the book, where the workspace has no portfolio
-    file or the stage would fund it with nothing, or with less than its budgets, which
-    `deploy` refuses or blocks anyway."""
-    # Deferred: the portfolio imports this module to compose what it deploys.
-    from kanso.portfolio import capital
-    from kanso.portfolio import files as portfolio_files
-
-    try:
-        portfolio = portfolio_files.read(ws)
-    except PreconditionError:
-        return book
-    paper = portfolio_files.stage_of(portfolio, CERT_TO_PAPER)
-    share = capital.assign(paper, portfolio.limits, strategy_id)
-    budgets = sum(
-        float(component.config.get("sizing_budget", 0.0) or 0.0)
-        for component in manifest.components
-    )
-    return share if share > 0 and share >= budgets else book
 
 
 def _window(hyp: Hypothesis) -> tuple[date, date]:

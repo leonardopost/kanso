@@ -40,7 +40,6 @@ from kanso.schemas import (
     CriteriaItem,
     DataAvailability,
     DateWindow,
-    Deployment,
     Depth,
     Detected,
     Envelope,
@@ -53,7 +52,6 @@ from kanso.schemas import (
     Hypothesis,
     InstrumentEntry,
     InstrumentsFile,
-    Limits,
     ModelsFile,
     ModelSpec,
     NetPerTrade,
@@ -79,8 +77,6 @@ from kanso.schemas import (
     Sizing,
     SleeveRef,
     Span,
-    Stage,
-    Stages,
     StrategyFile,
     StrategyVersion,
     VenueModel,
@@ -903,39 +899,7 @@ def strategy_files(draw: st.DrawFn) -> StrategyFile:
 
 @st.composite
 def portfolios(draw: st.DrawFn) -> Portfolio:
-    limits = Limits(
-        max_gross_pct=draw(POSITIVE),
-        max_net_pct=draw(POSITIVE),
-        per_strategy_max_pct=100.0,
-        daily_loss_pct=draw(st.floats(min_value=0.1, max_value=100)),
-    )
-    capital = draw(st.floats(min_value=1000, max_value=1e6, allow_subnormal=False))
-
-    def stage(names: list[str], exec_id: str) -> Stage:
-        share = capital / (len(names) + 1)
-        return Stage(
-            exec=exec_id,
-            data="replay",
-            speed=draw(NON_NEGATIVE),
-            capital=capital,
-            kill_switch=draw(st.booleans()),
-            strategies=[
-                Deployment(
-                    id=name,
-                    version=draw(st.integers(1, 5)),
-                    capital=share,
-                    joined_at=draw(TIMESTAMPS),
-                )
-                for name in names
-            ],
-        )
-
     return Portfolio(
-        stages=Stages(
-            paper=stage(draw(st.lists(HYP_IDS, max_size=3, unique=True)), "sandbox"),
-            live=stage([], "sandbox"),
-        ),
-        limits=limits,
         venues=draw(
             st.none()
             | st.dictionaries(

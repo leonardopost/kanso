@@ -26,13 +26,6 @@ stages:
   live:  {exec: sandbox, data: replay, strategies: [{id: mr, version: 1}]}
 """
 
-PORTFOLIO_EMPTY = """\
-schema: 1
-stages:
-  paper: {exec: sandbox, data: replay, strategies: [{id: mr, version: 1}]}
-  live:  {exec: sandbox, data: replay, strategies: []}
-"""
-
 
 def test_detect_without_a_workspace_describes_this_host() -> None:
     env = detect()
@@ -84,15 +77,19 @@ def test_detect_reads_a_declared_memory_per_lane_over_the_recorded_baselines(
     assert env.plan == plan_for(env.detected, mem_per_lane_gb=2.0, baseline_peak_mem_gb=4.3)
 
 
-def test_detect_reads_the_live_stage_and_the_recorded_baselines(tmp_path: Path) -> None:
+def test_detect_reads_the_recorded_baselines_and_no_stage_an_earlier_kanso_left_live(
+    tmp_path: Path,
+) -> None:
+    """A live stage an earlier kanso wrote into `portfolio.yaml` reserves nothing more: this
+    kanso runs no stage beside research."""
     (tmp_path / "portfolio.yaml").write_text(PORTFOLIO_LIVE)
     _write_runs(tmp_path / "state.db", [1.0, 4.0, 2.0])
     env = detect(FakeWorkspace(root=tmp_path))
-    assert env.plan.live_colocated is True
-    assert env.plan.reserved_cores == 2
-    assert env.plan.reserved_mem_gb == 8
+    assert env.plan.live_colocated is False
+    assert env.plan.reserved_cores == 1
+    assert env.plan.reserved_mem_gb == 4
     assert env.plan.mem_per_lane_gb == 6.0
-    assert env.plan == plan_for(env.detected, live_colocated=True, baseline_peak_mem_gb=4.0)
+    assert env.plan == plan_for(env.detected, baseline_peak_mem_gb=4.0)
 
 
 def test_detect_tolerates_a_workspace_whose_config_has_no_env_table(tmp_path: Path) -> None:
@@ -192,29 +189,6 @@ def test_read_reports_an_unreadable_file(workspace: FakeWorkspace) -> None:
 
 
 # --- workspace inputs --------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        (PORTFOLIO_LIVE, True),
-        (PORTFOLIO_EMPTY, False),
-        ("stages:\n  live: {}\n", False),
-        ("stages: []\n", False),
-        ("just a string\n", False),
-        ("stages: {live: {strategies: [\n", False),
-        ("", False),
-    ],
-)
-def test_live_colocated(tmp_path: Path, text: str, expected: bool) -> None:
-    path = tmp_path / "portfolio.yaml"
-    path.write_text(text)
-    assert module.live_colocated(path) is expected
-
-
-def test_live_colocated_without_a_file(tmp_path: Path) -> None:
-    assert module.live_colocated(tmp_path / "portfolio.yaml") is False
-    assert module.live_colocated(None) is False
 
 
 def _write_runs(db: Path, peaks: list[float | None]) -> None:

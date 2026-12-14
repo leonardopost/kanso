@@ -1,6 +1,6 @@
 # Concepts
 
-kanso turns a sentence about a market into a strategy running on a stage. The words below
+kanso turns a sentence about a market into a certified version of a strategy. The words below
 are the joints of that path. Each names a **guarantee** rather than a class: what the thing
 promises, what it refuses, and what would have gone wrong had it promised less.
 
@@ -169,9 +169,8 @@ the running daemon had to start again.
 
 `N` is not configured by hand. `kanso env detect` measures the host and derives the lane
 plan into `envelope.yaml`: two cores and 4 GB per lane, less a reservation of one core and
-4 GB — two and 8 GB when a live stage is colocated — and at least one lane whatever the
-formula says, so a host too small to satisfy it still researches, one card at a time. The
-memory figure per lane starts at that 4 GB floor and is recalibrated to 1.5× the largest
+4 GB, and at least one lane whatever the formula says, so a host too small to satisfy it still
+researches, one card at a time. The memory figure per lane starts at that 4 GB floor and is recalibrated to 1.5× the largest
 baseline card actually recorded, so the plan tightens once the machine has seen real work.
 `[env]` in `kanso.toml` overrides the reservations, the cores per lane and that memory
 figure; an override is clamped to what the formula can use, so an implausible number yields
@@ -994,7 +993,7 @@ dropped unsent, and every fill of an order the sleeve sent while stopped, whenev
 with the instant the venue struck its price at, that minute's part of the session and the volume
 of the name's bar there, then the `balance` after the last of them and whether it landed in the
 next week — and the week open at the run's last point, with its P&L there and whether it
-stopped, which a stage restart inside that week resumes (Stages). The instant a fill's price was
+stopped. The instant a fill's price was
 struck at is read off the venue's record (`kanso.nautilus.struck`), which every run of a target
 loads, dated spread or none, and never off what the sleeve has been handed: the venue fills a
 resting order while it applies a bar, before the sleeve is handed that bar. That record is in no
@@ -1676,8 +1675,8 @@ point — a print of the instant that follows it, which moves the mark — and t
 of a later instant settles the difference into the balance before anything else is done with
 it. A stage node books funding into its sleeves the same way, because its venue is simulated
 and settles none; an account a broker keeps settles its own, and a sleeve on one would not
-book it — though no stage runs on one: `kanso portfolio deploy` refuses a `clock: wall` client
-(`docs/cli.md`). A stage replays the catalog, so a deployed sleeve is
+book it — though no stage runs on one, and this kanso deploys nothing. A stage replays the
+catalog, so a staged sleeve is
 handed and pays the settlements the catalog holds for its window — loaded from a file, or
 fetched by the OKX package's `okx_funding` loader, which serves the exchange's settled rates
 for its last three months (`docs/adapters.md`) — and a held perpetual pays nothing past the
@@ -2944,8 +2943,8 @@ close its own bar just delivered — on the soxpair catalog, a daily bar stamped
 fills at the previous session's last after-hours print, four hours earlier at the median —
 and a coarser bar on a day the finer grain is silent does not move the book at all. The
 host's own certificate and its combined baseline are therefore different numbers by
-construction, and a composed version that carries such an overlay is measured and deployed
-under both grains, so a stage sees what composition measured.
+construction, and a composed version that carries such an overlay is measured under both
+grains.
 
 **A point's session is the New York minute it covers.** A `strategy.py` may not import
 `zoneinfo`, so the harness hands a sleeve New York time as values (a strategy can still reach
@@ -2985,9 +2984,8 @@ begins from, at its baseline, and those a sleeve book holds, which `kanso book c
 the book's `strategy_integrity` and runs none of, and `kanso doctor`'s `base names` check reads only
 `hypotheses/<id>/strategy.py`. Every other step runs them as they were stored: certification
 (`kanso cert run`), composition (`kanso strat compose`, and the one that follows a passing
-certificate), the measurement a deploy, a promotion or a demotion makes again of a version at
-another share, a replay, a stage, and the research of a construct attached to a version,
-which runs the host's bytes beside its own. So of the cards and versions made before it, one
+certificate), a replay, and the research of a construct attached to a version, which runs
+the host's bytes beside its own. So of the cards and versions made before it, one
 that binds `session` ahead of the base's — a `def session` or a `session = …` in the sleeve's
 own class body, or in a class before `KansoStrategy` in its method resolution order, such as
 a mixin listed before it — keeps its own, which shadows the base's; and one that assigns
@@ -3035,9 +3033,9 @@ point only after the exchange has already matched against it, so a take-profit r
 above the market is filled at the restated price on the ex-date bar before any strategy
 code runs — measured, 1,005 shares sold at fifty into a one-for-ten reverse split, a 40%
 return on a bookkeeping change. Cancelling standing orders across a corporate action is
-what a broker does anyway, which is why a deployment against a real broker loads none of
-this. Both of kanso's simulated venues load the same module, so a backtest, a replay and a
-paper stage apply a split at the same instant, and `kanso replay parity` compares the two
+what a broker does anyway, which is why a broker's own account would need none of this. Both
+of kanso's simulated venues load the same module, so a backtest, a replay and a stage apply a
+split at the same instant, and `kanso replay parity` compares the two
 code paths across one at a tolerance of zero. Under a stated latency the two paths land a
 command due at an instant at different points when that instant's first point is another
 venue's: the research engine lands it behind that point, and the node's venue at its own
@@ -3832,12 +3830,10 @@ Looks across lineages are not counted.
 **Looks at the forward window are counted and shown too, and they move no bar.** The forward
 window — the days from a hypothesis's `windows.forward.start` on — is the one no research or
 certification run reads, so every act that shows someone a day of it is a look at it, and kanso
-counts them over the same lineage. Two acts read it. A paper or live stage that realises a
-window for a composed version reads its sleeve's forward window, judged against the forward
-start of the file the stage placed the version under, which is the sleeve's registered pin.
-Every stage window reaches that start — `deploy` refuses a stage whose catalog does not — so
-every window is a read, and it is recorded before the window's realised P&L is, which
-`kanso portfolio show` prints. And a replay that reads any day on or after its target's
+counts them over the same lineage. A paper or live stage of an earlier kanso read it: each
+window it realised for a composed version was a read of its sleeve's forward window, judged
+against the sleeve's registered pin, and those reads still count. In this kanso, which runs no
+stage, one act reads it: a replay that reads any day on or after its target's
 `windows.forward.start` is a look: `kanso replay run`, and `kanso replay parity`, whose two
 paths are one look. A card's replay reads the forward window of the file its run pinned, a
 version's its sleeve's, and an attached construct's card, which runs on its host version, reads
@@ -3848,31 +3844,19 @@ window; a write that fails after the read leaves a look nobody took, counted rat
 and a replay refused, or one that failed before it reached its session, showed nothing and is no
 look. A warmed target's prefix is not read: its orders are dropped and it shows nothing.
 
-`kanso replay parity` of a version inside the days a stage already ran it over is no look. A
-`--strategy S@V` parity whose forward days, from the later of `--from` and the forward start
-through `--to`, lie wholly inside the days the paper and live stages showed that same version
-its own decisions — merged across its windows, adjacent days joined — reads nothing the
-stage's own look had not already read and shown, so its read is recorded, exempt, and counts
-nothing. The days a stage showed a version are its windows' days, less three kinds. A window
-that resumed past the stage's clock opens on the clock's day but releases only the points after
-the clock, so it shows the version nothing on that day: a version that was on the stage before
-has the day in its earlier window, and its spans still join, but one that joined a stage already
-running was never shown that day's earlier part, and a parity of it over that day is a look.
-A window closes on the latest day the catalog serves any version on the stage, so a version one
-of whose series it served only to an earlier day — a universe whose sync lagged its
-stage-mates', a pair's leg or a quote series behind its bars — was released nothing of that
-series past it, and since a later window releases nothing at or before the stage's clock, the
-stage never will: its days end on the last day the catalog served every series it reads when
-the window ran, and a parity past it, once a sync has filled those days, is a look. And a
-window that halted stops releasing at the halt while the version is marked to the window's end,
-on a book frozen at the halt, so the version decided nothing there that the stage showed: the
-window is still the version's look, since its marks are on record, but it exempts none of its
-days until a later window that did not halt covers them. Nothing else is exempt —
-not `kanso replay run` over the same days, not a `--hyp` card even with the same bytes as a
-deployed version, since a stage runs versions and never cards, and not a range one day past
-the stage's.
+`kanso replay parity` of a version inside the days an earlier kanso's stage already ran it over
+is no look. A `--strategy S@V` parity whose forward days, from the later of `--from` and the
+forward start through `--to`, lie wholly inside the days the paper and live stages showed that
+same version its own decisions — merged across its windows, adjacent days joined — reads nothing
+the stage's own look had not already read and shown, so its read is recorded, exempt, and counts
+nothing. The days a stage showed a version are the days each of its reads recorded as `shown`:
+a window's days, less the day a version joined a stage already running, the days past the last
+on which the catalog served every series the version reads when the window ran, and every day of
+a window that halted. Nothing else is exempt — not `kanso replay run` over the same days, not a
+`--hyp` card even with the same bytes as a staged version, since a stage ran versions and never
+cards, and not a range one day past the stage's.
 
-A version is one look however many windows its stages close and however many passes judge it
+A version is one look however many windows its stages closed and however many passes judged it
 — paper, then live, then paper again after a demotion — placed at its first counted read, as a
 certificate is one look however many gates read its window; each replay that is not exempt is
 one look, however many of the lineage's members it read. A look counts at a forward window when
@@ -4056,8 +4040,8 @@ pointer to source that might change — it is a closed record of four things.
 - **What it is made of**: the sleeve's `strategy_sha` and each attached construct's, by sha.
 - **`impl/<version>/`**: a verbatim copy of every certified source plus a manifest naming
   the classes and the configuration they are constructed with. This is the one directory a
-  backtest, a replay and a live node all load — one class everywhere, so the thing that was
-  measured and the thing that trades cannot drift apart.
+  backtest and a replay both load — one class everywhere, so the thing that was measured and
+  the thing that is replayed cannot drift apart.
 - **`pins`**: what it was certified under — the kanso version, the engine version, the
   criteria version, the plan version, the data snapshot and the resolved venue model, whose
   `account`, `currency` and `costs` each record the origin of the last layer that stated them,
@@ -4067,15 +4051,10 @@ pointer to source that might change — it is a closed record of four things.
   certification window — the objective's value and its error (`se`), the return periods it was
   read over (`periods`), the bootstrap's ninety-percent interval and the ninety-fifth-percentile
   drawdown — and the capital all of it was struck at (`capital`). It is measured rather than
-  declared. It is struck at the share the paper stage would fund the strategy with, because the
-  objective a stage realises is read on that share: a version whose dollar result does not scale
-  with the money it is handed — a fixed notional, a sizing budget — does not read the same
-  contribution on another capital, and the demo's sleeve under `wf_contribution_bps`, 10,000 of
-  notional capped at a fifth of its 40% share of the template's 100,000, is expected at 8.17 bp
-  a day on paper against the 4.09 its certificate measured over 100,000. A stage that funds the
-  version with another share — the live stage, after a promotion — has it measured again there
-  before it deploys. A sleeve measured against a `benchmark` has the hold run over the same
-  window, and its value and its band are differences from it.
+  declared, at the version's book: the capital its certificate measured at. A version an
+  earlier kanso composed may record a paper stage's share instead. A sleeve measured against a
+  `benchmark` has the hold run over the same window, and its value and its band are
+  differences from it.
 
 The identity really is the bytes. In a workspace that has just certified and composed:
 
@@ -4091,120 +4070,22 @@ kanso checks that last line itself, every time it loads the directory: a source 
 longer hashes to what the manifest records is refused by name and nothing runs, so a version
 is the bytes it was certified with or it is nothing.
 
-A version's life is `composed → paper → promotable → live → retired`. At most one version of
-a strategy per stage; a replaced version is retired. A sleeve certified again composes its
-next version and the paper stage replaces the one it holds, so an overlay composed onto the
-old version leaves the stage with it until it certifies against the new one. A version names
+A version's life is `composed → retired`, and only `kanso strat retire` moves it: a newer
+version retires nothing. A version an earlier kanso deployed may stand `paper`, `promotable` or
+`live`, and `strat retire` ends it from there too. A version names
 each attached hypothesis once. An attached construct certified again — with other bytes, or the
 same under another engine — while its host's latest version already carries it is refused at
 composition, on the automatic path as a `compose_blocked` escalation; it attaches again only to a
 host version that does not carry it yet, such as the next one its host's sleeve composes. The
 same bytes certified again under the same engine return the version they already have, whatever
-its position or state; under a new engine they compose a new one, since a version is deployed
-only on the engine it was measured on. Two certifications of one hypothesis that both pass and
+its position or state; under a new engine they compose a new one, since a version is measured
+only on the engine it was certified on. Two certifications of one hypothesis that both pass and
 finish at once — a lane's stall and a `kanso cert run` by hand, under another engine or plan —
 both compose the same next version, and the second fails on the version's key
-(`sqlite3.IntegrityError`) after its certificate is written: that certificate is never composed
-or deployed, and a later `cert run` refuses it as a repeat.
+(`sqlite3.IntegrityError`) after its certificate is written: that certificate is never
+composed, and a later `cert run` refuses it as a repeat.
 
-## Stages
-
-Two: `paper` and `live`. A stage is a capital allocation, a set of limits, an execution
-client, a data client and a kill switch. `portfolio.yaml` names them and `kanso portfolio
-deploy` renders the node.
-
-```
-$ kanso portfolio show
-paper      up · exec sandbox (simulated) · data replay · speed 1 · capital 100,000
-           clock 2025-09-01 · catalog to 2025-09-01 · allocated 40,000 · pnl +2,192.07
-           demo_mr@1               40,000  pnl +2,192.07 over 1 window(s)
-live       down · exec sandbox (simulated) · data replay · speed 1 · capital 0
-           clock never run · catalog to nothing · allocated 0 · pnl +0.00
-limits     gross 100% · net 100% · per strategy 40% · daily loss 3%
-```
-
-**The stage venue is the card's venue.** A simulated stage builds its exchange from the
-same configuration a card built its own from, by the same function, from the venue model
-each version was certified under: the same latency (`costs.latency_ms`), the same book type
-and queue position (a level-two book for a hypothesis that requires `book`, the top of the
-book for every other) and the same fill model (`limit_fill`), with the fee model left
-unset as on a card, so the exchange charges the instruments' zero rates and the runner
-charges once. A version certified under a 20 ms round trip on a level-two book therefore
-trades the stage under 20 ms on a level-two book, and two versions on one venue that were
-certified under different latencies, or one on a book and one without, are refused at
-`deploy` (exit 2) before the stage is written, and at `promote` before an approval is
-recorded when the live stage could not hold the version, rather than run on whichever
-venue came first. One venue applies every version's feed, so under a stated latency a command
-lands at the first point after its delay whichever version asked the venue for that point, and
-under `touch` and `through` it fills on the book a mate's bars set: measured on 2026-10-10, a
-market buy that alone filled at 9.52 on its next quote filled at 9.58, a mate's one-minute bar
-close, under `touch`. So a version's stage fills differ from its certificate's wherever a mate
-asks the venue for points of its instruments the version does not; under either print rule
-`deploy` refuses mates that between them ask one instrument for `bar` and for `quote`.
-
-**A stage node runs in the process that deploys it** — yours, under
-`kanso portfolio deploy`, `promote`, `demote` and `strat retire`.
-
-The stage file carries only the **id** of an execution client. What matters is the pair of
-declarations behind that id: `capital` is `simulated`, `broker_paper` or `real`, and `clock`
-is `replay` or `wall`. Those two declarations, and not any string in a configuration file,
-are what forbid real money off the live stage and what forbid replayed history feeding a
-broker. `kanso portfolio clients` prints them and `kanso doctor` grades them; `docs/cli.md`
-lists every refusal `deploy` makes and its code.
-
-**A passing certificate composes on its own, and deploys nothing.** The version follows from
-the certificate with no decision left in it, and a loop that runs indefinitely cannot stop
-at every certificate to ask for a command with only one possible form; what reaches a stage
-is the operator's `kanso portfolio deploy`.
-
-**The paper stage is where the forward window is read.** A stage resumes at its clock's day, or,
-with no clock, at the earliest `windows.forward.start` of what it holds, and no research or
-certification run may read a forward window. So what a version realises on paper is the only
-evidence kanso holds from a window no search and no certification looked at, and no gate in
-this kanso judges it (Promotion and demotion).
-
-A stage node restarts flat, and a version whose hypothesis declares a `warmup` re-warms on every
-restart: the sessions before the window on the first, and on a restart the sessions at or before
-the stage's clock — the data it already replayed, fed again with every order dropped. What the
-session records released, and the clock the next restart resumes from, are the points after that
-instant, so a restart with nothing but its prefix to replay is idle and the clock stands. Two
-versions on one stage that subscribe one series are fed it once, cut at the deeper warmup of the
-two, and each is handed only the span its own request delivers: a version without a `warmup`
-beside a warmed one sees nothing of the prefix, a shallower warmup sees nothing of a deeper
-one's, and every version's handlers, indicators and orders are what a run of it alone would
-produce. A version under a `book` policy is seeded on a restart with the cushion and the last
-settled end of its newest measured window on that stage, and its first carry runs from the
-instant it resumes. A version under a `period_target` is held to it on the stage by the same
-harness as on its card, and is seeded on a restart with the week its strategy's newest window on
-that stage that had one open left open, whichever version ran it, which the window resumes when
-it resumes trading inside it — from its first instant, so an order sent from `on_start` is held
-to it too: a week the target had stopped stays stopped, every entry dropped until the next week
-opens, and a week that had made part of its target is read against the capital less what it made
-and held to the threshold it was struck with, so it stops at what is left, carried in basis
-points across a share the limits moved; it keeps the bounds it was struck with too, so a re-pin
-that moves `opens` between windows takes effect once that week has closed. Since every deploy
-restarts the stage, and a deploy of a new version replaces the one on paper and resumes its
-week, this is what keeps a stopped week stopped with no one asked; a week stopped on paper does
-not carry to live at a promotion, nor one stopped on live to paper at a demotion. Each window
-records what the target did in it (Card) — a window that resumed a stopped week lists its stop
-again, with what it dropped under it, and fills nothing under it. A window that ends inside a
-stopped week still ends flat: the node's flatten after the window's last point is the stage's,
-not the version's, and is held neither to its order rate nor to its stopped week, so a sale
-still resting with its cancel in flight, or an exit the rate still owes, does not keep the close
-from going.
-
-**Two versions on one stage that trade one name each trade their own position.** They share
-one account, and what a version reads, sizes and exits by — `self.held(id)`, `submit_exit`,
-whether an order is an entry or an exit, an owed exit, the `ctx.book` its constructs are
-handed — is the position the engine keeps for its own strategy in the name, never the
-account's net position, which adds both up. So each realises the fills it realises alone.
-The node's flatten at the end of the window closes each version's own position too, though
-the simulated venue holds a close to the first open position in the name, whoever's: it
-closes a name's positions in that order, each by the version that holds it, so each close
-finds its own and both end the window flat. Nor do they compete for
-the market: each is filled against the whole touch as if it traded alone, and two that hold
-opposite sides of a name are each charged their own legs, where a broker would net them. A
-book (below) is where versions share one capital, one room and one touch.
+## Books
 
 **A book runs several versions on one capital, and hands its room out in its own order.**
 The runner can run a book (`kanso.nautilus.book.execute_book`, and `run_book` over a
@@ -4274,89 +4155,24 @@ bought a million more in a book of one and alone, at no latency and at 20 ms. An
 one out of the book's gross at once with no latency stated, since the cancel lands before
 anything further is matched. The session clock is New York's for every member, whatever its
 venue. A member is run at the book's capital and window; one with an attached
-construct, a `book` policy or a level-two book is refused. No stage holds a book:
-`portfolio.yaml` names no shared block and a stage node runs no ledger.
+construct, a `book` policy or a level-two book is refused.
 
-A version whose sleeve declares a `benchmark` has the hold of its first leg run beside the stage
-rather than inside it: once the node stops, the backtest runner runs the hold over the points
-that version's realised window is measured on, from the version's request with the strategy
-replaced, and the hold is recorded on the same `stage_run` event as the window the version
-realised. The two have the same periods, a halted window's included: the version is marked over
-its whole view after a halt, and so is its hold. A separate engine, because two strategies in
-one account would share the book and the volume a fill walks.
+## Deployment
 
-## Promotion and demotion
-
-**Promotion is the one thing kanso will not do by itself.** Moving a version onto real capital
-is a named operator act. Nothing in this kanso judges a deployed version: it runs no monitor,
-and its toolbox holds no paper or live gate, so no version is marked `promotable`, none is
-demoted on a verdict, no stage is halted on a daily loss, and the gross and net limits in
-`portfolio.yaml` are enforced by nothing. A version an earlier kanso's monitor marked
-`promotable` stays so, and `kanso promote` takes it.
-
-`--as NAME` is the whole of the approval. There is no environment fallback, no default and
-no way to configure one. The approval is recorded against that exact version before anything
-moves, and without `--as` the command changes nothing and **exits 4**:
-
-```
-$ kanso promote demo_mr@1 --live
-error: promote: moving demo_mr onto the live stage is a named operator act
-remedy: kanso promote demo_mr --live --as NAME
-```
-
-Exit 4 is its own code because a missing approval is a missing *act*, not a broken
-precondition. Everything else in the way is exit 2 — a version that is not `promotable`, and a
-live stage with no capital left to fund it. The two below were measured under an earlier
-kanso, before and after its monitor moved the paper version to `promotable`:
-
-```
-$ kanso promote demo_mr@1 --live --as leo
-error: demo_mr@1 is paper, not promotable
-remedy: only a promotable version makes this move
-
-$ kanso promote demo_mr@1 --live --as leo
-error: stages.live has no capital left to fund demo_mr@1
-remedy: raise stages.live.capital, or demote what holds it
-```
-
-With the version promotable and the stage funded, the approval is recorded and both stages
-are redeployed:
-
-```
-$ kanso promote demo_mr@1 --live --as leo
-promoted   demo_mr@1 · live
-approved   leo at 2026-09-06T01:02:49.802043+00:00
-live       1 version(s) · 20,000 · 20260906T010252Z-live-3e932eb
-paper      0 version(s) · 0 · no node ran
-```
-
-Because the approval is recorded against the version rather than read from the file,
-**editing `portfolio.yaml` by hand can never move real money**: the file says what is
-deployed, and the record says what was allowed. An execution client declaring
-`capital: real` holding a version with no approval on record is refused at deploy, under the
-same exit 4.
-
-**Demotion is the operator's.** `kanso demote` is symmetric with promotion — back to paper,
-or retired when a newer version already holds the stage — and the stages that are not halted
-are redeployed after:
-
-```
-$ kanso demote demo_mr@1
-demoted    demo_mr@1 · now paper
-paper      1 version(s) · 40,000 · 20260906T010253Z-paper-54f7c28
-live       0 version(s) · 0 · no node ran
-```
-
-The asymmetry is deliberate. Taking risk off needs no permission; putting it on does.
-
-A halted stage stays halted until the operator clears the switch — a redeploy that cleared it
-by starting a node would make the switch advisory.
+**kanso deploys nothing.** A composed version is where kanso stops: no command puts a version
+on a stage, promotes it onto real capital or demotes it, and nothing in kanso judges a version
+once it is composed. `portfolio.yaml` keeps its `venues` block, which research reads into the
+venue model every card is measured under; the `stages` and `limits` an earlier kanso wrote
+beside it are read and ignored. A version an earlier kanso deployed keeps the state it was left
+in — `paper`, `promotable` or `live` — until `kanso strat retire` ends it. What is done with a
+version beyond that is the operator's.
 
 ## Escalation
 
-kanso escalates six things and nothing else: `misaligned`, `cert_failed`, `demoted`,
-`deploy_blocked`, `compose_blocked`, `explored`. A `promotable` entry an earlier kanso's monitor
-wrote stays in the inbox and reads as it did; nothing in this kanso writes one. A `compose_blocked` entry's subject
+kanso escalates four things and nothing else: `misaligned`, `cert_failed`, `compose_blocked`,
+`explored`. A `promotable`, `demoted` or `deploy_blocked` entry an earlier kanso's stages wrote
+stays in the inbox and reads as it did, with the actions it was written with; nothing in this
+kanso writes one. A `compose_blocked` entry's subject
 is a hypothesis whose passing certificate could not be composed; it carries the refusal's own
 remedy, or `cert show` and `strat compose` where the refusal has none. Each entry names its subject and the commands that
 kind offers over it. An `explored` entry's subject is a hypothesis kanso wrote and did not
@@ -4365,20 +4181,8 @@ nothing further: whether a model's idea deserves a lane is yours to say. Its sum
 with what the draft's seed scored as one more card of its parent, beside the parent's best
 measured the same way.
 
-An entry an earlier kanso's monitor wrote, as `kanso inbox` shows it:
-
-```
-$ kanso inbox
-unread     1 escalation(s)
-6047d3cd promotable     demo_mr@1           demo_mr@1 passed every paper gate (paper_forward, forward_holdout) and is ready for real capital
-         kanso strat show demo_mr@1 · kanso promote demo_mr@1 --live --as <your name>
-file       /…/escalations/inbox.md
-```
-
 `escalations/inbox.md` is append-only and never rewritten; read state lives in `state.db`,
 which is what says which entries are unread.
 
 **Acknowledging is never approving.** `kanso inbox ack ID` writes one timestamp and stands
-for no decision: the actions the entry offers are still there to take, and an agent that
-acknowledged a `promotable` entry has been told about a possibility, not given permission to
-act on it.
+for no decision: the actions the entry offers are still there to take.

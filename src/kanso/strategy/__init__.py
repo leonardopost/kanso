@@ -7,21 +7,19 @@ attached construct is its host's next version — and composition writes it:
 holds a verbatim copy of every certified source beside a manifest naming the classes and
 the configuration each is built with.
 
-That directory is the whole of what a stage loads. A backtest, a replay and a live node
-resolve the same `module:Class` pairs out of the same files, so the thing that was
-certified, the thing that is measured on paper and the thing that trades cannot be three
-different programs.
+That directory is the whole of what a replay loads. A backtest and a replay resolve the same
+`module:Class` pairs out of the same files, so the thing that was certified and the thing
+that is replayed cannot be two different programs. kanso deploys nothing: what an operator
+does with a version beyond that is theirs.
 """
 
 from __future__ import annotations
 
 from kanso.strategy.composition import (
     COMPOSED,
-    EXPECTED,
     REPLICATIONS,
     compose,
     expectation,
-    restruck,
     strategy_id_of,
 )
 from kanso.strategy.files import (
@@ -49,7 +47,6 @@ from kanso.strategy.impl import (
 
 __all__ = [
     "COMPOSED",
-    "EXPECTED",
     "IMPL",
     "MANIFEST_FILE",
     "REPLICATIONS",
@@ -67,7 +64,6 @@ __all__ = [
     "read",
     "read_manifest",
     "require",
-    "restruck",
     "sources",
     "strategies",
     "strategy_dir",

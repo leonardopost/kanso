@@ -5,8 +5,7 @@ the `[research]` account and currency, the configured broker's declaration, the 
 entry for the venue here, then the hypothesis's own costs. This module reads the third
 layer, for the hypothesis validator, a screen's hurdle and `kanso doctor` alike, so the
 three cannot read it differently. Each entry it returns is digested into the venue model a
-card is measured under, which is why it is a research input and lives apart from anything
-that deploys.
+card is measured under, which is why it is a research input.
 
 A workspace with no `portfolio.yaml`, or one whose file has no `venues` key, has no
 overrides: it inherits every venue from its broker, so the absence is an answer here rather

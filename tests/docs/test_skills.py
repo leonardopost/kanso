@@ -123,9 +123,10 @@ def test_the_classify_skill_deflates_a_re_pin_over_a_declared_grid_too() -> None
     ) in text
 
 
-def test_the_promote_skill_names_the_one_cost_a_broker_does_not_supply() -> None:
-    text = skill(PACKAGED, "kanso-promote")
-    assert "must be `fixed_bps` on the hypothesis or under `venues.<MIC>.costs`" in text
+def test_the_hypothesis_skill_names_the_one_cost_a_broker_does_not_supply() -> None:
+    text = skill(PACKAGED, "kanso-hypothesis")
+    assert "set `costs: {spread: fixed_bps, fixed_bps: <width>}`" in text
+    assert "`venues.<MIC>.costs.fixed_bps` in `portfolio.yaml`" in text
 
 
 def test_the_release_skill_does_not_ask_for_a_schema_version_bump() -> None:
@@ -523,18 +524,17 @@ def test_the_research_skill_says_a_forward_replay_is_a_look() -> None:
     assert "is a counted look at the lineage's forward window" in text
 
 
-def test_the_promote_skill_says_nothing_marks_a_version_and_offers_the_parity() -> None:
-    """kanso runs no monitor, so the agent is told nothing marks a version `promotable`, demotes
-    one or sets a kill switch, and it offers the parity that is no look rather than the replay
-    that is one."""
-    text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-promote"))
-    assert "Nothing moves a version to `promotable` in this version of kanso" in text
-    assert "Demotion is the operator's" in text
-    assert "nothing in this version of kanso sets it" in text
-    assert "`daily_loss_kill`" not in text and "look k of n" not in text
-    assert "offer `kanso replay run --strategy <id>@<v>` over the paper period" not in text
-    assert "`kanso replay parity --strategy <id>@<v> --from … --to …`" in text
-    assert "is a counted look at the forward window" in text
+def test_no_skill_deploys_promotes_or_demotes_and_the_flow_ends_at_composition() -> None:
+    """kanso deploys nothing, so no packaged skill offers a command that would, and the
+    workspace's instructions end the flow at a composed version."""
+    for path in sorted(PACKAGED.iterdir()):
+        text = (path / "SKILL.md").read_text(encoding="utf-8")
+        for command in ("kanso promote", "kanso demote", "kanso portfolio"):
+            assert command not in text, (path.name, command)
+    assert not (PACKAGED / "kanso-promote").exists()
+    certify = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
+    assert "kanso deploys nothing: `kanso strat show <id>` reads the version" in certify
+    assert "report the worst ratio and the floor to the operator" in certify
 
 
 def test_the_certify_skill_says_the_planner_is_shown_no_forward_look() -> None:

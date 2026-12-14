@@ -182,8 +182,7 @@ def test_a_resolved_model_object_is_accepted_as_readily_as_its_mapping(hyp: Hypo
 
 def test_one_function_builds_the_venue_both_paths_are_configured_from() -> None:
     """`venue_config` sets every field a card's venue carries: the latency, the book, the
-    queue position, the fill model and the fee model. That a stage's venue equals a card's
-    is `tests/portfolio/test_node.py`'s to show."""
+    queue position, the fill model and the fee model."""
     hyp = hypothesis(
         max_leverage=3.0,
         costs={"spread": "fixed_bps", "fixed_bps": 4.0, "latency_ms": 50, "limit_fill": "through"},

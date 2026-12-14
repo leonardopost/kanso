@@ -6,8 +6,8 @@ who wants a notification rather than a file to watch, and it is treated as exact
 
 **It cannot fail a command.** No exception a network raises leaves this module, and neither
 does a non-2xx status: an escalation that reached the state store has happened whether or not
-a chat server acknowledged it, and a `demote` that raised because a webhook endpoint had moved
-would be a demotion undone by a notification. What a failed post does is record an event, so
+a chat server acknowledged it, and a command that raised because a webhook endpoint had moved
+would be an act undone by a notification. What a failed post does is record an event, so
 an operator whose alerts went quiet can find out why.
 
 **There is one attempt and a short timeout.** A retry loop would hold the command that escalated

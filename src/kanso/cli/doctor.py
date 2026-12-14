@@ -64,24 +64,15 @@ from kanso.errors import KansoError, ValidationError
 from kanso.hyp import HYPOTHESES, HYPOTHESIS_FILE, PROGRAM_FILE, STRATEGY_FILE, hypothesis_dir
 from kanso.nautilus import adapters as brokers
 from kanso.nautilus import facts
-from kanso.portfolio import (
-    Declared,
-    exec_client_declarations,
-    read_portfolio,
-    stage_of,
-    stage_refusals,
-)
 from kanso.research.daemon import active_runs
 from kanso.schemas import Hypothesis, InstrumentEntry, InstrumentsFile, parse_yaml
 from kanso.schemas.models import ModelsFile
-from kanso.schemas.portfolio import STAGES
 from kanso.schemas.run import RunRecord
 from kanso.schemas.yamlio import load_yaml
 from kanso.state import StateStore, migrations
 from kanso.strategy import IMPL, STRATEGIES
-from kanso.strategy.files import read as read_strategy
 from kanso.strategy.files import strategies as composed_strategies
-from kanso.venues import portfolio_file, venue_overrides
+from kanso.venues import venue_overrides
 from kanso.workspace import LANE_ROOT, Workspace, gitignore_entries, in_git_repo
 
 Status = Literal["ok", "warn", "fail"]
@@ -133,8 +124,6 @@ def run(ws: Workspace, check_adapters: bool = False) -> list[Check]:
             ("skills", lambda: _skills(ws)),
             ("credentials", lambda: _credentials(ws)),
             ("adapters", lambda: _adapters(ws, check_adapters)),
-            ("execution", lambda: _execution(ws)),
-            ("order rate", lambda: _order_rate(ws)),
             ("instruments", lambda: _instruments(ws, unread)),
             ("lanes", lambda: _lanes(ws, unread)),
             ("extensions", lambda: _extensions(ws)),
@@ -580,166 +569,6 @@ def _unprovided(ws: Workspace, known: Mapping[str, registry.Adapter]) -> tuple[s
     )
 
 
-def _execution(ws: Workspace) -> Check:
-    """Which execution clients exist, which are configured, and what each stage would do.
-
-    Registration and configuration are separate facts here too: a broker's clients are
-    discovered from the adapter directory whether or not a credential is set, and a
-    workspace with none set is the ordinary fresh one. What is graded is the stage
-    configuration, and it is graded by calling the refusals `deploy` itself makes rather
-    than by restating them — a stage naming a client nothing provides, pairing a
-    wall-clock client with replayed data or any speed but one, putting real capital
-    anywhere but the live stage, or naming a client this version's node cannot run.
-
-    Each packaged broker's `[adapters.<id>]` table is read through that broker's own model,
-    whether or not the table is there, so a key it does not know or a value outside what it
-    accepts fails here rather than when a client is first opened.
-
-    No value is read: a client is reported by the variables its account needs and where
-    each of them resolves from.
-    """
-    found = exec_client_declarations(ws)
-    tables = [_broker_table(ws, broker) for _, broker in sorted(brokers.packaged().items())]
-    items = [line for line, _ in tables]
-    items += [_client_item(one) for one in found]
-    configured = [one for one in found if one.credentials and one.configured]
-    problems = stage_refusals(ws)
-    items += [f"{stage}: {problem or 'ok'}" for stage, problem in sorted(problems.items())]
-    refused = sorted(stage for stage, problem in problems.items() if problem is not None)
-    detail = (
-        f"{len(found)} client(s) · {len(configured)} broker account(s) configured · "
-        f"{len(STAGES) - len(refused)}/{len(STAGES)} stages deployable"
-    )
-    invalid = [broker for line, broker in tables if broker is not None]
-    if invalid:
-        return Check(
-            "execution",
-            "fail",
-            f"{detail}; {', '.join(f'[adapters.{one}]' for one in invalid)} refused",
-            items=tuple(items),
-            remedy="fix the table in kanso.toml; docs/adapters.md lists the keys each accepts",
-        )
-    if refused:
-        return Check(
-            "execution",
-            "fail",
-            f"{detail}; {', '.join(refused)} would be refused",
-            items=tuple(items),
-            remedy="fix the stage in portfolio.yaml; `kanso portfolio clients` lists what "
-            "may be named",
-        )
-    return Check("execution", "ok", detail, items=tuple(items))
-
-
-ORDER_RATE_CHECKED = (
-    "each stage's broker quota ([adapters.<id>] requests_per_minute) against the sum of the "
-    "costs.orders_per_minute its versions were certified under: the requests their orders may "
-    "spend, a cancel at its requests_per_cancel, and not what the client spends on polling or "
-    "a feed"
-)
-"""What the `order rate` check compares, said whether or not it could compare it."""
-
-
-def _order_rate(ws: Workspace) -> Check:
-    """Whether each stage's account throttle leaves its sleeves the rate their cards ran at.
-
-    A sleeve holds the requests its orders spend — a submit and a modify one each, a cancel
-    the venue model's `requests_per_cancel` — to the `costs.orders_per_minute` of the venue
-    model its version was certified under, on the data clock (`kanso.nautilus.rate`), and a
-    broker's client holds every request it sends the account to a quota of its own. Where the
-    quota is below what the stage's sleeves may spend between them, the client waits on an
-    order the card sent at once, so the stage trades a strategy no card measured: that warns,
-    naming the stage, the quota and the sum. The sum is knowable only when every version on
-    the stage states a rate, and is compared only for a broker whose quota kanso reads; a
-    stage short of either is listed saying so, and graded `ok`. The quota spends on more than
-    orders — the engine's polling of orders and positions and a broker's feed share it — so
-    passing says only that the sleeves' own figures fit. Nothing is read but
-    `portfolio.yaml`, the strategy files and each broker's table.
-    """
-    if not portfolio_file(ws).is_file():
-        return Check(
-            "order rate",
-            "ok",
-            f"no portfolio.yaml, so no stage to check; checks {ORDER_RATE_CHECKED}",
-        )
-    portfolio = read_portfolio(ws)
-    items: list[str] = []
-    short: list[str] = []
-    for name in STAGES:
-        stage = stage_of(portfolio, name)
-        broker = brokers.broker_of(stage.exec)
-        quota = None if broker is None else broker.requests_per_minute(ws)
-        if broker is None or quota is None:
-            items.append(f"{name}: {stage.exec} holds its requests to no quota kanso reads")
-            continue
-        table = f"[adapters.{broker.id}] requests_per_minute {quota}"
-        if not stage.strategies:
-            items.append(f"{name}: {table} · no version deployed")
-            continue
-        rates = [_certified_rate(ws, held.id, held.version) for held in stage.strategies]
-        unstated = [
-            f"{held.id}@{held.version}"
-            for held, rate in zip(stage.strategies, rates, strict=True)
-            if rate is None
-        ]
-        if unstated:
-            items.append(
-                f"{name}: {table} · {', '.join(unstated)} state(s) no orders_per_minute, so "
-                "what the sleeves may send between them is unbounded and not compared"
-            )
-            continue
-        total = sum(rate for rate in rates if rate is not None)
-        items.append(f"{name}: {table} against {total} a minute between {len(rates)} version(s)")
-        if quota < total:
-            short.append(f"{name} ({quota} < {total})")
-    if short:
-        return Check(
-            "order rate",
-            "warn",
-            f"{', '.join(short)}: the broker's quota is below what the stage's sleeves may "
-            "send, so it would hold back commands their cards sent",
-            items=tuple(items),
-            remedy="raise requests_per_minute in the broker's [adapters.<id>] table to the "
-            "plan's ceiling, or state a smaller costs.orders_per_minute for the versions "
-            "that share the stage and certify them under it",
-        )
-    return Check("order rate", "ok", f"checks {ORDER_RATE_CHECKED}", items=tuple(items))
-
-
-def _certified_rate(ws: Workspace, strategy_id: str, version: int) -> int | None:
-    """The `orders_per_minute` a deployed version was certified under, or `None` when it
-    states none or this workspace holds no such version."""
-    file = read_strategy(ws, strategy_id)
-    if file is None or not 0 < version <= len(file.versions):
-        return None
-    return file.versions[version - 1].pins.venue_model.costs.orders_per_minute
-
-
-def _broker_table(ws: Workspace, broker: brokers.BrokerAdapter) -> tuple[str, str | None]:
-    """One broker as a line — its table read by its own model, its accounts — and its id
-    again when that model refused the table."""
-    table = f"[adapters.{broker.id}]"
-    accounts = sum(1 for spec in broker.exec_clients if broker.configured(ws, spec.id))
-    state = f"{accounts}/{len(broker.exec_clients)} account(s) configured"
-    if not accounts:
-        state = f"not configured ({state})"
-    try:
-        broker.config(ws)
-    except KansoError as refusal:
-        return f"broker {broker.id}: {state} · {table} refused: {refusal.message}", broker.id
-    read = "valid" if broker.id in ws.config.adapters else "absent, read as its defaults"
-    return f"broker {broker.id}: {state} · {table} {read}", None
-
-
-def _client_item(one: Declared) -> str:
-    """One execution client as a line: what it trades, where, and which names resolve."""
-    origins = ", ".join(f"{name}={one.origins.get(name) or 'unset'}" for name in one.credentials)
-    return (
-        f"{one.id}: {one.capital} · clock {one.clock} · {one.source} · "
-        f"stages {', '.join(one.stages)} · {origins or 'no credential'}"
-    )
-
-
 def _survey_items(survey: registry.Survey) -> list[str]:
     """One adapter's measured reach, one line per dataset, then what qualifies them."""
     return [
@@ -778,7 +607,7 @@ def _engine_facts() -> Check:
 
     A claim `facts.DESIGN_CONSTRAINTS` names is a constraint kanso is built around, not
     a defect, and is listed by design. Any other claim that does not hold is a binding a
-    card, a certificate or a deployment depends on, so it fails with its evidence — a
+    card or a certificate depends on, so it fails with its evidence — a
     check that raised reports the exception — rather than reading as one more design
     constraint under `ok`. Short of that, the grade follows the engine version: facts
     verified against another version may no longer describe this one.
@@ -1053,11 +882,10 @@ def _record(ws: Workspace, unread: Unread | None) -> Check:
         items=tuple(items),
         remedy=(
             "this workspace inherits the certified files and nothing else: history, best, "
-            "trial counts, approvals and the version index did not travel. "
+            "trial counts and the version index did not travel. "
             "`kanso hyp add hypotheses/<id>/hypothesis.yaml` re-registers a hypothesis from "
             "its committed best-so-far; a certificate on disk stays the certificate of record "
-            "and a repeat is refused; a promotion to real capital is asked again with "
-            "`kanso promote <strategy> --live --as NAME`, by a person, here"
+            "and a repeat is refused"
         ),
     )
 

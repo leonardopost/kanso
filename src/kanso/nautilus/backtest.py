@@ -494,9 +494,9 @@ class RunRequest:
     `target_seed` is where a `period_target` stood when the newest window of the same strategy
     on the same stage that had a week open closed, whichever of its versions ran it: that
     window's record narrowed to the week open at its last point and the week's stop when it had
-    one, stated at this window's capital (`kanso.portfolio.records.target_seed`). A newer window
-    that had no week open — an idle stage's, or a version's with no target — is passed over, so
-    the seed is the week that window left. `None` for a card, a certificate, a replay and a
+    one, stated at this window's capital, as the stage's caller reads it. A newer window that
+    had no week open — an idle stage's, or a version's with no target — is passed over, so the
+    seed is the week that window left. `None` for a card, a certificate, a replay and a
     strategy with no window on the stage that had a week open. The harness resumes it only
     when this window resumes trading inside that week (`resumed`).
 
@@ -673,9 +673,8 @@ class RunResult:
 def stage_of(hyp: Hypothesis, window: tuple[date, date]) -> str:
     """Which of the hypothesis's windows this is, or a refusal.
 
-    Only two windows are ever backtested. The forward window is what the deployed book
-    lives in and is never replayed as a card, and a window the hypothesis does not
-    declare is not a window of this hypothesis at all.
+    Only two windows are ever backtested. The forward window is never backtested as a card,
+    and a window the hypothesis does not declare is not a window of this hypothesis at all.
     """
     windows = hyp.windows
     if window == (windows.research.start, windows.research.end):

@@ -99,13 +99,14 @@ def test_every_kind_carries_the_actions_it_offers(
     assert entry.line().endswith(f"{SEPARATOR}actions: {entry.actions}")
 
 
-def test_no_offered_action_skips_the_approval_or_replans_a_failure() -> None:
-    """The line is read by an agent, so what it offers is part of the safety story."""
-    promotions = [
-        action for actions in ACTIONS.values() for action in actions if " promote " in action
-    ]
-    assert promotions
-    assert all("--as" in action for action in promotions)
+def test_no_offered_action_moves_a_version_or_replans_a_failure() -> None:
+    """The line is read by an agent, so what it offers is part of the safety story.
+
+    kanso deploys nothing, so no kind offers a promotion or a deployment, not even the kinds
+    an earlier kanso's stages escalated.
+    """
+    offered = [action for actions in ACTIONS.values() for action in actions]
+    assert not [action for action in offered if "promote" in action or "deploy" in action]
     assert not [action for action in ACTIONS["cert_failed"] if "--replan" in action]
 
 

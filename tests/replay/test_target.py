@@ -338,7 +338,7 @@ def test_a_host_that_is_gone_is_refused(ws: Workspace, store: StateStore, carded
 def test_an_earlier_version_replays_by_number_and_the_latest_by_default(
     ws: Workspace, store: StateStore, carded_hyp: str
 ) -> None:
-    from tests.portfolio.conftest import second_version
+    from tests.replay.conftest import second_version
     from tests.strategy.conftest import VARYING
 
     composed(ws, store, carded_hyp)

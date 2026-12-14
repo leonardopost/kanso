@@ -30,9 +30,8 @@ and where each resolves from, and reaches nothing to say so.
 |---|---|
 | `kanso data adapters` | what is registered: id, kind, capabilities, quota, loader ids, and per credential the name and where it resolves from — never a value. No network I/O |
 | `kanso data adapters --check` | what your key *actually reaches*: one authenticated lookup first, then one entitlement probe per dataset and one history-floor measurement per entitled price series. It reports the number of requests it made, and exits 2 if a configured key does not authenticate |
-| `kanso doctor` | the same registration facts, graded. Green whether or not an adapter is configured; each broker's `[adapters.<id>]` table is read through that broker's own model, and one it refuses fails the `execution` check |
+| `kanso doctor` | the same registration facts, graded. Green whether or not an adapter is configured |
 | `kanso doctor --check-adapters` | the same probe, graded. A dataset your plan excludes is reported and never graded down — it is a subscription, not a fault in the workspace; a credential that does not authenticate fails. Each broker is also asked what its account says of the terms its venue declaration states: OKX reads the real account's fee tier, account mode and position mode when its three names resolve, and fails a workspace that charges the account less than it pays (*The account's own tier*, below) |
-| `kanso portfolio clients` | the execution half: every client a stage may name, what each declares, which adapter provides it, which stages it may be configured on, and where each credential resolves from. Then what `deploy` would refuse each stage for. No network I/O |
 
 `--check` asks a different question from the plain command, and the difference is the whole
 design. What an adapter *offers* is a constant. What your key *reaches* — whether a dataset
@@ -564,10 +563,10 @@ layout, and a wrong one is a mis-signed request rather than a redirect.
 ## The Alpaca adapter
 
 A broker this package ships, for US equities, in two accounts: a paper one and a real one.
-It provides both halves of a live stage — the execution client that places the orders and
-the live market data client that feeds the strategy placing them — and declares the venue
-model kanso costs a backtest with, so a card is measured the way the account that would
-trade it is charged.
+It ships an execution client and the live market data client that would feed it, which no
+command of this kanso builds — kanso deploys nothing — and declares the venue model kanso
+costs a backtest with, so a card is measured the way the account that would trade it is
+charged.
 
 ### Credentials
 
@@ -592,14 +591,13 @@ broker answers `401` to the mismatch it can see; this refuses it earlier and mor
 
 ### The two execution clients
 
-| client | `capital` | `clock` | may be configured on |
-|---|---|---|---|
-| `alpaca_paper` | `broker_paper` | `wall` | `paper`, `live` |
-| `alpaca` | `real` | `wall` | `live` only, and only behind `promote --live --as NAME` |
+| client | `capital` | `clock` |
+|---|---|---|
+| `alpaca_paper` | `broker_paper` | `wall` |
+| `alpaca` | `real` | `wall` |
 
 There is no switch anywhere in the adapter that turns one into the other: the id chooses the
-account, the variables and the host together. A stage that trades real money says so by
-naming the client that declares it.
+account, the variables and the host together.
 
 ### The venue model it declares
 
@@ -635,9 +633,7 @@ venues:
 in `portfolio.yaml`, for each venue its universe lists; the cancel's two are inherited. What the
 figure does not hold is what the client spends on no order: the engine's polling of orders and
 positions (`open_check_interval_secs`, `position_check_interval_secs`) and the feed's sweeps
-share the one quota and leave the orders less of it. `kanso doctor`'s `order rate` check warns
-where `requests_per_minute` is below what the sleeves on a stage may spend between them, and
-says that it counts neither.
+share the one quota and leave the orders less of it.
 
 ### The feed is declared, never defaulted
 
@@ -649,31 +645,28 @@ a close of 303.42 and 75,314,280 shares; the single-venue tape reported 309.765,
 So `feed` has no default. Set it in `[adapters.alpaca]`, matching the tape the strategy was
 researched on, and the data client refuses to open without it (exit 2, naming both). The tape
 is part of the engine client id, so every log line and every response says which one is being
-read. Nothing in this version records the tape a stage ran on, so nothing compares one run's
-declaration with the last: that check belongs to the long-running stage node, which this
-version does not have (*What is not wired yet*, below).
+read. Nothing in this version records the tape a client ran on, so nothing compares one
+run's declaration with the last.
 
 ### Configuration
 
 `[adapters.alpaca]` in `kanso.toml` is validated by the adapter's own model, which accepts
-these keys and no others, and `kanso doctor` reads it through that model whether or not
-the table is there — an unknown key or a value outside its range fails the `execution`
-check. It holds no credential.
+these keys and no others, wherever the adapter reads it. It holds no credential.
 
 | key | default | what it does |
 |---|---|---|
 | `feed` | *none* | `sip` or `iex`; the tape the data client reads. Required before a data client opens |
-| `requests_per_minute` | `190` | the rate limit every request through this adapter shares, under the published 200, and the `orders_per_minute` the broker declares; `kanso doctor`'s `order rate` check sets it against the `orders_per_minute` the versions on a stage were certified under |
+| `requests_per_minute` | `190` | the rate limit every request through this adapter shares, under the published 200, and the `orders_per_minute` the broker declares |
 | `timeout_s` | `30` | per-request timeout |
 | `poll_interval_s` | `15` | seconds between the live feed's sweeps; `1` to `3600`, and a value outside that is refused when the table is read |
 | the six URLs | the broker's own hosts | the paper, live and market-data REST hosts and their stream endpoints |
 
-**The cadence and the quota together bound the universe a stage may trade.** The live feed
+**The cadence and the quota together bound the universe a feed may carry.** The live feed
 sweeps every subscribed series on each tick of `poll_interval_s`, one request per series, so
 `requests_per_minute` divided by the sweeps in a minute is how many series it can carry: at
 the defaults, 190 a minute at four sweeps a minute is 47. One subscription past that is
-refused when the stage starts — a bound rather than a throttle, because a sweep the quota
-cannot finish drops the series at the end of it and a stage that silently stopped seeing half
+refused when the feed starts — a bound rather than a throttle, because a sweep the quota
+cannot finish drops the series at the end of it and a feed that silently stopped seeing half
 its universe is worse than one that refused to start. Set the cadence to the resolution the
 strategy trades: a bar reaches the strategy at worst one sweep after it closes, which is a
 third of a minute bar's life and nothing at all on a daily one.
@@ -682,8 +675,8 @@ third of a minute bar's life and nothing at all on a daily one.
 any one caller, so the execution client, the live data client and the tradability overlay
 each take a transport, and are meant to be handed the same object: three connections would
 be three times the limit. Nothing in this version builds more than one of the three in a
-process — the stage node that would is the piece that is not wired — so the sharing is a
-contract the components honour and not a thing the code enforces. `AlpacaBroker.transport`
+process, so the sharing is a contract the components honour and not a thing the code
+enforces. `AlpacaBroker.transport`
 builds a new connection each time it is called: the execution client factory calls it for
 every client it builds, and the data client and the overlay whenever they are handed none.
 
@@ -710,14 +703,11 @@ one would re-key the instrument every day.
 
 ### What is not wired yet
 
-The adapter, its declarations, its refusals and the promotion path are all live and tested. A
-stage node that could actually run one of these clients is not: a node here is a bounded
-replay of the catalog into kanso's own simulated venue, so `deploy` refuses a `clock: wall`
-execution client (exit 2) rather than fill its orders in simulation and record them as the
-broker's. Nor is there an order stream: the execution client reads fills by polling the
-broker's REST endpoints, because the stream's endpoint and frames were never measured, and a
-parser written from the published documentation would encode what was expected rather than
-what is served.
+The adapter and its declarations are tested, and no command of this kanso builds one of its
+clients: kanso deploys nothing. Nor is there an order stream: the execution client reads fills
+by polling the broker's REST endpoints, because the stream's endpoint and frames were never
+measured, and a parser written from the published documentation would encode what was
+expected rather than what is served.
 
 ## The OKX adapter
 
@@ -759,17 +749,13 @@ account's environment and declared region, as the engine's own execution client 
 
 ### The two execution clients
 
-| client | `capital` | `clock` | may be configured on |
-|---|---|---|---|
-| `okx_demo` | `broker_paper` | `wall` | `paper`, `live` |
-| `okx` | `real` | `wall` | `live` only, and only behind `promote --live --as NAME` |
+| client | `capital` | `clock` |
+|---|---|---|
+| `okx_demo` | `broker_paper` | `wall` |
+| `okx` | `real` | `wall` |
 
 The live data client id is `okx`: the exchange's market data is public, so one feed serves
-both accounts. Both execution clients are refused at deploy for the same reason as every
-wall-clock client in this version — a stage node is a bounded replay of the catalog into
-kanso's own simulated venue — and `kanso portfolio clients` and `kanso doctor` report the
-refusal before an operator runs into it. They await the same long-running stage node as
-the Alpaca clients, which this version does not have.
+both accounts. No command of this kanso builds either: kanso deploys nothing.
 
 ### The region is declared, never defaulted
 
@@ -793,9 +779,7 @@ only by one of those has no region to state.
 ### Configuration
 
 `[adapters.okx]` in `kanso.toml` is validated by the adapter's own model, which accepts
-these keys and no others, and `kanso doctor` reads it through that model whether or not
-the table is there — an unknown key or region fails the `execution` check. It holds no
-credential.
+these keys and no others, wherever the adapter reads it. It holds no credential.
 
 | key | default | what it does |
 |---|---|---|
@@ -1299,14 +1283,11 @@ with `id`, `kind`, `exec_clients` (each an `ExecutionClientSpec` declaring `capi
 `clock`), `data_clients`, and the methods the registry calls: `credentials(client_id)`,
 `credential_origins(ws, client_id)`, `configured(ws, client_id)`,
 `venue_declaration(venue)` and `config(ws)` — its `[adapters.<id>]` table read through its own
-model, which `kanso doctor` calls — plus `engine_facts`, the claims about the engine's own
-adapter its package rests on, each a `(claim, check)` pair that `kanso doctor` re-checks
-among the engine facts. Those declarations are the whole of what the core is allowed
-to know about a broker, and they are what the refusals are decided from — before anything
-connects, which is the point of their being declarations. A workspace extension declares its
-clients in an `EXEC_CLIENTS` table instead, exactly as it declares gates, and names the ids
-in `PROVIDES["exec_clients"]` so that shadowing one that ships is reported — a packaged id
-wins, so an extension that claimed one would be registered nowhere.
+model — plus `engine_facts`, the claims about the engine's own adapter its package rests on,
+each a `(claim, check)` pair that `kanso doctor` re-checks among the engine facts. Those
+declarations are the whole of what the core is allowed to know about a broker. A workspace
+extension declares no execution client: `exec_clients` is not an extension kind, and an
+extension that names it in `PROVIDES` is reported as declaring an unusable kind.
 
 Four more members are optional, and are what a screen asks (`docs/concepts.md`, Screen):
 `timestamps`, a word saying what the adapter's points' `ts_init` is — `exchange` for an

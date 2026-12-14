@@ -107,7 +107,7 @@ from pydantic import (
     model_validator,
 )
 
-from kanso.errors import ApprovalError, PreconditionError, ValidationError
+from kanso.errors import ValidationError
 from kanso.schemas.base import KansoModel, NonEmpty, RemedyError
 
 Account = Literal["margin", "cash"]
@@ -137,10 +137,6 @@ that print's size, one at its price past the size the quote showed ahead of it â
 the quote in force. On a tape `touch` credits a resting limit with no
 queue ahead of it, all that is left of it from any point beyond its price, and the size a
 quote shows again at every quote that shows it â€” fills the market did not give."""
-REPLAY_DATA_CLIENT = "replay"
-"""The catalog replay data client; every other data client id belongs to an adapter."""
-
-
 UNWRITTEN_UNSTATED: Final = ("orders_per_minute", "requests_per_cancel", "dated")
 """The cost keys a resolved model leaves out of what it dumps when no layer states them."""
 
@@ -584,44 +580,3 @@ def single_currency(models: dict[str, VenueModel]) -> str:
             "a hypothesis trades one currency"
         )
     return next(iter(by_currency))
-
-
-def check_execution_client(
-    stage: str,
-    spec: ExecutionClientSpec,
-    *,
-    data_client: str,
-    speed: float,
-    approved: bool = False,
-) -> None:
-    """Refuse the two pairings that would trade the wrong money or at the wrong price.
-
-    Real capital off the live stage, or without a recorded approval, is an approval
-    failure. A wall-clock execution client fed by historical replay, or run at anything
-    but real time, is a precondition failure: the broker matches against current prices,
-    so the fills would bear no relation to the data that triggered them.
-    """
-    if spec.capital == "real":
-        if stage != "live":
-            raise ApprovalError(
-                f"stages.{stage}.exec: {spec.id!r} trades real capital and may be configured "
-                "only on the live stage",
-                remedy="move it to stages.live",
-            )
-        if not approved:
-            raise ApprovalError(
-                f"stages.{stage}.exec: {spec.id!r} trades real capital and needs a recorded "
-                "operator approval",
-                remedy="kanso promote <strategy> --live --as NAME",
-            )
-    if spec.clock == "wall":
-        if data_client == REPLAY_DATA_CLIENT:
-            raise PreconditionError(
-                f"stages.{stage}.data: {spec.id!r} runs on the wall clock and needs a live data "
-                f"client, not {REPLAY_DATA_CLIENT!r}",
-            )
-        if speed != 1:
-            raise PreconditionError(
-                f"stages.{stage}.speed: {spec.id!r} runs on the wall clock and needs speed 1, "
-                f"not {speed}",
-            )

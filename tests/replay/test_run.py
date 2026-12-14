@@ -18,7 +18,7 @@ from kanso.replay import record
 from kanso.replay.record import Point
 from kanso.replay.run import REPLAYED
 from kanso.state import StateStore
-from kanso.strategy import impl, require, restruck
+from kanso.strategy import impl
 from kanso.workspace import Workspace
 from tests.own_bar_size import REFUSED, version_remedy
 from tests.replay.conftest import (
@@ -231,11 +231,8 @@ SIZED = REVERTING.replace(
     [
         lambda ws, store, hyp_id: replay.run(ws, store, strategy=hyp_id, mode="engine"),
         lambda ws, store, hyp_id: replay.run(ws, store, strategy=hyp_id, mode="node"),
-        lambda ws, store, hyp_id: restruck(
-            ws, store, hyp_id, require(ws, hyp_id).latest(), 20_000.0
-        ),
     ],
-    ids=["replayed on the engine path", "replayed on the node path", "struck again"],
+    ids=["replayed on the engine path", "replayed on the node path"],
 )
 def test_a_version_whose_config_gives_bar_resolution_a_default_is_refused_as_the_version_it_is(
     ws: Workspace, store: StateStore, carded_hyp: str, monkeypatch: pytest.MonkeyPatch, rerun: Any

@@ -109,7 +109,7 @@ from kanso.schemas.models import (
     Tier,
     check_tier_coverage,
 )
-from kanso.schemas.portfolio import Deployment, Limits, Portfolio, Stage, Stages
+from kanso.schemas.portfolio import Limits, Portfolio
 from kanso.schemas.run import (
     DIGEST_COLUMNS,
     RESULTS_COLUMNS,
@@ -147,7 +147,6 @@ from kanso.schemas.venue import (
     VenueDeclaration,
     VenueModel,
     VenueOverride,
-    check_execution_client,
     resolve_venue_model,
     single_currency,
 )
@@ -187,7 +186,6 @@ __all__ = [
     "DateWindow",
     "Decision",
     "Depth",
-    "Deployment",
     "Detected",
     "Duration",
     "DurationBounds",
@@ -261,8 +259,6 @@ __all__ = [
     "SharedBook",
     "SleeveRef",
     "Span",
-    "Stage",
-    "Stages",
     "StrategyFile",
     "Tag",
     "StrategyVersion",
@@ -277,7 +273,6 @@ __all__ = [
     "Versioned",
     "VersionState",
     "Windows",
-    "check_execution_client",
     "check_tier_coverage",
     "dump_yaml",
     "embargo",

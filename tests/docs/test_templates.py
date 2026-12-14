@@ -74,10 +74,10 @@ def test_the_memory_per_lane_example_names_both_things_that_set_it() -> None:
     assert "max(4, 1.5 × max baseline peak_mem_gb over runs)" in line
 
 
-def test_the_stage_speed_is_commented_as_unpaced_in_this_version() -> None:
-    line = line_with(template("portfolio.yaml"), "speed:")
-    assert "replays unpaced whatever this says" in line
-    assert "`kanso replay run --speed`" in line
+def test_the_portfolio_template_holds_venue_overrides_and_no_stage() -> None:
+    text = template("portfolio.yaml")
+    assert "stages:" not in text and "limits:" not in text and "speed:" not in text
+    assert "venues:" in text
 
 
 def test_the_venue_costs_example_says_what_a_bar_only_hypothesis_needs() -> None:

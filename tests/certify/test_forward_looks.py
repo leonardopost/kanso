@@ -9,20 +9,19 @@ replay's one look, placed where its first read was taken.
 
 Then who reads: a replay whose range reaches its target's forward window — one look for a
 parity's two paths, recorded as soon as its session is on disk, and none for a replay refused
-before it wrote one — and the one exemption: a parity of a version over days a stage already
-showed it, which excludes the day a version joined a running stage, the days past where the
-catalog served a version's series when its window ran, a window that halted, a `replay run`, a
-card and a day past the stage's.
+before it wrote one — and the one exemption: a parity of a version over days an earlier kanso's
+stage already showed it, which excludes a day before the stage showed it, a window that showed
+nothing, a `replay run`, a card and a day past the stage's.
 
 The workspace is the replay suite's synthetic saw-tooth, whose catalog reaches through March so
-its forward window has data. Reads are written through the real writers — a replay, a parity, a
-stage's deploy — and by `record_read` from reads built here where only the counting is under
-test.
+its forward window has data. Reads are written through the real writers — a replay, a parity —
+and by `record_read` from reads built here: a stage's, which this kanso no longer writes, and
+any other where only the counting is under test.
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -42,25 +41,21 @@ from kanso.certify.looks import (
     reads,
     record_read,
 )
-from kanso.data import catalog, snapshot
-from kanso.data.instruments import resolve_universe
+from kanso.data import catalog
 from kanso.errors import PreconditionError
 from kanso.hyp import add as register
-from kanso.portfolio import deploy
 from kanso.replay import record
 from kanso.state import Event, StateStore
+from kanso.strategy import files as strategy_files
 from kanso.workspace import Workspace
-from tests.portfolio.conftest import deployable
 from tests.replay.conftest import (
     BLOCKING_FILTER,
     CERTIFICATION,
     FORWARD,
     FORWARD_START,
     HYP_ID,
-    INSTRUMENT,
     RAISING,
-    RESEARCH,
-    SPAN,
+    REVERTING,
     bars,
     carded,
     composed,
@@ -69,7 +64,6 @@ from tests.replay.conftest import (
     prepared,
     store,
     write_hypothesis,
-    write_instruments,
     ws,
 )
 from tests.replay.test_run import _reachable
@@ -82,11 +76,7 @@ VERSION = f"{HYP_ID}@1"
 """The demo sleeve's first composed version, as a stage read names it."""
 
 APRIL = (date(2024, 4, 1), date(2024, 4, 30))
-"""A month past the forward window's data: what a stage resumed past its clock replays."""
-
-LAGGING = "LAGG.XNAS"
-SYNCED_TO = date(2024, 3, 20)
-"""Where a sync that lagged the demo's left a second universe: eleven days short of its end."""
+"""A month past the forward window's data, as a later `kanso data sync` grows the catalog."""
 
 
 def registered(ws: Workspace, store: StateStore, hyp_id: str, *parents: str) -> str:
@@ -126,15 +116,17 @@ def april(ws: Workspace) -> None:
     catalog.write(ws, bars(APRIL), ref=dataset(span=APRIL), source="synthetic")
 
 
-def lagging(ws: Workspace, store: StateStore) -> None:
-    """A version beside the demo's whose universe the catalog serves only to `SYNCED_TO`, as a
-    sync that lagged the demo's leaves it, composed and ready for the paper stage."""
-    write_instruments(ws, ids=(INSTRUMENT, LAGGING))
-    resolve_universe(ws, [LAGGING], RESEARCH[0])
-    held = (SPAN[0], SYNCED_TO)
-    catalog.write(ws, bars(held, "LAGG"), ref=dataset(LAGGING, held), source="synthetic")
-    snapshot.freeze(ws)
-    deployable(ws, store, "lagging", doc=document(id="lagging", universe=[LAGGING]))
+def version_of(ws: Workspace, store: StateStore) -> None:
+    """The demo sleeve carded and composed, its version indexed as `strat compose` leaves it."""
+    carded(ws, store, doc=document(id=HYP_ID), strategy=REVERTING)
+    file = composed(ws, store, HYP_ID, sleeve=REVERTING)
+    strategy_files.record(store, HYP_ID, file.latest())
+
+
+def on_stage(store: StateStore, shown: tuple[date, date] | None) -> None:
+    """A read an earlier kanso's paper stage recorded of the demo's version over the forward
+    window through March, which showed the version its own decisions on `shown`."""
+    record_read(store, read(HYP_ID, VERSION, *FORWARD, via=STAGE, shown=shown))
 
 
 def looks_of(store: StateStore, hyp_id: str = HYP_ID) -> list[str]:
@@ -372,10 +364,10 @@ def test_a_read_is_of_the_id_its_session_is_filed_under(
 def test_parity_of_a_version_inside_its_stage_days_is_recorded_exempt_and_is_no_look(
     ws: Workspace, store: StateStore
 ) -> None:
-    """Parity of a version over the days the paper stage showed it reads nothing the stage's
-    own look had not: its read is recorded, exempt, and the count does not move."""
-    deployable(ws, store)
-    deploy(ws, store, "paper")
+    """Parity of a version over the days an earlier kanso's paper stage showed it reads nothing
+    the stage's own look had not: its read is recorded, exempt, and the count does not move."""
+    version_of(ws, store)
+    on_stage(store, FORWARD)
     before = looks_of(store)
 
     found = replay.parity(ws, store, strategy=HYP_ID, version=1)
@@ -390,8 +382,8 @@ def test_parity_reaching_one_day_past_its_stage_days_is_a_look(
 ) -> None:
     """The stage showed the version through 31 March; a parity through 1 April reads a day it
     did not."""
-    deployable(ws, store)
-    deploy(ws, store, "paper")
+    version_of(ws, store)
+    on_stage(store, FORWARD)
     april(ws)
 
     found = replay.parity(ws, store, strategy=HYP_ID, end=APRIL[0])
@@ -400,88 +392,46 @@ def test_parity_reaching_one_day_past_its_stage_days_is_a_look(
     assert looks_of(store) == [VERSION, found.node]
 
 
-def test_parity_over_the_day_a_version_joined_a_running_stage_is_a_look(
+def test_stage_windows_on_adjacent_days_join_and_a_day_before_them_is_a_look(
     ws: Workspace, store: StateStore
 ) -> None:
-    """A version that joined the stage after it resumed past its clock on 31 March was shown
-    only the points after the clock that day: its parity over that day is a look, and from the
-    day after it is exempt. The version already on the stage had that day in its first window,
-    so its two windows join and its parity over both is exempt."""
-    deployable(ws, store)
-    deploy(ws, store, "paper")
+    """Two windows a stage showed the version, the second opening the day after the first
+    closed, are one run of days: a parity over both is exempt, and one from the day before the
+    first is a look."""
+    version_of(ws, store)
     april(ws)
-    deployable(ws, store, "late", doc=document(id="late"))
-    deploy(ws, store, "paper")
+    shown_from = date(2024, 3, 5)
+    on_stage(store, (shown_from, FORWARD[1]))
+    on_stage(store, APRIL)
 
-    (joined,) = reads(store, "late")
-    assert (joined.first, joined.shown) == (FORWARD[1], APRIL)
+    both = replay.parity(ws, store, strategy=HYP_ID, start=shown_from)
+    before_it = replay.parity(ws, store, strategy=HYP_ID, start=shown_from - timedelta(days=1))
 
-    over_the_day = replay.parity(ws, store, strategy="late", start=FORWARD[1])
-    after_it = replay.parity(ws, store, strategy="late", start=APRIL[0])
-    both = replay.parity(ws, store, strategy=HYP_ID)
-
-    assert the_read(store, over_the_day.node).exempt is None
-    assert the_read(store, after_it.node).exempt == EXEMPT_STAGE
-    assert the_read(store, both.node).first == FORWARD_START
     assert the_read(store, both.node).exempt == EXEMPT_STAGE
-    assert looks_of(store, "late") == ["late@1", over_the_day.node]
-    assert looks_of(store) == [VERSION]
+    assert the_read(store, before_it.node).exempt is None
+    assert looks_of(store) == [VERSION, before_it.node]
 
 
-def test_parity_over_days_a_lagging_series_was_synced_into_after_the_stage_passed_is_a_look(
+def test_parity_over_a_window_that_showed_nothing_is_a_look(
     ws: Workspace, store: StateStore
 ) -> None:
-    """The window closes on 31 March, where the demo's data ends, but the version beside it was
-    served only to the 20th: it was shown its decisions to the 20th and no further. Once a sync
-    fills the 21st to the 31st, the next window releases nothing at or before the stage's clock,
-    so the stage never shows them, and a parity over them is a look; one to the 20th is not."""
-    deployable(ws, store)
-    lagging(ws, store)
-    deploy(ws, store, "paper")
-
-    (behind,) = reads(store, "lagging")
-    assert (behind.first, behind.last) == FORWARD, "the window read every day it was marked"
-    assert behind.shown == (FORWARD_START, SYNCED_TO)
-    assert [found.shown for found in reads(store, HYP_ID)] == [FORWARD]
-
-    synced = (date(2024, 3, 21), FORWARD[1])
-    catalog.write(ws, bars(synced, "LAGG"), ref=dataset(LAGGING, synced), source="synthetic")
-    deploy(ws, store, "paper")
-
-    assert [found.shown for found in reads(store, "lagging")] == [behind.shown, None]
-    caught_up = replay.parity(ws, store, strategy="lagging", end=FORWARD[1])
-    shown = replay.parity(ws, store, strategy="lagging", end=SYNCED_TO)
-
-    assert the_read(store, caught_up.node).exempt is None
-    assert the_read(store, shown.node).exempt == EXEMPT_STAGE
-    assert looks_of(store, "lagging") == ["lagging@1", caught_up.node]
-
-
-def test_parity_over_a_window_that_halted_is_a_look(ws: Workspace, store: StateStore) -> None:
     """A window that halted stopped releasing the version's decisions at the halt, so it showed
     none of its days, though the window is the version's look: a parity over them is another."""
-    deployable(ws, store, "boomer", sleeve=RAISING, doc=document(id="boomer"))
-    made = deploy(ws, store, "paper")
-    assert made.halted is not None
+    version_of(ws, store)
+    on_stage(store, None)
 
-    (halted,) = reads(store, "boomer")
-    assert halted.shown is None
-    assert looks_of(store, "boomer") == ["boomer@1"]
+    found = replay.parity(ws, store, strategy=HYP_ID)
 
-    with pytest.raises(RuntimeError, match="the replay asked for the impossible"):
-        replay.parity(ws, store, strategy="boomer")
-
-    (node,) = [session for session in replay.sessions(ws) if session.mode == replay.NODE]
-    assert the_read(store, node.session_id).exempt is None
-    assert looks_of(store, "boomer") == ["boomer@1", node.session_id]
+    assert the_read(store, found.node).exempt is None
+    assert looks_of(store) == [VERSION, found.node]
 
 
 def test_a_replay_run_of_a_version_over_its_stage_days_is_a_look(
     ws: Workspace, store: StateStore
 ) -> None:
     """The exemption is parity's alone: a `replay run` over the same days is a look."""
-    deployable(ws, store)
-    deploy(ws, store, "paper")
+    version_of(ws, store)
+    on_stage(store, FORWARD)
 
     session = replay.run(ws, store, strategy=HYP_ID)
 
@@ -492,9 +442,9 @@ def test_a_replay_run_of_a_version_over_its_stage_days_is_a_look(
 def test_parity_of_a_card_is_a_look_whatever_version_shares_its_bytes(
     ws: Workspace, store: StateStore
 ) -> None:
-    """The deployed version's sleeve is the card's bytes, and a stage runs versions, not cards."""
-    deployable(ws, store)
-    deploy(ws, store, "paper")
+    """The staged version's sleeve is the card's bytes, and a stage ran versions, not cards."""
+    version_of(ws, store)
+    on_stage(store, FORWARD)
 
     found = replay.parity(ws, store, hyp=HYP_ID)
 
@@ -729,11 +679,10 @@ def test_a_pinned_file_s_forward_start_is_read_as_the_schema_reads_it(
 # --- what the counter can reach -----------------------------------------------
 
 
-def test_the_look_counter_reaches_neither_the_stage_record_nor_replay() -> None:
-    """The research loop reaches the counter through the planner, and the stage's record
-    reaches replay, so the counter reads its own events and imports neither: a guard, which
-    holds before the forward reads were counted as after."""
+def test_the_look_counter_does_not_reach_replay() -> None:
+    """The research loop reaches the counter through the planner, so the counter reads its own
+    events and imports no replay: a guard, which holds before the forward reads were counted as
+    after."""
     reachable = _reachable(looks_module.__name__)
 
-    assert "kanso.portfolio.records" not in reachable
     assert not any(name.startswith("kanso.replay") for name in reachable)

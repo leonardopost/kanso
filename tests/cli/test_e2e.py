@@ -1,23 +1,16 @@
 """The whole life of a hypothesis, in the commands an operator types, on synthetic data.
 
 One test, one workspace, one sequence, and nothing mocked but the model: a thesis is
-classified as a sleeve, researched, certified, composed by nothing but the certificate
-passing, and deployed to paper by the operator. Nothing in this kanso marks a paper version
-`promotable` — the monitor that did is gone — so the version is marked as an earlier kanso's
-monitor marked it, and is then refused the live stage without a name, promoted with one, and
-demoted by the operator once the live stage has caught up on a month of data it had not seen.
-A filter is then attached to that same sleeve and certified, which gives the host a second
-version on paper.
-
-**The month is loaded as data, not stubbed.** A second synthetic dataset, differently seeded
-and with a downward drift, is loaded for the days after the ones the first one covered, and
-the live stage catches up on it the next time it is deployed.
+classified as a sleeve, researched, certified, and composed by nothing but the certificate
+passing. A filter is then attached to that same sleeve and certified, which gives the host a
+second version, and the operator retires the first. kanso deploys nothing, so the life ends at
+a recorded version: what is done with it beyond that is the operator's.
 
 The filter carries a price ceiling as a parameter, and on this series the sleeve's weakest
 entries are the ones it takes above the long-run level, so the filter's marginal edge over
 its host is positive and its certification passes. That is a property of the fixture rather
-than a discovery about markets: what the leg proves is the attachment, the composition onto
-the host and the second version reaching the stage.
+than a discovery about markets: what the leg proves is the attachment and the composition
+onto the host.
 """
 
 from __future__ import annotations
@@ -28,9 +21,6 @@ from typing import Any
 from typer.testing import CliRunner
 
 from kanso.errors import Exit
-from kanso.portfolio import set_state
-from kanso.state import StateStore
-from kanso.workspace import find
 from tests.params import pairs
 
 from . import mocked
@@ -40,13 +30,10 @@ from .conftest import (
     HYP_ID,
     at,
     payload,
-    reconfigure,
     write_hypothesis,
-    write_spec,
 )
 
 FILTER_ID = "demo_filter"
-OPERATOR = "Ada Lovelace"
 
 CEILING = '''from kanso.nautilus.strategy import Decision, KansoModifier, KansoModifierConfig
 
@@ -85,17 +72,6 @@ FILTER_CLASSIFICATION: dict[str, Any] = {
     "rationale": "A conditioning rule on an existing sleeve's entries: a filter.",
 }
 
-DRIFT: dict[str, Any] = {
-    "seed": 99,
-    "model": "gbm",
-    "mu_bps": -8,
-    "sigma_bps": 40,
-    "start": "2024-07-01",
-    "end": "2024-07-31",
-}
-"""A month the sleeve was never measured on: a different seed, and a downward drift a
-strategy that only ever buys dips cannot survive."""
-
 
 def ok(runner: CliRunner, root: Path, *args: object) -> dict[str, Any]:
     """Run one command with `--json`, insisting it succeeded, and return its object."""
@@ -109,13 +85,7 @@ def state_of(runner: CliRunner, root: Path, strategy: str, version: int) -> str:
     return str(ok(runner, root, "strat", "show", f"{strategy}@{version}")["state"])
 
 
-def stage_of(runner: CliRunner, root: Path, name: str) -> dict[str, Any]:
-    """One stage of `portfolio show`."""
-    stages = ok(runner, root, "portfolio", "show")["stages"]
-    return next(one for one in stages if one["stage"] == name)
-
-
-def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
+def test_a_hypothesis_travels_from_a_draft_to_a_retired_version(
     runner: CliRunner, loaded: Path
 ) -> None:
     root = loaded
@@ -143,46 +113,9 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert certificate["strategy_sha"] == researched["best_sha"]
     assert ok(runner, root, "hyp", "show", HYP_ID)["status"] == "certified"
 
-    # -- composed without being asked, and deployed to paper by the operator --------
+    # -- composed without being asked -----------------------------------------------
     assert state_of(runner, root, HYP_ID, 1) == "composed"
-    ok(runner, root, "portfolio", "deploy", "--stage", "paper")
-    assert state_of(runner, root, HYP_ID, 1) == "paper"
-    paper = stage_of(runner, root, "paper")
-    assert [one["strategy"] for one in paper["strategies"]] == [HYP_ID]
-    assert paper["strategies"][0]["capital"] == 40_000, "the per-strategy limit, of the stage"
-    assert paper["live"] is True
-
-    # -- marked promotable, as an earlier kanso's monitor marked one ---------------
-    with StateStore(root / "state.db") as store:
-        set_state(find(root), store, HYP_ID, 1, "promotable")
-    assert state_of(runner, root, HYP_ID, 1) == "promotable"
-    assert ok(runner, root, "inbox")["entries"] == [], "nothing in this kanso escalates it"
-
-    # -- the live stage refuses a version nobody named -----------------------------
-    reconfigure(root, "live", capital=100_000)
-    refused = at(runner, root, "promote", HYP_ID, "--live", "--json")
-    assert refused.exit_code == Exit.APPROVAL
-    assert state_of(runner, root, HYP_ID, 1) == "promotable", "nothing moved"
-
-    # -- and takes it under a named operator's approval ----------------------------
-    promoted = ok(runner, root, "promote", HYP_ID, "--live", "--as", OPERATOR)
-    assert promoted["operator"] == OPERATOR
-    assert state_of(runner, root, HYP_ID, 1) == "live"
-    assert [one["strategy"] for one in stage_of(runner, root, "live")["strategies"]] == [HYP_ID]
-    assert stage_of(runner, root, "paper")["strategies"] == []
-
-    # -- a month arrives as data, the live stage catches up, and the operator demotes
-    spec = write_spec(root, name="drift.yaml", **DRIFT)
-    loaded_drift = ok(runner, root, "data", "load", "--loader", "synthetic", "--spec", spec)
-    assert loaded_drift["datasets"][0]["span"] == ["2024-07-01", "2024-07-31"]
-    caught_up = ok(runner, root, "portfolio", "deploy", "--stage", "live")
-    assert caught_up["session"], "the live node replayed the days it had not seen"
-
-    ok(runner, root, "demote", HYP_ID)
-    assert state_of(runner, root, HYP_ID, 1) == "paper", "a demoted version returns to paper"
-    assert stage_of(runner, root, "live")["strategies"] == []
-    kinds = [entry["kind"] for entry in ok(runner, root, "inbox")["entries"]]
-    assert kinds == [], "a demotion by hand escalates only past a halted stage"
+    assert ok(runner, root, "inbox")["entries"] == [], "a composition escalates nothing"
 
     # -- a filter attached to that sleeve gives the host a second version ----------
     filter_path = write_hypothesis(root, CEILING, base=FILTER_DRAFT)
@@ -206,8 +139,10 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert [ref["hyp_id"] for ref in versions[1]["attached"]] == [FILTER_ID]
     assert versions[1]["sleeve"]["hyp_id"] == HYP_ID
     assert state_of(runner, root, HYP_ID, 2) == "composed"
-    ok(runner, root, "portfolio", "deploy", "--stage", "paper")
-    assert state_of(runner, root, HYP_ID, 2) == "paper"
-    assert state_of(runner, root, HYP_ID, 1) == "retired", "a stage holds one version"
-    assert [one["strategy"] for one in stage_of(runner, root, "paper")["strategies"]] == [HYP_ID]
-    assert stage_of(runner, root, "paper")["strategies"][0]["version"] == 2
+    assert state_of(runner, root, HYP_ID, 1) == "composed", "a new version retires nothing"
+
+    # -- the operator retires the first --------------------------------------------
+    retired = ok(runner, root, "strat", "retire", f"{HYP_ID}@1")
+    assert (retired["version"], retired["was"], retired["state"]) == (1, "composed", "retired")
+    assert state_of(runner, root, HYP_ID, 1) == "retired"
+    assert state_of(runner, root, HYP_ID, 2) == "composed"

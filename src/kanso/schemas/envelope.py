@@ -37,6 +37,8 @@ class Plan(KansoModel):
     """How many lanes the machine can run, and what is held back from them."""
 
     live_colocated: bool
+    """Whether a live stage ran on this machine; always false, since this kanso runs none."""
+
     reserved_cores: int = Field(ge=0)
     reserved_mem_gb: float = Field(ge=0)
     cores_per_lane: int = Field(ge=1)

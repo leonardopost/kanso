@@ -68,23 +68,6 @@ def test_the_doctor_row_names_every_check_doctor_runs() -> None:
         assert f"`{name}`" in row, name
 
 
-def test_the_deploy_refusal_counts_the_cli_page_states_are_the_refusals_it_lists() -> None:
-    """The page once said eleven above twelve refusals; the counts it states must hold. The
-    refusals with exit 2 are listed one to a clause, and one clause refuses two things, an
-    `account` type or a `currency` that differ, which opens the ones that name both
-    versions."""
-    text = prose(page("cli.md"))
-    stated = re.search(r"\*\*`deploy` refuses (\w+) things with exit 2\*\*", text)
-    last = re.search(r"Each of the last (\w+) names both versions", text)
-    every = re.search(r"All (\w+) are refused before the stage is written", text)
-    assert stated is not None and last is not None and every is not None
-    clauses = text.split("With exit 2:", 1)[1].split("Each of the last", 1)[0].split(";")
-    pairs = [n for n, clause in enumerate(clauses) if " or in `currency`" in clause]
-    assert len(pairs) == 1
-    assert spelled(stated.group(1)) == len(clauses) + 1
-    assert spelled(last.group(1)) == spelled(every.group(1)) == len(clauses) - pairs[0] + 1
-
-
 def test_the_pages_state_how_often_a_lane_explores_as_the_template_ships_it() -> None:
     """An operator learns from these two pages that a lane writes drafts unasked, and how
     often; a page still saying never would hide a model call from every workspace whose
@@ -429,12 +412,6 @@ def test_the_workspace_page_names_every_field_a_re_pin_clears_the_best_on() -> N
     listed = text[start : text.index(" clears it ", start)]
     for name in scope_names():
         assert name in listed, name
-
-
-def test_the_cli_page_says_a_stage_speed_paces_nothing_in_this_version() -> None:
-    text = prose(page("cli.md"))
-    assert "a stage's `speed` paces nothing yet" in text
-    assert "the catch-up itself runs unpaced" in text
 
 
 def test_the_pages_say_a_stall_certifies_only_a_best_whose_research_gates_pass() -> None:
@@ -1099,32 +1076,18 @@ def test_the_pages_say_nothing_sent_in_a_stopped_week_takes_the_sleeve_past_flat
     )
 
 
-def test_the_pages_say_a_stage_restart_resumes_the_week() -> None:
-    """A stage restart reads the week the strategy's newest window left open and resumes it
-    (`tests/portfolio/test_stage_run.py`): the workspace page and the Stages section say so, and
-    no page still says a window opens with no stopped week or is seeded with nothing."""
+def test_the_pages_say_a_period_target_s_week_is_a_run_s_own() -> None:
+    """kanso runs no stage, so no window restarts and no week carries across one: the pages
+    say a card, a certificate and a replay each record their weeks, and no longer describe a
+    stage restart resuming one."""
     workspace = prose(page("workspace.md"))
-    stages = prose(section(page("concepts.md"), "Stages"))
-    assert "the week carries across the restart" in workspace
-    assert "one that had made 600 of a 1,000 bp target stops at 400 more" in workspace
-    assert "A week that had stopped stays stopped" in workspace
-    assert "seeded on a restart with the week its strategy's newest window on that stage" in stages
-    assert "a new version that replaces one on the stage" in workspace
-    assert "resumes it when it resumes trading inside that week" in workspace
-    assert "an entry sent from `on_start` among them" in workspace
-    assert "an order sent from `on_start` is held to it too" in stages
-    assert "resumes it when its own first point falls in" not in workspace
-    assert "resumes when its first point falls in it" not in stages
-    assert "does not carry to the other at a promotion or a demotion" in workspace
-    assert "The week keeps its bounds as it keeps its threshold" in workspace
-    assert "with another `opens` leaves a week struck under the old reading in force" in workspace
-    assert "the new reading's week holds the stop, whichever way the reading moved" in workspace
-    assert "so the `stops` line counts two weeks over the span they share" in workspace
-    assert "falls later in the week than the old" not in workspace
-    assert "a week the target had stopped stays stopped" in stages
-    for text in (workspace, stages):
-        assert "opens flat at the capital with no stopped week" not in text
-        assert "seeded with nothing" not in text
+    concepts = prose(page("concepts.md"))
+    assert "certificate and a replay, and each records what it did as `period_stops`" in workspace
+    assert "## Stages" not in page("concepts.md")
+    for text in (workspace, concepts):
+        assert "the week carries across the restart" not in text
+        assert "seeded on a restart with the week" not in text
+        assert "at a promotion or a demotion" not in text
 
 
 def test_the_pages_say_the_fill_path_replays_the_runner_s_splits_and_holdings() -> None:
@@ -1211,11 +1174,10 @@ def test_the_pages_say_a_record_kept_for_a_split_alone_keeps_no_point() -> None:
 
 def test_the_restart_seed_is_said_as_it_is_read() -> None:
     """The seed is the week the newest window that had one open left (`records.target_seed`),
-    a newer idle window passed over (`tests/portfolio/test_records.py`), where several
-    docstrings once said the strategy's last window; and a week a halt ended marks each name at
-    the last price the sleeve was handed of it, a fill struck after that price included
-    (`tests/portfolio/test_stage_run.py`), where `_target_record` once said a fill handed no
-    price after was marked at its own."""
+    a newer idle window passed over, where several docstrings once said the strategy's last
+    window; and a week a halt ended marks each name at the last price the sleeve was handed of
+    it, a fill struck after that price included, where `_target_record` once said a fill handed
+    no price after was marked at its own."""
     from kanso.criteria import integrity
     from kanso.nautilus import backtest, cross_section, node, strategy
 
@@ -1308,9 +1270,8 @@ def test_the_pages_name_every_step_that_runs_older_stored_bytes_unscanned() -> N
     assert (
         "Every other step runs them as they were stored: certification (`kanso cert run`), "
         "composition (`kanso strat compose`, and the one that follows a passing certificate), "
-        "the measurement a deploy, a promotion or a demotion makes again of a version at another "
-        "share, a replay, a stage, and the research of a construct attached to a version, which "
-        "runs the host's bytes beside its own"
+        "a replay, and the research of a construct attached to a version, which runs the host's "
+        "bytes beside its own"
     ) in concepts
     assert (
         "or in a class before `KansoStrategy` in its method resolution order, such as a mixin "
@@ -1432,13 +1393,11 @@ def test_the_workspace_page_says_which_refuses_a_config_s_own_bar_size_and_where
     assert f"and begin from that file with {begun}" in text
     assert begun.replace("ID", "demo_mr") in (refused.value.remedy or "")
     assert (
-        "where `strat compose` writes a version's manifest; where `portfolio deploy` loads a "
-        "manifest an earlier kanso wrote; where such a version is replayed, on either path, "
-        "or its expectation struck again at another capital; and where a construct attached to "
-        "such a version is carded, certified or replayed, since the sleeve under it is that "
-        "version's — those four naming the generated module, with the remedy to research from "
-        "the file of the hypothesis the version was certified from, the host's under a "
-        "construct" in text
+        "where `strat compose` writes a version's manifest; where such a version is replayed, "
+        "on either path; and where a construct attached to such a version is carded, certified "
+        "or replayed, since the sleeve under it is that version's — those naming the generated "
+        "module, with the remedy to research from the file of the hypothesis the version was "
+        "certified from, the host's under a construct" in text
     )
     assert "with the line and the remedy to rename the field; it reads no other class" in text
 
@@ -1493,8 +1452,11 @@ def test_the_research_template_says_an_exit_can_return_none_while_exits_are_work
     assert "Under a latency a cancel is not instant" in text
 
 
-def test_the_workspace_page_says_a_stage_speed_paces_nothing_in_this_version() -> None:
-    assert "it paces nothing" in prose(section(page("workspace.md"), "`portfolio.yaml`"))
+def test_the_workspace_page_says_a_portfolio_s_stages_and_limits_are_read_and_ignored() -> None:
+    text = prose(section(page("workspace.md"), "`portfolio.yaml`"))
+    assert "kanso writes the file once, at `init`, and never again" in text
+    assert "They are read and ignored: this kanso deploys nothing" in text
+    assert "Any other top-level key is refused (exit 3)" in text
 
 
 def test_the_wait_the_workspace_page_states_is_the_one_the_client_waits() -> None:
@@ -1557,11 +1519,13 @@ def test_the_pages_say_kanso_runs_no_monitor_and_judges_no_deployed_version() ->
     concepts, cli, workspace = page("concepts.md"), page("cli.md"), page("workspace.md")
     assert "## Monitoring" not in cli
     assert "`kanso monitor run`" not in cli and "`monitor run`" not in concepts
-    promotion = prose(section(concepts, "Promotion and demotion"))
-    assert "Nothing in this kanso judges a deployed version: it runs no monitor" in promotion
-    assert "no version is marked `promotable`, none is demoted on a verdict" in promotion
-    assert "the gross and net limits in `portfolio.yaml` are enforced by nothing" in promotion
-    assert "**Demotion is the operator's.**" in promotion
+    deployment = prose(section(concepts, "Deployment"))
+    assert "**kanso deploys nothing.**" in deployment
+    assert "nothing in kanso judges a version once it is composed" in deployment
+    assert "the `stages` and `limits` an earlier kanso wrote beside it are read and ignored" in (
+        deployment
+    )
+    assert "## Promotion and demotion" not in concepts
     assert "A `[monitor]` table an earlier kanso rendered is still read" in prose(workspace)
     certification = prose(section(concepts, "Certification, the plan and the certificate"))
     for name in (CONTRIBUTION_BAND, EDGE_BAND, SHARPE_BAND):
@@ -2449,14 +2413,13 @@ def test_the_pages_say_how_forward_looks_are_counted_and_that_they_move_no_bar()
     assert "Looks across lineages are not counted." in concepts
     for anchor in (
         "a replay that reads any day on or after its target's `windows.forward.start` is a look",
-        "`kanso replay parity` of a version inside the days a stage already ran it over is no look",
-        "A version is one look however many windows its stages close and however many passes "
-        "judge it",
+        "`kanso replay parity` of a version inside the days an earlier kanso's stage already ran "
+        "it over is no look",
+        "A version is one look however many windows its stages closed and however many passes "
+        "judged it",
         "Stage windows realised and replays made before this release recorded no read and are "
         "not counted",
-        "but one that joined a stage already running was never shown that day's earlier part, "
-        "and a parity of it over that day is a look",
-        "it exempts none of its days until a later window that did not halt covers them",
+        "The days a stage showed a version are the days each of its reads recorded as `shown`",
         "Nor are screens, reads across windows",
         "replays of a certification window, and the passes within one version",
         "forward look 1 of 1 at demo_mr's forward window from 2025-06-02 · by demo_mr",
@@ -2509,14 +2472,10 @@ def test_the_pages_say_a_stage_showed_a_version_only_as_far_as_its_series_were_s
     catalog served them, and no later window shows it the rest, so a parity past that day is a
     look."""
     concepts = prose(page("concepts.md"))
-    for anchor in (
-        "The days a stage showed a version are its windows' days, less three kinds.",
-        "a universe whose sync lagged its stage-mates', a pair's leg or a quote series behind its "
-        "bars",
-        "its days end on the last day the catalog served every series it reads when the window "
-        "ran, and a parity past it, once a sync has filled those days, is a look",
-    ):
-        assert anchor in concepts, anchor
+    assert (
+        "the days past the last on which the catalog served every series the version reads when "
+        "the window ran, and every day of a window that halted" in concepts
+    )
     assert "less two kinds" not in concepts
     assert (
         "less the days past the last on which the catalog served every series the version reads "

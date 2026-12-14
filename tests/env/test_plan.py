@@ -62,15 +62,12 @@ def test_a_host_smaller_than_the_reservation_still_gets_one_lane() -> None:
     assert plan_for(detected(1, 2)).lanes == 1
 
 
-def test_colocating_the_live_stage_reserves_more() -> None:
+def test_the_plan_reserves_one_core_and_four_gb_and_runs_no_stage_beside_research() -> None:
     alone = plan_for(detected(16, 16))
-    colocated = plan_for(detected(16, 16), live_colocated=True)
     assert (alone.reserved_cores, alone.reserved_mem_gb) == (1, 4)
-    assert (colocated.reserved_cores, colocated.reserved_mem_gb) == (2, 8)
-    # min((16 - 1) // 2, (16 - 4) // 4) = min(7, 3) against min(7, (16 - 8) // 4) = min(7, 2)
+    # min((16 - 1) // 2, (16 - 4) // 4) = min(7, 3)
     assert alone.lanes == 3
-    assert colocated.lanes == 2
-    assert colocated.live_colocated is True
+    assert alone.live_colocated is False
 
 
 def test_a_measured_baseline_peak_widens_each_lane() -> None:
@@ -166,10 +163,10 @@ def test_overrides_replace_every_default() -> None:
     assert plan.lanes == 7
 
 
-def test_overrides_apply_to_a_colocated_host_too() -> None:
-    plan = plan_for(detected(32, 64), live_colocated=True, reserved_cores=0)
+def test_one_override_leaves_the_other_reservation_at_its_default() -> None:
+    plan = plan_for(detected(32, 64), reserved_cores=0)
     assert plan.reserved_cores == 0
-    assert plan.reserved_mem_gb == 8
+    assert plan.reserved_mem_gb == 4
 
 
 @pytest.mark.parametrize("cores_per_lane", [0, -1])
@@ -188,7 +185,6 @@ def test_a_negative_reservation_is_clamped_to_zero() -> None:
 @given(
     cores_total=st.integers(min_value=1, max_value=1024),
     mem_gb=st.integers(min_value=1, max_value=4096),
-    live_colocated=st.booleans(),
     reserved_cores=st.one_of(st.none(), st.integers(min_value=-4, max_value=64)),
     reserved_mem_gb=st.one_of(st.none(), st.integers(min_value=-4, max_value=256)),
     cores_per_lane=st.one_of(st.none(), st.integers(min_value=-4, max_value=64)),
@@ -200,7 +196,6 @@ def test_a_negative_reservation_is_clamped_to_zero() -> None:
 def test_every_plan_is_usable(
     cores_total: int,
     mem_gb: int,
-    live_colocated: bool,
     reserved_cores: int | None,
     reserved_mem_gb: int | None,
     cores_per_lane: int | None,
@@ -209,7 +204,6 @@ def test_every_plan_is_usable(
 ) -> None:
     plan = plan_for(
         detected(cores_total, mem_gb),
-        live_colocated=live_colocated,
         reserved_cores=reserved_cores,
         reserved_mem_gb=reserved_mem_gb,
         cores_per_lane=cores_per_lane,
@@ -225,7 +219,7 @@ def test_every_plan_is_usable(
     assert plan.mem_per_lane_gb >= floor
     assert plan.reserved_cores >= 0
     assert plan.reserved_mem_gb >= 0
-    assert plan.live_colocated is live_colocated
+    assert plan.live_colocated is False
 
 
 @given(

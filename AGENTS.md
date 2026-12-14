@@ -60,8 +60,8 @@ print or a bar's close inside the quote, or with no quote before it, pays both �
 fill that rested on the book under a venue model that states a maker's schedule, `maker_bps`
 of its notional and `maker_per_share` on each share alone —
 plus, on a sale, the sell-side fees the model states, maker or taker —
-are deducted per fill in `nautilus/backtest.py` and nowhere else. One application means one number: a card, a certification gate, a composition
-expectation and a realised paper objective all read the same arithmetic, and a cost model
+are deducted per fill in `nautilus/backtest.py` and nowhere else. One application means one number: a card, a certification gate and a composition
+expectation all read the same arithmetic, and a cost model
 can be re-applied to recorded fills without re-running anything. The per-fill arithmetic
 lives in `nautilus/costs.py`, and the harness calls it to keep its balance equal to the
 equity the runner strikes; the reserve it sizes with is a separate and deliberately larger
@@ -88,14 +88,13 @@ package. A proposal that names another file, does not apply, changes nothing, or
 already carded under the same pins is a wrong answer that takes the retry ladder; it never
 becomes a card.
 
-**Real capital moves only on a named, recorded approval.** `promote --live --as NAME` is the
-only path, `--as` has no default and no environment fallback, and the approval is recorded
-against the exact version before anything moves. Nothing marks a version promotable and
-nothing demotes one by itself; this move above all is never automatic, and no convenience is
-worth making it so.
+**kanso deploys nothing.** A composed version is where kanso stops: no command puts a
+version on a stage, promotes it onto real capital or demotes it, and no extension kind adds
+an execution client. Never add a path that moves capital; the approvals table an earlier
+kanso wrote stays in the store, read by nothing.
 
-**One strategy class, one data model, one evaluation path.** Backtest, replay, paper and
-live run the same generated implementation, and a version pins the engine version it was
+**One strategy class, one data model, one evaluation path.** Backtest and replay run the
+same generated implementation, and a version pins the engine version it was
 certified under. `kanso replay parity` compares the two code paths element by element and
 exists to be run at a tolerance of zero.
 
@@ -203,7 +202,7 @@ the fixtures.
   NautilusTrader facts it relies on with the engine version. They never point at a document
   outside this repository.
 - `from __future__ import annotations` everywhere. No `print()` outside `cli/`. Raise
-  `kanso.errors.{PreconditionError, ValidationError, ApprovalError}` — each carries the
+  `kanso.errors.{PreconditionError, ValidationError}` — each carries the
   message and, wherever there is one to give, a remedy that is a command the reader can run.
 - A new state table ships as a new file in `src/kanso/state/migrations/`, never as an edit
   to an existing one. The package's schema version follows from the newest migration file;
@@ -274,7 +273,7 @@ happens to run at.
 | `hyp/`, `research/` | registration, the loop, the driver, the daemon, alignment |
 | `screen/` | screens: the measure library, the measurements, the data a screen needs |
 | `certify/`, `strategy/` | the planner, certificates, composition and versions |
-| `portfolio/`, `replay/` | stages, deployment, promotion, the two code paths |
+| `replay/` | the two code paths |
 | `models/` | the register, the router, the two wire protocols and the mock |
 | `inbox/` | the escalation kinds and the append-only file |
 | `skills/`, `templates/` | what ships into an operator's workspace |

@@ -17,13 +17,11 @@ presence of its credentials, never by installation, so a workspace with every br
 variable unset discovers exactly the same adapters and simply finds none of them
 configured. The engine-facing pieces — the execution client, the live data client, the
 tradability overlay — are reached through methods that import their module when called,
-so listing what a workspace can deploy to builds nothing and needs nothing.
+so listing what a broker offers builds nothing and needs nothing.
 
 **What an adapter declares here is what the core is allowed to know.** Two facts per
-execution client: how its capital is funded and which clock it runs on. Those are what
-forbid real money off the live stage and a historical replay feeding a broker that fills
-against current prices, and they are declarations rather than behaviour precisely so the
-refusals can be made before anything connects.
+execution client: how its capital is funded and which clock it runs on. kanso deploys
+nothing, so no command builds one of these clients or reads those two facts to refuse one.
 
 **What a broker's package relies on in the engine is re-checked like the core's.** A
 broker package binds to the engine's own adapter for that broker — its enums, its hosts,
@@ -141,14 +139,6 @@ class BrokerAdapter(Protocol):
         """The account's own terms against the declaration and the operator's `venues`
         entries, or `None` when this broker reads nothing of its account. Asked only by
         `kanso doctor --check-adapters`; with no credential resolved it sends nothing."""
-        ...
-
-    def requests_per_minute(self, ws: Workspace) -> int | None:
-        """The most requests a minute one of this broker's execution clients sends in this
-        workspace — the throttle every request waits on, an order's, a modify's and a
-        cancel's among them — or `None` when kanso holds its clients to no quota it reads.
-        `kanso doctor` sets it against what the sleeves on a stage may send between them
-        (`costs.orders_per_minute`); it reads configuration and sends nothing."""
         ...
 
 

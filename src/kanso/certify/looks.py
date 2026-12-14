@@ -58,17 +58,17 @@ by a paper or live stage (`STAGE`) or a replay (`REPLAY`) — what it was of —
 start it was judged against, and the forward days it read, from the later of its range's start
 and that forward start through its range's end. A stage read also records `shown`, the days on
 which the stage released the version's own decisions, which is what a read is exempted by; a
-read recorded `exempt` counts nothing. A paper or live stage records one read per version per
-window it closes (`kanso.portfolio.deploy`), of `S@V`, judged against the forward start of its
-sleeve's registered pin: every stage window reaches it, and its read is on record before the
-window's realised result is. A replay whose range reaches its target's forward window records
-one read of its node session (`kanso.replay.run`) — a parity one for both its paths — charged
-to the target's hypothesis, and a second, of the same session, to its host sleeve's where the
-target is an attached construct's card run on its host version; a parity of a version `S@V`
-whose forward days lie wholly inside the days the stages showed that version (`ran_on_stage`)
-is recorded `exempt`, since the stage's own look read and showed them. The looks are struck
-from the reads each time they are asked for (`forward_looks`) and nothing else about a look is
-stored:
+read recorded `exempt` counts nothing. A paper or live stage of an earlier kanso recorded one
+read per version per window it closed, of `S@V`, judged against the forward start of its
+sleeve's registered pin: every stage window reached it, and its read was on record before the
+window's realised result was; this kanso runs no stage and records none. A replay whose range
+reaches its target's forward window records one read of its node session (`kanso.replay.run`) —
+a parity one for both its paths — charged to the target's hypothesis, and a second, of the same
+session, to its host sleeve's where the target is an attached construct's card run on its host
+version; a parity of a version `S@V` whose forward days lie wholly inside the days the stages
+showed that version (`ran_on_stage`) is recorded `exempt`, since the stage's own look read and
+showed them. The looks are struck from the reads each time they are asked for (`forward_looks`)
+and nothing else about a look is stored:
 
 * the lineage is `kanso.research.records.lineage` as it stands when counted, the one the
   certification looks are counted over, so a re-pin that drops a `derived_from` link splits

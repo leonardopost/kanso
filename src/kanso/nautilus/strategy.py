@@ -1287,7 +1287,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         the epoch. It has no setter: `strategy_integrity` refuses a `strategy.py` that binds
         it. Of a card's or a version's stored bytes, only those a research run begins from are
         scanned again, so of those made before the name was the base's, run by any other step —
-        certification, composition, a deploy's measurement, a replay, a stage — one that binds
+        certification, composition, a replay — one that binds
         `session` ahead of this one in its method resolution order (in the sleeve's own class
         body, or in a mixin listed before `KansoStrategy`) keeps its own, which shadows this
         one, and one that assigns `self.session` with no such binding raises at the
@@ -1614,7 +1614,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
     def _target_resume(self) -> None:
         """Open the week a stage restart resumes in, before the author's `on_start`, as the
         strategy's newest window on the stage that had a week open left it
-        (`kanso.portfolio.records.target_seed`).
+        (`RunRequest.target_seed`).
 
         The runner hands the week only when the restart resumes trading inside it — the instant
         after the stage's clock falls in it (`kanso.nautilus.backtest.RunRequest.resumed`) — so

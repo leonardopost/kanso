@@ -111,8 +111,8 @@ class OkxBroker:
     """The registry's entry point for this broker: identity, declarations, credentials.
 
     A credential is resolved at the moment of use and none is returned: `credential_origins`
-    says where a variable resolved from and never what it holds, which is what `doctor` and
-    `portfolio clients` print.
+    says where a variable resolved from and never what it holds, which is what `doctor`
+    prints.
     """
 
     id: str = ID
@@ -145,12 +145,6 @@ class OkxBroker:
         """The real account's fee tier, account mode and position mode against the
         declaration and the workspace's `venues.OKX` entry (`account.py`)."""
         return account.check(ws, overrides.get(VENUE))
-
-    def requests_per_minute(self, ws: Workspace) -> int | None:
-        """None: `rate_per_second` meters kanso's own public requests and nothing the
-        engine sends, and the engine's own client meters itself on buckets kanso does not
-        read (`config.py`)."""
-        return None
 
 
 BROKER: Final = OkxBroker()
