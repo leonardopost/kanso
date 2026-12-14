@@ -18,6 +18,34 @@ from kanso.replay.record import Intent
 from .conftest import HYP_ID, at, payload
 
 
+def on_stage(root: Path) -> None:
+    """The read an earlier kanso's paper stage recorded of the composed version over the
+    forward window the catalog holds, showing the version its own decisions every day of it."""
+    from datetime import date
+
+    from kanso.certify.looks import STAGE, ForwardRead, record_read
+    from kanso.state import StateStore
+    from kanso.workspace import find
+
+    days = (date(2024, 6, 3), date(2024, 6, 28))
+    with StateStore(find(root).path("state.db")) as store:
+        record_read(
+            store,
+            ForwardRead(
+                hyp_id=HYP_ID,
+                via=STAGE,
+                of=f"{HYP_ID}@1",
+                target=f"{HYP_ID}@1",
+                where="paper",
+                session="paper-1",
+                forward_start=days[0],
+                first=days[0],
+                last=days[1],
+                shown=days,
+            ),
+        )
+
+
 def test_a_strategy_replays_on_the_live_code_path_by_default(
     runner: CliRunner, composed: Path
 ) -> None:
@@ -177,8 +205,8 @@ def test_a_divergence_is_rendered_as_the_two_values_and_nothing_else() -> None:
 def test_a_replay_of_the_forward_window_says_which_look_it_was(
     runner: CliRunner, composed: Path
 ) -> None:
-    """The paper stage's window was the lineage's first look at its forward window, so a
-    replay of the best card over the same days is the second."""
+    """Nothing of the lineage has read its forward window, so a replay of the best card over
+    it is the first look, and the next replay the second."""
     result = at(runner, composed, "replay", "run", "--hyp", HYP_ID, "--json")
 
     assert result.exit_code == Exit.OK, result.stdout
@@ -188,13 +216,13 @@ def test_a_replay_of_the_forward_window_says_which_look_it_was(
         "from": "2024-06-03",
         "to": "2024-06-28",
         "exempt": None,
-        "look": 2,
-        "looks": 2,
+        "look": 1,
+        "looks": 1,
         "lineage": [HYP_ID],
     }
     said = at(runner, composed, "replay", "run", "--hyp", HYP_ID)
     assert said.exit_code == Exit.OK
-    assert f"look 3 of 3 at {HYP_ID}'s forward window from 2024-06-03 · by {HYP_ID}" in (
+    assert f"look 2 of 2 at {HYP_ID}'s forward window from 2024-06-03 · by {HYP_ID}" in (
         said.stdout
     )
 
@@ -242,7 +270,7 @@ def test_parity_carries_its_look_beside_a_payload_the_gate_reads_unchanged(
     assert result.exit_code == Exit.OK, result.stdout
     parity = payload(result)
     look = parity.pop("forward_look")
-    assert look["look"] == 2 and look["exempt"] is None, "a card is never exempt"
+    assert look["look"] == 1 and look["exempt"] is None, "a card is never exempt"
     assert set(parity) == {
         "node",
         "engine",
@@ -263,8 +291,9 @@ def test_parity_carries_its_look_beside_a_payload_the_gate_reads_unchanged(
 def test_parity_inside_a_stage_s_days_says_it_was_no_look(
     runner: CliRunner, composed: Path
 ) -> None:
-    """The paper stage showed the version every day of its forward window the catalog holds,
-    so a parity of it over them is recorded and counts nothing."""
+    """An earlier kanso's paper stage showed the version every day of its forward window the
+    catalog holds, so a parity of it over them is recorded and counts nothing."""
+    on_stage(composed)
     result = at(runner, composed, "replay", "parity", "--strategy", HYP_ID, "--json")
 
     assert result.exit_code == Exit.OK, result.stdout
@@ -285,7 +314,7 @@ def test_show_lists_the_sessions_the_workspace_holds(runner: CliRunner, composed
     assert result.exit_code == Exit.OK
     identifiers = [one["session_id"] for one in payload(result)["sessions"]]
     assert made["session_id"] in identifiers
-    assert len(identifiers) > 1, "certification and deployment left sessions of their own"
+    assert identifiers == [made["session_id"]], "certification runs no replay and leaves none"
 
 
 def test_show_of_one_session_is_that_session(runner: CliRunner, composed: Path) -> None:
