@@ -1,4 +1,4 @@
-"""An account's order rate, held on the data clock, on both code paths alike.
+"""An account's order rate, held on the data clock.
 
 A sleeve under a venue model that states `costs.orders_per_minute` takes a token for every
 command it sends from a bucket of that many, refilled at that many a minute of the data
@@ -11,11 +11,9 @@ form, and one built by hand behind an exit at market the rate owes, for want of 
 behind a cancel it deferred — the bucket is asked for an entry before it is sized or funded, a
 deferred cancel whose order has closed waits for nothing, and a dropped order is nothing to
 cancel or to move.
-Each scenario here runs on the research path (`backtest.execute`) and on the live one
-(`session.run_node`) and asserts both the behaviour and that the two agree on every intent,
-fill and count, the refused ones included. With neither key stated each path does what it did
-before the keys existed, a cancel of an order the engine was never handed included, where the
-two paths part as they did, and that is pinned on each.
+Each scenario here runs as a card (`backtest.execute`) and asserts the behaviour on every
+intent, fill and count, the refused ones included. With neither key stated a run does what it
+did before the keys existed, a cancel of an order the engine was never handed included.
 
 The quotes are a second apart, so a rate of `n` a minute refills a token every `60 / n`
 quotes, and every instant asserted below is arithmetic on that: the bucket keeps its level
@@ -24,8 +22,6 @@ in token-nanoseconds, so the first quote that finds a whole token is exact.
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import pickle
 from dataclasses import replace
 from typing import Any
@@ -37,11 +33,11 @@ from nautilus_trader.model.identifiers import InstrumentId, Symbol, TradeId, Ven
 from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.criteria.run import midnight_ns
-from kanso.nautilus import backtest, node, session
+from kanso.nautilus import backtest
 from kanso.nautilus.backtest import RunRequest, RunResult
 from kanso.nautilus.sizing import ORDER_RATE, UNFUNDED_ORDER, Refusal, SizingError
 from kanso.schemas import Commands
-from tests.nautilus.paths.conftest import (
+from tests.nautilus.engine.conftest import (
     FORWARD,
     SECOND_NS,
     SYMBOL,
@@ -130,7 +126,7 @@ def rated(
     per_cancel: int | None = None,
     modifiers: tuple[tuple[str, bytes, dict[str, Any]], ...] = (),
 ) -> RunRequest:
-    """The request both paths run, its venue model stating `per_minute` and `per_cancel` when
+    """The request a card runs, its venue model stating `per_minute` and `per_cancel` when
     each is given, with any attached `modifiers`."""
     request = request_for(source=source, hyp=HYP, modifiers=modifiers)
     model = dict(request.venue_model)
@@ -143,30 +139,18 @@ def rated(
     return replace(request, venue_model=model)
 
 
-def both(
+def card(
     request: RunRequest, groups: list[tuple[object, ...]], symbols: tuple[str, ...] = (SYMBOL,)
 ) -> RunResult:
-    """The request on both code paths, over the instruments `symbols` names, asserted to agree
-    on every intent, fill and count."""
-    instruments = [instrument(symbol) for symbol in symbols]
-    engine = backtest.execute(request, instruments, groups)
-    node = session.run_node(request, instruments, groups).result
-    assert not node.crashed, node.traceback_tail
-    assert node.intents == engine.intents
-    assert node.run.fills == engine.run.fills
-    assert node.commands == engine.commands
-    return engine
+    """The request run as a card, over the instruments `symbols` names."""
+    return backtest.execute(request, [instrument(symbol) for symbol in symbols], groups)
 
 
 def refused(request: RunRequest, groups: list[tuple[object, ...]]) -> Refusal:
-    """The refusal the research path raises; the live path stops on the same one."""
+    """The refusal a card raises."""
     with pytest.raises(SizingError) as raised:
         backtest.execute(request, [instrument()], groups)
-    node = session.run_node(request, [instrument()], groups).result
-    assert node.crashed
-    assert f"sizing: {ORDER_RATE} at {raised.value.refusal.instrument_id}" in str(
-        node.traceback_tail
-    )
+    assert raised.value.refusal.rule == ORDER_RATE
     return raised.value.refusal
 
 
@@ -235,13 +219,13 @@ OWED_AT_MARKET = sleeve(
 """Three commands on its first three quotes, then an exit at market once, on the fourth."""
 
 
-def test_an_exit_at_market_past_the_rate_is_owed_until_the_bucket_refills_on_both_paths() -> None:
+def test_an_exit_at_market_past_the_rate_is_owed_until_the_bucket_refills() -> None:
     """At three a minute the three commands empty the bucket to a tenth of a token, and it
     refills a twentieth a second: the exit asked for once on the fourth quote is owed and
     goes out on the first quote that finds a whole token, the twenty-first, twenty seconds of
     data clock after the third command."""
-    unrated = both(rated(OWED_AT_MARKET, None), [tuple(steady(40))])
-    held = both(rated(OWED_AT_MARKET, 3), [tuple(steady(40))])
+    unrated = card(rated(OWED_AT_MARKET, None), [tuple(steady(40))])
+    held = card(rated(OWED_AT_MARKET, 3), [tuple(steady(40))])
 
     assert stamps(unrated)[-1] == (at(4), "SELL", "MARKET")
     assert stamps(held) == [
@@ -347,7 +331,7 @@ def deferring(call: str, *, price: float = 20.0) -> bytes:
 
 
 @pytest.mark.parametrize("call", ["cancel_order", "cancel_orders", "cancel_all_orders"])
-def test_a_cancel_past_the_rate_is_deferred_until_the_bucket_refills_on_both_paths(
+def test_a_cancel_past_the_rate_is_deferred_until_the_bucket_refills(
     call: str,
 ) -> None:
     """At two a minute the entry and the resting exit leave a thirtieth of a token, and it
@@ -355,8 +339,8 @@ def test_a_cancel_past_the_rate_is_deferred_until_the_bucket_refills_on_both_pat
     deferred and sent on the thirty-first, before that quote's handler. The exit the
     cancellation calls for is owed then, the bucket being empty again, and goes on the
     sixty-first."""
-    unrated = both(rated(deferring(call), None), [tuple(steady(70))])
-    held = both(rated(deferring(call), 2), [tuple(steady(70))])
+    unrated = card(rated(deferring(call), None), [tuple(steady(70))])
+    held = card(rated(deferring(call), 2), [tuple(steady(70))])
 
     assert stamps(unrated)[-1] == (at(3), "SELL", "MARKET")
     assert stamps(held) == [
@@ -365,25 +349,6 @@ def test_a_cancel_past_the_rate_is_deferred_until_the_bucket_refills_on_both_pat
         (at(61), "SELL", "MARKET"),
     ]
     assert held.commands == Commands(submits=3, cancels=1, peak_60s=3, p99_60s=3)
-
-
-LIFTED = sleeve(
-    """        elif self.seen == 3:
-            self.cancel_order(self.resting)
-        elif self.seen == 5:
-            self._lift_rate()
-""",
-    extra="""    def on_order_canceled(self, event):
-        self.submit_exit(event.instrument_id)
-""",
-)
-"""The deferring sleeve, lifting the rate on its fifth quote as a stage's flatten does."""
-
-
-def test_lifting_the_rate_sends_what_was_deferred_and_holds_back_nothing_more() -> None:
-    held = both(rated(LIFTED, 2), [tuple(steady(10))])
-
-    assert stamps(held)[-1] == (at(5), "SELL", "MARKET")
 
 
 def cancelling_both(then: str) -> bytes:
@@ -400,26 +365,13 @@ def cancelling_both(then: str) -> bytes:
     )
 
 
-def test_lifting_the_rate_sends_every_deferred_cancel_at_once() -> None:
-    """At three a minute the entry and the two resting exits leave a twentieth of a token, so
-    both cancels the sleeve asks for on its third quote are deferred. It lifts the rate on its
-    fifth, as a stage's flatten does, and both go there: when the bid jumps to 21.50 on the
-    sixth, neither exit is left to fill."""
-    held = both(
-        rated(cancelling_both("self._lift_rate()"), 3), [tuple(quoted(8, {6: (21.5, 21.52)}))]
-    )
-
-    assert [(fill.side, fill.qty) for fill in held.run.fills] == [("BUY", 100.0)]
-    assert held.commands is not None and held.commands.cancels == 2
-
-
 def test_every_deferred_cancel_the_bucket_holds_tokens_for_goes_on_one_point() -> None:
     """At three a minute both cancels the sleeve asks for on its third quote are deferred. The
     fourth quote comes a minute later, the bucket full, and both go before its handler, as many
     as the bucket holds tokens for: when the bid jumps to 21.50 on the fifth, neither exit is
     left to fill."""
     later = quoted(2, {2: (21.5, 21.52)}, first=at(3) + 60 * SECOND_NS)
-    held = both(rated(cancelling_both("pass"), 3), [(*quoted(3), *later)])
+    held = card(rated(cancelling_both("pass"), 3), [(*quoted(3), *later)])
 
     assert [(fill.side, fill.qty) for fill in held.run.fills] == [("BUY", 100.0)]
     assert held.commands is not None and held.commands.cancels == 2
@@ -434,7 +386,7 @@ def test_a_deferred_cancel_of_an_order_that_filled_meanwhile_is_dropped_for_noth
 """,
         price=10.05,
     )
-    held = both(rated(rested, 2), [tuple(steady(40, rise_at=10))])
+    held = card(rated(rested, 2), [tuple(steady(40, rise_at=10))])
 
     assert [(fill.side, fill.qty) for fill in held.run.fills] == [("BUY", 100.0), ("SELL", 100.0)]
     assert held.commands == Commands(submits=2, peak_60s=2, p99_60s=2)
@@ -495,7 +447,7 @@ def test_a_deferred_cancel_whose_order_filled_holds_nothing_back_in_the_handler_
     nothing and waits for nothing, and the entry or the modify the handler sends takes a token
     and goes, neither dropped nor counted as refused."""
     order, last, counted = ON_THE_FILL[then]
-    held = both(
+    held = card(
         rated(filled_while_its_cancel_waits(order), 4, per_cancel=2),
         [tuple(steady(40, rise_at=10))],
     )
@@ -570,16 +522,16 @@ once its entry has landed and filled."""
     [(BEHIND_A_MODIFY, 20.0, 2), (BEHIND_A_SLOW_MODIFY, 2_500.0, 5)],
     ids=["answered", "unanswered"],
 )
-def test_a_cancel_behind_a_modify_past_the_rate_lands_behind_it_on_both_paths(
+def test_a_cancel_behind_a_modify_past_the_rate_lands_behind_it(
     source: bytes, latency_ms: float, rested_at: int
 ) -> None:
     """At two a minute the modify takes the last whole token on the sixtieth quote, so the
     exit at market's cancel of the order being modified is deferred and the exit is owed. On
     the sixty-first a token has come back and the cancel goes, stamped a point after the
-    modify, so it lands behind it on both paths: at 20 ms the venue has answered the modify by
+    modify, so it lands behind it: at 20 ms the venue has answered the modify by
     then, and at 2,500 ms it has not. The exit goes once the cancel has landed and a token has
     come back again, thirty seconds on."""
-    held = both(rated(source, 2, latency_ms=latency_ms), [tuple(steady(100))])
+    held = card(rated(source, 2, latency_ms=latency_ms), [tuple(steady(100))])
 
     assert stamps(held) == [
         (at(1), "BUY", "MARKET"),
@@ -604,9 +556,9 @@ def test_an_entry_past_the_rate_is_dropped_and_counted_and_the_run_goes_on() -> 
     second quote, and it refills a thirtieth a second. The second entry, asked for on every
     quote from the third, is dropped unsent on each of the twenty-eight before the
     thirty-first and goes on that one; `submit_entry` answers `None` for each it dropped, the
-    run goes on past them on both paths, and the card counts them as refused."""
-    unrated = both(rated(AGAIN_UNTIL_SENT, None), [tuple(steady(40))])
-    held = both(rated(AGAIN_UNTIL_SENT, 2), [tuple(steady(40))])
+    run goes on past them, and the card counts them as refused."""
+    unrated = card(rated(AGAIN_UNTIL_SENT, None), [tuple(steady(40))])
+    held = card(rated(AGAIN_UNTIL_SENT, 2), [tuple(steady(40))])
 
     assert stamps(unrated)[-1] == (at(3), "BUY", "MARKET")
     assert stamps(held) == [
@@ -632,8 +584,8 @@ def test_a_modify_past_the_rate_is_dropped_and_the_order_stays_as_it_was() -> No
     """At two a minute the entry and the resting exit empty the bucket, so the modify on the
     third quote is dropped unsent and counted, whichever order it moves: the exit stays at
     20.00, working, and does not fill when the bid reaches 10.05, where the modified one did."""
-    unrated = both(rated(MOVING, None), [tuple(steady(10, rise_at=5))])
-    held = both(rated(MOVING, 2), [tuple(steady(10, rise_at=5))])
+    unrated = card(rated(MOVING, None), [tuple(steady(10, rise_at=5))])
+    held = card(rated(MOVING, 2), [tuple(steady(10, rise_at=5))])
 
     assert [(fill.side, fill.px) for fill in unrated.run.fills] == [
         ("BUY", 10.01),
@@ -671,7 +623,7 @@ def test_an_entry_s_list_takes_a_token_for_each_of_its_orders_or_is_dropped_whol
         ).encode(),
     ).replace(b"SECOND", b"self.resting = self.submit_exit(name, price=20.0)")
 
-    held = both(rated(bracketed, per_minute), [tuple(steady(5))])
+    held = card(rated(bracketed, per_minute), [tuple(steady(5))])
 
     assert len(held.intents) == sent
     assert held.commands is not None
@@ -696,7 +648,7 @@ def test_a_list_is_refused_whole_where_the_bucket_holds_some_but_fewer_than_it_c
     first quote and holds two, and no cancel waits: the bracket of three is dropped whole and
     its three orders counted as refused, though the bucket is not empty, and the entry of 10
     the sleeve sends after it in the same handler takes one of the two tokens and goes."""
-    held = both(rated(BRACKET_THEN_AN_ENTRY, 2), [tuple(steady(5))])
+    held = card(rated(BRACKET_THEN_AN_ENTRY, 2), [tuple(steady(5))])
 
     assert stamps(held) == [(at(1), "BUY", "MARKET")]
     assert held.intents[0][3] == 10.0
@@ -765,8 +717,8 @@ def test_the_second_leg_of_a_flip_past_the_rate_is_an_entry_dropped_and_counted(
     flipping = sleeve("", second=f"{FIRST_LEGS[first]}\n            {FLIPS[leg]}")
     groups: list[tuple[object, ...]] = [tuple(steady(70, rise_at=65))]
     capital = {"capital": ROOM_CAPITAL} if leg == "room" else {}
-    unrated = both(replace(rated(flipping, None), **capital), groups)
-    held = both(replace(rated(flipping, per_minute), **capital), groups)
+    unrated = card(replace(rated(flipping, None), **capital), groups)
+    held = card(replace(rated(flipping, per_minute), **capital), groups)
 
     exited = "MARKET" if first == "market" else "LIMIT"
     assert len(unrated.intents) == unheld
@@ -871,8 +823,8 @@ def test_a_flip_s_second_leg_behind_an_exit_owed_behind_a_deferred_cancel_is_dro
     )
     capital = {"capital": ROOM_CAPITAL} if leg == "room" else {}
     groups: list[tuple[object, ...]] = [tuple(steady(130))]
-    unrated = both(replace(rated(flipping, None), **capital), groups)
-    held = both(replace(rated(flipping, per_minute, per_cancel=per_cancel), **capital), groups)
+    unrated = card(replace(rated(flipping, None), **capital), groups)
+    held = card(replace(rated(flipping, per_minute, per_cancel=per_cancel), **capital), groups)
 
     rested = "STOP_LIMIT" if leg == "room" else "LIMIT"
     assert len(unrated.intents) == unheld
@@ -976,7 +928,7 @@ def test_while_a_cancel_waits_an_exit_takes_a_token_the_bucket_holds_and_an_entr
     while the cancel waits, and is dropped and counted, so entries and modifies do not starve a
     cancel that costs two."""
     order, last, counted = WHILE_A_CANCEL_WAITS[then]
-    held = both(
+    held = card(
         rated(behind_a_cancel(order, also=SECOND_BUY), 4, per_cancel=2), [tuple(steady(10))]
     )
 
@@ -996,7 +948,7 @@ def test_an_exit_owed_for_want_of_a_token_takes_one_that_comes_back_while_a_canc
     handler, though the cancel still waits for its second; the cancel goes once two have come
     back again, on the ninety-first. Were the exit held behind the cancel, the cancel would go
     on the sixty-first and the position stay open until the ninety-first."""
-    held = both(rated(OWED_BEHIND_A_CANCEL, 2, per_cancel=2), [tuple(steady(100))])
+    held = card(rated(OWED_BEHIND_A_CANCEL, 2, per_cancel=2), [tuple(steady(100))])
 
     assert stamps(held)[2:] == [(at(31), "SELL", "MARKET")]
     assert [(fill.side, fill.qty) for fill in held.run.fills] == [("BUY", 100.0), ("SELL", 100.0)]
@@ -1074,17 +1026,17 @@ def test_a_sized_flip_or_rotation_past_the_rate_drops_its_entry_and_runs_on(
     sizes, so the entry is legal. At two a minute the exit takes the last token and at one it is
     owed, going on the sixty-first quote; either way the bucket, asked before the entry is
     checked or sized, holds no token for it, and it is dropped and counted, never refused as
-    `one_position` nor owed as an exit `submit_exit` would refuse to send, and both paths run to
+    `one_position` nor owed as an exit `submit_exit` would refuse to send, and the run goes to
     the end."""
     source = SIZED_FLIP.replace(b"INTO", into.encode()).replace(b"SIDE", side.encode())
     request = replace(rated(source, per_minute), hyp=TWO_NAMES, sleeve_budget=10_000.0)
     other = quoted(70, first=T0 - 1, name=InstrumentId(Symbol(OTHER), Venue(VENUE)))
     groups: list[tuple[object, ...]] = [tuple(steady(70)), tuple(other)]
 
-    unrated = both(
+    unrated = card(
         replace(request, venue_model=rated(source, None).venue_model), groups, (SYMBOL, OTHER)
     )
-    held = both(request, groups, (SYMBOL, OTHER))
+    held = card(request, groups, (SYMBOL, OTHER))
 
     assert len(unrated.intents) == 3
     assert [(ts, name, sold) for ts, name, sold, *_ in held.intents] == [
@@ -1186,7 +1138,7 @@ def test_an_entry_behind_an_owed_exit_is_dropped_and_counted_before_it_is_sized_
     request = replace(rated(source, None), hyp=TWO_NAMES, capital=ROOM_CAPITAL)
     other = quoted(130, first=T0 - 1, name=InstrumentId(Symbol(OTHER), Venue(VENUE)))
     groups: list[tuple[object, ...]] = [tuple(steady(130)), tuple(other)]
-    unrated = both(request, groups, (SYMBOL, OTHER))
+    unrated = card(request, groups, (SYMBOL, OTHER))
 
     demo = f"{SYMBOL}.{VENUE}"
     resting = {"pass": [], STOP_LIMIT_AT_5: ["STOP_LIMIT"], RESTING_AT_20: ["LIMIT"]}[rest]
@@ -1195,7 +1147,7 @@ def test_an_entry_behind_an_owed_exit_is_dropped_and_counted_before_it_is_sized_
     assert len(unrated.intents) == 2 + len(rested) + dropped
     for per_minute, per_cancel, exited_at in rates:
         model = rated(source, per_minute, per_cancel=per_cancel).venue_model
-        held = both(replace(request, venue_model=model), groups, (SYMBOL, OTHER))
+        held = card(replace(request, venue_model=model), groups, (SYMBOL, OTHER))
 
         assert [(ts, name, side, kind) for ts, name, side, _, kind, _ in held.intents] == [
             (at(1), demo, "BUY", "MARKET"),
@@ -1247,7 +1199,7 @@ def test_an_entry_on_the_point_a_deferred_cancel_goes_with_a_token_to_spare_is_d
     other = lulled(30, name=InstrumentId(Symbol(OTHER), Venue(VENUE)), first=-1)
     groups: list[tuple[object, ...]] = [tuple(lulled(30)), tuple(other)]
     request = replace(rated(source, 3, per_cancel=2), hyp=TWO_NAMES, capital=ROOM_CAPITAL)
-    held = both(request, groups, (SYMBOL, OTHER))
+    held = card(request, groups, (SYMBOL, OTHER))
 
     demo = f"{SYMBOL}.{VENUE}"
     resting = "STOP_LIMIT" if rest == "stop_limit" else "LIMIT"
@@ -1287,14 +1239,12 @@ def test_under_a_latency_an_entry_behind_a_cancel_in_flight_is_funded_on_the_lon
         )
         with pytest.raises(SizingError) as raised:
             backtest.execute(request, instruments, groups)
-        node = session.run_node(request, instruments, groups).result
 
         refusal = raised.value.refusal
         assert (refusal.rule, refusal.ts_event) == (
             UNFUNDED_ORDER,
             at(when) if when == 3 else AFTER_A_LULL,
         )
-        assert node.crashed and f"sizing: {UNFUNDED_ORDER}" in str(node.traceback_tail)
 
 
 DROPPED_THEN = {
@@ -1323,7 +1273,7 @@ def test_a_cancel_or_a_modify_of_an_entry_the_rate_dropped_is_no_command(call: s
             {resting_buy(5.0)}
 """
     )
-    held = both(rated(source, 2), [tuple(steady(50))])
+    held = card(rated(source, 2), [tuple(steady(50))])
 
     assert stamps(held)[2:] == [(at(45), "BUY", "LIMIT")]
     assert held.commands == Commands(submits=3, peak_60s=3, p99_60s=3, refused_submits=1)
@@ -1374,8 +1324,8 @@ def test_a_sleeve_that_cancels_its_last_order_sent_or_not_sends_what_one_that_ch
     the sleeve that cancels its last buy whatever became of it sends exactly what one that
     cancels only a buy the engine was handed does: every buy it sent but the last, cancelled."""
     groups: list[tuple[object, ...]] = [tuple(steady(300))]
-    blind = both(rated(reposting(False), 20, per_cancel=per_cancel), groups)
-    checking = both(rated(reposting(True), 20, per_cancel=per_cancel), groups)
+    blind = card(rated(reposting(False), 20, per_cancel=per_cancel), groups)
+    checking = card(rated(reposting(True), 20, per_cancel=per_cancel), groups)
 
     assert blind.intents == checking.intents
     assert blind.commands == checking.commands
@@ -1391,7 +1341,7 @@ def test_a_cancel_that_costs_two_is_not_starved_by_entries_taking_the_single_tok
     the handler's, each would go to the next buy and the cancels would wait while the buys piled
     up resting."""
     groups: list[tuple[object, ...]] = [tuple(quoted(480, gap=SECOND_NS // 4))]
-    held = both(rated(reposting(True), 190, per_cancel=2), groups)
+    held = card(rated(reposting(True), 190, per_cancel=2), groups)
 
     assert held.commands is not None and held.commands.refused_submits > 0
     assert held.commands.cancels == held.commands.submits - 1
@@ -1422,8 +1372,8 @@ def test_an_exit_of_part_of_a_position_asked_for_on_every_point_keeps_a_cancel_w
     the position lasts: the cancel never has its two, and the buy it would have taken out works
     on and fills when the ask reaches it on the two-hundredth quote."""
     groups: list[tuple[object, ...]] = [tuple(quoted(300, {200: (8.98, 9.0), 201: (9.99, 10.01)}))]
-    once = both(rated(scaling_out(False), 2, per_cancel=2), groups)
-    scaling = both(rated(scaling_out(True), 2, per_cancel=2), groups)
+    once = card(rated(scaling_out(False), 2, per_cancel=2), groups)
+    scaling = card(rated(scaling_out(True), 2, per_cancel=2), groups)
 
     assert once.commands is not None and once.commands.cancels == 1
     assert [(fill.side, fill.qty) for fill in once.run.fills] == [("BUY", 100.0)]
@@ -1478,8 +1428,8 @@ def test_a_whole_exit_asked_on_every_point_keeps_a_cancel_waiting_while_its_orde
     each with the single token that comes back: the cancel never has its two, and the buy fills
     45 of its 50."""
     groups: list[tuple[object, ...]] = [tuple(dipping(300))]
-    once = both(rated(exiting_whole(False), 2, per_cancel=2), groups)
-    streaming = both(rated(exiting_whole(True), 2, per_cancel=2), groups)
+    once = card(rated(exiting_whole(False), 2, per_cancel=2), groups)
+    streaming = card(rated(exiting_whole(True), 2, per_cancel=2), groups)
 
     assert once.commands is not None and once.commands.cancels == 1
     assert stamps(streaming)[2:] == [
@@ -1536,15 +1486,15 @@ def chasing(per_minute: int | None, latency_ms: float) -> RunRequest:
 
 
 @pytest.mark.parametrize("latency_ms", [0.0, 20.0])
-def test_a_sleeve_that_chases_the_ask_past_the_rate_agrees_on_both_paths(
+def test_a_sleeve_that_chases_the_ask_past_the_rate_agrees(
     latency_ms: float,
 ) -> None:
     """A re-posting exit sends a cancel and an order on most quotes, past what twenty a minute
-    allows: its cancels are deferred and its exits owed, never refused, and both paths agree
-    on every one; it sends far fewer than it would unheld, no more in any 60 s than a burst
-    of twenty and twenty refilled, and still keeps an exit resting most of the time."""
-    unrated = both(chasing(None, latency_ms), chase_groups())
-    held = both(chasing(20, latency_ms), chase_groups())
+    allows: its cancels are deferred and its exits owed, never refused; it sends far fewer than
+    it would unheld, no more in any 60 s than a burst of twenty and twenty refilled, and still
+    keeps an exit resting most of the time."""
+    unrated = card(chasing(None, latency_ms), chase_groups())
+    held = card(chasing(20, latency_ms), chase_groups())
 
     assert unrated.commands is not None and held.commands is not None
     assert unrated.commands.peak_60s > 40, "unheld, the sleeve sends past what twenty allows"
@@ -1647,14 +1597,10 @@ ON_MAIN = {
     "sent_later": (
         [ENTERED, (at(3), "SELL", 100.0, "LIMIT", 10.04)],
         [("BUY", 100.0, 10.01), ("SELL", 100.0, 10.04)],
-        [ENTERED, (at(3), "SELL", 100.0, "LIMIT", 10.04)],
-        [("BUY", 100.0, 10.01)],
     ),
     "an_exit_at_market_behind_it": (
         [ENTERED, (at(3), "SELL", 100.0, "LIMIT", 20.0), (at(4), "SELL", 100.0, "MARKET", None)],
         [("BUY", 100.0, 10.01), ("SELL", 100.0, 9.8)],
-        [ENTERED, (at(3), "SELL", 100.0, "LIMIT", 20.0), (at(3), "SELL", 100.0, "MARKET", None)],
-        [("BUY", 100.0, 10.01), ("SELL", 100.0, 9.99)],
     ),
     "an_exit_at_a_price_behind_it": (
         [
@@ -1664,46 +1610,38 @@ ON_MAIN = {
             (at(7), "SELL", 40.0, "LIMIT", 10.5),
         ],
         [("BUY", 100.0, 10.01), ("SELL", 50.0, 10.5), ("SELL", 40.0, 10.5)],
-        [ENTERED, (at(3), "SELL", 50.0, "LIMIT", 20.0), (at(4), "SELL", 100.0, "LIMIT", 10.5)],
-        [("BUY", 100.0, 10.01), ("SELL", 100.0, 10.5)],
     ),
 }
-"""What each sleeve sent and filled with no rate stated at no latency, on the research path and
-then on the live one, as kanso did before the keys existed."""
+"""What each sleeve sent and filled with no rate stated at no latency, as kanso did before the
+keys existed."""
 
 AT_TWENTY_MS = {
     "an_exit_at_market_behind_it": (
         [ENTERED, (at(3), "SELL", 100.0, "LIMIT", 20.0), (at(5), "SELL", 100.0, "MARKET", None)],
         [("BUY", 100.0, 10.01), ("SELL", 100.0, 10.05)],
-        [ENTERED, (at(3), "SELL", 100.0, "LIMIT", 20.0), (at(4), "SELL", 100.0, "MARKET", None)],
-        [("BUY", 100.0, 10.01), ("SELL", 100.0, 10.05)],
     ),
 }
-"""Where 20 ms moves any of it: the exit at market waits a quote longer on each path."""
+"""Where 20 ms moves any of it: the exit at market waits a quote longer."""
 
 
 @pytest.mark.parametrize("latency_ms", [0.0, 20.0])
 @pytest.mark.parametrize("built", sorted(NEVER_SENT))
-def test_with_no_rate_a_cancel_of_an_order_never_sent_is_held_and_each_path_does_as_before(
+def test_with_no_rate_a_cancel_of_an_order_never_sent_is_held_and_answered_as_before(
     built: str, latency_ms: float
 ) -> None:
-    """With neither key stated each path does what it did before the keys existed, here too:
-    a cancel of an order the engine was never handed is held back, as one of an order not yet
-    handed to the venue is, and sent once the strategy submits that same object. The research
-    engine answers it as not found, so on a card the order rests and fills, and an exit behind
-    it is cut by it, and owed what it cut; a node obeys it and cancels the order, so the exit
-    behind it goes whole at once. The two paths part there, as they did before — pinned as
-    they are, since a rate that is not stated changes nothing —
-    where under a stated rate the cancel is neither sent nor held and both agree (below)."""
+    """With neither key stated a run does what it did before the keys existed, here too: a
+    cancel of an order the engine was never handed is held back, as one of an order not yet
+    handed to the venue is, and sent once the strategy submits that same object. The engine
+    answers it as not found, so the order rests and fills, and an exit behind it is cut by it,
+    and owed what it cut — pinned as it is, since a rate that is not stated changes nothing —
+    where under a stated rate the cancel is neither sent nor held (below)."""
     source, levels = NEVER_SENT[built]
     groups: list[tuple[object, ...]] = [tuple(quoted(40, levels))]
     request = rated(source, None, latency_ms=latency_ms)
     engine = backtest.execute(request, [instrument()], groups)
-    node = session.run_node(request, [instrument()], groups).result
-    assert not node.crashed, node.traceback_tail
     did = AT_TWENTY_MS.get(built, ON_MAIN[built]) if latency_ms else ON_MAIN[built]
 
-    assert (sent(engine), filled(engine), sent(node), filled(node)) == did
+    assert (sent(engine), filled(engine)) == did
 
 
 UNDER_A_RATE = {
@@ -1723,8 +1661,7 @@ UNDER_A_RATE = {
         Commands(submits=3, modifies=1, peak_60s=4, p99_60s=4),
     ),
 }
-"""What each sleeve sends, fills and counts on both paths at no latency under a rate it never
-reaches."""
+"""What each sleeve sends, fills and counts at no latency under a rate it never reaches."""
 
 
 @pytest.mark.parametrize("built", sorted(NEVER_SENT))
@@ -1733,12 +1670,12 @@ def test_under_a_rate_a_cancel_of_an_order_never_sent_is_neither_sent_nor_held(b
     an order the engine was never handed is no command: the venue holds nothing of it, so it
     is neither sent, held nor counted, and a strategy that cancels its last order on every
     point, sent or not, spends no token on one the rate dropped. The order the sleeve sends a
-    quote later is its own then: it rests and fills on both paths, the exit at market behind it
+    quote later is its own then: it rests and fills, the exit at market behind it
     cancels it and goes whole in the same instant, and the exit at a price behind it sells what
     the order leaves and owes nothing, since no cancel of the order was ever sent."""
     source, levels = NEVER_SENT[built]
     intents, fills, counted = UNDER_A_RATE[built]
-    held = both(rated(source, 1_000), [tuple(quoted(40, levels))])
+    held = card(rated(source, 1_000), [tuple(quoted(40, levels))])
 
     assert (sent(held), filled(held), held.commands) == (intents, fills, counted)
 
@@ -1750,7 +1687,7 @@ def test_a_cancel_takes_the_requests_the_venue_model_says_it_costs(per_cancel: i
     then, and the exit the cancellation calls for is owed until the twenty-first; one that
     costs two waits until the twenty-first, and the exit until the forty-first. Either way it
     is counted as one cancel."""
-    held = both(rated(deferring("cancel_order"), 3, per_cancel=per_cancel), [tuple(steady(50))])
+    held = card(rated(deferring("cancel_order"), 3, per_cancel=per_cancel), [tuple(steady(50))])
 
     assert stamps(held)[-1] == (at(21 if per_cancel is None else 41), "SELL", "MARKET")
     assert held.commands is not None and held.commands.cancels == 1
@@ -1780,8 +1717,8 @@ def test_a_modify_the_engine_sends_nothing_for_takes_no_token_and_is_not_counted
     """At two a minute the entry and the resting exit empty the bucket, and a modify that
     would go then is dropped and counted as refused; one the engine drops, logging why, is no
     command at all, refused or sent."""
-    unrated = both(rated(NO_OP_MODIFY[modify], None), [tuple(steady(10, rise_at=4))])
-    held = both(rated(NO_OP_MODIFY[modify], 2), [tuple(steady(10, rise_at=4))])
+    unrated = card(rated(NO_OP_MODIFY[modify], None), [tuple(steady(10, rise_at=4))])
+    held = card(rated(NO_OP_MODIFY[modify], 2), [tuple(steady(10, rise_at=4))])
 
     assert unrated.commands is not None and unrated.commands.modifies == 0
     assert held.commands == unrated.commands
@@ -1800,13 +1737,13 @@ at all, and how the engine's own `modify_order` refuses each."""
 
 @pytest.mark.parametrize("per_minute", [None, 2], ids=["unset", "stated"])
 @pytest.mark.parametrize("handed", sorted(NOT_AN_ORDER))
-def test_a_modify_of_what_is_not_an_order_raises_the_engine_s_own_error_on_both_paths(
+def test_a_modify_of_what_is_not_an_order_raises_the_engine_s_own_error(
     handed: str, per_minute: int | None
 ) -> None:
     """`submit_exit` answers `None` when it sends nothing, and a strategy that moves what it was
     answered without looking hands `modify_order` no order. kanso hands that, and a value of any
     other type, to the engine's own `modify_order` as it is, the rate reading nothing of it, so
-    the engine raises its own error on both paths, as it did before the keys existed — with
+    the engine raises its own error, as it did before the keys existed — with
     neither key stated, and under a rate alike."""
     call, raised = NOT_AN_ORDER[handed]
     request = rated(sleeve(f"        elif self.seen == 3:\n            {call}\n"), per_minute)
@@ -1814,9 +1751,6 @@ def test_a_modify_of_what_is_not_an_order_raises_the_engine_s_own_error_on_both_
 
     with pytest.raises(TypeError, match=raised):
         backtest.execute(request, [instrument()], groups)
-    node = session.run_node(request, [instrument()], groups).result
-    assert node.crashed
-    assert f'TypeError("{raised}' in str(node.traceback_tail)
 
 
 @pytest.mark.parametrize("count", ["50", "50.0", "150"])
@@ -1827,7 +1761,7 @@ def test_a_modify_to_a_count_that_is_not_a_quantity_raises_the_engine_s_own_erro
     """A strategy that moves its resting exit to a count of shares written as a number — a
     shrink or a growth — hands `modify_order` no `Quantity`. kanso reads nothing of it but that
     it is a change, which the rate takes a token for, so the engine's typed `quantity` refuses
-    it on both paths with the error that names the argument, as before the keys existed: with
+    it with the error that names the argument, as before the keys existed: with
     neither key stated, and at three a minute, which leaves the third command a token."""
     raised = "Argument 'quantity' has incorrect type"
     call = f"self.modify_order(self.resting, quantity={count})"
@@ -1836,9 +1770,6 @@ def test_a_modify_to_a_count_that_is_not_a_quantity_raises_the_engine_s_own_erro
 
     with pytest.raises(TypeError, match=raised):
         backtest.execute(request, [instrument()], groups)
-    node = session.run_node(request, [instrument()], groups).result
-    assert node.crashed
-    assert f'TypeError("{raised}' in str(node.traceback_tail)
 
 
 OWED_BEFORE_AN_ENTRY = sleeve(
@@ -1859,8 +1790,8 @@ def test_an_exit_owed_for_want_of_a_token_takes_one_before_the_handler_can() -> 
     exit, owed behind it, finds the bucket empty again and is owed for want of a token. On the
     sixty-first a token comes back: the exit, asked for thirty seconds before, takes it before
     the handler runs, and the entry the handler sends finds the bucket empty and is dropped."""
-    unrated = both(rated(OWED_BEFORE_AN_ENTRY, None), [tuple(steady(70))])
-    held = both(rated(OWED_BEFORE_AN_ENTRY, 2), [tuple(steady(70))])
+    unrated = card(rated(OWED_BEFORE_AN_ENTRY, None), [tuple(steady(70))])
+    held = card(rated(OWED_BEFORE_AN_ENTRY, 2), [tuple(steady(70))])
 
     assert stamps(unrated)[2:] == [(at(3), "SELL", "MARKET"), (at(61), "BUY", "LIMIT")]
     assert stamps(held)[2:] == [(at(61), "SELL", "MARKET")], "the exit went first"
@@ -1888,8 +1819,8 @@ def test_an_exit_owed_for_want_of_a_token_takes_the_token_before_the_handler_s_m
     exit takes it before the handler runs, and the modify the handler sends finds none and is
     dropped and counted, the buy staying at 5.00. Unheld, the exit went on the third quote and
     the modify on the thirty-first."""
-    unrated = both(rated(OWED_BEFORE_A_MODIFY, None), [tuple(steady(40))])
-    held = both(rated(OWED_BEFORE_A_MODIFY, 2), [tuple(steady(40))])
+    unrated = card(rated(OWED_BEFORE_A_MODIFY, None), [tuple(steady(40))])
+    held = card(rated(OWED_BEFORE_A_MODIFY, 2), [tuple(steady(40))])
 
     assert unrated.commands is not None and unrated.commands.modifies == 1
     assert stamps(held)[2:] == [(at(31), "SELL", "MARKET")]
@@ -1927,7 +1858,7 @@ def test_the_deferred_cancels_the_bucket_holds_tokens_for_go_before_an_owed_exit
     takes both, and the exit goes thirty seconds later."""
     fifth = at(4) + gap * SECOND_NS
     groups: list[tuple[object, ...]] = [(*quoted(4), *quoted(196, first=fifth))]
-    held = both(rated(OWED_THEN_CANCELLED, 2, per_cancel=2), groups)
+    held = card(rated(OWED_THEN_CANCELLED, 2, per_cancel=2), groups)
 
     assert stamps(held)[2:] == [(exited_at, "SELL", "MARKET")]
     assert held.commands is not None and held.commands.cancels == 1
@@ -1962,7 +1893,7 @@ def test_an_exit_owed_behind_a_deferred_cancel_is_asked_for_once_the_cancel_goes
     day_two = T0 + 24 * 3_600 * SECOND_NS
     groups: list[tuple[object, ...]] = [(*steady(3), *quoted(30, first=day_two))]
     source = OWED_BEHIND_A_CANCEL_OVERNIGHT.replace(b"THEN", then.encode())
-    held = both(rated(source, 3, per_cancel=2), groups)
+    held = card(rated(source, 3, per_cancel=2), groups)
 
     assert [(ts, side, qty, kind) for ts, _, side, qty, kind, _ in held.intents][2:] == [
         (day_two, "SELL", 100.0, "MARKET")
@@ -1985,7 +1916,7 @@ def test_an_exit_owed_for_the_rate_is_asked_for_as_it_was_asked() -> None:
     """At two a minute the exit at market of the whole position finds the bucket empty and is
     owed as asked, the whole position, not the 100 it would have sold: the resting buy fills
     when the ask reaches it on the tenth quote, and on the thirty-first the exit sells 150."""
-    held = both(rated(GROWN, 2), [tuple(quoted(40, {10: (9.88, 9.90)}))])
+    held = card(rated(GROWN, 2), [tuple(quoted(40, {10: (9.88, 9.90)}))])
 
     assert held.intents[-1][2:5] == ("SELL", 150.0, "MARKET")
     assert stamps(held)[-1] == (at(31), "SELL", "MARKET")
@@ -2013,7 +1944,7 @@ def test_an_exit_rule_s_owed_exit_is_not_replaced_by_its_host_s() -> None:
     and so is the host's exit at a price on the fourth; the rule's stays owed as the rule's,
     and on the thirty-first it goes at market."""
     rule = (("exit", rule_says_exit_from(at(3)), {}),)
-    held = both(rated(RULED, 2, modifiers=rule), [tuple(steady(40))])
+    held = card(rated(RULED, 2, modifiers=rule), [tuple(steady(40))])
 
     assert stamps(held)[-1] == (at(31), "SELL", "MARKET")
 
@@ -2033,7 +1964,7 @@ def test_an_exit_at_a_price_behind_a_deferred_cancel_is_owed_until_it_lands() ->
     is working until then, so the exit at 19.00 is owed behind it, as behind a cancel in
     flight; once the cancel has gone the exit finds the bucket empty again, and goes on the
     sixty-first."""
-    held = both(rated(PRICED_BEHIND_A_DEFERRED_CANCEL, 2), [tuple(steady(70))])
+    held = card(rated(PRICED_BEHIND_A_DEFERRED_CANCEL, 2), [tuple(steady(70))])
 
     assert stamps(held)[-1] == (at(61), "SELL", "LIMIT")
     assert held.intents[-1][5] == 19.0
@@ -2043,7 +1974,7 @@ def test_a_cancel_deferred_before_a_run_of_prints_goes_on_the_print_a_token_come
     """Three quotes and then only prints: the cancel deferred on the third quote goes on the
     thirty-first point, a print, and the exit its cancellation calls for on the sixty-first."""
     groups: list[tuple[object, ...]] = [tuple(steady(3)), tuple(printed(range(4, 71)))]
-    held = both(rated(deferring("cancel_order"), 2), groups)
+    held = card(rated(deferring("cancel_order"), 2), groups)
 
     assert stamps(held)[-1] == (at(61), "SELL", "MARKET")
 
@@ -2058,8 +1989,7 @@ TWICE_AT_ONCE = sleeve(
             self.cancel_order(order)
 """
 )
-"""Rests a second exit on its third quote and cancels it twice in the same handler, while a
-node has not handed it to the venue yet."""
+"""Rests a second exit on its third quote and cancels it twice in the same handler."""
 
 MODIFIED_TWICE = sleeve(
     """        elif self.seen == 60:
@@ -2093,9 +2023,9 @@ def test_a_cancel_of_an_order_whose_cancel_is_on_its_way_is_no_command(
 ) -> None:
     """A second cancel of an order whose cancel kanso holds until the venue has the order, or
     holds behind a modify, or whose cancel the emulator already took, sends nothing, so it is
-    counted on neither path and takes no token on either."""
-    unrated = both(rated(source, None, latency_ms=latency_ms), [tuple(steady(70))])
-    held = both(rated(source, 1_000, latency_ms=latency_ms), [tuple(steady(70))])
+    not counted and takes no token."""
+    unrated = card(rated(source, None, latency_ms=latency_ms), [tuple(steady(70))])
+    held = card(rated(source, 1_000, latency_ms=latency_ms), [tuple(steady(70))])
 
     assert unrated.commands is not None and unrated.commands.cancels == 1
     assert held.commands == unrated.commands
@@ -2113,8 +2043,8 @@ def test_an_order_whose_cancel_waits_over_a_session_s_close_can_fill_at_the_next
     day_two = quoted(5, {1: (10.6, 10.62)}, first=T0 + 24 * 3_600 * SECOND_NS)
     groups: list[tuple[object, ...]] = [(*steady(3), *day_two)]
 
-    unrated = both(rated(ACROSS_A_GAP, None), groups)
-    held = both(rated(ACROSS_A_GAP, 2), groups)
+    unrated = card(rated(ACROSS_A_GAP, None), groups)
+    held = card(rated(ACROSS_A_GAP, 2), groups)
 
     assert [(fill.side, fill.px) for fill in unrated.run.fills] == [
         ("BUY", 10.01),
@@ -2123,71 +2053,4 @@ def test_an_order_whose_cancel_waits_over_a_session_s_close_can_fill_at_the_next
     assert [(fill.side, fill.px) for fill in held.run.fills] == [
         ("BUY", 10.01),
         ("SELL", 10.5),
-    ]
-
-
-def flattened(
-    request: RunRequest, groups: list[tuple[object, ...]], monkeypatch: pytest.MonkeyPatch
-) -> tuple[list[tuple[str, float]], int, RunResult]:
-    """The request on the node path, closed after the window's last point by
-    `kanso.nautilus.node._closed`, the way a stage's `_drive` closes it; with the positions
-    and the number of orders still open once the close has landed."""
-    seen: dict[str, Any] = {}
-    venues_of = session._venues
-
-    def venues(*args: Any) -> Any:
-        seen["venues"] = venues_of(*args)
-        return seen["venues"]
-
-    async def drive(built: Any, client: Any, strategy: Any, halt: Any, chunks: Any) -> None:
-        runner = asyncio.create_task(built.run_async())
-        await session._started(built, client, strategy)
-        await client.settle()
-        for _ in chunks:
-            await client.settle()
-            await client.replay()
-        await node._closed(client, [strategy], seen["venues"])
-        cache = built.kernel.cache
-        seen["open"] = [
-            (str(position.instrument_id), float(position.signed_qty))
-            for position in cache.positions_open()
-        ]
-        seen["orders"] = len(cache.orders_open())
-        await built.stop_async()
-        runner.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await runner
-        await session._cleared()
-
-    monkeypatch.setattr(session, "_venues", venues)
-    monkeypatch.setattr(session, "_drive", drive)
-    staged = session.run_node(request, [instrument()], groups).result
-    return seen["open"], seen["orders"], staged
-
-
-DEFERRED_AT_THE_END = sleeve(
-    """        elif self.seen == 3:
-            self.cancel_order(self.resting)
-        elif self.seen == 4:
-            self.submit_exit(name)
-"""
-)
-"""Cancels its resting exit on its third quote and exits at market on its fourth: at two a
-minute both wait for a token that ten quotes do not bring back."""
-
-
-def test_a_stage_s_flatten_lifts_the_rate_and_sends_what_the_bucket_held_back(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """At the window's end the cancel is still deferred and the exit owed. The flatten is the
-    stage's: it lifts the rate, sends the deferred cancel and closes the position at market,
-    and the stage stops flat with no order open."""
-    held, working, staged = flattened(
-        rated(DEFERRED_AT_THE_END, 2), [tuple(steady(10))], monkeypatch
-    )
-
-    assert (held, working) == ([], 0)
-    assert [(fill.side, fill.qty) for fill in staged.run.fills] == [
-        ("BUY", 100.0),
-        ("SELL", 100.0),
     ]

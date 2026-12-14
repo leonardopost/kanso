@@ -376,36 +376,6 @@ def test_a_bar_s_range_is_its_low_and_its_high() -> None:
     assert made.low == Price(float(made.close) - 0.25, 2)
 
 
-# --- the seed ----------------------------------------------------------------------
-
-
-def test_a_seeded_cushion_is_drawn_on_when_the_month_s_own_surplus_runs_out(
-    quarter: Path,
-) -> None:
-    """A stage restart hands the runner what earlier windows set aside. With 4,000 seeded
-    the March restore is whole — the book reads its capital — and what remains is the
-    seed less the entry's costs, which February's surplus had fallen short by."""
-    seeded = RunRequest(
-        hyp=booked({"reset": "monthly"}),
-        strategy_source=HOLDER,
-        window=QUARTER,
-        snapshot_id=SNAPSHOT,
-        venue_model=venue_model(booked(None)),
-        capital=CAPITAL,
-        cushion=4_000.0,
-    )
-
-    card = run(seeded, quarter).run
-
-    _, _, cost = entered(card)
-    march = JANUARY_ENDS + 29
-    assert card.cushion[0] == 4_000.0
-    assert card.cushion[JANUARY_ENDS] == pytest.approx(4_000.0 + 12_500.0 - cost - 25.0)
-    assert card.equity[march] == pytest.approx(CAPITAL)
-    assert card.cushion[march] == pytest.approx(4_000.0 - cost - 25.0)
-    returns_are_the_differences_net_of_transfers(card)
-
-
 # --- the harness ---------------------------------------------------------------------
 
 BOOK_PROBE = b'''
@@ -452,32 +422,17 @@ class Strategy(KansoStrategy):
 
 
 @pytest.mark.parametrize(
-    ("quoted", "gone_days", "seed", "side"),
-    [
-        (False, None, 0.0, "BUY"),
-        (True, None, 0.0, "BUY"),
-        (False, 90, 0.0, "BUY"),
-        (False, 1, 1_000.0, "BUY"),
-        (False, None, 0.0, "SELL"),
-    ],
-    ids=[
-        "fixed spread",
-        "quoted spread",
-        "a restart settled ninety days before",
-        "a restart seeded across the turn of a month",
-        "short",
-    ],
+    ("quoted", "side"),
+    [(False, "BUY"), (True, "BUY"), (False, "SELL")],
+    ids=["fixed spread", "quoted spread", "short"],
 )
 def test_the_balance_read_before_acting_is_the_book_the_policy_left(
-    tmp_path: Path, quoted: bool, gone_days: int | None, seed: float, side: str
+    tmp_path: Path, quoted: bool, side: str
 ) -> None:
     """Every balance read at a period end the sleeve did not trade in is the equity the
     card struck there before that end's own carry and transfer — so every earlier carry,
     every earlier reset and the fills of every earlier end, including the resting bid the
-    venue matched against the point that turned a period, are in it to the last cent. A
-    restart's seed is the harness's too: a first carry from the resumption, which ninety
-    days of carry would put in every later balance, and the cushion it draws on at the
-    first end, which a month turned since the settled end resets."""
+    venue matched against the point that turned a period, are in it to the last cent."""
     fields = booked(
         {"reset": "monthly", "financing_rate_bps": 500.0}, max_position_pct=200.0, max_leverage=2.0
     ).model_dump(by_alias=True, mode="json")
@@ -486,17 +441,6 @@ def test_the_balance_read_before_acting_is_the_book_the_policy_left(
         fields["costs"] = {"commission_bps": 1.0, "slippage_bps": 2.0, "spread": "quotes"}
     hyp = Hypothesis.model_validate(fields)
     record = tmp_path / "balance.txt"
-    opens = midnight_ns(QUARTER[0])
-    restarted = gone_days is not None
-    restart = (
-        {
-            "cushion": seed,
-            "settled_ns": opens - gone_days * NS_PER_DAY,
-            "resumes_ns": opens + 3_600,
-        }
-        if gone_days is not None
-        else {}
-    )
     request = RunRequest(
         hyp=hyp,
         strategy_source=BOOK_PROBE,
@@ -505,7 +449,6 @@ def test_the_balance_read_before_acting_is_the_book_the_policy_left(
         venue_model=venue_model(hyp, quotes_available=quoted),
         capital=CAPITAL,
         overrides={"record": str(record), "side": side},
-        **restart,  # type: ignore[arg-type]
     )
     groups: list[tuple[object, ...]] = [tuple(bars(QUARTER))]
     if quoted:
@@ -524,102 +467,20 @@ def test_the_balance_read_before_acting_is_the_book_the_policy_left(
     moved = [
         index
         for index, cushion in enumerate(card.cushion)
-        if cushion != (card.cushion[index - 1] if index else seed)
+        if cushion != (card.cushion[index - 1] if index else 0.0)
     ]
-    assert moved == ([0] if seed else []) + ([31, 60] if side == "BUY" else []), (
-        "a transfer at the first end of February and of March, and a restart's at its first; "
+    assert moved == ([31, 60] if side == "BUY" else []), (
+        "a transfer at the first end of February and of March; "
         "a short into the saw-tooth has nothing to set aside"
     )
-    if restarted:
-        a_day = (card.held[0].notional - card.equity[0] - card.carry[0]) * 0.05 / 365.25
-        assert card.carry[0] < a_day, "not ninety days of it"
     compared = 0
     for line in record.read_text().splitlines():
         ts, balance = int(line.split()[0]), float(line.split()[1])
         if ts in filled:
             continue
         index = ends.index(ts)
-        before = card.cushion[index - 1] if index else seed
+        before = card.cushion[index - 1] if index else 0.0
         struck = card.equity[index] + card.carry[index] + card.cushion[index] - before
         assert balance == pytest.approx(struck, rel=1e-12), f"period {index}"
         compared += 1
     assert compared == len(ends) - 4
-
-
-# --- a restart ---------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "gone_ns", [NS_PER_DAY // 2, 90 * NS_PER_DAY], ids=["half a day", "ninety days"]
-)
-def test_a_restart_carries_from_the_instant_it_resumed_and_resets_across_the_turn(
-    request_for, gone_ns: int
-) -> None:
-    """A stage restart names the last end the previous window settled and the instant it
-    resumes trading. Every window ends flat, so the first carry runs from the resumption,
-    however long ago the version last settled — half a day or a whole tenure elsewhere —
-    and a month that turned between the two resets at the first end after it, drawing on
-    the cushion the restart was seeded with."""
-    opens = midnight_ns(date(2024, 2, 1))
-    resumes = opens + NS_PER_DAY // 4
-    end = opens + NS_PER_DAY // 2
-    request = request_for(
-        hypothesis_=booked(
-            {"reset": "monthly", "financing_rate_bps": 500.0},
-            max_position_pct=200.0,
-            max_leverage=2.0,
-        ),
-        window=(date(2024, 2, 1), date(2024, 2, 1)),
-        cushion=1_000.0,
-        settled_ns=opens - gone_ns,
-        resumes_ns=resumes,
-    )
-    bought = Fill(
-        ts_ns=resumes + 1, instrument_id=INSTRUMENT, side="BUY", qty=15_000, px=10.0, cost=0
-    )
-
-    curve = _equity(
-        request,
-        folded(
-            request,
-            [(resumes + 1, INSTRUMENT, 10.0, 9.0, 10.0), (end, INSTRUMENT, 9.9, 9.9, 9.9)],
-        ),
-        [bought],
-        {},
-    )
-
-    worth = 15_000 * 9.9
-    value = CAPITAL - 150_000.0 + worth
-    charged = carry(worth, value, 500.0, end - resumes)
-    assert curve.carry == (pytest.approx(charged),)
-    assert charged == pytest.approx((worth - value) * 0.05 * NS_PER_DAY / 4 / NS_PER_YEAR)
-    assert curve.cushion == (0.0,), "the whole seed restores February's first deficit"
-    assert curve.equity == (pytest.approx(value - charged + 1_000.0),)
-    assert curve.returns == (pytest.approx(value - charged - CAPITAL),)
-
-
-def test_a_restart_that_resumes_before_the_window_opens_carries_from_the_open(
-    request_for,
-) -> None:
-    opens = midnight_ns(date(2024, 2, 1))
-    request = request_for(
-        hypothesis_=booked({"financing_rate_bps": 500.0}),
-        window=(date(2024, 2, 1), date(2024, 2, 1)),
-        resumes_ns=opens - NS_PER_DAY,
-    )
-
-    assert request.carried_from_ns == opens
-
-
-def test_a_restart_inside_the_month_it_settled_in_resets_nothing(request_for) -> None:
-    opens = midnight_ns(date(2024, 2, 2))
-    request = request_for(
-        hypothesis_=booked({"reset": "monthly"}),
-        window=(date(2024, 2, 2), date(2024, 2, 2)),
-        cushion=1_000.0,
-        settled_ns=opens - 1,
-    )
-
-    curve = _equity(request, folded(request, [(opens + 1, INSTRUMENT, 10.0, 9.0, 10.0)]), [], {})
-
-    assert (curve.cushion, curve.equity) == ((1_000.0,), (CAPITAL,))

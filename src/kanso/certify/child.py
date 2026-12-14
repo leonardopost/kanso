@@ -37,8 +37,8 @@ judges nothing and says why. It writes the certificate and every event itself, a
 the certificate, or that none was made, beside that precheck — or the refusal — to the lane,
 which raises a refusal as the same kind of error with the same remedy. The certificate it
 reports carries the certification window's net per trade, struck from the run its gates
-judged (`kanso.certify.run.net_per_trade`) — the number a book ranks its members by, which
-nothing ever recomputes by running the window again. A fault that is not a refusal comes
+judged (`kanso.certify.run.net_per_trade`), which nothing ever recomputes by running the
+window again. A fault that is not a refusal comes
 back as one naming what raised, so a lane records it and goes on rather than dying of it.
 No wall time is imposed: how many engine runs a certification makes follows from its plan —
 the gates, and the parameters a perturbation moves, `research_plateau`'s among them, which

@@ -556,16 +556,15 @@ Under it `submit_entry(id, side)` and `submit_exit(id)` take no `notional`, `qty
 `submit_entry(new, side)` in one handler. The budget is filled in whole lots of the
 instrument, and on a multiplied instrument — a future, an option — the price and the tick it
 is divided by are one contract's, `price x multiplier`, as is every notional the harness
-sizes, reserves or reads back on either path. `submit_entry` also takes `edge_bp`, the move
-the entry predicts less its round trip's cost in basis points, which only a book reads — it
-orders an instant's entries by it (`docs/concepts.md`, *Stages*) — and a sleeve run alone
-ignores. Without the key, `submit_entry(id, side,
+sizes, reserves or reads back. `submit_entry` also takes `edge_bp`, the move the entry
+predicts less its round trip's cost in basis points, and reads nothing of it: the shared book
+that ranked an instant's entries by it is gone. Without the key, `submit_entry(id, side,
 notional=…)` or `qty=…` sizes to the smaller of what was asked and what the risk limits leave,
 floored onto the instrument's lot — a `qty` the limits leave whole is submitted whole, never
 its notional divided back by the price — read on the smaller
 of the capital and the balance the sleeve has left, so an account that has lost money cannot
-borrow to keep its size, and one that has made money does not grow past its capital — and on
-both paths the limits and `self.held(id)` are read with the sleeve's own unfilled market
+borrow to keep its size, and one that has made money does not grow past its capital — and the
+limits and `self.held(id)` are read with the sleeve's own unfilled market
 orders applied, so the same flip fits at leverage one either way: the exit in flight frees
 the room the entry takes, and the venue settles both at one price, the exit first.
 `modify_order` is neither cut nor refused for a sleeve run alone: kanso hands the modify to
@@ -579,8 +578,7 @@ it does not follow — what an allowed module holds from elsewhere among them �
 **A sleeve's position is its own, never its account's.** `self.held(id)`, `submit_exit`, an
 owed exit and the classification of an order as an entry or an exit read the position the
 engine keeps for the sleeve's own strategy in the name, not the account's net position, which
-adds up every version's on the stage; so two versions that trade one name each size and close
-only what they hold, and a sleeve alone on its account reads what the account holds;
+adds up every strategy's in the name; so a sleeve sizes and closes only what it holds;
 `kanso doctor` checks, among its engine facts, that the engine keeps one position per
 instrument and strategy.
 **An exit never goes past flat, counting the exits still working.** `submit_exit` closes the
@@ -608,8 +606,7 @@ sized: measured on 2026-10-18, a sale of 100 one-triggers-other under a sale in 
 and an exit at market on a later quote, sold 200 of a long of 100 once the other name's sale
 filled. A `sizing` rule denies a researched strategy `submit_order_list`.
 An exit asked for from a handler the backtest engine runs inside another order's submission,
-such as `on_order_submitted`, counts that order as working, as a node, which hands the event
-over only once the submission has returned, always did.
+such as `on_order_submitted`, counts that order as working.
 With no latency stated, an exit at market is never held back by a resting one: when the
 sleeve's own limit or stop orders resting at the venue on the closing side would leave it
 less than asked, it cancels them first, so a stop is not blocked by a take-profit, and a
@@ -620,8 +617,7 @@ flight to the venue, modified or not, is not cancelled and counts, and what it c
 exit at market is owed at any latency, and paid once the venue holds that order open and the
 owed exit has cancelled it. An order the venue holds whose modify has not been answered yet,
 one sent in the same handler among them, counts too, and an exit at market does not cancel it
-at once: on a node a cancel sent in the handler that sent the modify would overtake it, where
-the backtest lands the modify first. Such an order counts at the quantity it held before its
+at once, so the modify lands first. Such an order counts at the quantity it held before its
 modify, so on a sleeve with no sizing rule, outside a stopped week, an exit asked for behind a
 modify that grows a resting exit, before the venue answers that modify, is sized against the
 smaller order, and the two can sell past flat: measured on 2026-11-15 at no latency and at
@@ -631,11 +627,11 @@ sent of it asked, less what it has filled, wherever that is more than the order 
 With no latency stated the exit cancels it as the venue answers the modify; under a latency it
 cancels it on the next point, before the sleeve's handler for it, whether or not the venue
 has answered the modify by then, and the cancel still lands behind the modify, which was
-stamped first and waits the same latency. So on both paths the modify lands first, filling
+stamped first and waits the same latency. So the modify lands first, filling
 the order at once if it made it marketable, and then the cancel; what the order cut from the
 exit is owed and paid as for any cancelled order, a sleeve that modifies that order on every
 point included. With no latency stated the venue answers both before the
-next point, on both paths, so the order is cancelled as the venue takes it or answers its
+next point, so the order is cancelled as the venue takes it or answers its
 modify, and the owed exit goes out as soon as the order is closed — cancelled, filled or
 refused — in the instant it was asked for: an exit at market asked for on a session's last
 point, or on the window's, is not carried past it. Under a latency the owed exit is paid
@@ -733,9 +729,9 @@ class Config(KansoConfig):
 A name that is not a numeric field of the class is refused when the strategy is built
 (`strategy.py: Config: fixed_params: … is not a numeric field`), so a typo cannot quietly
 fix nothing. `bar_resolution` is kanso's: it is set from the hypothesis — on a card always,
-`None` where the file states none, and on a stage from the version's manifest, which carries
-it only where the file states one — so a `Config` that gave it a default of its own would give
-a stage one bar size and its card another. The runner refuses such a class wherever it builds
+`None` where the file states none, and in a version's manifest only where the file states one
+— so a `Config` that gave it a default of its own would give a version one bar size and its
+card another. The runner refuses such a class wherever it builds
 it, whatever made it — a class body annotating the field with a value, a class defined under an
 `if`, one deriving from `KansoConfig` held under another name or read off
 `KansoStrategy.config_cls`, one `type()` builds with the field in its `__annotations__`: in a
@@ -757,14 +753,11 @@ line and the remedy to rename the field; it reads no other class. A binding that
 field without declaring it — one the gate reads, or one it does not: set on the class after its
 body, by a decorator, or in a class `type()` builds with no annotation — is no default, and
 hands the strategy's own reads of the field a size the file does not state, but not its bars:
-the sleeve subscribes them at the size kanso set, on a card and on a stage alike, through the
-config a stage node rebuilds with other fields replaced. A binding that
+the sleeve subscribes them at the size kanso set. A binding that
 hides another field kanso sets — `resolution` as a tuple's target, say — is read in kanso's
 place. `depth`, `data_by_instrument` and `session_scope` are set from the hypothesis too, but
 neither the runner nor `strategy_integrity` refuses a `Config` default of them: a card sets all
-three from the file whatever it states, and a stage's manifest carries `depth` only where the
-file states one and the other two never, so a `Config` default of either of the two, or of
-`depth` under a file that states none, stands on a stage and not on its card.
+three from the file whatever it states.
 
 **`warmup` is yours, and it is scope.** A strategy's indicators start empty, so without it
 the first sessions of every window are spent filling them and the run is measured cold;
@@ -789,8 +782,7 @@ So the evening's end of a trading day is that day's, wherever UTC stamps it: a U
 post-market runs to 20:00 New York and a bar is stamped at its close, so the bar of 20:00
 EDT, or the last hour of bars in winter, is stamped on the next UTC date — a Saturday
 after a Friday, the holiday after the day before one — and adds no session to it, nor to a
-weekday whose own session has not begun, as when a stage restart's clock stands on that
-bar. A point dated to a day the calendar marks closed adds nothing, whatever a source
+weekday whose own session has not begun. A point dated to a day the calendar marks closed adds nothing, whatever a source
 holds there. A bar of a day or longer is the only point of what it covers, so every UTC
 day that holds one is a session and neither zone nor calendar is read: a US equity's daily
 bar is stamped at the next New York midnight, 04:00 or 05:00 UTC, so a Friday's lands on
@@ -809,16 +801,10 @@ stamped past that midnight, included. Over the prefix every handler runs and eve
 attached overlay's `on_data` is asked, so their state warms too, but `submit_entry` and
 `submit_exit` return `None` — the same answer a refused filter gives — and nothing fills:
 the measured run begins at the window's first point with no position and no cold start. A
-card, a certificate and a stage node all warm on the same rule; a stage restart
-warms on the sessions at or before its clock — its own session among them once a point of
-it is, so a clock on an evening's last bar re-feeds `sessions` whole ones on every night
-of the week — and a stage-mate's prefix warms nobody else: a version on a stage is handed
-only the sessions its own file asks for, whatever the versions beside it declare. Because the
-sessions are counted across the universe, a name on a sparser calendar — an equity beside a
-coin — is warmed on fewer of its own sessions than `sessions` states. On a stage restart the
-measured window holds the points after the clock and not the re-fed prefix, so a name that
-last printed in the prefix is marked at nothing until it prints again, where a card and a
-certificate mark it at that print.
+card and a certificate warm on the same rule, and the prefix ends before the window opens: a
+prefix the runner is handed that reaches the window's first day is refused, not trimmed.
+Because the sessions are counted across the universe, a name on a sparser calendar — an equity
+beside a coin — is warmed on fewer of its own sessions than `sessions` states.
 `research begin` refuses (exit 2) when the catalog holds fewer sessions before the window
 than the file asks for, naming what it found, and the snapshot it pins must cover the
 prefix as well as the two windows. The catalog is read back at most thirty-two times
@@ -846,7 +832,7 @@ data_by_instrument:                # optional, and scope: adding or changing it 
 
 A run's snapshot must cover each instrument for its own list only. Of the market data — bars,
 quotes, prints and a book — the runner reads a listed instrument nothing else and the strategy
-is subscribed to nothing else, so a backtest and a stage node see the same data. A custom
+is subscribed to nothing else. A custom
 type is narrowed by coverage alone: the runner reads its points for every name of the universe
 the catalog holds them under, and a strategy subscribes to the type rather than to an
 instrument, so leaving a custom type off one instrument's list relaxes what the snapshot must
@@ -879,14 +865,7 @@ data_by_instrument:
 
 The runner reads every `bar` instrument at that size, the sleeve subscribes them at it and its
 `on_bar` is handed them, and a snapshot must cover them at it; a card and a certificate
-read them so. A version's manifest records
-`bar_resolution` where the file states one, so a stage node's sleeve reads bars at the size its
-card did — though not only the series its card did: the manifest carries neither
-`data_by_instrument` nor `session_scope`, so a stage sleeve subscribes every required type of
-every name — the signal's quotes and prints, the traded name's bars — as it does for any file
-that narrows what an instrument is asked for. A stage,
-fed the distinct series of every version it runs, hands a stage-mate's bars of a name in this
-sleeve's universe, at the size it reads bars at, to this sleeve's `on_bar`. A bar is stamped at
+read them so. A bar is stamped at
 its close and the window is merged by `ts_init` with a stable sort, so a minute's bar reaches
 the sleeve among the ticks at the instant the minute ended, ahead of a quote or a print of that
 same instant. The sleeve's sessions — what `warmup` counts — are still the days its quotes or
@@ -963,10 +942,9 @@ series first and then loads a name's bars, quotes and trades of a session only w
 point of that session carries the flag above zero; a name in `always` is loaded every
 session. What is not loaded is not in memory, so a card's memory is the names in play
 rather than the pool. The series itself is delivered in full, as any requirement is, so a
-strategy reads the same points the runner scoped on. A stage node subscribes
-to every name and would be handed everything: the strategy base drops any bar, quote or
-trade of a name on a session its flag did not admit, so the two code paths see the same
-market. `series` must be one of the custom types in
+strategy reads the same points the runner scoped on, and the strategy base drops any bar,
+quote or trade of a name on a session its flag did not admit, whatever it is handed. `series`
+must be one of the custom types in
 `data_requirements` and `always` a subset of the universe, or `kanso hyp validate`
 refuses the file (exit 3). A position held into a session its name is not admitted on is
 not marked that session, exactly as an instrument that stopped printing is not. Adopting,
@@ -1005,8 +983,7 @@ equity, and the hold's of its returns on its own equity, since it keeps what it 
 book compounds where the strategy's positions stop growing at the capital. The hold is run on
 every path that measures the objective — each card of a run (once per run, in a child of the
 lane as a card is, then reused), both certification windows (a `param_plateau` perturbation
-moves the strategy and never the hold), the expectation composition measures, and every window a
-stage node closes, where it is stored beside the version's realised run. `kanso hyp validate`
+moves the strategy and never the hold) and the expectation composition measures. `kanso hyp validate`
 and `kanso hyp add` refuse (exit 3), naming `benchmark`, a benchmark on a horizon under a day,
 which is measured per trade — on a draft as on a classified file, so `kanso classify` is never
 asked to classify one — and, on a classified file, on a construct measured relative to its host
@@ -1048,8 +1025,8 @@ floor the `maintenance_margin` gate holds: each period's end-of-period holdings 
 the period's adverse extreme — longs at the lowest low, shorts at the highest high since the
 previous end, read in the shares held at the end, so a price printed before a split inside the
 period is divided by the split's ratio — over their gross. A card is refused below it when its constraints include
-`maintenance_margin` (list it in `required_constraints` to hold every card to it), a paper
-window when the sleeve's do, and a composed version whenever the floor is declared: `strat
+`maintenance_margin` (list it in `required_constraints` to hold every card to it), and a
+composed version whenever the floor is declared: `strat
 compose` refuses (exit 2) a version whose own run over the certification window falls
 through it. `kanso hyp validate` refuses (exit 3) a floor above
 `100 / max_leverage`, which a book levered to the ceiling breaches at entry; a reset or a
@@ -1074,7 +1051,7 @@ period_target:                     # scope: adding or changing it clears `best`;
 No key has a default, `of` included: whether "+10% a week" is a percent of the capital or of
 what the sleeve held when the week opened is yours to say. The weeks are New York's and
 absolute — each from its opening to the next, never cut from a window's start — so a window
-that opens mid-week and a stage see the same weeks, and a closed Monday opens its
+that opens mid-week sees the same weeks as any other, and a closed Monday opens its
 week at its own 04:00. Each week is read against its **anchor**, the equity the runner
 struck at the previous week's last point, after that period's carry, or the capital in a run's
 first week; the threshold is `target_bp` of the capital, or of the anchor under `of:
@@ -1148,11 +1125,6 @@ What the rule does not do, said here so a card is read as it ran:
 - `cost_stress` and `cost_scenario` re-price the recorded fills and keep the path, so the
   weeks a card stopped stand as recorded, though a cheaper scenario would have stopped more of
   them and a dearer one fewer.
-- A stage window a halt ends — a version on the stage raised and the node stopped itself — is
-  not flattened, and the week it leaves open is read where the halt left the sleeve: what it
-  holds never closed and marked at the last price it was handed. The window's own marks run on
-  past that point, the one the halt came at among them, so a week they take past its target is
-  resumed short of it, and the next window, which restarts flat after that point, enters in it.
 
 `kanso hyp validate` refuses (exit 3) a missing key, a zone other than `America/New_York` — a
 run's return periods are cut from a UTC midnight, which meets a week's opening only where no
@@ -1210,8 +1182,7 @@ touch — is in `docs/concepts.md`, The embargo. An attached construct researche
 at all, neither the view nor a subscription of its own — asking for one is refused, and
 the card crashes naming the call; it reads its host's prices from the context it is asked
 with. A strategy that reads level one alone sends and fills the same on any grid,
-since the venue is handed every change whatever the strategy is shown. The same harness code
-runs on both code paths.
+since the venue is handed every change whatever the strategy is shown.
 An exit the harness still owes the strategy — an exit at market a cancel in flight cut — is
 asked for again on every change of the book, whether or not the strategy is shown anything
 there, and one paid on a change is stamped with that change, after level one is handed,
@@ -1224,8 +1195,8 @@ value, naming `depth.levels`. It may not usefully exceed the levels the book was
 either: a loader that keeps the top K of an archive leaves a level pushed past K at its last
 size rather than deleting it, so past K the book holds stale levels. `kanso hyp validate` refuses (exit 3) `depth` on a
 hypothesis whose `data_requirements` does not list `book`, and one that also lists `quote`,
-because a quote series would be a second source of `on_quote_tick` that neither the strategy
-nor a stage node could tell apart. Classification never writes the key, though the classifying
+because a quote series would be a second source of `on_quote_tick` that the strategy could
+not tell apart. Classification never writes the key, though the classifying
 model reads it with the rest of the file.
 
 **`forecast` is yours, and it makes the file a forecast.** A hypothesis that states it is
@@ -1348,7 +1319,7 @@ lands on the 16:01 instant pays `rth` in a name another name's bar opened that i
 of, and `post` in the name whose bar opened it (`docs/concepts.md`, Delivery). With none, an
 order a fill handler sends while the venue applies an instant's points fills at the market it
 has applied so far. Each recorded fill keeps that instant as `price_ts_ns`. The last row stays
-in force, so a certification window or a stage past the table pays the table's last year,
+in force, so a certification window past the table pays the table's last year,
 which no measurement past it moved. No calendar of early closes is read: a fill between an
 early close and 16:00 pays `rth`. A daily bar is stamped at the
 next New York midnight, so a fill at its close reads as overnight on its session's date and
@@ -1614,8 +1585,7 @@ the better-priced (`docs/concepts.md`, Delivery). A print counts only from the s
 trade with the order — a seller's print or one with no aggressor for a buy, never a buyer's
 (`docs/concepts.md`, Delivery). It is deterministic either way — the venue's fill model is
 asked with a probability of exactly one or exactly zero and draws nothing — and it reaches
-every run of the hypothesis alike: a card, a certificate and a
-stage, whose simulated exchange is built from the same venue configuration a card's is. On
+every run of the hypothesis alike, a card and a certificate. On
 quotes it withholds less than its name suggests: the engine asks it only when the order's own
 side of the book is at the price, so an ask that falls exactly to a resting buy fills it under
 either rule, by the size it shows and again at every quote that shows it, an ask below the buy
@@ -1766,16 +1736,8 @@ judges the run's best the certification window and its warmup, each read by that
 own days, so `research begin` refuses (exit 2) a name whose terms its snapshot pins over one of
 the two and not the other, naming the window short of them, before anything is pinned: its cards
 and its certificate would fill resting orders on different prints. Load the terms over both
-windows, each with its warmup. A print's terms reach the venue only from the catalog. A live feed
-hands a stage plain prints, which it reads as lit, since a broker's live trades carry no terms;
-and a stage that replays the catalog reads a name's prints with their terms only where the
-version's snapshot pins them over the stage's days, by the rule above, which a snapshot taken
-before those days were loaded does not. A stage's versions share one venue, and it is fed one series of a name's prints: read with their terms only where every version
-reading the name's prints reads them so, and every print of the name read as lit, for all of
-them, where one does not. So on paper a resting order fills on off-exchange, odd-lot and late
-prints that a card whose snapshot pinned their terms never filled it on, and a version certified
-on a tape with terms fills more often on its stage than in its certificate. One certified on a
-snapshot that pins no terms read every print as lit in its cards too, and fills alike on both.
+windows, each with its warmup. A print's terms reach the venue only from the catalog, under the snapshot the run
+pins.
 
 Four parts of a taker rule that waits for the first quote at or after its delay and sizes a
 clip down to the displayed size are approximated: a
@@ -1790,21 +1752,10 @@ through it fills it there as a maker, at a price above the market for a buy, pay
 refused if a market order and rests at its price if a limit, where such a rule would fill it on
 the next quote (one of the 4,456). A quote carried across a gap — a session's last into the next's first prints —
 stays in force until a print trades outside it, so a market order sent on a print inside it
-fills at its touch, at most its spread from that print. A stage node's flatten after its
-window's last point is a market order no later point can bring a quote for. What the sleeves
-sent on that point and still had in flight under a latency lands first, under the rule — a
-market order with no quote in force refused — so an entry it fills is closed with the rest,
-under every rule; an order a fill handler sends in answer to that landing, or to the flatten's
-own fill, is not, and the stage can stop holding what it fills. Then, under either print rule, a close the quote in force cannot fill — none
-in force after a print outside it — is filled from the engine's own book, at the last print, as
-`touch` closes it; a last quote showing nothing on the side the close takes refuses it under
-every rule, and the stage stops still holding the position. Simulated execution keeps no
-position across a restart, so in either case the next window starts flat and nothing realises
-what the stage stopped holding.
-`kanso doctor` checks every engine behaviour the rule rests on but two as an engine fact, and
-the rule itself as kanso loads it; the two — the instants the venue stamps an acceptance, a
-stop's trigger and a modify with, which rank a print's shares, and a stage flatten's fallback to
-the engine's own book — are pinned by the suite (`tests/nautilus/paths/test_print_through.py`).
+fills at its touch, at most its spread from that print.
+`kanso doctor` checks every engine behaviour the rule rests on but one as an engine fact, and
+the rule itself as kanso loads it; the one — the instants the venue stamps an acceptance, a
+stop's trigger and a modify with, which rank a print's shares — is pinned by the suite (`tests/nautilus/engine/test_print_through.py`).
 
 `costs.latency_ms` is the other key that is not a charge: how long the simulated venue
 takes to see an order.
@@ -1823,7 +1774,7 @@ for you: any above zero is admitted, and the right one is the round trip you mea
 route. On bars it stays optional, and `latency_stress` skips a model that states none.
 
 Every order command — an insert, an update, a cancel — reaches the venue's book that many
-milliseconds after the sleeve sent it, on both code paths alike, and the book carries on in
+milliseconds after the sleeve sent it, and the book carries on in
 between: a print that would have filled the order in that interval finds it not there yet,
 and a cancel that arrives after a fill finds the order filled. The venue acts on a command at
 the first point of data after its delay has passed, and only after matching that point —
@@ -1832,7 +1783,7 @@ that print (above) — so
 the delay a run models is never shorter than the one stated and at tick resolution
 exceeds it by one point. On a feed of prints, quotes or a book, and on any grain of several
 names, a print, a quote or a bar reaches the sleeve through a flush marker at its instant,
-and the command lands before the sleeve's handler for it on both code paths
+and the command lands before the sleeve's handler for it
 (`docs/concepts.md`, Delivery). A change to the book is never held: the sleeve's
 `on_order_book_deltas` for it runs before a command due at that change lands, and sees the
 order sent and not yet on the book; the next point's handler sees it there. It models the
@@ -1852,15 +1803,10 @@ whole — so a sleeve that cancels and exits once is closed once the cancel land
 re-posts on every point replaces the owed exit with its own. An order sent on a session's
 last point under a latency reaches the book on the next session's first, and one sent on the
 window's last point reaches it after the window has ended and never fills, owed or not. One
-sent before the window's last point that lands on it fills there on the research path where it
-is marketable, and never on the node, which ends the window with it unfilled — an
-exit's position still open, an entry's never opened. A comparison of intents records that
-order's when it was sent, alike on both paths, so it calls such a window identical although the two paths' fills, positions and equity differ. It parts only where the
-sleeve, seeing the fill on one path and not the other, sends something else on that last
-point, and under a `period_target` where the order is a stopped week's flatten, at that
-flatten's fill in the two paths' `period_stops` records. Measured on 2026-11-15 at 10 ms: an exit sent on the bar stamped 16:02
-that landed on the window's last bar, stamped 16:05, filled at that bar's close in a card and
-not at all on the node. An owed exit is forgotten when
+sent before the window's last point that lands on it fills there where it is marketable:
+measured on 2026-11-15 at 10 ms, an exit sent on the bar stamped 16:02 that landed on the
+window's last bar, stamped 16:05, filled at that bar's close in a card. An owed exit is forgotten
+when
 the position is flat or has changed sides and when the sleeve asks for another exit in the
 name. A cancel on that side takes back only an owed exit that has a price, as it would have
 taken back the limit order itself; an owed exit at market stands for an order the venue
@@ -1875,17 +1821,13 @@ the book bought 50 shares in one session at 20 ms, sold 92, and was left short 4
 session's end, and every card of its lane at 20 ms held a position for close to a day. With
 no latency stated a cancel lands before anything further is matched, so an order the venue
 held open when its cancel was sent is not counted. **A cancel for an order still on its way
-to the venue lands behind the order**, on every path, whatever the latency — `cancel_order`,
+to the venue lands behind the order**, whatever the latency — `cancel_order`,
 `cancel_orders` and `cancel_all_orders` alike; an order the engine's order emulator holds
 has not been sent to the venue at all, and its cancel takes it out at once (above). The venue takes the order, filling it if it is
 marketable, and then the cancel: with no latency stated before it matches anything further,
 so an order sent and cancelled in one handler that does not fill when it is taken never
 rests through a point; under a latency both land at the same instant, the order first. The
-order counts as working until the cancel lands. A node may not yet have handed the order to
-the venue when the strategy's handler cancels it, and would send the cancel ahead of it,
-where it is lost and the order rests; kanso holds such a cancel back and sends it the moment
-the node reports the order submitted, before the venue has matched it, so a node and a
-backtest fill alike. A cancel of a market order itself is not sent
+order counts as working until the cancel lands. A cancel of a market order itself is not sent
 at all, by `cancel_order` or `cancel_orders`: on the top-of-book venue — every hypothesis that
 does not require `book` — the venue answers a market order where it lands, so a cancel behind
 it cancels nothing, and in nautilus_trader 1.231.0 it left one the venue refused for want of a
@@ -1897,9 +1839,8 @@ deeper than the book keeps its rest open, partly filled, and nothing fills it la
 since it looks for the order among those resting on its book — and `cancel_all_orders` cancels
 it, as the engine's cancel of the name cancels every order open in it. A cancel the sleeve
 itself sends right behind a
-modify of an order the venue already holds is not held back, as an exit at market's is: on a node it overtakes the
-modify, where the backtest lands the modify first and fills it if it is marketable, so the
-two paths can differ there. Zero, the
+modify of an order the venue already holds is not held back, as an exit at market's is: the
+backtest lands the modify first and fills it if it is marketable. Zero, the
 default, configures no latency model at all, so a venue model that states none is built
 exactly as it was before the key existed. Like every cost it is inherited — a broker's
 declaration, then `venues.<MIC>.costs`, then the hypothesis — and it is part of the
@@ -1935,9 +1876,8 @@ from a bucket of that many — a submit and a modify one, a cancel `requests_per
 when the run starts and refilled at that many a minute **on the data clock** — `data_time`,
 held so a point published late refills nothing — and never past full: the shape of a client's
 quota, a burst of the rate and the rate after it, so a rolling minute can hold up to twice the
-figure. It is the same code on every path, so a card,
-a certificate and a stage node hold one strategy to one rate, and the two code paths agree on
-the orders that came of it and the commands counted. A rate below what one
+figure. A card and a certificate hold one strategy to one rate by the same code. A rate below
+what one
 cancel spends — an `orders_per_minute` under `requests_per_cancel` — is refused wherever the
 venue model is resolved, at `hyp validate`, `hyp add`, `research begin` and `screen validate`
 (exit 3), naming the venue, both keys and both figures: the bucket never holds more than the
@@ -1955,8 +1895,7 @@ waits for its tokens or an exit owed for want of a token waits for one (below). 
   dropped whole, and **a modify**, whichever order it moves: the order stays as it was, at its
   own price and quantity, working as before. Each is counted on the card's `commands` as
   `refused_submits` — one per order — or `refused_modifies`, and the card **runs on** past it,
-  measured on the entries the rate let through; a stage node, running the same code, drops the
-  same commands and does not halt. Whether an order built by hand opens is read against the
+  measured on the entries the rate let through. Whether an order built by hand opens is read against the
   position the sleeve holds once its market orders in flight have filled and the exits the rate
   owes it at market have gone — owed for want of a token, or behind a cancel of its own order
   on the closing side that the rate deferred — as `held` reads it: an exit owed at a price is a
@@ -2020,18 +1959,16 @@ exit stays owed behind the cancel in flight, as it is with no rate stated, and a
 handler sends meanwhile is funded on the position still held: where the book cannot fund it
 beside that position, it is refused as `unfunded_order`, as it is behind any cancel in
 flight. A sleeve acts only on points, and the venue
-matches a point before any handler of it runs, on both paths, so **what waits for a token goes
+matches a point before any handler of it runs, so **what waits for a token goes
 on a later point, after the venue has matched it**: a cancel deferred on a session's last point
 waits at least for the next session's first, where the order it was meant to cancel can fill,
 and so does an exit owed there for want of a token. A strategy that must not carry an order
 into the next session cancels it with a token to spare.
 
 A command is counted, and pays its tokens, where the sleeve decides to send it — a cancel
-kanso holds back until the venue has the order, or behind a modify, when it is asked for —
-which both paths reach at the same instants. A stage node's flatten after its window is the
-stage's, not the sleeve's: it lifts the rate and sends every deferred cancel first, so the
-flatten goes out whole; a researched strategy may not lift it, spend it or read the bucket
-(`kanso.criteria.integrity`, rule `RATE_MARKS`). Every card counts its commands whether or
+kanso holds back until the venue has the order, or behind a modify, when it is asked for. A
+researched strategy may not spend the rate or read the bucket (`kanso.criteria.integrity`, rule
+`RATE_MARKS`). Every card counts its commands whether or
 not a rate is stated, and its digest carries the counts, the busiest 60 s and what the rate
 dropped (`docs/concepts.md`, Card), which is how a rate is chosen: from the `peak_60s` of the
 cards that ran without one, and, under one, from how many entries and modifies it dropped.
@@ -2048,14 +1985,12 @@ either key clears `best`; a broker's or `venues.<MIC>` figure moves the venue mo
 number is measured under, so no card struck under another rate is matched against one struck
 under this. Where no layer states either key — the broker's declaration included, and
 `alpaca`'s states both — each is left out of the venue model a card, certificate or version
-records, nothing is held back or dropped, and each path, the research engine and the node,
-sends, fills and refuses exactly what it did before the keys existed: a card runs, records
-and digests as it did, its digest's `commands` aside, which every card carries. That
-holds where the two paths already part: a cancel of an order the engine was never handed is
-held back, as the cancel of any order not yet handed to the venue is, and sent once the
-strategy submits that same order, which the research engine answers as not found, the order
-resting and filling, and a node obeys, cancelling it — so a card fills what a node does
-not. The handling above, where such a cancel is
+records, nothing is held back or dropped, and the research engine sends, fills and refuses
+exactly what it did before the keys existed: a card runs, records and digests as it did, its
+digest's `commands` aside, which every card carries. A cancel of an order the engine was never
+handed is then held back, as the cancel of any order not yet handed to the venue is, and sent
+once the strategy submits that same order, which the research engine answers as not found, the
+order resting and filling. The handling above, where such a cancel is
 neither sent nor held, is a stated rate's.
 
 **A print at a resting limit's price fills it by its own size**, and no more: a buy of 320
@@ -2688,10 +2623,9 @@ ex-date holds prices in two counts: the extraction divides every price of the sp
 printed before the split by its ratio — the period's low and high, which `maintenance_margin`
 values a position at, and its last price, in that period or carried into a later one the name
 has not printed in. The count in force at the end is the venue's: it applies a split when a point of its own
-venue printed past the split's instant reaches it, whichever name printed it — on a stage, a stage-mate's — at the instant that point was published, which
-is when the runner books the new count, and an eve's daily bar published after the midnight
-it is stamped at is still the old count's; a point a halt left unreleased was never handed to
-the venue and applies none, though the halted stage still marks the version over it. Measured on
+venue printed past the split's instant reaches it, whichever name printed it, at the instant
+that point was published, which is when the runner books the new count, and an eve's daily bar
+published after the midnight it is stamped at is still the old count's. Measured on
 SOXS's one-for-five of 2011-02-24: a week whose low was a pre-split print of 10.19, holding
 638 shares bought after the split at 53.51, valued them at 10.19 and read a ratio of -55.39%;
 in one count the low is 50.95 and the ratio 68.92%. `corporate_actions` plays no part in it,

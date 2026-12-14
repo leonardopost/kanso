@@ -1,20 +1,16 @@
 """`limit_fill: print_through`: only a later print strictly through a resting order fills it, a
-taker fills on the quote in force, and on every case here the two code paths agree on every fill
-as well as every intent.
+taker fills on the quote in force.
 
-The scenario rows at 0 and 20 ms were measured on 2026-10-09 through both of kanso's paths with
-the rule's prototype loaded where `kanso.nautilus.venue.fill_model` and
-`kanso.nautilus.actions.modules` build the venue, stacked on the venue that applies every quote
-and print; the module that ships reproduces all of them. The rows at 30 ms, the operator's
-latency, and the cases below the scenarios were measured on 2026-10-10 through both paths with
-the module that ships. Instants are milliseconds after 15:00 UTC on 2024-03-04, a point's
-`ts_event` is its `ts_init`, and a print carries no aggressor unless a test names one.
+The scenario rows at 0 and 20 ms were measured on 2026-10-09 with the rule's prototype loaded where
+`kanso.nautilus.venue.fill_model` and `kanso.nautilus.actions.modules` build the venue, stacked on
+the venue that applies every quote and print; the module that ships reproduces all of them. The rows
+at 30 ms, the operator's latency, and the cases below the scenarios were measured on 2026-10-10 with
+the module that ships. Instants are milliseconds after 15:00 UTC on 2024-03-04, a point's `ts_event`
+is its `ts_init`, and a print carries no aggressor unless a test names one.
 """
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -27,10 +23,10 @@ from nautilus_trader.model.identifiers import InstrumentId, TradeId
 from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.criteria.run import midnight_ns
-from kanso.nautilus import backtest, node, session
+from kanso.nautilus import backtest
 from kanso.nautilus.backtest import HOLD
 from kanso.nautilus.tape import Unlit
-from tests.nautilus.paths.conftest import INSTRUMENT, hypothesis, instrument, request_for
+from tests.nautilus.engine.conftest import INSTRUMENT, hypothesis, instrument, request_for
 
 MS = 1_000_000
 DAY = 86_400_000 * MS
@@ -199,8 +195,8 @@ def scripted(
     costs: dict[str, Any] | None = None,
     infos: dict[str, dict[str, Any]] | None = None,
     source: bytes = SCRIPTED,
-) -> tuple[backtest.RunResult, backtest.RunResult]:
-    """The scripted sleeve on both paths under `limit_fill: rule` at this latency: a step is
+) -> backtest.RunResult:
+    """The scripted sleeve run as a card under `limit_fill: rule` at this latency: a step is
     `(kind, side, qty, price)` on the demo name, or `(kind, name, side, qty, price)`, where a
     stop's price is its limit and its trigger and a `modify_from`'s the price it moves an open
     limit from and the price it moves it to; `on_fill`
@@ -209,9 +205,7 @@ def scripted(
     subject, instruments, groups = _subject(
         points, script, rule, latency_ms, names, on_fill, costs, infos, source
     )
-    engine = backtest.execute(subject, instruments, groups)
-    node = session.run_node(subject, instruments, groups).result
-    return node, engine
+    return backtest.execute(subject, instruments, groups)
 
 
 def _subject(
@@ -491,170 +485,166 @@ SCENARIOS: dict[
 @pytest.mark.parametrize("latency_ms", LATENCIES)
 @pytest.mark.parametrize("rule", RULES)
 @pytest.mark.parametrize("name", list(SCENARIOS))
-def test_both_paths_fill_by_the_print_rule(name: str, rule: str, latency_ms: int) -> None:
-    """Only a print through a resting order fills it — by its size under `print_through`,
-    whole under `print_through_whole` — a taker fills on the quote, and the two paths agree on
-    every fill and every intent at a tolerance of zero. At 30 ms the cancel sent at 100 ms is
-    due at 130, after the print at 125 has filled the order."""
+def test_a_card_fills_by_the_print_rule(name: str, rule: str, latency_ms: int) -> None:
+    """Only a print through a resting order fills it — by its size under `print_through`, whole
+    under `print_through_whole` — and a taker fills on the quote. At 30 ms the cancel sent at
+    100 ms is due at 130, after the print at 125 has filled the order."""
     points, script, expected = SCENARIOS[name]
 
-    node, engine = scripted(points, script, rule, latency_ms)
+    engine = scripted(points, script, rule, latency_ms)
 
-    assert node.intents == engine.intents
     assert fills_of(engine) == expected[(rule, latency_ms)]
-    assert fills_of(node) == fills_of(engine)
 
 
-ENGINE_RULES: dict[str, dict[tuple[str, int], tuple[list[Any], list[Any]]]] = {
+ENGINE_RULES: dict[str, dict[tuple[str, int], list[Any]]] = {
     "a quote at the price, twice": {
-        ("touch", 0): ([(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],) * 2,
-        ("touch", 20): ([(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],) * 2,
-        ("touch", 30): ([(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],) * 2,
-        ("through", 0): ([(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],) * 2,
-        ("through", 20): ([(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],) * 2,
-        ("through", 30): ([(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],) * 2,
+        ("touch", 0): [(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],
+        ("touch", 20): [(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],
+        ("touch", 30): [(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],
+        ("through", 0): [(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],
+        ("through", 20): [(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],
+        ("through", 30): [(100, 100.0, 9.5, M), (110, 100.0, 9.5, M)],
     },
     "a quote through the price": {
-        ("touch", 0): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("touch", 20): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("touch", 30): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("through", 0): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("through", 20): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("through", 30): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
+        ("touch", 0): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("touch", 20): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("touch", 30): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("through", 0): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("through", 20): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("through", 30): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
     },
     "a print at the price of an order inside the spread": {
-        ("touch", 0): ([(100, 100.0, 9.5, M)],) * 2,
-        ("touch", 20): ([(100, 100.0, 9.5, M)],) * 2,
-        ("touch", 30): ([(100, 100.0, 9.5, M)],) * 2,
-        ("through", 0): ([],) * 2,
-        ("through", 20): ([],) * 2,
-        ("through", 30): ([],) * 2,
+        ("touch", 0): [(100, 100.0, 9.5, M)],
+        ("touch", 20): [(100, 100.0, 9.5, M)],
+        ("touch", 30): [(100, 100.0, 9.5, M)],
+        ("through", 0): [],
+        ("through", 20): [],
+        ("through", 30): [],
     },
     "a print through, smaller than the order": {
-        ("touch", 0): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("touch", 20): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("touch", 30): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("through", 0): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("through", 20): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("through", 30): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
+        ("touch", 0): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("touch", 20): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("touch", 30): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("through", 0): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("through", 20): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("through", 30): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
     },
     "a print through, larger than the order": {
-        ("touch", 0): ([(100, 320.0, 9.5, M)],) * 2,
-        ("touch", 20): ([(100, 320.0, 9.5, M)],) * 2,
-        ("touch", 30): ([(100, 320.0, 9.5, M)],) * 2,
-        ("through", 0): ([(100, 320.0, 9.5, M)],) * 2,
-        ("through", 20): ([(100, 320.0, 9.5, M)],) * 2,
-        ("through", 30): ([(100, 320.0, 9.5, M)],) * 2,
+        ("touch", 0): [(100, 320.0, 9.5, M)],
+        ("touch", 20): [(100, 320.0, 9.5, M)],
+        ("touch", 30): [(100, 320.0, 9.5, M)],
+        ("through", 0): [(100, 320.0, 9.5, M)],
+        ("through", 20): [(100, 320.0, 9.5, M)],
+        ("through", 30): [(100, 320.0, 9.5, M)],
     },
     "two prints through": {
-        ("touch", 0): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("touch", 20): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("touch", 30): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("through", 0): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("through", 20): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
-        ("through", 30): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],) * 2,
+        ("touch", 0): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("touch", 20): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("touch", 30): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("through", 0): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("through", 20): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
+        ("through", 30): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M)],
     },
     "a market order sent on a print": {
-        ("touch", 0): ([(100, 100.0, 9.5, T), (100, 200.0, 9.51, T)],) * 2,
-        ("touch", 20): ([(125, 100.0, 9.5, T), (125, 200.0, 9.51, T)],) * 2,
-        ("touch", 30): ([(130, 300.0, 9.52, T)],) * 2,
-        ("through", 0): ([(100, 100.0, 9.5, T), (100, 200.0, 9.51, T)],) * 2,
-        ("through", 20): ([(125, 100.0, 9.5, T), (125, 200.0, 9.51, T)],) * 2,
-        ("through", 30): ([(130, 300.0, 9.52, T)],) * 2,
+        ("touch", 0): [(100, 100.0, 9.5, T), (100, 200.0, 9.51, T)],
+        ("touch", 20): [(125, 100.0, 9.5, T), (125, 200.0, 9.51, T)],
+        ("touch", 30): [(130, 300.0, 9.52, T)],
+        ("through", 0): [(100, 100.0, 9.5, T), (100, 200.0, 9.51, T)],
+        ("through", 20): [(125, 100.0, 9.5, T), (125, 200.0, 9.51, T)],
+        ("through", 30): [(130, 300.0, 9.52, T)],
     },
     "a limit marketable on the displayed size": {
-        ("touch", 0): (
-            [
-                (100, 100.0, 9.52, T),
-                (100, 100.0, 9.52, M),
-                (140, 50.0, 9.52, M),
-                (140, 70.0, 9.52, M),
-            ],
-            [(100, 100.0, 9.52, T), (140, 50.0, 9.52, M), (140, 170.0, 9.52, M)],
-        ),
-        ("touch", 20): ([(140, 50.0, 9.52, M), (140, 270.0, 9.52, M)],) * 2,
-        ("touch", 30): ([(140, 50.0, 9.52, M), (140, 270.0, 9.52, M)],) * 2,
-        ("through", 0): (
-            [
-                (100, 100.0, 9.52, T),
-                (100, 100.0, 9.52, M),
-                (140, 50.0, 9.52, M),
-                (140, 70.0, 9.52, M),
-            ],
-            [(100, 100.0, 9.52, T), (140, 50.0, 9.52, M), (140, 170.0, 9.52, M)],
-        ),
-        ("through", 20): ([(140, 50.0, 9.52, M), (140, 270.0, 9.52, M)],) * 2,
-        ("through", 30): ([(140, 50.0, 9.52, M), (140, 270.0, 9.52, M)],) * 2,
+        ("touch", 0): [
+            (100, 100.0, 9.52, T),
+            (100, 100.0, 9.52, M),
+            (140, 50.0, 9.52, M),
+            (140, 70.0, 9.52, M),
+        ],
+        ("touch", 20): [(140, 50.0, 9.52, M), (140, 270.0, 9.52, M)],
+        ("touch", 30): [(140, 50.0, 9.52, M), (140, 270.0, 9.52, M)],
+        ("through", 0): [
+            (100, 100.0, 9.52, T),
+            (100, 100.0, 9.52, M),
+            (140, 50.0, 9.52, M),
+            (140, 70.0, 9.52, M),
+        ],
+        ("through", 20): [(140, 50.0, 9.52, M), (140, 270.0, 9.52, M)],
+        ("through", 30): [(140, 50.0, 9.52, M), (140, 270.0, 9.52, M)],
     },
     "prints before and after the order lands": {
-        ("touch", 0): ([(110, 100.0, 9.5, M), (110, 220.0, 9.5, M)],) * 2,
-        ("touch", 20): ([(125, 100.0, 9.49, T), (125, 220.0, 9.5, T)],) * 2,
-        ("touch", 30): ([(140, 100.0, 9.49, T), (140, 220.0, 9.5, T)],) * 2,
-        ("through", 0): ([(110, 100.0, 9.5, M), (110, 220.0, 9.5, M)],) * 2,
-        ("through", 20): ([(125, 100.0, 9.49, T), (125, 220.0, 9.5, T)],) * 2,
-        ("through", 30): ([(140, 100.0, 9.49, T), (140, 220.0, 9.5, T)],) * 2,
+        ("touch", 0): [(110, 100.0, 9.5, M), (110, 220.0, 9.5, M)],
+        ("touch", 20): [(125, 100.0, 9.49, T), (125, 220.0, 9.5, T)],
+        ("touch", 30): [(140, 100.0, 9.49, T), (140, 220.0, 9.5, T)],
+        ("through", 0): [(110, 100.0, 9.5, M), (110, 220.0, 9.5, M)],
+        ("through", 20): [(125, 100.0, 9.49, T), (125, 220.0, 9.5, T)],
+        ("through", 30): [(140, 100.0, 9.49, T), (140, 220.0, 9.5, T)],
     },
     "a market order after a quote through a resting buy": {
-        ("touch", 0): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (100, 50.0, 9.49, T)],) * 2,
-        ("touch", 20): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (130, 50.0, 9.5, T)],) * 2,
-        ("touch", 30): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (130, 50.0, 9.5, T)],) * 2,
-        ("through", 0): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (100, 50.0, 9.49, T)],) * 2,
-        ("through", 20): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (130, 50.0, 9.5, T)],) * 2,
-        ("through", 30): ([(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (130, 50.0, 9.5, T)],) * 2,
+        ("touch", 0): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (100, 50.0, 9.49, T)],
+        ("touch", 20): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (130, 50.0, 9.5, T)],
+        ("touch", 30): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (130, 50.0, 9.5, T)],
+        ("through", 0): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (100, 50.0, 9.49, T)],
+        ("through", 20): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (130, 50.0, 9.5, T)],
+        ("through", 30): [(100, 100.0, 9.5, M), (100, 220.0, 9.5, M), (130, 50.0, 9.5, T)],
     },
     "one print through two resting buys": {
-        ("touch", 0): ([(100, 200.0, 9.51, M)],) * 2,
-        ("touch", 20): ([(100, 200.0, 9.51, M)],) * 2,
-        ("touch", 30): ([(100, 200.0, 9.51, M)],) * 2,
-        ("through", 0): ([(100, 200.0, 9.51, M)],) * 2,
-        ("through", 20): ([(100, 200.0, 9.51, M)],) * 2,
-        ("through", 30): ([(100, 200.0, 9.51, M)],) * 2,
+        ("touch", 0): [(100, 200.0, 9.51, M)],
+        ("touch", 20): [(100, 200.0, 9.51, M)],
+        ("touch", 30): [(100, 200.0, 9.51, M)],
+        ("through", 0): [(100, 200.0, 9.51, M)],
+        ("through", 20): [(100, 200.0, 9.51, M)],
+        ("through", 30): [(100, 200.0, 9.51, M)],
     },
     "a resting sell": {
-        ("touch", 0): ([(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],) * 2,
-        ("touch", 20): ([(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],) * 2,
-        ("touch", 30): ([(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],) * 2,
-        ("through", 0): ([(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],) * 2,
-        ("through", 20): ([(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],) * 2,
-        ("through", 30): ([(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],) * 2,
+        ("touch", 0): [(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],
+        ("touch", 20): [(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],
+        ("touch", 30): [(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],
+        ("through", 0): [(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],
+        ("through", 20): [(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],
+        ("through", 30): [(100, 100.0, 9.52, M), (100, 220.0, 9.52, M)],
     },
     "a cancel that lands before the print": {
-        ("touch", 0): ([],) * 2,
-        ("touch", 20): ([(125, 100.0, 9.5, M), (125, 220.0, 9.5, M)],) * 2,
-        ("touch", 30): ([(125, 100.0, 9.5, M), (125, 220.0, 9.5, M)],) * 2,
-        ("through", 0): ([],) * 2,
-        ("through", 20): ([(125, 100.0, 9.5, M), (125, 220.0, 9.5, M)],) * 2,
-        ("through", 30): ([(125, 100.0, 9.5, M), (125, 220.0, 9.5, M)],) * 2,
+        ("touch", 0): [],
+        ("touch", 20): [(125, 100.0, 9.5, M), (125, 220.0, 9.5, M)],
+        ("touch", 30): [(125, 100.0, 9.5, M), (125, 220.0, 9.5, M)],
+        ("through", 0): [],
+        ("through", 20): [(125, 100.0, 9.5, M), (125, 220.0, 9.5, M)],
+        ("through", 30): [(125, 100.0, 9.5, M), (125, 220.0, 9.5, M)],
     },
     "prints at the price after the order lands": {
-        ("touch", 0): (
-            [(50, 100.0, 9.9, M), (60, 100.0, 9.9, M), (70, 100.0, 9.9, M), (80, 20.0, 9.9, M)],
-        )
-        * 2,
-        ("touch", 20): (
-            [(50, 100.0, 9.9, T), (50, 100.0, 9.9, M), (60, 100.0, 9.9, M), (70, 20.0, 9.9, M)],
-            [(50, 100.0, 9.9, T), (60, 100.0, 9.9, M), (70, 100.0, 9.9, M), (80, 20.0, 9.9, M)],
-        ),
-        ("touch", 30): (
-            [(50, 100.0, 9.9, T), (50, 100.0, 9.9, M), (60, 100.0, 9.9, M), (70, 20.0, 9.9, M)],
-            [(50, 100.0, 9.9, T), (60, 100.0, 9.9, M), (70, 100.0, 9.9, M), (80, 20.0, 9.9, M)],
-        ),
-        ("through", 0): ([],) * 2,
-        ("through", 20): ([(50, 100.0, 9.9, T)],) * 2,
-        ("through", 30): ([(50, 100.0, 9.9, T)],) * 2,
+        ("touch", 0): [
+            (50, 100.0, 9.9, M),
+            (60, 100.0, 9.9, M),
+            (70, 100.0, 9.9, M),
+            (80, 20.0, 9.9, M),
+        ],
+        ("touch", 20): [
+            (50, 100.0, 9.9, T),
+            (50, 100.0, 9.9, M),
+            (60, 100.0, 9.9, M),
+            (70, 20.0, 9.9, M),
+        ],
+        ("touch", 30): [
+            (50, 100.0, 9.9, T),
+            (50, 100.0, 9.9, M),
+            (60, 100.0, 9.9, M),
+            (70, 20.0, 9.9, M),
+        ],
+        ("through", 0): [],
+        ("through", 20): [(50, 100.0, 9.9, T)],
+        ("through", 30): [(50, 100.0, 9.9, T)],
     },
     "prints through the price after the order lands": {
-        ("touch", 0): ([(50, 100.0, 9.9, M), (50, 220.0, 9.9, M)],) * 2,
-        ("touch", 20): ([(50, 100.0, 9.89, T), (50, 220.0, 9.9, T)],) * 2,
-        ("touch", 30): ([(50, 100.0, 9.89, T), (50, 220.0, 9.9, T)],) * 2,
-        ("through", 0): ([(50, 100.0, 9.9, M), (50, 220.0, 9.9, M)],) * 2,
-        ("through", 20): ([(50, 100.0, 9.89, T), (50, 220.0, 9.9, T)],) * 2,
-        ("through", 30): ([(50, 100.0, 9.89, T), (50, 220.0, 9.9, T)],) * 2,
+        ("touch", 0): [(50, 100.0, 9.9, M), (50, 220.0, 9.9, M)],
+        ("touch", 20): [(50, 100.0, 9.89, T), (50, 220.0, 9.9, T)],
+        ("touch", 30): [(50, 100.0, 9.89, T), (50, 220.0, 9.9, T)],
+        ("through", 0): [(50, 100.0, 9.9, M), (50, 220.0, 9.9, M)],
+        ("through", 20): [(50, 100.0, 9.89, T), (50, 220.0, 9.9, T)],
+        ("through", 30): [(50, 100.0, 9.89, T), (50, 220.0, 9.9, T)],
     },
 }
-"""What the engine's own rules fill in every scenario above, as (research, node), measured on
-the tree before the print rule's module existed: the module is loaded under every rule and must
-move none of it — the two paths' row-154 differences included."""
+"""What the engine's own rules fill in every scenario above, measured on the tree before the
+print rule's module existed: the module is loaded under every rule and must move none of it."""
 
 
 @pytest.mark.parametrize(
@@ -666,22 +656,19 @@ def test_the_tape_module_moves_nothing_under_the_engine_s_rules(
 ) -> None:
     points, script, _ = SCENARIOS[name]
 
-    node, engine = scripted(points, script, rule, latency_ms)
+    engine = scripted(points, script, rule, latency_ms)
 
-    assert (fills_of(engine), fills_of(node)) == ENGINE_RULES[name][(rule, latency_ms)]
+    assert fills_of(engine) == ENGINE_RULES[name][(rule, latency_ms)]
 
 
 @pytest.mark.parametrize(
     "side", [AggressorSide.BUYER, AggressorSide.SELLER, AggressorSide.NO_AGGRESSOR]
 )
 @pytest.mark.parametrize("rule", RULES)
-def test_a_print_reaches_only_the_side_it_hit_on_either_path(
-    side: AggressorSide, rule: str
-) -> None:
+def test_a_print_reaches_only_the_side_it_hit(side: AggressorSide, rule: str) -> None:
     """A buyer's print under a resting buy never fills it, even once an order sent for another
-    name lands and the research path matches every resting order again: the rule keeps the
-    engine's own side rule on every match, so the two paths agree. A seller's print, and one with
-    no aggressor, fill it."""
+    name lands and the engine matches every resting order again: the rule keeps the engine's own
+    side rule on every match. A seller's print, and one with no aggressor, fill it."""
     points = [
         q(9.48, 9.52, 10),
         q(19.98, 20.02, 15, on=OTHER),
@@ -691,26 +678,24 @@ def test_a_print_reaches_only_the_side_it_hit_on_either_path(
     ]
     script = {1: [("limit", "BUY", 320, 9.5)], 4: [("limit", str(OTHER), "BUY", 10, 19.9)]}
 
-    node, engine = scripted(points, script, rule, names=(INSTRUMENT, str(OTHER)))
+    engine = scripted(points, script, rule, names=(INSTRUMENT, str(OTHER)))
 
     filled = [] if side == AggressorSide.BUYER else [(100, 100.0, 9.5, M)]
     if rule == "print_through_whole" and side != AggressorSide.BUYER:
         filled = [(100, 320.0, 9.5, M)]
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == filled
+    assert fills_of(engine) == filled
 
 
 @pytest.mark.parametrize("rule", RULES)
-def test_a_market_order_with_no_quote_to_fill_on_is_refused_on_both_paths(rule: str) -> None:
+def test_a_market_order_with_no_quote_to_fill_on_is_refused(rule: str) -> None:
     """On prints alone there is no touch to take: the market order is refused for want of a
     market and nothing fills, where the engine's own rule fills it at the print."""
     points = [t(9.5, 100, 10), t(9.51, 100, 20)]
 
-    node, engine = scripted(points, {1: [("market", "BUY", 50, 0)]}, rule)
-    _, touched = scripted(points, {1: [("market", "BUY", 50, 0)]}, "touch")
+    engine = scripted(points, {1: [("market", "BUY", 50, 0)]}, rule)
+    touched = scripted(points, {1: [("market", "BUY", 50, 0)]}, "touch")
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == []
+    assert fills_of(engine) == []
     assert fills_of(touched) == [(10, 50.0, 9.5, T)]
 
 
@@ -721,11 +706,10 @@ def test_a_market_order_on_a_quote_that_shows_no_ask_is_refused(on: int) -> None
     the print after it, where the engine's book is the print and would fill it there."""
     points = [q(9.48, 9.52, 10), q(9.48, 9.52, 20, ask_size=0), t(9.5, 100, 30)]
 
-    node, engine = scripted(points, {on: [("market", "BUY", 50, 0)]}, "print_through")
-    _, touched = scripted(points, {on: [("market", "BUY", 50, 0)]}, "touch")
+    engine = scripted(points, {on: [("market", "BUY", 50, 0)]}, "print_through")
+    touched = scripted(points, {on: [("market", "BUY", 50, 0)]}, "touch")
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == []
+    assert fills_of(engine) == []
     if on == 3:
         assert fills_of(touched) == [(30, 50.0, 9.5, T)]
 
@@ -735,9 +719,9 @@ def test_a_market_order_past_the_displayed_size_walks_one_increment() -> None:
     fills what the quote shows at its touch and walks the rest one increment past it."""
     points = [q(9.48, 9.52, 10, ask_size=100), q(9.48, 9.52, 20, ask_size=100)]
 
-    node, engine = scripted(points, {2: [("market", "BUY", 300, 0)]}, "print_through")
+    engine = scripted(points, {2: [("market", "BUY", 300, 0)]}, "print_through")
 
-    assert fills_of(engine) == fills_of(node) == [(20, 100.0, 9.52, T), (20, 200.0, 9.53, T)]
+    assert fills_of(engine) == [(20, 100.0, 9.52, T), (20, 200.0, 9.53, T)]
 
 
 @pytest.mark.parametrize(
@@ -758,10 +742,9 @@ def test_a_limit_sent_after_a_print_outside_the_quote_rests_at_its_price(
         q(9.48, 9.52, 130),
     ]
 
-    node, engine = scripted(points, {2: [("limit", "BUY", 100, 9.53)]}, "print_through")
+    engine = scripted(points, {2: [("limit", "BUY", 100, 9.53)]}, "print_through")
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == [(120, 100.0, 9.53, M)]
+    assert fills_of(engine) == [(120, 100.0, 9.53, M)]
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -782,11 +765,10 @@ def test_a_marketable_limit_s_rest_past_the_displayed_size_rests_at_its_own_pric
         q(9.48, 9.52, 140),
     ]
 
-    node, engine = scripted(points, {3: [("limit", "BUY", 320, 9.55)]}, rule)
+    engine = scripted(points, {3: [("limit", "BUY", 320, 9.55)]}, rule)
 
     rest = 100.0 if rule == "print_through" else 220.0
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == [(100, 100.0, 9.52, T), (130, rest, 9.55, M)]
+    assert fills_of(engine) == [(100, 100.0, 9.52, T), (130, rest, 9.55, M)]
 
 
 IMMEDIATE: dict[str, tuple[list[object], dict[int, list[Any]], dict[int, list[Any]]]] = {
@@ -852,10 +834,9 @@ def test_an_ioc_or_fok_limit_takes_what_the_quote_shows_and_never_rests(
     no longer makes it marketable, and the FOK within it fills there on the quote before."""
     points, script, expected = IMMEDIATE[name]
 
-    node, engine = scripted(points, script, rule, latency_ms)
+    engine = scripted(points, script, rule, latency_ms)
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == expected[latency_ms]
+    assert fills_of(engine) == expected[latency_ms]
 
 
 DAY_TWO = [
@@ -888,11 +869,10 @@ def test_a_print_outside_the_quote_ends_it_and_a_market_order_on_it_is_refused(
     or 98 cents under the market these tapes print: the print ended the quote, so the order is
     refused for want of a market, at every latency, until a quote arrives. The engine's own
     rule fills it at a print."""
-    node, engine = scripted(points, {3: [("market", "BUY", 100, 0)]}, rule, latency_ms)
-    _, touched = scripted(points, {3: [("market", "BUY", 100, 0)]}, "touch", latency_ms)
+    engine = scripted(points, {3: [("market", "BUY", 100, 0)]}, rule, latency_ms)
+    touched = scripted(points, {3: [("market", "BUY", 100, 0)]}, "touch", latency_ms)
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == []
+    assert fills_of(engine) == []
     assert fills_of(touched) and all(px >= 9.6 for _, _, px, _ in fills_of(touched))
 
 
@@ -907,11 +887,10 @@ def test_a_market_order_in_flight_when_a_print_outside_the_quote_arrives_is_refu
     due by a print first — and finds the quote already ended by it: refused, where landing it
     before the print ended the quote filled it at 9.52 under a market printing 9.60 or 10.50.
     The engine's own rule fills it at the print."""
-    node, engine = scripted(points, {2: [("market", "BUY", 100, 0)]}, rule, latency_ms)
-    _, touched = scripted(points, {2: [("market", "BUY", 100, 0)]}, "touch", latency_ms)
+    engine = scripted(points, {2: [("market", "BUY", 100, 0)]}, rule, latency_ms)
+    touched = scripted(points, {2: [("market", "BUY", 100, 0)]}, "touch", latency_ms)
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == []
+    assert fills_of(engine) == []
     assert fills_of(touched) and all(px >= 9.6 for _, _, px, _ in fills_of(touched))
 
 
@@ -921,21 +900,17 @@ MODIFIED = [*OPEN, t(9.49, 100, 100), q(9.48, 9.52, 200), t(9.47, 100, 300), q(9
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
 @pytest.mark.parametrize("rule", RULES)
-def test_a_modify_through_the_print_in_hand_is_not_filled_by_it_on_either_path(
-    rule: str, latency_ms: int
-) -> None:
+def test_a_modify_through_the_print_in_hand_is_not_filled_by_it(rule: str, latency_ms: int) -> None:
     """The print at 9.49 is not through the buy resting at 9.48; moved to 9.50 from that print's
     handler, the order is filled only by the next print through it. Once the modify lands the
-    research path matches the order again against the print still in hand, which would credit
-    it at its new price on that path alone: the print's record holds the price each order
-    rested at."""
+    engine matches the order again against the print still in hand, which would credit it at
+    its new price: the print's record holds the price each order rested at."""
     script = {1: [("limit", "BUY", 320, 9.48)], 3: [("modify", "BUY", 320, 9.5)]}
 
-    node, engine = scripted(MODIFIED, script, rule, latency_ms)
+    engine = scripted(MODIFIED, script, rule, latency_ms)
 
     filled = 100.0 if rule == "print_through" else 320.0
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == [(300, filled, 9.5, M)]
+    assert fills_of(engine) == [(300, filled, 9.5, M)]
 
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
@@ -944,8 +919,8 @@ def test_a_modify_landing_on_another_name_s_point_is_not_filled_by_the_print_in_
     rule: str, latency_ms: int
 ) -> None:
     """The modify from the print's handler lands on OTHR's quotes under a latency, while the
-    print is still the demo name's last point: the research path's match after it lands credits
-    nothing, as the node's venue, which matches nothing then, credits nothing."""
+    print is still the demo name's last point: the engine's match after it lands credits
+    nothing."""
     points = [
         *OPEN,
         q(19.98, 20.02, 15, on=OTHER),
@@ -957,11 +932,10 @@ def test_a_modify_landing_on_another_name_s_point_is_not_filled_by_the_print_in_
     ]
     script = {1: [("limit", "BUY", 320, 9.48)], 4: [("modify", "BUY", 320, 9.5)]}
 
-    node, engine = scripted(points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)))
+    engine = scripted(points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)))
 
     filled = 100.0 if rule == "print_through" else 320.0
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == [(300, filled, 9.5, M)]
+    assert fills_of(engine) == [(300, filled, 9.5, M)]
 
 
 PRIORITY = [
@@ -1004,7 +978,7 @@ then prints of 100 and then 250 at 9.46, under every buy sent."""
     ],
     ids=["modified ahead", "partly filled, keeps its place", "modified away and back"],
 )
-def test_a_print_is_shared_in_price_then_time_priority_on_both_paths(
+def test_a_print_is_shared_in_price_then_time_priority(
     script: dict[int, list[Any]], expected: list[Any], latency_ms: int
 ) -> None:
     """Under `print_through` a print smaller than the orders it reaches is shared from the
@@ -1015,10 +989,9 @@ def test_a_print_is_shared_in_price_then_time_priority_on_both_paths(
     worse price. A buy of 300 filled in part by the first print keeps its place ahead of a buy
     of 100 sent after it, and takes 200 of the second print; modified away and back, it goes
     behind that buy, which the first print fills, and takes 250 of the second."""
-    node, engine = scripted(PRIORITY, script, "print_through", latency_ms)
+    engine = scripted(PRIORITY, script, "print_through", latency_ms)
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == expected
+    assert fills_of(engine) == expected
 
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
@@ -1046,10 +1019,9 @@ def test_orders_that_take_their_places_at_one_instant_keep_the_engine_s_order(
         3: [("limit", "BUY", 30, 9.5), ("modify_from", "BUY", 0, [9.52, 9.5])],
     }
 
-    node, engine = scripted(points, script, "print_through", latency_ms)
+    engine = scripted(points, script, "print_through", latency_ms)
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == [(200, 100.0, 9.5, M), (200, 40.0, 9.5, M)]
+    assert fills_of(engine) == [(200, 100.0, 9.5, M), (200, 40.0, 9.5, M)]
 
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
@@ -1091,15 +1063,14 @@ def test_a_triggered_stop_takes_its_place_at_its_limit_when_it_triggers(
     ]
     script = {1: [(kind, "BUY", 100, [limit, trigger])], 2: [("limit", "BUY", 60, limit)]}
 
-    node, engine = scripted(points, script, rule, latency_ms)
+    engine = scripted(points, script, rule, latency_ms)
 
     expected = (
         [(200, 40.0, limit, M), (200, 60.0, limit, M), (400, 60.0, limit, M)]
         if rule == "print_through"
         else [(200, 100.0, limit, M), (200, 60.0, limit, M)]
     )
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == expected
+    assert fills_of(engine) == expected
 
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
@@ -1113,14 +1084,14 @@ def test_a_triggered_stop_takes_its_place_at_its_limit_when_it_triggers(
     ],
     ids=["under the bid", "inside, limit over the bid", "inside, limit under the bid"],
 )
-def test_a_buyer_s_print_leaves_the_two_paths_judging_a_limit_alike(
+def test_a_buyer_s_print_leaves_a_limit_judged_by_the_quote(
     rule: str, latency_ms: int, printed: float, limit: float, filled: Any
 ) -> None:
-    """After a buyer's print the node's engine puts its bid back to the last quote's, while the
-    research engine, matching again once OTHR's order lands, reads both sides from the print.
-    A sell limit landing after that is judged alike on both paths: a print under the bid ended
-    the quote, so the limit rests; inside it, the quote decides — over its bid of 9.51 the limit
-    rests, under it the limit is taken at 9.51. A rest fills from the next print through it."""
+    """After a buyer's print the engine, matching again once OTHR's order lands, reads both
+    sides from the print. A sell limit landing after that is judged by the quote: a print under
+    the bid ended the quote, so the limit rests; inside it, the quote decides — over its bid of
+    9.51 the limit rests, under it the limit is taken at 9.51. A rest fills from the next print
+    through it."""
     points = [
         q(9.51, 9.55, 10),
         q(19.98, 20.02, 15, on=OTHER),
@@ -1133,29 +1104,22 @@ def test_a_buyer_s_print_leaves_the_two_paths_judging_a_limit_alike(
     ]
     script = {3: [("limit", str(OTHER), "BUY", 10, 19.9)], 5: [("limit", "SELL", 100, limit)]}
 
-    node, engine = scripted(points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)))
+    engine = scripted(points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)))
 
     if filled == "taken":
         filled = [(100 + 2 * latency_ms + 2 + (1 if latency_ms else 0), 100.0, 9.51, T)]
-    assert node.intents == engine.intents
     assert [f for f in fills_of(engine) if f[1] == 100.0] == filled
-    assert fills_of(engine) == fills_of(node)
-    if limit == 9.52:
-        touched_node, touched = scripted(
-            points, script, "touch", latency_ms, names=(INSTRUMENT, str(OTHER))
-        )
-        assert fills_of(touched) != fills_of(touched_node), "under touch one path matches again"
 
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
 @pytest.mark.parametrize("rule", RULES)
-def test_a_print_with_no_aggressor_then_a_buyer_s_leave_the_two_paths_alike(
+def test_a_print_with_no_aggressor_then_a_buyer_s_leave_a_limit_resting(
     rule: str, latency_ms: int
 ) -> None:
-    """A print over the ask, then a buyer's print under the first: the node's engine keeps the
-    ask the first print set and the research engine reads the second from its book, so a buy
-    limited between them is marketable on one path and not the other; the first print ended
-    the quote, so it rests on both and fills from the next print through it."""
+    """A print over the ask, then a buyer's print under the first: the engine reads the second
+    from its book, so a buy limited between them would be marketable by the engine's own bid
+    and ask; the first print ended the quote, so it rests and fills from the next print through
+    it."""
     points = [
         q(9.51, 9.55, 10, ask_size=100),
         q(19.98, 20.02, 15, on=OTHER),
@@ -1169,14 +1133,9 @@ def test_a_print_with_no_aggressor_then_a_buyer_s_leave_the_two_paths_alike(
     ]
     script = {4: [("limit", str(OTHER), "BUY", 10, 19.9)], 6: [("limit", "BUY", 100, 9.56)]}
 
-    node, engine = scripted(points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)))
-    touched_node, touched = scripted(
-        points, script, "touch", latency_ms, names=(INSTRUMENT, str(OTHER))
-    )
+    engine = scripted(points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)))
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == [(500, 100.0, 9.56, M)]
-    assert fills_of(touched) != fills_of(touched_node), "under touch one path matches again"
+    assert fills_of(engine) == [(500, 100.0, 9.56, M)]
 
 
 SPLIT = {"splits": [{"ex_date": "2024-03-05", "ratio": 0.1}]}
@@ -1190,7 +1149,7 @@ SPLIT = {"splits": [{"ex_date": "2024-03-05", "ratio": 0.1}]}
     [("quote", 95.1), ("print", 95.2)],
     ids=["eve ends on a quote", "eve ends on a print"],
 )
-def test_a_split_restates_the_quote_a_taker_fills_on_both_paths(
+def test_a_split_restates_the_quote_a_taker_fills(
     eve: str, price: float, rule: str, latency_ms: int
 ) -> None:
     """Orders for the split name sent from the other name's points before its own first point
@@ -1209,15 +1168,13 @@ def test_a_split_restates_the_quote_a_taker_fills_on_both_paths(
     ]
     script = {4: [("market", "BUY", 10, 0)], 5: [("limit", "BUY", 10, 95.3)]}
 
-    node, engine = scripted(
+    engine = scripted(
         points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)), infos={INSTRUMENT: SPLIT}
     )
 
     landed = (0, 50) if latency_ms == 0 else (50, 100)
     expected = [(DAY // MS + ms, 10.0, price, T) for ms in landed]
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == expected
-    assert node.run.equity == engine.run.equity
+    assert fills_of(engine) == expected
 
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
@@ -1246,7 +1203,7 @@ def test_a_split_lands_nothing_in_flight_whatever_rests_in_the_split_name(
         **({1: [("limit", "BUY", 100, 9.4)]} if resting else {}),
     }
 
-    node, engine = scripted(
+    engine = scripted(
         points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)), infos={INSTRUMENT: SPLIT}
     )
 
@@ -1256,8 +1213,7 @@ def test_a_split_lands_nothing_in_flight_whatever_rests_in_the_split_name(
         expected = []
     else:
         expected = [(DAY // MS, 100.0, 96.0, T)]
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == expected
+    assert fills_of(engine) == expected
 
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
@@ -1282,12 +1238,11 @@ def test_a_split_cancels_a_resting_order_before_the_restated_book_can_fill_it(
     ]
     script = {1: [("market", "BUY", 100, 0)], 3: [("limit", "SELL", 100, 9.6)]}
 
-    node, engine = scripted(
+    engine = scripted(
         points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)), infos={INSTRUMENT: SPLIT}
     )
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == [(10 if latency_ms == 0 else 50, 100.0, 9.52, T)]
+    assert fills_of(engine) == [(10 if latency_ms == 0 else 50, 100.0, 9.52, T)]
 
 
 HANDLED: dict[str, tuple[list[object], dict[int, list[Any]], dict[int, list[Any]]]] = {
@@ -1318,20 +1273,31 @@ HANDLED: dict[str, tuple[list[object], dict[int, list[Any]], dict[int, list[Any]
 @pytest.mark.parametrize("latency_ms", LATENCIES)
 @pytest.mark.parametrize("rule", RULES)
 @pytest.mark.parametrize("name", list(HANDLED))
-def test_orders_sent_from_a_fill_handler_fill_alike_on_both_paths(
+def test_orders_sent_from_a_fill_handler_fill_as_the_rule_says(
     name: str, rule: str, latency_ms: int
 ) -> None:
-    """What a sleeve sends on a fill lands after the print that made it on both paths: a post
-    through that print is never filled by it, and the paths agree on every fill, every intent,
-    every recorded cost and every period's equity."""
+    """What a sleeve sends on a fill lands after the print that made it: a post through that
+    print is never filled by it, an order to sell is taken on the quote, and a cancel of the
+    other buy lands after that print has filled it too. Measured on 2026-12-14."""
     points, script, on_fill = HANDLED[name]
+    late = latency_ms > 0
+    sold = [(100, 100.0, 9.5, M), (130 if late else 100, 100.0, 9.48, T)]
+    expected = {
+        "cancel the other buy on a fill": [
+            (100, 200.0, 9.51, M),
+            (100, 100.0 if rule == "print_through" else 200.0, 9.5, M),
+        ],
+        "sell at market on a fill": sold,
+        "exit on a fill": sold,
+        "post a buy through the print on a fill": [
+            (100, 100.0, 9.5, M),
+            (150 if late else 105, 100.0, 9.5, M),
+        ],
+    }
 
-    node, engine = scripted(points, script, rule, latency_ms, on_fill=on_fill)
+    engine = scripted(points, script, rule, latency_ms, on_fill=on_fill)
 
-    assert node.intents == engine.intents
-    assert node.run.fills == engine.run.fills
-    assert node.run.equity == engine.run.equity
-    assert engine.run.fills
+    assert fills_of(engine) == expected[name]
 
 
 OPERATOR = {
@@ -1350,12 +1316,10 @@ OPERATOR = {
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
 @pytest.mark.parametrize("rule", RULES)
-def test_the_operator_s_block_costs_every_fill_alike_on_both_paths(
-    rule: str, latency_ms: int
-) -> None:
+def test_the_operator_s_block_costs_every_fill_as_the_rule_says(rule: str, latency_ms: int) -> None:
     """Two names, a resting buy filled by prints, a market sale, a limit taken at its own price
-    and an exit, under the operator's block: each fill is recorded with the same cost, tick and
-    limit on both paths, and every period's equity is the same number. A maker pays $0.004 a
+    and an exit, under the operator's block: each fill is recorded with its cost, tick and
+    limit. A maker pays $0.004 a
     share, a taker $0.004 and a cent unless its limit caps the cent, and a sale the fees."""
     points = [
         *OPEN,
@@ -1375,13 +1339,10 @@ def test_the_operator_s_block_costs_every_fill_alike_on_both_paths(
         9: [("exit", str(OTHER), "SELL", 0, 0)],
     }
 
-    node, engine = scripted(
+    engine = scripted(
         points, script, rule, latency_ms, names=(INSTRUMENT, str(OTHER)), costs=OPERATOR
     )
 
-    assert node.intents == engine.intents
-    assert node.run.fills == engine.run.fills
-    assert node.run.equity == engine.run.equity
     for fill in engine.run.fills:
         room = 0.01 if fill.limit is None else fill.limit - fill.px
         if fill.side == "SELL" and fill.limit is not None:
@@ -1405,10 +1366,8 @@ def test_the_benchmark_hold_waits_for_a_quote_when_its_first_point_is_a_print(
     opening = t(9.5, 100, 5) if first == "print" else q(9.48, 9.52, 5)
     points = [opening, q(9.48, 9.52, 10), t(9.51, 100, 20), q(9.5, 9.54, 30), q(9.6, 9.64, 400)]
 
-    node, engine = scripted(points, {}, "print_through", latency_ms, source=HOLD.read_bytes())
+    engine = scripted(points, {}, "print_through", latency_ms, source=HOLD.read_bytes())
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node)
     assert sum(qty for _, qty, _, _ in fills_of(engine)) > 0
 
 
@@ -1430,10 +1389,8 @@ def test_the_benchmark_hold_sends_a_refused_entry_again_only_under_the_print_rul
         q(9.6, 9.64, 400),
     ]
 
-    node, engine = scripted(points, {}, rule, latency_ms, source=HOLD.read_bytes())
+    engine = scripted(points, {}, rule, latency_ms, source=HOLD.read_bytes())
 
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node)
     held = sum(qty for _, qty, _, _ in fills_of(engine))
     if latency_ms == 0 and rule in ("touch", "through"):
         assert held == 0 and len(engine.intents) == 1
@@ -1463,22 +1420,19 @@ def test_a_refused_exit_cancelled_as_it_was_sent_is_rejected_and_the_next_exit_g
     """An exit at market sent on a print over the ask, with a cancel of that order or of every
     order of its name in the same handler, is refused for want of a market. kanso sends no
     cancel of a market order itself and holds none back for one, and a cancel of its name marks
-    pending only what the venue holds open, so the venue rejects it on both paths, where a
-    cancel sent or held for it left it `PENDING_CANCEL` for good — on both paths for a cancel
-    of the order, on the node alone for a cancel of the name — and counted as working, so the
-    exit asked for on a later quote sent nothing. Here it goes out whole and fills on that
-    quote."""
+    pending only what the venue holds open, so the venue rejects it, where a cancel sent or held
+    for it left it `PENDING_CANCEL` for good and counted as working, so the exit asked for on a
+    later quote sent nothing. Here it goes out whole and fills on that quote."""
     script = {
         1: [("market", "BUY", 100, 0)],
         3: [("exit", "SELL", 0, 0), (how, "SELL", 0, 0)],
         8: [("exit", "SELL", 0, 0)],
     }
 
-    node, engine = scripted(OUTSIDE, script, rule, latency_ms)
+    engine = scripted(OUTSIDE, script, rule, latency_ms)
 
     bought, sold = (10, 400) if latency_ms == 0 else (50, 500)
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == [(bought, 100.0, 9.52, T), (sold, 100.0, 9.58, T)]
+    assert fills_of(engine) == [(bought, 100.0, 9.52, T), (sold, 100.0, 9.58, T)]
 
 
 NO_BID = [
@@ -1497,122 +1451,19 @@ def test_under_the_engine_s_rules_a_refused_exit_cancelled_as_it_was_sent_is_rej
 ) -> None:
     """Under `touch` and `through` the venue refuses a market order only when the quote shows
     nothing on its side: an exit at market sent on a quote showing no bid, with a cancel of
-    that order or of every order of its name, is rejected on both paths, and the exit asked
-    for on a later quote goes out whole and fills there. With the cancel sent the refused exit
-    stayed `PENDING_CANCEL` for good and counted as working, so that later exit sent nothing —
-    on both paths for a cancel of the order, and on the node alone for a cancel of its name."""
+    that order or of every order of its name, is rejected, and the exit asked for on a later
+    quote goes out whole and fills there. With the cancel sent the refused exit stayed
+    `PENDING_CANCEL` for good and counted as working, so that later exit sent nothing."""
     script = {
         1: [("market", "BUY", 100, 0)],
         3: [("exit", "SELL", 0, 0), (how, "SELL", 0, 0)],
         7: [("exit", "SELL", 0, 0)],
     }
 
-    node, engine = scripted(NO_BID, script, rule, latency_ms)
+    engine = scripted(NO_BID, script, rule, latency_ms)
 
     bought, sold = (10, 400) if latency_ms == 0 else (50, 500)
-    assert node.intents == engine.intents
-    assert fills_of(engine) == fills_of(node) == [(bought, 100.0, 9.52, T), (sold, 100.0, 9.58, T)]
-
-
-def flattened(
-    points: list[object],
-    script: dict[int, list[Any]],
-    rule: str,
-    latency_ms: int,
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[list[tuple[str, float]], backtest.RunResult]:
-    """The scripted sleeve on the node's own simulated venue, closed after the window's last
-    point by `kanso.nautilus.node._closed`, the way a stage's `_drive` closes it; with the
-    positions still open once the close has landed."""
-    seen: dict[str, Any] = {}
-    venues_of = session._venues
-
-    def venues(*args: Any) -> Any:
-        seen["venues"] = venues_of(*args)
-        return seen["venues"]
-
-    async def drive(built: Any, client: Any, strategy: Any, halt: Any, chunks: Any) -> None:
-        runner = asyncio.create_task(built.run_async())
-        await session._started(built, client, strategy)
-        await client.settle()
-        for _ in chunks:
-            await client.settle()
-            await client.replay()
-        await node._closed(client, [strategy], seen["venues"])
-        seen["open"] = [
-            (str(position.instrument_id), float(position.signed_qty))
-            for position in built.kernel.cache.positions_open()
-        ]
-        await built.stop_async()
-        runner.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await runner
-        await session._cleared()
-
-    monkeypatch.setattr(session, "_venues", venues)
-    monkeypatch.setattr(session, "_drive", drive)
-    staged = session.run_node(*_subject(points, script, rule, latency_ms)).result
-    return seen["open"], staged
-
-
-@pytest.mark.parametrize("latency_ms", LATENCIES)
-@pytest.mark.parametrize("rule", ["touch", "through", *RULES])
-@pytest.mark.parametrize(
-    ("last", "closed"),
-    [(t(9.6, 100, 300), 9.6), (t(9.5, 100, 300), 9.5), (q(9.55, 9.59, 300), 9.55)],
-    ids=["a print over the ask", "a print inside the quote", "a quote"],
-)
-def test_a_stage_s_flatten_closes_whatever_point_ended_the_window(
-    last: object, closed: float, rule: str, latency_ms: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A stage node closes every position after its window's last point. A window ending on a
-    print over the ask leaves no quote in force under the print rules, which refuse a market
-    order then, and no point follows to bring one: the node tells the venue it is closing, and
-    the close fills from the engine's own book, at that print, as `touch` and `through` close
-    it. Ending on a print inside the quote or on a quote, the close fills at the quote's bid
-    under every rule."""
-    points = [*OPEN, q(9.5, 9.54, 200), last]
-
-    held, staged = flattened(
-        points, {2: [("market", "BUY", 100, 0)]}, rule, latency_ms, monkeypatch
-    )
-
-    assert held == []
-    assert fills_of(staged)[-1] == (300 + latency_ms, 100.0, closed, T)
-
-
-@pytest.mark.parametrize("latency_ms", LATENCIES)
-@pytest.mark.parametrize("rule", ["touch", "through", *RULES])
-@pytest.mark.parametrize(
-    "last", [t(9.6, 100, 300), q(9.55, 9.59, 300)], ids=["a print over the ask", "a quote"]
-)
-@pytest.mark.parametrize(
-    "entry", [("market", "BUY", 100, 0), ("limit", "BUY", 100, 9.62)], ids=["market", "limit"]
-)
-def test_an_entry_sent_on_the_window_s_last_point_is_closed_too(
-    entry: tuple[Any, ...],
-    last: object,
-    rule: str,
-    latency_ms: int,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An entry a sleeve sends on the window's last point is still in flight under a latency
-    when the window ends. It lands before the flatten is sent, under the venue's own rule, so
-    whatever it fills is closed: under the print rules after a print over the ask a market
-    entry is refused and a limit rests and is cancelled, and under `touch` and `through` either
-    fills at the print; on a quote either fills at its ask. Landed after the flatten, an entry
-    that filled was never closed, under every rule."""
-    points = [*OPEN, q(9.5, 9.54, 200), last]
-
-    held, staged = flattened(points, {4: [entry]}, rule, latency_ms, monkeypatch)
-
-    taken = isinstance(last, QuoteTick) or rule in ("touch", "through")
-    price = 9.59 if isinstance(last, QuoteTick) else 9.6
-    closed = 9.55 if isinstance(last, QuoteTick) else 9.6
-    assert held == []
-    assert fills_of(staged) == (
-        [(300 + latency_ms, 100.0, price, T), (300 + latency_ms, 100.0, closed, T)] if taken else []
-    )
+    assert fills_of(engine) == [(bought, 100.0, 9.52, T), (sold, 100.0, 9.58, T)]
 
 
 CAPPED = """
@@ -1665,7 +1516,7 @@ def test_a_fill_booked_after_a_modify_pays_the_tick_its_own_limit_allowed(
     """A buy of 320 limited at 9.55 takes the 100 an ask of 9.52 shows; its fill handler moves
     the rest to 9.50 before the sleeve reads its balance, which books the fill only then. The
     fill is charged under the limit it filled under, 9.55, which leaves the whole cent: the
-    balance the sleeve reads is the equity the runner strikes on both paths, where reading the
+    balance the sleeve reads is the equity the runner strikes, where reading the
     order's limit as it stands at booking, 9.50, would drop the cent the runner charges."""
     points = [
         *OPEN,
@@ -1676,23 +1527,15 @@ def test_a_fill_booked_after_a_modify_pays_the_tick_its_own_limit_allowed(
         t(9.51, 10, 300),
         q(9.48, 9.53, 400),
     ]
-    ran: dict[str, Any] = {}
-    read: dict[str, float] = {}
-    for path in ("engine", "node"):
-        record = tmp_path / f"{path}.txt"
-        source = (CAPPED % str(record)).encode()
-        subject, instruments, groups = _subject(
-            points, {}, "print_through", latency_ms, costs=OPERATOR, source=source
-        )
-        if path == "engine":
-            ran[path] = backtest.execute(subject, instruments, groups).run
-        else:
-            ran[path] = session.run_node(subject, instruments, groups).result.run
-        read[path] = float(record.read_text().split()[-1])
+    record = tmp_path / "balance.txt"
+    source = (CAPPED % str(record)).encode()
+    subject, instruments, groups = _subject(
+        points, {}, "print_through", latency_ms, costs=OPERATOR, source=source
+    )
+    ran = backtest.execute(subject, instruments, groups).run
+    read = float(record.read_text().split()[-1])
 
-    (fill,) = ran["engine"].fills
+    (fill,) = ran.fills
     assert (fill.qty, fill.px, fill.limit, fill.maker) == (100.0, 9.52, 9.55, False)
     assert fill.cost == pytest.approx(100 * 0.004 + 100 * 0.01, rel=1e-12)
-    assert ran["node"].fills == ran["engine"].fills
-    for path in ("engine", "node"):
-        assert read[path] == pytest.approx(ran[path].equity[-1], rel=1e-12)
+    assert read == pytest.approx(ran.equity[-1], rel=1e-12)

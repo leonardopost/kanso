@@ -196,8 +196,8 @@ def week_closing(opening_ns: int) -> int:
     clock reads that opening's weekday and minute seven days on.
 
     A week is read from its own opening, never from a rule, so one struck under a
-    `period_target.opens` closes where that rule closed it however the rule has moved since
-    (`kanso.nautilus.backtest.RunRequest.resumed`). It is the next opening `week_opening` gives
+    `period_target.opens` closes where that rule closed it however the rule has moved since.
+    It is the next opening `week_opening` gives
     for the rule the week opened under, for every opening that reads the rule's minute — every
     one but a Sunday opening a March change skips, at or past 02:00 and before 03:00, which
     opens at the change and reads 03:00, and which `kanso hyp validate` refuses as an `opens`.

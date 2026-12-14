@@ -95,6 +95,13 @@ version on a stage, promotes it onto real capital or demotes it, and no extensio
 an execution client. Never add a path that moves capital; the approvals table an earlier
 kanso wrote stays in the store, read by nothing.
 
+**kanso places no order.** The engine runs only as a backtest over a window the catalog
+holds: no trading node, no live feed, no data or execution client and no paper or live
+session. A card, a certificate and a version's measurement strike every fill on kanso's own
+simulated venue. `tests/nautilus/test_no_order.py` reads every module of the package and
+fails the moment one imports `nautilus_trader.live` or `nautilus_trader.system`, names a
+trading node or a live client, or derives a class from a data or an execution client.
+
 **One strategy class, one data model, one evaluation path.** A card, a certificate and a
 version's measurement run one strategy class on one runner, and a version pins the engine
 version it was certified under.
@@ -268,7 +275,7 @@ happens to run at.
 | `schemas/` | a pydantic model for every file kanso reads or writes |
 | `state/` | the store and its migrations |
 | `data/` | the catalog, manifests, snapshots, loaders, instruments, `adapters/<vendor>/` |
-| `nautilus/` | the strategy base, the runner, the venue, the node, `facts.py`, `adapters/<broker>/` |
+| `nautilus/` | the strategy base, the runner, the venue, `facts.py`, `adapters/<broker>/` |
 | `classify/` | the construct catalogue and the classifier |
 | `criteria/` | objectives and gates, with the declared toolbox in `library/` |
 | `hyp/`, `research/` | registration, the loop, the driver, the daemon, alignment |

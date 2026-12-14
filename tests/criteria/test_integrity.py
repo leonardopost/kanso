@@ -251,7 +251,7 @@ def test_everything_the_runner_hands_the_harness_for_a_book_policy_is_denied() -
     from kanso.nautilus.cross_section import book
 
     sleeve = SimpleNamespace()
-    book(sleeve, BookPolicy(reset="monthly"), 0, 1, cushion=1.0, settled_ns=0)
+    book(sleeve, BookPolicy(reset="monthly"), 0, 1)
 
     assert set(vars(sleeve)) <= DENIED_BOOK
 
@@ -1501,7 +1501,7 @@ def test_a_config_declaring_the_bar_size_kanso_sets_is_refused(declared: str, li
     assert scan(source) == [
         f"line {line}: 'bar_resolution' is a field kanso sets on KansoConfig from the "
         "hypothesis, and a Config may not bind it: a value bound there would stand in for the "
-        "file's on a stage, or, where it hides the field, in what the strategy reads of it; "
+        "file's in a version, or, where it hides the field, in what the strategy reads of it; "
         "rename yours"
     ]
 

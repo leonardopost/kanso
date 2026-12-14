@@ -8,28 +8,14 @@ An earlier kanso also wrote its two deployment stages and their limits here. Thi
 nothing, so a file that still carries `stages` or `limits` is read and those two blocks are
 held to nothing and ignored, never refused: a workspace upgraded in place keeps its overrides
 without an edit.
-
-`Limits` remains for the stage node (`kanso.nautilus.node`), whose caller states the
-percentages it is configured with; no file in this version sets them.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from pydantic import Field
-
-from kanso.schemas.base import KansoModel, Versioned
+from kanso.schemas.base import Versioned
 from kanso.schemas.venue import VenueCode, VenueOverride
-
-
-class Limits(KansoModel):
-    """Percentages of a stage node's capital: `per_strategy_max_pct` caps each order."""
-
-    max_gross_pct: float = Field(gt=0)
-    max_net_pct: float = Field(gt=0)
-    per_strategy_max_pct: float = Field(gt=0, le=100)
-    daily_loss_pct: float = Field(gt=0, le=100)
 
 
 class Portfolio(Versioned):

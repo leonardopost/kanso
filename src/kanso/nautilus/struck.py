@@ -9,11 +9,10 @@ instant, whichever name's point that is, so a name whose bar of the instant come
 at its bar before it; with none, an order a fill handler sends in the middle of an instant
 fills before the venue applies the rest of it; a bar published after its close prices at the
 minute it covers; and a name with no bars prices at its prints. Reconstructing that from the
-stream a sleeve or an extraction is handed means re-deriving the venue's order of operations,
-which differs between a card, a node and a stage that shares its venue with other versions.
+stream a sleeve or an extraction is handed means re-deriving the venue's order of operations.
 So it is read here, off the venue, once, and both the extraction (`kanso.nautilus.backtest.
 Marks.priced`) and the harness (`kanso.nautilus.strategy.KansoStrategy._half_of`) read the one
-record: the balance a sleeve sizes against is the equity the runner strikes on every path. A
+record: the balance a sleeve sizes against is the equity the runner strikes. A
 period target's record of a stopped week reads each of its fills off it too
 (`KansoStrategy._target_filled`), dated spread or none: a resting order the venue fills while
 it applies a point is struck at that point, which the sleeve has yet to be handed.
@@ -61,14 +60,12 @@ Engine facts this module relies on (nautilus_trader 1.231.0):
 * `ExecutionEngine._handle_event` applies a fill to its order and publishes it on
   `events.fills.<instrument_id>` before it publishes it on `events.order.<strategy_id>`, the
   topic a strategy is handed its order events on, and `MessageBus.publish` calls every
-  handler before it returns. On a node kanso's venue hands its events to the execution
-  engine's synchronous implementation (`kanso.nautilus.sandbox`), so a fill is heard there
-  before the venue applies another point, as it is in a backtest.
+  handler before it returns, so in a backtest a fill is heard before the venue applies another
+  point.
 * `MessageBus.publish` calls every handler before it returns, and `kanso.nautilus.actions`
   publishes a split on `TOPIC` from the venue's `pre_process`, after it has adjusted every
   position and before the matching engine is handed the point that carried the market past
-  it — on a node through the venue's own bus, which republishes it on the node's in the same
-  call (`kanso.nautilus.sandbox`) — so the announcement is heard between the fills the venue
+  it, so the announcement is heard between the fills the venue
   matched before the split and those it matched after; a researched strategy cannot reach
   the bus (`strategy_integrity`) to send an order from a handler of the announcement.
 * `ExecutionEngine._flip_position` splits a fill that flips a position into one that closes
@@ -84,8 +81,7 @@ the finest bar type it has seen for an instrument"), and the third's order of th
 with the fourth ("a fill is published on its instrument's fills topic before its strategy is
 handed it, and a fill that flips a NETTING position reaches the positions as two that keep its
 instrument and trade id ..."). That a bar is applied only on a top-of-book venue with bar
-execution, never one aggregated `INTERNAL`, and that a node's venue hands its events over
-synchronously, are read from the engine's source alone.
+execution, never one aggregated `INTERNAL`, is read from the engine's source alone.
 """
 
 from __future__ import annotations

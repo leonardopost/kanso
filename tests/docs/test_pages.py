@@ -857,7 +857,7 @@ def test_the_concepts_page_says_what_a_perpetual_is_not_yet() -> None:
 
 def test_the_concepts_page_states_how_funding_is_booked() -> None:
     """What is booked, when, the sign, the tie, where it lands, what the cost gates ignore
-    and what the node lacks: each is a claim the funding suite checks."""
+    and what a run is handed: each is a claim the funding suite checks."""
     concepts = prose(page("concepts.md"))
     assert "**A perpetual's funding is booked once, by the runner, beside every other cost.**" in (
         concepts
@@ -909,16 +909,17 @@ def test_the_pages_say_a_certification_groups_a_wrapped_custom_point_by_its_payl
     assert "a certification's evidence gates among it" in extensions
 
 
-def test_the_pages_say_the_venue_is_settled_at_a_marker_as_the_research_path_settles() -> None:
+def test_the_pages_say_the_venue_is_settled_at_every_marker() -> None:
     """A command that came due by a held point lands before the marker hands that point to
-    the author on both code paths; the concepts page says where, and the workspace page says it
-    under `costs.latency_ms`."""
+    the author; the concepts page says where, and the workspace page says it under
+    `costs.latency_ms`."""
     concepts = prose(section(page("concepts.md"), "Delivery"))
-    assert "The simulated venue is settled where the research path settles it." in concepts
-    assert "now settle at each marker, above the sleeve" in concepts
+    assert "The simulated venue is settled at every marker." in concepts
+    assert "lands before the marker hands that point to the author" in concepts
     assert "A change to the book also stamps `data_time`" in concepts
     workspace = prose(page("workspace.md"))
-    assert "the command lands before the sleeve's handler for it on both code paths" in workspace
+    assert "and the command lands before the sleeve's handler for it" in workspace
+    assert "on both code paths" not in concepts + workspace
 
 
 def test_the_concepts_page_reads_a_bar_s_session_as_the_clock_reads_it() -> None:
@@ -1109,9 +1110,8 @@ def test_the_pages_say_a_period_is_read_in_the_shares_held_at_its_end() -> None:
     """The runner restates a split name's prices into the era in force at each period end
     (`tests/nautilus/backtest/test_split_basis.py`): the gate row and the workspace page say
     so; the concepts page states what still reads a split name's price in the old count — the
-    stage's end-of-window book, the quote a fill is read against, two gates, a trade's ledger
-    and the two code paths under a latency — and the workspace page that the key plays no part
-    in it."""
+    quote a fill is read against, two gates and a trade's ledger — and the workspace page that
+    the key plays no part in it."""
     gates = prose(section(page("concepts.md"), "What a card must satisfy"))
     concepts = prose(page("concepts.md"))
     workspace = prose(page("workspace.md"))
@@ -1121,66 +1121,18 @@ def test_the_pages_say_a_period_is_read_in_the_shares_held_at_its_end() -> None:
     assert "**A period is read in the shares held at its end.**" in actions
     assert "printed past the split's instant reaches it" in actions
     assert "at the instant that point was published, and the runner books the split" in actions
-    assert "so its era is read off the stage's feed, not its own" in actions
-    assert "a point the node never released was never handed to the venue" in actions
+    assert "is the clock of the whole feed the venue was handed, and of nothing else" in actions
     assert "The runner reads a period in the shares held at its end." in workspace
-    assert "on a stage, a stage-mate's — at the instant that point was published" in workspace
+    assert "whichever name printed it, at the instant that point was published" in workspace
     assert "an eve's daily bar published after the midnight it is stamped at" in workspace
-    assert "a point a halt left unreleased was never handed to the venue" in workspace
     assert "read in the shares held at the end, so a price printed before a split" in workspace
     assert "`corporate_actions` plays no part in it, and in nothing else at run time" in workspace
-    assert "values the restated shares at the old count's price" in actions
     for still in (
         "is compared with a quote in the old count",
         "count a position from its fills alone",
         "match each split adjustment to the latest split of its name effective at or before",
-        "land a command due at an instant at different points",
     ):
         assert still in concepts, still
-
-
-def test_the_pages_say_a_record_kept_for_a_split_alone_keeps_no_point() -> None:
-    """A record a run keeps for a split alone is heard on the bus and loads no venue half
-    (`Struck.points`; `tests/nautilus/backtest/test_split_basis.py`), so it keeps no point and
-    no fill's priced instant. `sandbox.attach` once said a stage's venue kept each name's last
-    point in it wherever a split was declared."""
-    from kanso.nautilus import sandbox
-
-    attach = prose(sandbox.attach.__doc__ or "")
-    assert "given `struck`, keeping each name's last point" not in attach
-    assert "where the record keeps points (`Struck.points`" in attach
-    assert "A record kept for a split alone keeps no point." in attach
-
-
-def test_the_restart_seed_is_said_as_it_is_read() -> None:
-    """The seed is the week the newest window that had one open left (`records.target_seed`),
-    a newer idle window passed over, where several docstrings once said the strategy's last
-    window; and a week a halt ended marks each name at the last price the sleeve was handed of
-    it, a fill struck after that price included, where `_target_record` once said a fill handed
-    no price after was marked at its own."""
-    from kanso.criteria import integrity
-    from kanso.nautilus import backtest, cross_section, node, strategy
-
-    sources = {
-        "RunRequest": prose(backtest.RunRequest.__doc__ or ""),
-        "Placement.target_seed": prose(
-            inspect.getsource(node.Placement).split("target_seed:")[1].split("@property")[0]
-        ),
-        "cross_section.target": prose(cross_section.target.__doc__ or ""),
-        "DENIED_TARGET": prose(
-            inspect.getsource(integrity).split("\nDENIED_TARGET: Final")[1].split('"""')[1]
-        ),
-        "strategy": prose(strategy.__doc__ or ""),
-        "_target_resume": prose(strategy.KansoStrategy._target_resume.__doc__ or ""),
-    }
-    for name, text in sources.items():
-        assert "last window on the stage" not in text, name
-        assert "the last window of the same strategy" not in text, name
-        assert "newest window" in text, name
-    halted = prose(strategy.KansoStrategy._target_record.__doc__ or "")
-    assert "at the fill's own" not in halted
-    assert "a fill struck after that price at that price" in halted
-    assert "at all at its own split-aware cost" in halted
 
 
 SCANS = frozenset({"check", "clashes", "scan"})
@@ -1404,7 +1356,7 @@ def test_the_workspace_page_says_an_exit_counts_the_exits_still_working() -> Non
 def test_the_pages_say_the_balance_at_quote_is_the_mid_and_read_by_no_part_of_kanso() -> None:
     """`balance_at_quote` marks at the quote's mid and, without a valid quote, at the last trade
     or bar close; only a strategy reads it; a read of it books what a read of `balance` books
-    (`tests/nautilus/paths/test_quote_mark.py`, `tests/nautilus/strategy/test_quote_mark.py`)."""
+    (`tests/nautilus/engine/test_quote_mark.py`, `tests/nautilus/strategy/test_quote_mark.py`)."""
     workspace = prose(page("workspace.md"))
     assert (
         "`self.balance_at_quote` is that balance with each open position marked at the mid of"
@@ -1542,7 +1494,7 @@ def test_the_pages_say_book_correlation_never_judges_and_no_skill_blames_an_empt
     told = toolbox()["book_correlation"].meaningful_when
 
     assert "`book_correlation` judges nothing in this version." in certification
-    assert "while versions run on a stage as much as before any does" in certification
+    assert "while versions run on a stage" not in certification
     assert (
         "its reason, where the plan sets `max_corr`, saying no deployed book was supplied"
     ) in certification
@@ -1630,19 +1582,19 @@ def test_the_pages_say_a_point_is_credited_to_each_order_it_fills() -> None:
     assert "exactly as honest as the print sizes it is fed" not in workspace
 
 
-def test_the_concepts_page_says_where_the_two_paths_part_and_what_it_costs_parity() -> None:
-    """The paths part wherever a command lands, a quote or a print being matched again on the
-    research path alone, not only where a print stands as the book; and a sleeve that acts on
-    its fills then sends different orders on the two paths, more often since v0.15.0.
-    Under the print rules they do not part where a sleeve sends no cancel (v0.15.0), and the
-    pages say so no more broadly than it was measured."""
+def test_the_concepts_page_says_a_resting_order_is_matched_again_where_a_command_lands() -> None:
+    """Under `touch` and `through` the research engine matches every resting order again
+    wherever a command lands, not only where a print stands as the book; under the print rules
+    a resting order is credited in a print's own match alone. kanso runs one path, so the page
+    compares it with no other."""
     delivery = prose(section(page("concepts.md"), "Delivery"))
     assert (
-        "Under `touch` and `through` they part where a command lands — for any instrument, on "
-        "any venue," in delivery
-    )
-    assert "a subject that passed parity on 0.14.0 can fail it" in delivery
-    assert "They part where a command lands while a print stands as the book" not in delivery
+        "wherever a command lands — for any instrument, on any venue, sent from any handler, at "
+        "any latency, zero included — the research engine matches every resting order again"
+    ) in delivery
+    assert "never in the second match the research engine makes when a command lands" in delivery
+    assert "parity" not in delivery
+    assert "two paths" not in delivery and "node" not in delivery
 
 
 YAML_11_BOOLEANS = ("y", "n", "yes", "no", "true", "false", "on", "off")
@@ -1884,7 +1836,7 @@ def test_no_page_docstring_skill_template_or_test_points_at_a_record_kept_elsewh
         sources += (ROOT / "src" / "kanso").rglob(f"*.{suffix}")
     sources += (ROOT / "tests").rglob("*.py")
     texts = {path.relative_to(ROOT).as_posix(): path.read_text("utf-8") for path in sources}
-    assert {"src/kanso/nautilus/node.py", "tests/docs/test_pages.py"} <= set(texts)
+    assert {"src/kanso/nautilus/backtest.py", "tests/docs/test_pages.py"} <= set(texts)
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     texts["CHANGELOG.md, Unreleased"] = changelog.split("\n## Unreleased", 1)[1].split("\n## ")[0]
     # a comment wrapped over lines is read as one sentence, as a page's prose is
@@ -2209,11 +2161,7 @@ def test_the_pages_say_what_print_through_fills_and_what_it_approximates() -> No
     assert "**Under `print_through` a resting order fills on the lit prints that reach it" in (
         delivery
     )
-    assert "Where a sleeve sends no cancel the venue's rule is built not to part the two" in (
-        delivery
-    )
-    assert "one of them a tape whose script sends no cancel" in delivery
-    assert "With cancels the paths can still part" in delivery
+    assert "A resting order is credited only in a print's own match" in delivery
     assert "The venue no longer parts the two code paths" not in delivery
     assert "a print that trades strictly outside that quote ends it" in delivery
     assert "133 of 4,456 market orders, 26 of them priced otherwise" in costs
@@ -2232,10 +2180,8 @@ def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
     read as one, a print outside the quote ends it whatever its terms
     (`tests/nautilus/test_tape.py::test_an_unlit_print_fills_nothing_and_moves_no_queue_and_
     still_ends_the_quote`), so a card that rests no order reads a tape with terms as one without
-    (`tests/nautilus/backtest/test_print_terms.py`), and a stage reads a print as lit unless it
-    replays the catalog under a snapshot that pins the print's terms: the runner's `termed`,
-    which reads the catalog, is the one place a print is handed on unlit, so a broker's live
-    feed hands on none."""
+    (`tests/nautilus/backtest/test_print_terms.py`), and a print's terms reach the venue from
+    the catalog alone, under the snapshot the run pins."""
     adapters = prose(page("adapters.md"))
     assert "Nor does `massive_trades` drop a print by its conditions" in adapters
     assert "moves the sleeve and the marks like any other" in adapters
@@ -2247,16 +2193,11 @@ def test_the_pages_say_what_a_print_s_terms_leave_as_it_was() -> None:
         "a card that rests no order and takes no more than a quote shows reads a tape with terms "
         "exactly as it reads one without"
     ) in costs
-    assert "A live feed hands a stage plain prints, which it reads as lit" in costs
-    assert "only where the version's snapshot pins them over the stage's days" in costs
-    assert "fills more often on its stage than in its certificate" in costs
+    assert "A print's terms reach the venue only from the catalog, under the snapshot" in costs
+    assert "A live feed hands a stage plain prints" not in costs
     assert (
         "so `research begin` refuses (exit 2) a name whose terms its snapshot pins over one of "
         "the two and not the other"
-    ) in costs
-    assert (
-        "it is fed one series of a name's prints: read with their terms only where every version "
-        "reading the name's prints reads them so"
     ) in costs
     assert (
         "a market order's rest past the displayed size — what the quote shows less what the "
@@ -2319,8 +2260,8 @@ def test_the_pages_say_an_entry_past_the_rate_is_dropped_and_counted_and_the_car
 
 
 def test_the_pages_promise_no_order_among_what_waits_that_the_code_does_not_keep() -> None:
-    """Of when what waits for a token goes, the pages keep what the node-path tests pin on both
-    paths and an operator acts on: no entry or modify takes a token while a cancel waits, an
+    """Of when what waits for a token goes, the pages keep what the engine tests pin and an
+    operator acts on: no entry or modify takes a token while a cancel waits, an
     exit takes one the bucket holds, so exits asked for on every point can keep a cancel
     waiting while its order fills, and what waits goes on a later point, after the venue has
     matched it. They once said more, and each time it was more than the code kept: that what
@@ -2371,7 +2312,7 @@ def test_the_pages_say_an_overlay_s_leg_or_clip_past_the_rate_is_not_told_to_use
 def test_the_pages_say_a_second_exit_past_the_rate_leaves_an_exit_rule_s_owed_exit_alone() -> None:
     """kanso owes one exit a side of a name, so a second `submit_exit` asked past the rate while
     the first is owed replaces it rather than adding to it — but not an exit rule's, which its
-    host's ask neither replaces nor adds to, as the node-path tests pin on both paths
+    host's ask neither replaces nor adds to, as the engine tests pin
     (`test_an_exit_rule_s_owed_exit_is_not_replaced_by_its_host_s`)."""
     said = prose(page("workspace.md"))
     assert "replaces it rather than adding to it" in said

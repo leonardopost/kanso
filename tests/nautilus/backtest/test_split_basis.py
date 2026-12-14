@@ -23,11 +23,9 @@ from nautilus_trader.model.data import (
     BarType,
     BookOrder,
     OrderBookDelta,
-    TradeTick,
 )
 from nautilus_trader.model.enums import (
     AggregationSource,
-    AggressorSide,
     BarAggregation,
     BookAction,
     OrderSide,
@@ -41,24 +39,19 @@ from kanso.criteria import Adjustment, drawdown_pct
 from kanso.criteria.quantities import fill_path_drawdown_pct
 from kanso.criteria.run import NS_PER_SECOND, Fill, midnight_ns
 from kanso.data.types import CorporateAction
-from kanso.nautilus import backtest, node
+from kanso.nautilus import backtest
 from kanso.nautilus.backtest import Marks, RunRequest, _equity, execute, folded
-from kanso.nautilus.node import Placement, StageNode
-from kanso.nautilus.tape import Unlit
-from kanso.schemas import Hypothesis, Limits, VenueModel
-from kanso.strategy.impl import Built, Loaded
+from kanso.schemas import Hypothesis, VenueModel
 
 from .conftest import (
     CAPITAL,
     CLOSE_NS,
-    FLAT_SLEEVE,
     INSTRUMENT,
     RESEARCH,
     SECOND_NS,
     SNAPSHOT,
     SYMBOL,
     bar_type,
-    catalog,
     hypothesis,
     instrument,
     venue_model,
@@ -412,27 +405,13 @@ def _earliest(effective: list[int], drawn: list) -> list[int]:
     ]
 
 
-def _published(key: str, ts_init: int, ts_event: int) -> TradeTick:
-    return TradeTick(
-        InstrumentId.from_str(key),
-        Price(5.0, 2),
-        Quantity.from_int(100),
-        AggressorSide.BUYER,
-        TradeId("1"),
-        ts_event,
-        ts_init,
-    )
-
-
 @settings(max_examples=150, deadline=None)
-@given(folded_=clocking, fed=clocking)
-def test_the_venue_s_clock_is_each_split_s_earliest_publication_past_it(folded_, fed) -> None:
+@given(folded_=clocking)
+def test_the_venue_s_clock_is_each_split_s_earliest_publication_past_it(folded_) -> None:
     """Points of DEMO, of another name of its venue and of another venue, printed either side of
     each of two splits, folded in the order drawn: each instant on the clock holds the earliest
     instant a point of DEMO's venue printed at or after it was published at, as brute force
-    reads it — the returns that skip a point that can move nothing skip only such points. Then
-    handed a feed (`clocked`), the clock is that feed's alone, whatever the view's folding
-    looked up and moved first."""
+    reads it — the returns that skip a point that can move nothing skip only such points."""
     hyp = booked({"maintenance_pct": 30.0})
     made = RunRequest(
         hyp=hyp,
@@ -450,8 +429,6 @@ def test_the_venue_s_clock_is_each_split_s_earliest_publication_past_it(folded_,
     effective = marks.applied["XNAS"][0]
 
     assert marks.applied["XNAS"][1] == _earliest(effective, folded_)
-    marks.clocked([_published(key, ts, ts + skew) for ts, key, skew in fed])
-    assert marks.applied["XNAS"][1] == _earliest(effective, fed)
 
 
 # --- through the engine --------------------------------------------------------------
@@ -478,82 +455,6 @@ def test_a_week_holding_a_split_reads_its_low_in_the_new_shares(request_for) -> 
     cash = CAPITAL - 10_050.0 - entry + 50.0
     assert card.worst_ratio[week] == pytest.approx((cash + 100 * 100.0) / (100 * 100.0))
     assert card.equity[week] == pytest.approx(cash + 100 * 100.0)
-
-
-# --- the venue's clock is the feed's ------------------------------------------------
-
-
-def _print(ts: int) -> TradeTick:
-    """A print of HEDGE, another name of DEMO's venue."""
-    return TradeTick(
-        InstrumentId.from_str(SAME_VENUE),
-        Price(5.0, 2),
-        Quantity.from_int(100),
-        AggressorSide.BUYER,
-        TradeId("1"),
-        ts,
-        ts,
-    )
-
-
-def _unlit(ts: int) -> Unlit:
-    """The same print, its terms marking it not lit: the venue still applies it."""
-    held = _print(ts)
-    return Unlit(
-        held.instrument_id,
-        held.price,
-        held.size,
-        held.aggressor_side,
-        held.trade_id,
-        held.ts_event,
-        held.ts_init,
-    )
-
-
-@pytest.mark.parametrize(
-    ("point", "mark"),
-    [
-        (_print, (at(date(2024, 1, 2)), 100.0)),
-        (_unlit, (at(date(2024, 1, 2)), 100.0)),
-        (_delta, (at(date(2024, 1, 2)), 100.0)),
-        (_action, None),
-    ],
-    ids=["print", "unlit print", "book change", "data"],
-)
-def test_a_view_is_read_in_the_era_the_feed_s_venue_applied(request_for, point, mark) -> None:
-    """A view that folds DEMO and a name of another venue holds no point of DEMO's venue past
-    the split; the feed the venue was handed holds HEDGE's, which applied it. Handed the feed
-    (`clocked`), the view's Wednesday carries DEMO's Tuesday 10 restated to 100, as the venue
-    split the shares; a point the venue is never handed applies nothing. Read off the view
-    alone, nothing was restated beside the 100 shares the venue left the view's position."""
-    made = request(request_for, period="1d")
-    view = Marks(made, VenueModel.model_validate(dict(made.venue_model)), [scheduled(0.1)])
-    tuesday, wednesday = at(date(2024, 1, 2)), at(EX)
-    view.fold(tuesday, INSTRUMENT, 10.0, 9.0, 10.5, tuesday)
-    view.fold(wednesday, OTHER_VENUE, 5.0, 5.0, 5.0, wednesday)
-
-    assert view.periods()[1].marks.get(INSTRUMENT) is None
-    view.clocked([point(wednesday), _bar(date(2024, 1, 2), 10.0, 9.0)])
-    assert view.periods()[1].marks.get(INSTRUMENT) == mark
-
-
-def test_a_view_s_point_the_feed_does_not_hold_moves_no_clock(request_for) -> None:
-    """A stage version's view holds every point of its own series over the window, and a halt
-    can leave some of them unreleased: HEDGE's Wednesday print, past the split, is in the view
-    and never reached the venue, which applied nothing. Folded, it moved the view's clock; read
-    off the released feed (`clocked`), which holds Tuesday's bar alone, no split is in force
-    and DEMO's Tuesday 10 is carried as printed. Kept, the view marked the 1,000 old shares the
-    venue still held at 100."""
-    made = request(request_for, period="1d")
-    view = Marks(made, VenueModel.model_validate(dict(made.venue_model)), [scheduled(0.1)])
-    tuesday, wednesday = at(date(2024, 1, 2)), at(EX)
-    view.fold(tuesday, INSTRUMENT, 10.0, 9.0, 10.5, tuesday)
-    view.fold(wednesday, SAME_VENUE, 5.0, 5.0, 5.0, wednesday)
-    assert view.periods()[1].marks[INSTRUMENT] == (tuesday, pytest.approx(100.0))
-
-    view.clocked([_bar(date(2024, 1, 2), 10.0, 9.0)])
-
-    assert view.periods()[1].marks.get(INSTRUMENT) is None
 
 
 def test_a_price_printed_in_shares_the_venue_has_not_split_into_is_read_in_the_old(
@@ -761,174 +662,6 @@ def _sessions(name: str, close) -> list[Bar]:
                 )
             )
     return made
-
-
-HOLD_DEMO = b"""
-from kanso.nautilus.strategy import KansoConfig, KansoStrategy
-
-
-class Config(KansoConfig):
-    pass
-
-
-class Strategy(KansoStrategy):
-    config_cls = Config
-
-    def on_start(self):
-        self.done = False
-
-    def on_bar(self, bar):
-        if not self.done and str(bar.bar_type.instrument_id) == "DEMO.XNAS":
-            self.done = True
-            self.submit_entry(bar.bar_type.instrument_id, "BUY", notional=10_050.0)
-"""
-"""Buys 1,005 DEMO at 10 on its first bar and holds them."""
-
-
-def _staged(universe: tuple[str, ...], source: bytes) -> RunRequest:
-    """A daily request under a book that keeps the maintenance ratio."""
-    fields = hypothesis(universe=universe).model_dump(by_alias=True, mode="json")
-    fields["book"] = {"maintenance_pct": 30.0}
-    subject = Hypothesis.model_validate(fields)
-    return RunRequest(
-        hyp=subject,
-        strategy_source=source,
-        window=RESEARCH,
-        snapshot_id=SNAPSHOT,
-        venue_model=venue_model(subject),
-        capital=CAPITAL,
-        period="1d",
-    )
-
-
-def _placed(name: str, request: RunRequest, directory) -> Placement:
-    cls, config = backtest._sleeve(request)
-    return Placement(
-        strategy_id=name,
-        version=1,
-        capital=CAPITAL,
-        hyp=request.hyp,
-        venue_model=VenueModel.model_validate(dict(request.venue_model)),
-        snapshot_id=SNAPSHOT,
-        period="1d",
-        source=request.strategy_source,
-        loaded=Loaded(
-            manifest=None,  # type: ignore[arg-type]
-            directory=directory / name,
-            sleeve=Built(
-                "sleeve",
-                request.hyp.id,
-                cls,
-                node._reconfigured(config, order_id_tag=name[:3].upper()),
-            ),
-        ),
-    )
-
-
-def test_a_stage_version_whose_split_a_stage_mate_applied_is_read_in_one_count(tmp_path) -> None:
-    """A paper stage over the 15th to the 17th: alpha holds DEMO and trades ZED on another
-    venue, under a maintenance floor; beta trades OTHR on DEMO's venue. DEMO prints nothing on
-    its ex-date, the 16th, and beta's OTHR bar is the first point of the venue past the split,
-    so the venue applies it there and alpha holds 100 shares at the 16th's end, which ZED's
-    bar strikes. Read in the stage venue's era they are worth 100 each, the book is worth
-    what it was on the 15th, and the ratio counts 10,000 of stock; read in alpha's own, they
-    were worth 10, 9,000 under the book, at a ratio of 90.99 where one count reads 10.00."""
-
-    def demo(day: date) -> float | None:
-        return None if day == REVERSE_EX else 10.0 if day < REVERSE_EX else 100.0
-
-    points = [*_sessions(INSTRUMENT, demo), *_sessions(ZED, lambda _: 30.0)]
-    points += _sessions("OTHR.XNAS", lambda _: 20.0)
-    instruments = [_listed(INSTRUMENT, info=REVERSE), _listed(ZED), _listed("OTHR.XNAS")]
-    stage = StageNode(
-        stage="paper",
-        capital=CAPITAL,
-        limits=Limits(
-            max_gross_pct=100, max_net_pct=100, per_strategy_max_pct=100, daily_loss_pct=50
-        ),
-        placements=(
-            _placed("alpha", _staged((INSTRUMENT, ZED), HOLD_DEMO), tmp_path),
-            _placed("beta", _staged(("OTHR.XNAS",), FLAT_SLEEVE), tmp_path),
-        ),
-        window=(date(2024, 1, 15), date(2024, 1, 17)),
-        catalog=catalog(tmp_path / "catalog", points, instruments),
-    )
-
-    alpha = next(item.run for item in node.run(stage).realised if item.strategy_id == "alpha")
-
-    assert [item.qty for item in alpha.adjustments] == [-905.0]
-    cash = CAPITAL - 10_050.0 - alpha.fills[0].cost + 50.0 - sum(alpha.carry[:2])
-    assert alpha.equity[1] == pytest.approx(alpha.equity[0])
-    assert alpha.worst_ratio[1] == pytest.approx((cash + 10_000.0) / 10_000.0)
-
-
-HALTS = b"""
-from kanso.nautilus.strategy import KansoConfig, KansoStrategy
-
-
-class Config(KansoConfig):
-    pass
-
-
-class Strategy(KansoStrategy):
-    config_cls = Config
-
-    def on_start(self):
-        self.seen = 0
-        self.done = False
-
-    def on_bar(self, bar):
-        self.seen += 1
-        if not self.done and str(bar.bar_type.instrument_id) == "DEMO.XNAS":
-            self.done = True
-            self.submit_entry(bar.bar_type.instrument_id, "BUY", notional=10_050.0)
-        if self.seen == 10:
-            raise RuntimeError("the stage halts here")
-"""
-"""Buys 1,005 DEMO at 10 on its first bar, and raises on its tenth, which halts the stage."""
-
-
-def test_a_halted_stage_s_unreleased_points_apply_no_split(tmp_path) -> None:
-    """A paper stage from the 2nd to the 20th: alpha holds 1,005 DEMO and trades OTHR on its
-    venue, and raises on its tenth bar, the 6th's, so the node halts there and the venue never
-    reaches DEMO's one-for-ten of the 16th. alpha is still marked over its whole view, which
-    holds OTHR's bar of the 16th and DEMO's bars in the new shares after it; the venue applied
-    nothing, so alpha holds 1,005 old shares at every end, worth 10 each — DEMO's 100s read back
-    into the shares it still holds — and its equity is what it paid. Read off the view's own
-    points, OTHR's unreleased bar applied the split from the 16th: the old shares were marked at
-    100, a 90,450 gain, and the ratio counted 100,500 of stock."""
-
-    def demo(day: date) -> float | None:
-        return None if day == REVERSE_EX else 10.0 if day < REVERSE_EX else 100.0
-
-    points = [*_sessions(INSTRUMENT, demo), *_sessions("OTHR.XNAS", lambda _: 20.0)]
-    instruments = [_listed(INSTRUMENT, info=REVERSE), _listed("OTHR.XNAS")]
-    stage = StageNode(
-        stage="paper",
-        capital=CAPITAL,
-        limits=Limits(
-            max_gross_pct=100, max_net_pct=100, per_strategy_max_pct=100, daily_loss_pct=50
-        ),
-        placements=(_placed("alpha", _staged((INSTRUMENT, "OTHR.XNAS"), HALTS), tmp_path),),
-        window=(date(2024, 1, 2), date(2024, 1, 20)),
-        catalog=catalog(tmp_path / "catalog", points, instruments),
-    )
-
-    ran = node.run(stage)
-    alpha = ran.realised[0].run
-
-    assert ran.halted is not None
-    assert alpha.adjustments == ()
-    ends = [end for end in alpha.period_ends_ns if end >= midnight_ns(REVERSE_EX)]
-    assert len(ends) == 5
-    held = {item.ts_ns: (item.qty, item.notional) for item in alpha.held}
-    assert [held[end] for end in ends] == [(1_005.0, pytest.approx(10_050.0))] * len(ends)
-    cash = CAPITAL - 10_050.0 - alpha.fills[0].cost
-    for end in ends:
-        index = alpha.period_ends_ns.index(end)
-        assert alpha.worst_ratio[index] == pytest.approx(
-            (cash - sum(alpha.carry[: index + 1]) + 10_050.0) / 10_050.0
-        )
 
 
 # --- two splits at one point ---------------------------------------------------------
@@ -1148,38 +881,6 @@ def test_a_fill_an_earlier_point_of_the_instant_matched_is_replayed_before_its_s
     paid = sum(fill.cost for fill in card.fills if fill.ts_ns <= PUBLISHED)
     fell = (1_005.0 if holds else 0.0) + paid
     assert fill_path_drawdown_pct(card) == (pytest.approx(fell / CAPITAL * 100.0), PUBLISHED)
-
-
-def _straddled() -> list[Equity]:
-    return [_listed(INSTRUMENT, info=REVERSE), _listed("OTHR.XNAS")]
-
-
-def test_a_stage_orders_a_split_among_the_fills_of_its_instant_as_the_card_does(tmp_path) -> None:
-    """The straddling instant on a paper stage of one version: the stage's venue fills the
-    resting buy at the eve's bar and then applies the split at OTHR's, its record hears that
-    order on the node's bus, and the version's split follows the fill and its fill path reads
-    the card's. Without a record kept for the split on the stage, the split was replayed before
-    the fill, and the path read 9.92% where the card read 1.01%."""
-    source = RESTS.replace(b"HOLDS", b"True")
-    made = _latent((INSTRUMENT, "OTHR.XNAS"), source, 0.0)
-    points = [bar for group in _straddling() for bar in group]
-    stage = StageNode(
-        stage="paper",
-        capital=CAPITAL,
-        limits=Limits(
-            max_gross_pct=100, max_net_pct=100, per_strategy_max_pct=100, daily_loss_pct=50
-        ),
-        placements=(_placed("alpha", made, tmp_path),),
-        window=RESEARCH,
-        catalog=catalog(tmp_path / "catalog", points, _straddled()),
-    )
-
-    staged = node.run(stage).realised[0].run
-    card = execute(made, _straddled(), _straddling()).run
-
-    assert [item.fills_before for item in staged.adjustments] == [1]
-    pct, instant = fill_path_drawdown_pct(card)
-    assert fill_path_drawdown_pct(staged) == (pytest.approx(pct), instant)
 
 
 def test_a_record_kept_for_a_split_alone_hears_the_bus_and_keeps_no_point(request_for) -> None:

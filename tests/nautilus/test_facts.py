@@ -69,8 +69,6 @@ BINDINGS = {
     "a Bar carries low and high, and every market point carries ts_init",
     "an order whose cancel was sent is not closed until the cancel lands, and under a "
     "latency the market can fill it first",
-    "close_position sends a reduce-only order, which the simulated venue trims to what "
-    "is left of the position and refuses once the position is already closed",
     "cancel_all_orders marks an order open at the venue pending cancel, leaves one in "
     "flight as it is, and cancels both",
     "nautilus_pyo3.HttpClient holds a request that names a key to its default quota, and "
@@ -135,8 +133,6 @@ BINDINGS = {
     "under the NETTING OMS the cache keeps one position per (instrument, strategy), "
     "named {instrument}-{strategy}, and the portfolio's net position is every "
     "strategy's sum",
-    "under the NETTING OMS the simulated venue holds a reduce-only close to the first "
-    "open position in the instrument sorted by id, whichever strategy's it is",
     "every change to a strategy's orders and positions in the cache is handed to it as "
     "an event before any handler of its runs again, but the pending cancel "
     "cancel_all_orders marks, which moves no quantity, at no latency and at 20 ms",
@@ -308,20 +304,6 @@ def test_a_netting_position_is_one_strategy_s_and_the_net_position_the_account_s
     ), "two positions, each named for its strategy, under the account's sum"
     assert after == ({"AAPL.XNAS-Probe-B": 5.0}, (0.0, 5.0), 5.0), (
         "A's sale closed A's position alone"
-    )
-
-
-def test_a_reduce_only_close_is_held_to_the_first_position_in_the_name_by_id() -> None:
-    """What the node's flatten order rests on: the later-sorted strategy's close beside a
-    mate is cut to the mate's quantity, on either side, and closes sent in id order each
-    close their own."""
-    a, b = "AAPL.XNAS-Probe-A", "AAPL.XNAS-Probe-B"
-
-    assert facts._probe_a_reduce_only_close_beside_a_mate() == (
-        {a: 10.0, b: 490.0},
-        {},
-        {a: -5.0, b: 95.0},
-        {},
     )
 
 

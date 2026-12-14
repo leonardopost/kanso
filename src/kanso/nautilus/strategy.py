@@ -1,17 +1,16 @@
 """The strategy API: the sleeve class, the attached-construct class and their configs.
 
 A hypothesis becomes a `strategy.py` holding a `Config` and a `Strategy`. `KansoStrategy`
-is the base that turns one into something the framework can run identically in a backtest,
-a sandbox and a live node, and it does four things the author never writes:
+is the base that turns one into something the framework can run identically on every card,
+certificate and measurement, and it does four things the author never writes:
 
 **It is the only clock.** `data_time` is the `ts_event` of the last data event whose
 author handler is running — the economic reference time of the information the strategy
-is acting on. It exists because the engine's own clock is a different object in each
-environment: a test clock advanced by the data stream in a backtest, a wall clock in a
-live node. Reading the engine clock therefore makes a strategy behave differently in
-replay than it did in research, which is exactly what the parity gate refuses. `data_time`
-is held by overriding the engine's data handlers, so it is correct before the author's
-`on_bar` runs — and before `on_order_book_deltas`, which a change to the book stamps with
+is acting on. It exists because the engine's own clock is not the data's: a test clock the
+backtest advances by its own rules, which a strategy that read it would hold beside the points
+it is handed rather than read from them. `data_time` is held by overriding the engine's data
+handlers, so it is correct before the author's `on_bar` runs — and before
+`on_order_book_deltas`, which a change to the book stamps with
 its own `ts_event`; it used to leave the last print's there, which for a sleeve that holds
 only the book is no instant at all. The engine delivers by `ts_init` (availability) and
 never by `ts_event`, so
@@ -86,16 +85,14 @@ token, where an exit takes one the bucket holds (`_command_spend`); a deferred c
 order has closed, or whose cancel has gone another way, waits no longer (`_waiting`), and the
 exit owed behind one is asked for again as soon as it goes (`_pay_rated`). Under the rate an
 order the engine was never handed — an entry it dropped, one a filter refused — is nothing to
-cancel or to move, and its cancel or modify is no command (`_never_sent`). It is the same
-code on every path, so a card, a replay and a node — a stage's among them — hold one strategy
-to one rate and drop the same entries; a stage node's flatten after its window lifts it
-(`_lift_rate`). Where no layer states either key, the broker's declaration included, nothing is
-held back or dropped and nothing a card, a replay or a node does moves: each sends, fills and
-refuses what it did before the keys existed, on both paths, its count of the commands it sent
-aside. So a cancel of an order the engine was never handed is held back and sent once the
-strategy submits that same object, as `_hold_cancel` holds the cancel of any order not yet
-handed over, and the backtest engine answers it as not found, the order resting and filling,
-where a node obeys it, the order cancelled: the two paths part there as they did before.
+cancel or to move, and its cancel or modify is no command (`_never_sent`). A card, a
+certificate and a version's measurement run the same code, so they hold one strategy to one
+rate and drop the same entries. Where no layer states either key, the broker's declaration
+included, nothing is held back or dropped: a run sends, fills and refuses what it did before
+the keys existed, its count of the commands it sent aside. So a cancel of an order the engine
+was never handed is held back and sent once the strategy submits that same object, as
+`_hold_cancel` holds the cancel of any order not yet handed over, and the backtest engine
+answers it as not found, the order resting and filling, as it did before.
 
 **It holds a sleeve to its hypothesis's period target.** A runner hands the harness the
 `period_target` its hypothesis declares (`kanso.nautilus.cross_section.target`), never on the
@@ -104,7 +101,7 @@ the key names (`kanso.nautilus.clock.week_opening`), and each is read against it
 equity the runner strikes at the last point of the week before, struck when the first point of
 the new one is delivered, after a book policy's period close has booked its carry, so it is the
 card's period-end equity (`_target_turn`); a run's first week, which no warmup turns into, is
-anchored at the capital, unless it is the week a stage restart resumes in (below). At the head
+anchored at the capital. At the head
 of every point dispatched — after what the rate held back is sent and before the author's
 handler — and at a finer bar an attached overlay reads, before the overlay is consulted on it,
 the week's P&L, `balance` less the anchor, reaching `target_bp` of the capital or of the anchor
@@ -144,14 +141,7 @@ nothing else of it. What the rule did is the run's record, read by the runner on
 has ended (`_target_record`, `kanso.criteria.run.CardRun.period_stops`): every week the run
 traded in, each stop — the week's opening, anchor and threshold, the hit's instant and
 `balance`, what was dropped unsent, and every fill of an order sent while stopped, whenever it
-landed, with the `balance` after the last — and the week open at the run's last point. A stage
-restart opens, before the author's `on_start`, the week the newest window of its strategy on the
-stage that had one open left open, when it resumes trading inside that week, and as that window
-left it: stopped, or with what it had made struck into the anchor (`_target_resume`). So the
-week is in force from the run's first instant, and whatever the sleeve sends before its first
-point is held to it as anything sent in the week is: a restart holds nothing and nothing is
-working, so a stopped week has nothing to cancel or flatten, and an entry sent from `on_start`
-is dropped rather than resting at the venue to fill in the week.
+landed, with the `balance` after the last — and the week open at the run's last point.
 
 **It does not apply corporate actions, and must not.** A split is applied by the venue,
 one call before the ex-date's first point is matched (`kanso.nautilus.actions`), because a
@@ -199,20 +189,18 @@ strategy's on the account, so the sleeve's own position is read from the first a
 from the second (`kanso.nautilus.facts` measures it); an order whose cancel was sent is not
 `is_closed` and can still fill until the cancel lands — under a latency model after the next
 point is matched, with none before it (`kanso.nautilus.facts` measures both on the backtest
-engine, and the replay tests hold the node to the same fills); `cancel_all_orders` marks
+engine); `cancel_all_orders` marks
 every order open at the venue `PENDING_CANCEL` at once and cancels one in flight to it as
 well (`kanso.nautilus.facts` measures it on the backtest engine), and skips one still
 `INITIALIZED` (read in `trading/strategy.pyx`), which on the backtest engine an order handed
-to `submit_order` never is when the call returns; a cancel sent for an order a node has not
-yet handed to the venue reaches the venue before the order, where it is lost and the order
-rests (read in `live/risk_engine.py`, `execution/manager.pyx` and `trading/strategy.pyx`),
-which is why kanso holds such a cancel back until the node has handed the order over
-(`KansoStrategy._hold_cancel`); `Strategy.cancel_orders` sends a `BatchCancelOrders` and
+to `submit_order` never is when the call returns, which is why kanso holds a cancel back
+only for an order the engine has not handed over (`KansoStrategy._hold_cancel`);
+`Strategy.cancel_orders` sends a `BatchCancelOrders` and
 refuses one whose orders are in more than one instrument, or that holds an emulated order
 after its first, after marking the orders before it `PENDING_CANCEL` (read in
 `trading/strategy.pyx`); the order emulator takes an emulated order out and marks it pending
-cancel locally before `cancel_order` returns (read in `execution/emulator.pyx`, measured on
-both paths by the exit and replay tests); `Order.events` hands back a new list of every
+cancel locally before `cancel_order` returns (read in `execution/emulator.pyx`, measured by
+the exit tests); `Order.events` hands back a new list of every
 event the order holds, where `event_count` and `last_event` read its length and its last
 element without one, and an order's events grow only at its end, each handed to the
 strategy's `handle_event` once the order has taken it (`kanso.nautilus.facts` measures it on
@@ -414,9 +402,8 @@ class KansoConfig(StrategyConfig, frozen=True):
     is free sizing, where the author chooses a size within the risk limits."""
     books_funding: bool = False
     """Whether the balance books each funding settlement it is handed, as the runner's
-    extraction does. The runner and a stage node on a simulated venue set it, because the
-    simulated account settles no funding; an account a broker keeps settles its own, and a
-    sleeve on one leaves it off. Either way the strategy's `on_data` is handed the point."""
+    extraction does. The runner sets it, because the simulated account settles no funding.
+    Either way the strategy's `on_data` is handed the point."""
     depth: tuple[int, int] | None = None
     """What the author is shown of a level-two book under the hypothesis's `depth`: the grid
     in nanoseconds and the levels of each side. None hands the author every change, as the
@@ -441,14 +428,13 @@ class KansoConfig(StrategyConfig, frozen=True):
 
 
 _BAR_RESOLUTION: Final[Any] = KansoConfig.__dict__["bar_resolution"]
-"""`KansoConfig`'s own `bar_resolution` slot, which a card and a stage set from the hypothesis.
+"""`KansoConfig`'s own `bar_resolution` slot, which kanso sets from the hypothesis.
 
 The engine's configs are `msgspec.Struct`s (nautilus_trader 1.231.0, msgspec 0.21.1), whose
 fields are slots on the class that declares them, so the size is read through this one: an
 attribute of that name the strategy's file sets on its `Config` — in the body, after it, by a
 decorator, or in a class `type()` builds — hides the field from the strategy's own reads and
-never from the subscription, nor from a configuration a stage or a book rebuilds with other
-fields replaced, which carries this slot (`kanso.nautilus.node._reconfigured`). A `Config`
+never from the subscription. A `Config`
 that declares the field again keeps this slot and changes only its default, which is refused
 wherever the class is built (`refuse_own_bar_resolution`)."""
 
@@ -464,14 +450,12 @@ def refuse_own_bar_resolution(
     """Refuse a `KansoConfig` class whose `bar_resolution` default is not `None`.
 
     kanso sets the field from the hypothesis: on a card always, `None` where the file states
-    none, and on a stage from the version's manifest, which carries it only where the file
-    states one. So a default of the class's own would stand on a stage and not on its card. It
-    is refused where the class is built — in the card's child (`kanso.nautilus.backtest._sleeve`,
-    which a replay's node path builds through too, and which a replay of a version and a
-    version's expectation hand the file its implementation holds the bytes in, as a construct's
-    card, certification and replay hand the file its host's version holds them in, with the
-    host's hypothesis as `hyp_id`), where a
-    version's manifest is written and where a stage node loads one (`kanso.strategy.impl`) —
+    none, and in a version's manifest only where the file states one. So a default of the
+    class's own would stand in the version and not on its card. It is refused where the class is
+    built — in the card's child (`kanso.nautilus.backtest._sleeve`, which a version's
+    expectation hands the file its implementation holds the bytes in, as a construct's card and
+    certification hand the file its host's version holds them in, with the host's hypothesis as
+    `hyp_id`), and where a version's manifest is written and loaded (`kanso.strategy.impl`) —
     since whatever spelling made the class, the class holds the default: `strategy_integrity`
     reads only the body of a top-level class of the file that names `KansoConfig` among its
     bases, and not a class in an `if`, one deriving from a base held under another name or read
@@ -509,8 +493,8 @@ def refuse_own_bar_resolution(
     raise ValidationError(
         f"{where}: {name} gives bar_resolution {given}, where KansoConfig gives None; kanso sets "
         "the field from the hypothesis — on a card always, None where the file states none, and "
-        "on a stage from the version's manifest, which carries it only where the file states "
-        "one — so a stage's sleeve would not be configured as its card's was",
+        "in a version's manifest only where the file states one — so a version's sleeve would "
+        "not be configured as its card's was",
         remedy=(
             f"delete bar_resolution from {name} in hypotheses/{hyp_id}/strategy.py, research "
             f"from that file with `kanso research begin {hyp_id} --from-workspace` and certify "
@@ -700,20 +684,17 @@ def _held_open(order: Any) -> bool:
     an emulation trigger (`Order.is_open_c` in `model/orders/base.pyx`). So kanso reads
     whether the venue has taken it from `venue_order_id`, which `Order.apply` sets only from
     the venue's own acceptance or a fill (an update only replaces one already set), and never
-    on submission, a modify or a cancel, on both paths; and whether it is settled from its
-    status, `ACCEPTED`, `TRIGGERED` or `PARTIALLY_FILLED`. An order the venue took whose
-    modify is still in flight (`PENDING_UPDATE`) is not held open: on a node
-    `Strategy.modify_order` goes through the live risk engine's queue and `cancel_order`
-    straight to the live execution engine's (`trading/strategy.pyx`), so a cancel sent
-    behind the modify would overtake it, where the backtest engine lands the modify first
-    and fills it if it is marketable; an exit at market cancels it later instead, with no
+    on submission, a modify or a cancel; and whether it is settled from its status,
+    `ACCEPTED`, `TRIGGERED` or `PARTIALLY_FILLED`. An order the venue took whose modify is
+    still in flight (`PENDING_UPDATE`) is not held open: the backtest engine lands the modify
+    first and fills it if it is marketable, and an exit at market cancels it later, with no
     latency stated as the venue answers the modify, and under one on the next point, before
     the sleeve's handler, whether or not the modify has been answered by then — the modify
     was stamped first, so the cancel still lands behind it (`_modifying`,
     `KansoStrategy._cancel_behind_modify`, `KansoStrategy._send_behind_modify`,
-    `KansoStrategy._answered`). Measured on both paths by
-    the exit and replay tests, an order modified in flight, cancelled or not, and an order
-    the venue holds modified in the handler that exits at market, among them.
+    `KansoStrategy._answered`). Measured by the exit tests, an order modified in flight,
+    cancelled or not, and an order the venue holds modified in the handler that exits at
+    market, among them.
     """
     return bool(order.venue_order_id is not None and order.status in _SETTLED)
 
@@ -737,11 +718,8 @@ def _never_rests(order: Any) -> bool:
     venue rejects a market order it finds nothing to fill only while it is still `SUBMITTED`
     (`OrderMatchingEngine.apply_fills` in `backtest/engine.pyx`): a refused market order whose
     cancel had been sent was left neither rejected nor filled, counted as working for good, so
-    the exits sized after it came short. On a node the cancel held back for an order still in
-    the risk engine's queue (`_hold_cancel`) is sent when the order is reported `SUBMITTED`,
-    before the venue matches it, so the same order parted the two paths there. Measured on
-    both paths by the replay tests, a market order sent with a cancel of it or of its name
-    under the print rules, which refuse one routinely.
+    the exits sized after it came short. Measured by the exit tests, a market order sent with
+    a cancel of it or of its name under the print rules, which refuse one routinely.
 
     On a level-two book a market order deeper than the book keeps its rest open, partly
     filled, and nothing fills it later. A cancel of the order itself would not reach it: the
@@ -750,8 +728,7 @@ def _never_rests(order: Any) -> bool:
     `cancel_all_orders` sends, cancels every order the cache holds open in it, that rest
     included (`OrderMatchingEngine.process_cancel` and `process_cancel_all` in
     `backtest/engine.pyx` of nautilus_trader 1.231.0). So `cancel_all_orders` leaves a market
-    order to that command. Measured on both paths in
-    `tests/nautilus/backtest/test_market_order_rest.py`."""
+    order to that command. Measured in `tests/nautilus/backtest/test_market_order_rest.py`."""
     return bool(order.order_type == OrderType.MARKET)
 
 
@@ -962,7 +939,6 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         self._markers_bound = False
         self._trading_from_ns = 0
         self._delivered_ns = 0
-        self._fed_from_ns = 0
         self._flushing = False
         self._pending: deque[tuple[object, InstrumentId | None, str | None]] = deque()
         """The points held for a flush marker, each with the id and the name its handler read
@@ -1033,7 +1009,6 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         self._period_ns = 1
         self._cushion = 0.0
         self._settled_ns: int | None = None
-        self._carried_from_ns = 0
         self._period_index: int | None = None
         self._period_last_ns = 0
         self._mark_at: dict[str, tuple[int, float]] = {}
@@ -1095,13 +1070,6 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         self._target_unread: dict[str, list[dict[str, Any]]] = {}
         """Each name's stopped-week fills priced at a bar the sleeve has yet to be handed,
         whose volume is read off it when it is (`_target_volume`)."""
-        self._target_staged = False
-        """Whether the order being sent is a stage node's flatten (`_target_close`), which is
-        the stage's and no stop's."""
-        self._target_seed: PeriodStops | None = None
-        """The week a stage restart resumes in, handed with the target only when the restart
-        resumes trading inside it (`kanso.nautilus.backtest.RunRequest.resumed`), and opened
-        when the run starts (`_target_resume`); `None` everywhere else."""
 
     # --- what the hypothesis injected ---------------------------------------
 
@@ -1249,7 +1217,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         the epoch. It has no setter: `strategy_integrity` refuses a `strategy.py` that binds
         it. Of a card's or a version's stored bytes, only those a research run begins from are
         scanned again, so of those made before the name was the base's, run by any other step —
-        certification, composition, a replay — one that binds
+        certification, composition — one that binds
         `session` ahead of this one in its method resolution order (in the sleeve's own class
         body, or in a mixin listed before `KansoStrategy`) keeps its own, which shadows this
         one, and one that assigns `self.session` with no such binding raises at the
@@ -1289,15 +1257,6 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         """
         return self._delivered_ns < self._trading_from_ns
 
-    def _undelivered(self, ts_init: int) -> bool:
-        """Whether a point of a shared feed precedes the span this strategy is delivered.
-
-        The node's `deliver_from` sets that instant; every handler returns on such a point
-        before recording or dispatching anything, so the strategy's state is what its own
-        span alone would have built. A run over the request's own span sets nothing here.
-        """
-        return int(ts_init) < self._fed_from_ns
-
     def last_bar(self, instrument_id: InstrumentId | str) -> Bar | None:
         """The last bar seen for an instrument."""
         return self._last_bar.get(str(instrument_id))
@@ -1318,8 +1277,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         """This sleeve's own signed position in an instrument, its market orders in flight
         applied.
 
-        The reader a strategy sizes and flips by, on both paths: this sleeve's own position
-        — never the account's, which a stage-mate in the same name shares — less what the
+        The reader a strategy sizes and flips by: this sleeve's own position — never the
+        account's — less what the
         attached overlays hold as clips in the same name, plus what the sleeve's own market
         orders not yet filled will add. An exit at market submitted in
         this handler already reads as gone, which is what lets the entry that follows it
@@ -1552,9 +1511,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         (`_book_at`), read after the policy's period close above has booked its carry, so it is
         the card's period-end equity, carry included, and the gap to the new week's first
         point counts in the new week. A week turned to with no point of the week before handed
-        is anchored at the capital: a run's first, since no week turns over a warmup prefix,
-        and the one after a week a stage restart resumed in before its first point
-        (`_target_resume`), which the window restarted flat at the capital and held nothing in.
+        is anchored at the capital: a run's first, since no week turns over a warmup prefix.
         The weeks are New York's, absolute, and read off the clock at the instant
         (`kanso.nautilus.clock.week_opening`), imported here so the module a strategy may
         import binds no week of its own.
@@ -1573,63 +1530,6 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             self._target_threshold = target.target_bp / BASIS_POINT * base
         self._target_last_ns = ts_ns
 
-    def _target_resume(self) -> None:
-        """Open the week a stage restart resumes in, before the author's `on_start`, as the
-        strategy's newest window on the stage that had a week open left it
-        (`RunRequest.target_seed`).
-
-        The runner hands the week only when the restart resumes trading inside it — the instant
-        after the stage's clock falls in it (`kanso.nautilus.backtest.RunRequest.resumed`) — so
-        it is the run's first week from its first instant, before any point: whatever the
-        sleeve sends from `on_start` or before its first point is held to it as anything sent
-        in the week is, and nothing reaches the venue that the week would drop. Every stage
-        window restarts flat at the capital, so what the week had made — the P&L that window
-        recorded at its last point, after the node's own flatten or, where a halt ended it,
-        unflattened where the halt left the sleeve (`_target_record`), stated at this window's
-        capital — is struck into the anchor: the capital less it. `balance` less the anchor is
-        then the week's P&L across both windows, read against the threshold the week was
-        struck with, so a week that had made part of its target stops at what is left of it.
-        A week that had stopped is stopped from the start: its stop is listed again, as the
-        window before recorded it, what this window drops under it is counted there, and it is
-        lifted as any stop is, at a point of a later week with the sleeve flat — a restart
-        holds nothing and nothing is working, so there is nothing to cancel or flatten. The week
-        runs from its own opening to its own close (`kanso.nautilus.clock.week_closing`), as it
-        was struck, and not to the close of the week `opens` names now: a re-pin that moved the
-        reading between windows takes effect at the first point past that close, which turns
-        the week as any week turns, into the week of the rule as it stands that holds the point
-        — one the moved reading can have opened before that close, as a window that opens
-        mid-week trades first in a week opened before its first point. Over a warmup prefix
-        the week is open and read for nothing: no hit is read there (`_target_step`), and an
-        entry goes the way of every order sent while warming, dropped unsent and uncounted
-        (`submit_entry`).
-        """
-        seed = self._target_seed
-        if seed is None or seed.last is None:
-            return
-        from kanso.nautilus.clock import week_closing
-
-        last = seed.last
-        self._target_open = last.opening_ns
-        self._target_next = week_closing(last.opening_ns)
-        self._target_openings.append(last.opening_ns)
-        self._target_anchor = self.capital - last.pnl
-        self._target_threshold = last.threshold
-        if not last.stopped:
-            return
-        stop = seed.stops[-1]
-        self._target_until = self._target_next
-        self._target_stops.append(
-            _Stopped(
-                opening_ns=stop.opening_ns,
-                closes_ns=self._target_next,
-                anchor=stop.anchor,
-                threshold=stop.threshold,
-                hit_ns=stop.hit_ns,
-                segment=stop.segment,
-                equity=stop.equity,
-            )
-        )
-
     def _target_step(self) -> None:
         """Read the period target at a point being dispatched, before the author's handler.
 
@@ -1644,8 +1544,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         covers falls in — read off its reference time, `data_time`, as `session` reads it, so a
         bar published after its close names the minute it describes — and the `balance` there
         (`_target_record`). Nothing is read at a point of a warmup prefix, which the window
-        does not trade in: the week a stage restart resumes in is open over its warmup
-        (`_target_resume`), and is read from its first point after it.
+        does not trade in.
         """
         if self._target_until is not None:
             self._target_flatten()
@@ -1703,9 +1602,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
     def _target_note(self, order: Any) -> None:
         """Note an order the sleeve is sending while stopped under the stop in force, so its
         fills are that stop's (`_target_filled`): only an order that closes goes in a stopped
-        week, so they are the fills that take the sleeve flat. A stage node's flatten after its
-        window's last point is the stage's and is not noted (`_target_close`)."""
-        if self._target_until is not None and not self._target_staged:
+        week, so they are the fills that take the sleeve flat."""
+        if self._target_until is not None:
             self._target_sent[order.client_order_id] = self._target_stops[-1]
 
     def _target_filled(self, stop: _Stopped, event: Any) -> None:
@@ -1756,16 +1654,9 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         """What the period target did over the run, as the run records it
         (`kanso.criteria.run.CardRun.period_stops`); `None` without a target.
 
-        Read once the run has ended — on a stage node after its own flatten, whose cost is then
-        in the open week's P&L, a flatten that is the stage's and stops no week; on a node a halt
-        ended, which flattens nothing, where the halt left the sleeve: `balance` with what it
-        holds never closed, each name marked at the last price the sleeve was handed of it — a
-        fill struck after that price at that price, never its own — and a name it was handed no
-        price of at all at its own split-aware cost. The open week reads as stopped only when
-        its own stop is in force, not while a stop of the week before waits for the sleeve to be
-        flat. A week a stage restart resumed is open from the run's first instant
-        (`_target_resume`), so a run handed no point after its warmup records it all the same,
-        and records an empty `PeriodStops` only when it resumed none.
+        Read once the run has ended. The open week reads as stopped only when its own stop is
+        in force, not while a stop of the week before waits for the sleeve to be flat. A run
+        handed no point after its warmup opened no week and records an empty `PeriodStops`.
         """
         if self._period_target is None:
             return None
@@ -1804,12 +1695,11 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         """Charge the carry and move the reset's transfer, as the runner does at `end`."""
         value, gross = self._book_at(end)
         previous = self._settled_ns
-        since = self._carried_from_ns
         charged = carry(
             gross,
             value,
             policy.financing_rate_bps,
-            end - (since if previous is None else max(previous, since)),
+            end - (self._anchor_ns if previous is None else previous),
         )
         self._cash -= charged
         if policy.resets and month_turned(previous, end):
@@ -1916,7 +1806,6 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
     # --- lifecycle -----------------------------------------------------------
 
     def _start(self) -> None:
-        self._target_resume()
         self.subscribe_universe()
         self._ledger.update(
             (order.client_order_id, _Tracked(order))
@@ -1993,8 +1882,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         Under a `session_scope`, a name outside `always` is admitted on a session only by a
         point of the scope series carrying the flag above zero, delivered before the
         session's market points; `_note_scope` records those. The runner loads nothing
-        outside the scope, so in a backtest this drops nothing; a node delivers every
-        subscription, so here it drops what the backtest never saw, and the two paths agree.
+        outside the scope, so in a run this drops nothing; it holds the sleeve to the scope
+        whatever it is handed.
         """
         scope = self._cfg.session_scope
         if scope is None or key in scope[2]:
@@ -2027,7 +1916,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             super().handle_bar(bar, historical)
             return
         key = bar.bar_type.instrument_id.value
-        if self._undelivered(bar.ts_init) or self._out_of_scope(key, bar.ts_init):
+        if self._out_of_scope(key, bar.ts_init):
             return
         self._show_book(int(bar.ts_init))
         self._turn(int(bar.ts_init))
@@ -2051,12 +1940,12 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         # The point's id, its name and its instants are read once and handed on: a tick feed
         # sends a quote and its flush marker on every point, and in nautilus_trader 1.231.0
         # `InstrumentId.value` formats the name afresh on every read. What each step does is
-        # what the helper it stands for does (`_undelivered`, `_show_book`, `_observe_price`,
-        # `_quoted`, `_held`), in the same order.
+        # what the helper it stands for does (`_show_book`, `_observe_price`, `_quoted`,
+        # `_held`), in the same order.
         ts_init = int(tick.ts_init)
         instrument_id = tick.instrument_id
         key = instrument_id.value
-        if ts_init < self._fed_from_ns or self._out_of_scope(key, ts_init):
+        if self._out_of_scope(key, ts_init):
             return
         self._show_book(ts_init)  # as before: under `depth` no quote is loaded
         self._turn(ts_init)
@@ -2091,7 +1980,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         ts_init = int(tick.ts_init)  # read once and handed on, as `handle_quote_tick` does
         instrument_id = tick.instrument_id
         key = instrument_id.value
-        if ts_init < self._fed_from_ns or self._out_of_scope(key, ts_init):
+        if self._out_of_scope(key, ts_init):
             return
         if self._cfg.depth is not None:
             self._show_depth(ts_init)
@@ -2125,9 +2014,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         in flight held back, and would hold the position to the end of the window. In
         nautilus_trader 1.231.0 `Actor.handle_order_book_deltas` is `cpdef`, hands the
         deltas to `on_order_book_deltas` only while the component is running, and hands
-        historical ones to `handle_historical_data` instead (read in `common/actor.pyx`; the
-        replay tests measure the owed exit it pays on both paths, the backtest engine and
-        the node).
+        historical ones to `handle_historical_data` instead (read in `common/actor.pyx`).
 
         Under `depth` the change is the harness's and not the author's: it goes into the
         harness's own copy of the book and the author is handed what is due of it — the
@@ -2154,7 +2041,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         The grid's view that came due before this change is shown first, so it never holds
         this change or any later one. The change then goes into the harness's book, and
         level one is shown at once if the change moved it: the runner hands every change one
-        instrument's book made at one instant as one batch on both paths
+        instrument's book made at one instant as one batch
         (`kanso.nautilus.cross_section.batched`), so the batch is the whole instant and level
         one is never shown partway through one. A book batch is never held for a flush
         marker, and none follows it, so waiting for anything after the batch would hand
@@ -2273,8 +2160,6 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             return
         ts_init = getattr(data, "ts_init", None)
         if isinstance(ts_init, int):
-            if self._undelivered(ts_init):
-                return
             self._show_book(ts_init)
             self._turn(ts_init)
             self._delivered_ns = ts_init
@@ -2539,7 +2424,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         The engine rewrites a strategy's `StrategyId` when the trader adopts it unless the
         config pins an `order_id_tag`, so a composed modifier that names the sleeve's class
         finds it whatever tag the trader assigned, and one that names the final id finds it
-        when several instances of the same class share a node.
+        when several instances of the same class share an engine.
         """
         return (self.id.value, type(self).__name__)
 
@@ -2560,17 +2445,15 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
 
         Nothing at all while the strategy is warming: the order is neither checked nor
         recorded, so an author sees `None` from the helpers exactly as under a refused
-        filter, and the two code paths hold identical intent lists.
+        filter.
 
         The order is kept as this sleeve's (`_track`) before the engine is handed it, so a
         handler the engine runs inside the call sizes on it as working and in flight. In
         nautilus_trader 1.231.0 the backtest engine's execution client reports an order
         submitted inside the call that hands it over (`BacktestExecClient.submit_order` in
-        `backtest/execution_client.pyx`), so `on_order_submitted` runs inside this one, where a
-        node's live risk engine queues the command and the event comes once the call has
-        returned. Kept after the call, an exit asked again from `on_order_submitted` did not
-        count the first: a sleeve that asked so for the exit at market of its long of 1000 sold
-        2000. Both paths now size it alike.
+        `backtest/execution_client.pyx`), so `on_order_submitted` runs inside this one. Kept
+        after the call, an exit asked again from `on_order_submitted` did not count the first:
+        a sleeve that asked so for the exit at market of its long of 1000 sold 2000.
 
         It is counted as a submit (`_command_spend`). Under a stated `orders_per_minute` the
         bucket is asked first, before an entry built by hand is funded (`_check_funded`), and
@@ -2672,7 +2555,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
 
         An order that shrinks the absolute net position is an exit; one that opens a
         position, grows it, or flips past flat into a larger opposite one is an entry. The
-        position is the sleeve's own (`_own_position`), so a stage-mate's holding in the
+        position is the sleeve's own (`_own_position`), so another strategy's holding in the
         same name decides nothing.
         """
         key = order.instrument_id.value  # type: ignore[attr-defined]
@@ -2935,7 +2818,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
 
         Under the NETTING OMS the cache keeps one position per (instrument, strategy)
         (`kanso.nautilus.facts`), where `portfolio.net_position` is every strategy's on the
-        account added up, so on a stage of two versions in one name it would be neither's.
+        account added up, so on an account of two strategies in one name it would be neither's.
         The sum is the portfolio's own arithmetic, `signed_decimal_qty()` from `Decimal(0)`,
         so a sleeve alone on its account reads exactly what the portfolio would answer.
         """
@@ -3125,11 +3008,11 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         or none (`kanso.nautilus.rate.Bucket`) — one for a submit or a modify, and for a cancel
         the venue model's `requests_per_cancel`, the requests an account counts for one;
         with no rate stated every command may go. Read on the data clock, `data_time`
-        held so it never runs backwards, so both paths count the same commands at the same
-        instants. A command is what the sleeve asks of the venue, counted where the sleeve
+        held so it never runs backwards, so a run counts the same commands at the same instants
+        however it is run. A command is what the sleeve asks of the venue, counted where the sleeve
         decides to send it: a cancel kanso holds back until the venue has the order, or behind
-        a modify, is counted, and pays its token, when it is asked for, where both paths ask
-        for it alike, not when it reaches the venue, where they do not; and an order the
+        a modify, is counted, and pays its token, when it is asked for, not when it reaches the
+        venue; and an order the
         engine's emulator holds is counted, and pays its token, when the strategy submits it,
         and its cancel when the strategy sends it, though the emulator sends the venue nothing
         while it holds the order, and sends the order itself, uncounted, when it releases it.
@@ -3178,8 +3061,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         sent while warming, or one never submitted at all.
 
         In nautilus_trader 1.231.0 `Strategy.submit_order` and `Strategy.submit_order_list` add
-        every order to the cache before they route it (`trading/strategy.pyx`), on both paths,
-        and the risk engine denies a modify of an order the cache does not hold as not found
+        every order to the cache before they route it (`trading/strategy.pyx`), and the risk
+        engine denies a modify of an order the cache does not hold as not found
         (`RiskEngine._handle_modify_order` in `risk/engine.pyx`), sending nothing. So a modify
         of one is no command: it takes no token and is not counted. Under a stated rate its
         cancel is none either, neither sent nor held (`cancel_order`): were it counted, a
@@ -3241,9 +3124,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         yet; one whose order no longer needs it has been dropped, and pays nothing. The name and
         side of each one sent are answered, for the exit owed behind it (`_pay_rated`). One
         deferred behind a modify (`_cancel_behind_modify`) is sent so too: it is sent no
-        earlier than the point after the handler that sent the modify, so on a node it reaches
-        the venue behind the modify as the cancels `_send_behind_modify` sends do, answered or
-        not."""
+        earlier than the point after the handler that sent the modify, so it reaches the venue
+        behind the modify as the cancels `_send_behind_modify` sends do, answered or not."""
         sent: list[tuple[str, OrderSide]] = []
         while deferred := self._waiting():
             key, (order, client_id, params) = next(iter(deferred.items()))
@@ -3482,9 +3364,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         each order of an entry, a modify, as refused, and send none of them
         (`kanso.nautilus.rate.Tally`).
 
-        The run goes on past them, on every path alike: a card is measured on what the rate
-        let through and carries how many it dropped (`kanso.schemas.Commands`), and a node,
-        a stage's among them, drops the same commands at the same instants and does not stop.
+        The run goes on past them: a card is measured on what the rate let through and carries
+        how many it dropped (`kanso.schemas.Commands`).
         A researched strategy may not reach it (`kanso.criteria.integrity.RATE_MARKS`)."""
         self._command_tally.refuse(kind, count)
 
@@ -3512,8 +3393,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         of a token, ahead of any entry the handler sends; under a latency the order works until
         the cancel lands, and the exit stays owed behind the cancel in flight, as with no rate
         stated. One owed for another reason, or no longer owed, is left to `_pay_owed` after the
-        handler, as before. A point is matched by the venue before any handler of it runs, on
-        both paths, so what waited goes on a later point, after the venue has matched it."""
+        handler, as before. A point is matched by the venue before any handler of it runs, so
+        what waited goes on a later point, after the venue has matched it."""
         sent = self._send_deferred() if self._command_deferred else []
         if not self._rate_owed and not sent:
             return
@@ -3563,44 +3444,6 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             "list, or an overlay's leg or clip — is refused, while an entry or a modify is "
             f"dropped and counted and a cancel deferred: {remedy}",
         )
-
-    def _lift_rate(self) -> None:
-        """Hold this sleeve to no rate from here on, sending every deferred cancel first.
-
-        A stage node's flatten after its window's last point is the stage's, not the
-        sleeve's, and must go out whole however busy the sleeve was (`kanso.nautilus.node`).
-        A researched strategy may not reach it (`kanso.criteria.integrity.RATE_MARKS`).
-        """
-        self._command_bucket = None
-        if self._command_deferred:
-            self._send_deferred()
-
-    def _target_close(self, position: Any) -> None:
-        """Close a position for a stage node's flatten after its window's last point, which no
-        stopped week holds.
-
-        The flatten is the stage's, not the sleeve's (`kanso.nautilus.node`), and must go out
-        whole however the week stands, or the stage stops holding a position no restart
-        inherits. Read against what a stopped week leaves to close (`_target_sends`) it would
-        not: that counts an order whose cancel the flatten has just sent and that has not
-        landed under a latency, and an exit the order rate still owes, and leaves out a clip
-        the position carries, so the close was dropped whole and the stage stopped long. It is
-        sent as an exit kanso sized, as `submit_exit` marks its own (`_command_closing`). In
-        nautilus_trader 1.231.0 `Strategy.close_position` sends a reduce-only market order of
-        the position's quantity through `submit_order` (`trading/strategy.pyx`), and the
-        simulated venue holds a reduce-only fill to an open position in the name
-        (`kanso.nautilus.facts`), so it closes no more than is held. Without a target it is
-        `close_position`, sent as before the key existed. Its fills are the stage's and no
-        stop's, so a stopped week records none of them (`_target_note`). A researched strategy
-        may not reach it (`kanso.criteria.integrity.DENIED_TARGET`).
-        """
-        self._command_closing = (None, None)
-        self._target_staged = True
-        try:
-            self.close_position(position)
-        finally:
-            self._command_closing = None
-            self._target_staged = False
 
     # --- cost-aware helpers: where exposure is enforced ---------------------
 
@@ -3714,10 +3557,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         owed. An order still in flight to the venue is not cancelled and counts, and what it
         cuts from an exit at market is owed as well; once the venue holds it open, the owed
         exit cancels it like any other. So is an order the sleeve itself cancelled while it
-        was still on its way to the venue: the venue takes it before the cancel, on both
-        paths (`_hold_cancel`). An order the venue holds whose modify it has not answered
-        yet counts too, and is not cancelled in the handler that sent the modify, where on a
-        node the cancel would overtake it (`_cancel_behind_modify`): with no latency stated
+        was still on its way to the venue: the venue takes it before the cancel
+        (`_hold_cancel`). An order the venue holds whose modify it has not answered yet counts
+        too, and is not cancelled in the handler that sent the modify
+        (`_cancel_behind_modify`): with no latency stated
         it is cancelled as the venue answers the modify, and under one on the next point,
         before the sleeve's handler, whether or not the modify has been answered by then,
         the cancel landing behind the modify that was stamped before it
@@ -3956,18 +3799,13 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         still in flight, until the venue answers the modify with no latency stated
         (`_answered`), and until the next point under one (`_send_behind_modify`).
 
-        On a node `Strategy.modify_order` goes through the live risk engine's queue and
-        `cancel_order` straight to the live execution engine's (`trading/strategy.pyx` of
-        nautilus_trader 1.231.0), so a cancel sent in the handler that sent the modify
-        overtakes it, where the backtest engine lands the modify first. Both queues drain
-        before the node's next point is released, so a cancel sent then reaches the venue
-        behind the modify on both paths; under a latency it is stamped with that point's
-        instant, after the modify's, and lands behind it there too.
-        The order counts as working until the cancel lands (`_cancelling`, read then).
+        A cancel sent then reaches the venue behind the modify; under a latency it is stamped
+        with that point's instant, after the modify's, and lands behind it there too. The
+        order counts as working until the cancel lands (`_cancelling`, read then).
 
         The cancel takes its tokens here, where the exit decided to send it, and with too few
         in the bucket it is deferred (`_defer_cancel`), to go on a later point, which reaches
-        the venue behind the modify on both paths (`_send_deferred`).
+        the venue behind the modify (`_send_deferred`).
         """
         if not self._cancel_sent(order) and not self._command_spend(CANCEL):
             self._defer_cancel(order, None, None)
@@ -3980,20 +3818,18 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         for this point, which could put the order back in flight with a modify of its own.
 
         Under a stated latency it is sent here whether or not the venue has answered the
-        modify by then, not when it answers. When the latency is shorter than the gap
-        between points the backtest engine answers the modify in the drain after the next
-        point's handlers and the node in the drain before the point after that
-        (`SimulatedVenue.on_data`), so a cancel sent on the answer would be stamped a point
-        later on the node; when it is not shorter, later still. Either way neither path has
-        answered the latest modify when the cancel is sent here. The order reads
+        modify by then, not when it answers. When the latency is shorter than the gap between
+        points the backtest engine answers the modify in the drain after the next point's
+        handlers; when it is not shorter, later still. Either way it has not answered the
+        latest modify when the cancel is sent here. The order reads
         `PENDING_UPDATE` unless the answer to an earlier modify has landed since and
         returned it to `ACCEPTED`, as it has for a sleeve that modifies on every point. The
         cancel is stamped after every modify and delayed by the same latency, so it lands
-        behind them on both paths. With no latency stated both answer the modify in the
-        drain after the point's handlers, and `_answered` sends the cancel then; one it has
-        not sent by the next point is sent here. Measured on both paths by the exit and
-        replay tests, among them a sleeve that modifies its exit on every quote, at 20 and
-        at 2500 ms with the status seen here, and a modify followed by an exit at market at
+        behind them. With no latency stated the engine answers the modify in the drain after the
+        point's handlers, and `_answered` sends the cancel then; one it has not sent by the next
+        point is sent here. Measured by the exit tests, among them a sleeve that modifies its
+        exit on every quote, at 20 and at 2500 ms with the status seen here, and a modify
+        followed by an exit at market at
         20 ms. (At 2500 ms that sleeve modifies an order the venue has not taken yet, whose
         cancel goes out as it is taken, not from here.)
         """
@@ -4074,8 +3910,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         strategy that cancels its last order on every point, sent or not, sends what one that
         cancels only what was sent does. With no rate stated such a cancel is held back as any
         order not yet handed over is, as before the keys existed, and sent once the strategy
-        submits that same object, which the backtest engine answers as not found and a node
-        obeys.
+        submits that same object, which the backtest engine answers as not found.
         """
         self._forget(order.instrument_id.value, order.side, priced_only=True)
         if _never_rests(order) or (self._command_bucket is not None and self._never_sent(order)):
@@ -4102,9 +3937,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         own `cancel_orders` one batch per instrument. The engine refuses a batch that mixes
         instruments, or holds an emulated order after its first, after it has already marked
         the orders before it `PENDING_CANCEL`, and sends nothing, so those would rest while
-        they read as cancelled (read in `trading/strategy.pyx` of nautilus_trader 1.231.0,
-        which applies to both paths, the backtest engine and the node; the emulated case is
-        measured on both by the exit and replay tests). An empty list is handed on as it is,
+        they read as cancelled (read in `trading/strategy.pyx` of nautilus_trader 1.231.0; the
+        emulated case is measured by the exit tests). An empty list is handed on as it is,
         for the engine to refuse. A market order in it is left alone (`_never_rests`), so on
         a level-two book the rest of one deeper than the book stays open. Under a stated
         `orders_per_minute` each order's cancel takes a token or is deferred, as
@@ -4161,7 +3995,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         cancels that kanso would send a cancel of — not a market order, and not one whose
         cancel is already on its way — and when the bucket holds fewer, each is cancelled on
         its own through `cancel_order` instead, so as many go as it holds tokens for and the
-        rest are deferred, the same orders on both paths — and the rest of a market order
+        rest are deferred — and the rest of a market order
         deeper than a level-two book, which only the engine's own cancel of the name reaches,
         is left for the next one the bucket can pay for.
         """
@@ -4195,27 +4029,15 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         (`SUBMITTED`), so a cancel sent after it reaches the venue behind the order: the
         venue takes the order, filling it if it is marketable, and then the cancel — with no
         latency stated before it matches anything further, under one both at the same
-        instant, the order first. A node has not handed it over yet. The order is still
-        `INITIALIZED` while its submit waits in the live risk engine's queue, and a cancel
-        sent then goes straight to the live execution engine's, so it reaches the venue
-        first, for an order it does not know, and the order then rests uncancelled (read in
-        `live/risk_engine.py`, `execution/manager.pyx` and `trading/strategy.pyx` of
-        nautilus_trader 1.231.0). So kanso holds such a cancel back, counts the order as
-        working, and sends the cancel from `handle_event` when the node reports the order
-        `SUBMITTED` — inside the call that hands it to the venue, before the venue has
-        matched it, which reaches the venue behind the order as on the backtest engine. The
-        replay tests measure it on both paths. An order the node closes first, by denying
-        it, is never cancelled.
-
-        On the backtest engine an order handed to `submit_order` is past `INITIALIZED` when
-        the call returns, so a cancel is held back there only for an order the engine itself
+        instant, the order first. So a cancel is held back only for an order the engine itself
         has not submitted yet: the child of an emulated one-triggers-other list, which the
         order emulator keeps back until its parent fills (`OrderEmulator
         ._handle_submit_order_list` in `execution/emulator.pyx`, read, not measured), or an
-        order never submitted at all. Its cancel is sent once the order leaves `INITIALIZED`.
-        For an order never submitted that the strategy then submits, that same object, the two
-        paths part there: the backtest engine answers the cancel as not found, and the order
-        rests and fills, where a node obeys it. Under a stated `orders_per_minute` an order
+        order never submitted at all. kanso counts the order as working and sends its cancel
+        from `handle_event` once the order leaves `INITIALIZED`; an order closed first is never
+        cancelled. For an order never submitted that the strategy then submits, that same
+        object, the backtest engine answers the cancel as not found, and the order rests and
+        fills. Under a stated `orders_per_minute` an order
         never handed to the engine is not held here: `cancel_order` sends nothing for it
         (`_never_sent`), so a strategy whose entries the rate drops does not keep every one it
         cancels.
@@ -4229,19 +4051,9 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
 
     def handle_event(self, event: Any) -> None:
         """Keep an event for the balance's next read (`_arrived`), hand it to the engine's own
-        handling, then send a cancel held back for the order it is about once the node has
-        handed that order to the venue (`_hold_cancel`). The event is kept first, so an
-        author's handler for it that reads the balance reads it from what was kept.
-
-        In nautilus_trader 1.231.0 the node's simulated venue reports an order `SUBMITTED`
-        from inside the call that hands it to the exchange, before the exchange matches it,
-        and the event reaches `Strategy.handle_event` in that same call, since kanso's relay
-        delivers the venue's events to the execution engine's synchronous handler
-        (`kanso.nautilus.sandbox`). A cancel sent here goes to the live execution engine's
-        queue, which the replay feed drains before it releases the next point
-        (`kanso.nautilus.replay_client`); under a latency it is stamped with the same
-        instant as the order and lands right behind it (`SimulatedVenue._send`). Measured on
-        both paths by the replay tests.
+        handling, then send a cancel held back for the order it is about once the engine has
+        handed that order on (`_hold_cancel`). The event is kept first, so an author's handler
+        for it that reads the balance reads it from what was kept.
 
         Every event forgets the position reads kept, before anything else is done with it
         (`_forget_kept`).
@@ -4282,11 +4094,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         An exit at market is cut by what an order the venue has not settled can still close:
         one still in flight to it, one it holds whose modify it has not answered yet, one the
         sleeve cancelled while it was in flight (`_close` notes each in `_awaiting`). With no
-        latency stated the venue answers such an order before the next point, on both paths —
-        the backtest engine in the drain after the point's handlers, which takes the commands
-        sent from inside it too (`SimulatedExchange._drain_commands` in `backtest/engine.pyx`
-        of nautilus_trader 1.231.0), and the node in the drain the replay feed waits on before
-        it releases the next point (`kanso.nautilus.replay_client`). So each answer is acted on
+        latency stated the venue answers such an order before the next point, in the drain after
+        the point's handlers, which takes the commands sent from inside it too
+        (`SimulatedExchange._drain_commands` in `backtest/engine.pyx` of nautilus_trader
+        1.231.0). So each answer is acted on
         where it lands: once the venue has taken the order, or answered its modify, it is
         cancelled, the cancel sent behind the modify; once it is closed — cancelled, filled,
         or refused — the owed exit is asked for again, sized to what is left then. The exit is
@@ -4295,8 +4106,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         What the next point would pay instead is paid at the instant of the point it was
         asked on, so an exit asked for on a session's last point, or the window's, is not
         carried to the next one. Under a stated latency the answers land at later instants
-        and the owed exit is paid on the next point, as before. Measured on both paths by
-        the exit and replay tests.
+        and the owed exit is paid on the next point, as before. Measured by the exit tests.
         """
         order = self.cache.order(client_order_id)
         name = (order.instrument_id.value, order.side)
@@ -4336,7 +4146,7 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         One the venue held open was flagged by its first cancel, and one whose cancel was
         rejected returns to the status it had before (`Order.apply` on
         `OrderCancelRejected` in nautilus_trader 1.231.0), so the next cancel reads it
-        afresh. Measured on the backtest engine and on the node by the exit and replay tests.
+        afresh. Measured on the backtest engine by the exit tests.
         """
         current = self._current(order)
         if current.is_closed:
@@ -4351,9 +4161,9 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         An order whose cancel has been sent is still working until the cancel lands. Under a
         stated `latency_ms` the cancel reaches the book after the next point has been
         matched, so the order can fill in between and is counted. With no latency stated the
-        venue lands a cancel sent in a handler before it matches anything further, on both
-        code paths, so an order it held open when the cancel was sent, and that still waits
-        on it, is spent and is not counted; one still on its way to the venue when the cancel
+        venue lands a cancel sent in a handler before it matches anything further, so an order
+        it held open when the cancel was sent, and that still waits on it, is spent and is not
+        counted; one still on its way to the venue when the cancel
         was sent is counted until the cancel lands, since the venue takes the order first and
         a marketable one fills there.
 
@@ -4361,11 +4171,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         until it is cancelled. Its cancel is spent the moment it is sent, at any latency: in
         nautilus_trader 1.231.0 the emulator takes the order out of its matching core and
         marks it pending cancel locally before `cancel_order` returns (`OrderEmulator
-        ._cancel_order` in `execution/emulator.pyx`), on both paths. The `OrderCanceled` it
-        generates reaches the order at once on the backtest engine and on the node only once
-        the live execution engine's queue drains, so kanso reads the engine's local mark
-        (`Cache.is_order_pending_cancel_local`), which both set at once. Measured on both
-        paths by the exit and replay tests.
+        ._cancel_order` in `execution/emulator.pyx`), and kanso reads the engine's local mark
+        (`Cache.is_order_pending_cancel_local`), set at once. Measured by the exit tests.
 
         `clips` counts the attached overlays' clips as well, for a reading of the whole net
         position rather than the sleeve's own share of it.
@@ -4422,9 +4229,8 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         anything else has such a child to cancel, and one whose parent can no longer fill
         never fills: a parent cancelled with nothing filled takes its child with it
         (`OrderMatchingEngine.cancel_order`, and `OrderManager.handle_contingencies` for the
-        emulator's). Measured on both paths by the exit and replay tests, a bracket held by
-        the venue and one held by the emulator, and on the backtest engine by the exit tests
-        for an exit sent one-triggers-other."""
+        emulator's). Measured by the exit tests, a bracket held by the venue and one held by
+        the emulator, and an exit sent one-triggers-other."""
         if order.parent_order_id is None:
             return False
         parent = self.cache.order(order.parent_order_id)
@@ -5013,14 +4819,12 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
             self._sent.append(order)
 
     def _open_markets(self) -> list[object]:
-        """This sleeve's market orders the venue has not closed yet, on either path.
+        """This sleeve's market orders the venue has not closed yet.
 
-        Read from the orders themselves rather than from the cache's status indexes: a
-        market order sits at `SUBMITTED` in a backtest and at `INITIALIZED` in a node,
-        where the live risk engine queues it, and the two indexes answer differently for
-        the same instant. `Order.is_closed` — filled, cancelled, rejected, denied or
-        expired — is the one reading both paths agree on, and it is what keeps the two
-        code paths submitting the same orders.
+        Read from the orders themselves rather than from the cache's status indexes, which
+        answer differently for one order as it moves: `Order.is_closed` — filled, cancelled,
+        rejected, denied or expired — is the one reading that holds whatever the order's
+        status.
         """
         self._sent = [order for order in self._sent if not order.is_closed]  # type: ignore[attr-defined]
         return self._sent
@@ -5028,10 +4832,10 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
     def _market_order_in_flight(self, instrument_id: InstrumentId, side: OrderSide) -> bool:
         """Whether a market order on this side has been sent and not yet filled.
 
-        An exit rule is consulted on every data event, and a market order is not filled
-        the instant it is submitted — it is in flight to the venue, and in a live node
-        that is a network round trip. Without this the rule would place a second exit on
-        the next tick, and a third on the one after, until the first filled, and the
+        An exit rule is consulted on every data event, and a market order is not filled the
+        instant it is submitted — it is in flight to the venue. Without this the rule would
+        place a second exit on the next tick, and a third on the one after, until the first
+        filled, and the
         position would flip to the other side. A resting limit order is deliberately not
         counted — a take-profit at an unreachable price must not be able to block a stop; an
         exit at market cancels it instead (`submit_exit`).

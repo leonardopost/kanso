@@ -109,7 +109,7 @@ from kanso.schemas.models import (
     Tier,
     check_tier_coverage,
 )
-from kanso.schemas.portfolio import Limits, Portfolio
+from kanso.schemas.portfolio import Portfolio
 from kanso.schemas.run import (
     DIGEST_COLUMNS,
     RESULTS_COLUMNS,
@@ -206,7 +206,6 @@ __all__ = [
     "KansoModel",
     "KansoRootModel",
     "LimitFill",
-    "Limits",
     "Mechanism",
     "ModelSpec",
     "ModelsFile",

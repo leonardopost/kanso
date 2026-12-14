@@ -4,8 +4,7 @@ A broker counts what a strategy sends it — every order, every modify, every ca
 answers past a rate with a refusal or a wait. The simulated venue counts nothing, so a rule
 that re-posts on every change of the touch would trade on a card at a rate no account takes
 and be throttled once it trades through one. Two things close that gap, and both run in the
-sleeve on both code paths, on the data clock, so a card and a node count the same
-commands at the same instants.
+sleeve, on the data clock.
 
 **The tally** (`Tally`) counts every command the sleeve sends, by kind — a submit per order,
 a modify per modify, a cancel per order cancelled — at the data-clock instant it is sent, and
@@ -44,7 +43,7 @@ model stating so is refused where it is resolved (`kanso.schemas.venue`).
 The data clock is `data_time`, held so it never runs backwards: a point published late with
 an earlier reference time refills nothing and moves no window. Every count is an integer and
 every refill is integer arithmetic in nanoseconds, so the same commands at the same instants
-give the same answers on every host and both paths.
+give the same answers on every host.
 """
 
 from __future__ import annotations

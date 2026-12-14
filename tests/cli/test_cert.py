@@ -441,7 +441,7 @@ def test_show_reads_as_the_verdict_and_its_gates(runner: CliRunner, researched: 
 def test_a_certificate_states_its_window_s_net_per_trade(
     runner: CliRunner, researched: Path
 ) -> None:
-    """`run` and `show` print the net per trade a book ranks by, and `--json` carries it."""
+    """`run` and `show` print the certificate's net per trade, and `--json` carries it."""
     made = payload(at(runner, researched, "cert", "run", HYP_ID, "--json"))
 
     net = made["net_per_trade"]

@@ -389,26 +389,6 @@ def test_a_resting_fill_read_before_its_bar_is_delivered_is_charged_that_bar_s_w
     assert reads[-1] == pytest.approx(card.equity[-1], rel=1e-12)
 
 
-@pytest.mark.parametrize("latency_ms", [0.0, 10.0])
-@pytest.mark.parametrize("order", [(FIRST, SECOND), (SECOND, FIRST)])
-def test_the_live_code_path_charges_every_fill_the_row_the_backtest_does(
-    order: tuple[str, str], latency_ms: float
-) -> None:
-    """A replay runs the same sleeve on a node: the same fills, priced at the same instants and
-    charged the same rows, element by element."""
-    from kanso.nautilus import session
-
-    request = _request(latency_ms)
-    instruments = [instrument(FIRST), instrument(SECOND)]
-    groups = [_bars(symbol) for symbol in order]
-
-    researched = execute(request, instruments, groups).run
-    replayed = session.run_node(request, instruments, groups).result.run
-
-    assert replayed.fills == researched.fills
-    assert replayed.equity == researched.equity
-
-
 HEDGE = b"""
 from pathlib import Path
 
@@ -673,22 +653,6 @@ def test_both_halves_of_a_fill_that_flips_a_position_pay_the_instant_its_price_w
     }
     (balance,) = [float(line) for line in record.read_text().split()[-1:]]
     assert balance == pytest.approx(card.equity[-1], rel=1e-12)
-
-
-def test_a_replay_charges_both_halves_of_a_flip_the_row_the_backtest_does(tmp_path: Path) -> None:
-    """The node reads the same record, so a flip's halves are priced and charged alike there."""
-    from kanso.nautilus import session
-
-    request = replace(_request(10.0, tmp_path / "balance.txt"), strategy_source=FLIP)
-    instruments = [instrument(FIRST), instrument(SECOND)]
-    groups = [_bars(FIRST), _bars(SECOND)]
-
-    researched = execute(request, instruments, groups).run
-    replayed = session.run_node(request, instruments, groups).result.run
-
-    assert len(researched.fills) == 4
-    assert replayed.fills == researched.fills
-    assert replayed.equity == researched.equity
 
 
 FRIDAY = date(2023, 12, 29)

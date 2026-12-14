@@ -430,7 +430,7 @@ def test_a_certificate_states_its_power_from_the_research_window_it_ran_again(
 def test_a_certificate_records_its_window_s_net_per_trade_from_the_run_it_judged(
     ws: Workspace, store: StateStore
 ) -> None:
-    """The net per trade a book ranks a member by is the certification run's own, struck
+    """The net per trade a certificate records is the certification run's own, struck
     once and read back from the file: the run the gates judged, made again here only to
     show the arithmetic is the session-clustered edge of that very run."""
     classify(ws, store, DOCUMENT, REVERTING)

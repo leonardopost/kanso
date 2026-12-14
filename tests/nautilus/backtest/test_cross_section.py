@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
 from datetime import date
 from unittest.mock import MagicMock
 
-from kanso.nautilus import backtest, session
 from kanso.nautilus.backtest import _load_stream, checked, execute, run
 from kanso.nautilus.cross_section import batched, coincident, is_marker, ordered, with_cross_section
-from kanso.nautilus.session import Replayed, run_node
 from tests.nautilus.backtest.conftest import (
     INSTRUMENT,
     RESEARCH,
@@ -19,7 +16,6 @@ from tests.nautilus.backtest.conftest import (
     instrument,
     second_bars,
 )
-from tests.nautilus.paths.test_session import both
 
 OTHER = "OTHR"
 OTHER_ID = f"{OTHER}.XNAS"
@@ -88,15 +84,14 @@ def test_a_cross_instrument_market_fills_at_this_instant_close(tmp_path, request
     assert [fill.px for fill in card.fills] == [float(bar.close) for bar in other]
 
 
-def test_both_paths_emit_one_intent_when_the_second_leg_would_also_buy(
+def test_a_card_emits_one_intent_when_the_second_leg_would_also_buy(
     request_for,
 ) -> None:
-    """A settle between flushed handlers is what keeps the two code paths at one B intent."""
+    """A settle between flushed handlers is what keeps a card at one B intent."""
     request = request_for(source=DOUBLE_SLEEVE, hypothesis_=_hyp())
-    node, engine = both(request, _instruments(), _groups())
+    engine = execute(request, _instruments(), _groups())
     other = bars(DAYS, OTHER)
 
-    assert node.intents == engine.intents
     bought = [row for row in engine.intents if row[1] == OTHER_ID and row[2] == "BUY"]
     assert len(bought) == len(other)
     assert [fill.px for fill in engine.run.fills] == [float(bar.close) for bar in other]
@@ -116,72 +111,12 @@ def test_an_incomplete_instant_still_trades_the_silent_leg_at_last_public_close(
     assert [fill.px for fill in card.fills[:-1]] == [float(bar.close) for bar in other]
 
 
-def _execute(
-    request: backtest.RunRequest,
-    instruments: tuple[object, ...],
-    chunks: Iterator[tuple[tuple[object, ...], ...]],
-    *,
-    node: bool,
-    sink: list[tuple[int, int, str]],
-) -> Replayed:
-    """One code path over the window a chunk at a time, every market point it released taken
-    into `sink` as its instants and its type — what `kanso replay` recorded of a session."""
-    opens = request.bounds[0]
-
-    def released(points: Sequence[object]) -> None:
-        sink.extend(
-            (int(point.ts_init), int(point.ts_event), type(getattr(point, "data", point)).__name__)  # type: ignore[attr-defined]
-            for point in session.measured(points, opens)
-        )
-
-    if node:
-        return session.run_node_chunked(request, instruments, chunks, sink=released)
-    result = backtest.execute_chunked(request, instruments, chunks, sink=released)
-    return Replayed(result, len(sink), None)
-
-
-def test_released_counts_catalog_points_not_flush_markers(request_for) -> None:
-    """Session `released` is a market-point count; slicing the marked feed by it drops bars."""
-    demo, other = bars(DAYS), bars(DAYS, OTHER)
-    request = request_for(source=CROSS_SLEEVE, hypothesis_=_hyp())
-    instruments, groups = tuple(_instruments()), tuple(_groups())
-    fed: tuple[list[tuple[int, int, str]], ...] = [], []
-    node = _execute(request, instruments, iter([groups]), node=True, sink=fed[0])
-    engine = _execute(request, instruments, iter([groups]), node=False, sink=fed[1])
-
-    assert node.released == engine.released == len(fed[0]) == len(demo) + len(other)
-    assert fed[0] == fed[1]
-    assert node.intents == engine.intents
-
-
-def test_a_book_instant_is_released_as_one_point_on_both_paths(request_for) -> None:
-    """A session counts what it delivered: the changes one book made at one instant are one
-    batch, and so one point of the count, on the node as on the engine."""
-    from tests.nautilus.backtest.conftest import POSTER, TICK_DAYS, tick_groups, tick_hypothesis
-
-    request = request_for(source=POSTER, hypothesis_=tick_hypothesis())
-    groups = tuple(tick_groups())
-    instruments = (instrument(),)
-    fed: tuple[list[tuple[int, int, str]], ...] = [], []
-    node = _execute(request, instruments, iter([groups]), node=True, sink=fed[0])
-    engine = _execute(request, instruments, iter([groups]), node=False, sink=fed[1])
-
-    book, prints = groups
-    instants = {int(change.ts_init) for change in book}  # type: ignore[attr-defined]
-    assert node.released == engine.released == len(fed[0]) == len(instants) + len(prints)
-    assert fed[0] == fed[1]
-    assert len(instants) < len(book) and len(TICK_DAYS) == 2
-    assert node.intents == engine.intents
-
-
 def test_a_single_instrument_stream_is_unchanged(request_for) -> None:
     """One name is still the per-point dispatcher; no markers, no extra fill delay."""
     demo = bars(DAYS)
     request = request_for()
     engine = execute(request, [instrument()], [tuple(demo)])
-    node = run_node(request, [instrument()], [tuple(demo)])
 
-    assert engine.intents == node.intents
     assert engine.intents
 
 
@@ -289,17 +224,16 @@ class Modifier(KansoModifier):
 """
 
 
-def test_an_overlay_on_the_host_grain_fires_identically_on_both_paths(request_for) -> None:
-    """The in-flight guard reads the sleeve's own orders, so a node and the engine agree."""
+def test_an_overlay_on_the_host_grain_fires(request_for) -> None:
+    """The in-flight guard reads the sleeve's own orders, so the overlay hedges as it is told."""
     hyp = hypothesis(universe=[INSTRUMENT, OTHER_ID, THIRD_ID])
     request = request_for(
         source=HOLDING_SLEEVE, hypothesis_=hyp, modifiers=(("overlay", ACCUMULATING, {}),)
     )
     instruments = [instrument(), instrument(OTHER), instrument(THIRD)]
     groups = [tuple(bars(DAYS)), tuple(bars(DAYS, OTHER)), tuple(bars(DAYS, THIRD))]
-    node, engine = both(request, instruments, groups)
+    engine = execute(request, instruments, groups)
 
-    assert node.intents == engine.intents
     assert [row[1] for row in engine.intents].count(THIRD_ID) >= 1
 
 
@@ -346,19 +280,18 @@ class Modifier(KansoModifier):
 """
 
 
-def test_the_host_s_own_share_excludes_the_clip_in_the_same_name_on_both_paths(
+def test_the_host_s_own_share_excludes_the_clip_in_the_same_name(
     request_for,
 ) -> None:
-    """The ledger reads the same on the engine and on a node: the host exits its own share."""
+    """The ledger reads the host's own share: the host exits what it bought."""
     request = request_for(
         source=SIZED_HOST,
         hypothesis_=_hyp(),
         sleeve_budget=10_000.0,
         modifiers=(("overlay", SAME_NAME_CLIPPER, {"sizing_budget": 5_000.0}),),
     )
-    node, engine = both(request, _instruments(), _groups())
+    engine = execute(request, _instruments(), _groups())
 
-    assert node.intents == engine.intents
     buys = [row for row in engine.intents if row[2] == "BUY"]
     sells = [row for row in engine.intents if row[2] == "SELL"]
     assert len(buys) == 2 and len(sells) == 1, engine.intents
@@ -507,13 +440,11 @@ def test_a_sleeve_started_on_an_unmarked_chunk_is_flushed_on_a_marked_one(reques
     ex-date do; here two settlements of nothing. Chunked by day, the first day holds no such
     instant and the sleeve starts unmarked; the second does, and the sleeve, held for
     markers from then on, subscribes them then, or every point of the second day waits for
-    a flush that never reaches it. It is handed what one chunk of both days hands, on the
-    research path and on a node handed the days a chunk at a time alike."""
+    a flush that never reaches it. It is handed what one chunk of both days hands."""
     import sys
     from hashlib import sha256
 
     from kanso.nautilus.backtest import execute_chunked
-    from kanso.nautilus.session import run_node_chunked
     from tests.nautilus.backtest.test_depth import _bars, _settlements
 
     first, second = date(2024, 1, 2), date(2024, 1, 3)
@@ -526,24 +457,17 @@ def test_a_sleeve_started_on_an_unmarked_chunk_is_flushed_on_a_marked_one(reques
     assert not any(map(is_marker, ordered(days[0])))
     assert any(map(is_marker, ordered(days[1])))
 
-    def handed(
-        chunks: list[tuple[tuple[object, ...], ...]], tag: str, *, node: bool = False
-    ) -> list[tuple[str, int]]:
+    def handed(chunks: list[tuple[tuple[object, ...], ...]], tag: str) -> list[tuple[str, int]]:
         source = STAMPS + f"# {tag}\n".encode()
         request = request_for(RESEARCH, source=source, hypothesis_=hyp)
-        if node:
-            result = run_node_chunked(request, [instrument()], iter(chunks)).result
-        else:
-            result = execute_chunked(request, [instrument()], chunks)
+        result = execute_chunked(request, [instrument()], chunks)
         assert not result.crashed, result.traceback_tail
         return list(sys.modules[f"kanso_sleeve_{sha256(source).hexdigest()[:12]}"].SEEN)
 
     whole = handed([(days[0][0] + days[1][0], days[0][1] + days[1][1])], "one")
     by_day = handed(days, "two")
-    on_a_node = handed(days, "three", node=True)
 
     assert by_day == whole
-    assert on_a_node == whole
     assert [kind for kind, _ in by_day] == [
         *("bar", "data", "bar", "bar"),
         *("bar", "bar", "data", "data", "bar"),

@@ -120,32 +120,6 @@ def test_too_few_sessions_inside_the_bound_is_a_refusal_naming_what_was_found(
     assert "lower warmup.sessions" in (refused.value.remedy or "")
 
 
-def test_a_clock_resolves_the_sessions_at_or_before_it(deep: Path) -> None:
-    """A stage restart warms on what it replayed: the day its clock stands in counts once
-    that day has printed, and not before."""
-    from .conftest import CLOSE_NS
-
-    tenth = midnight_ns(date(2024, 1, 10))
-    published = tenth + CLOSE_NS + SECOND_NS
-
-    before_the_print = warmup_prefix(warmed(3), RESEARCH, deep, until_ns=published - 1)
-    at_the_print = warmup_prefix(warmed(3), RESEARCH, deep, until_ns=published)
-
-    assert before_the_print == (date(2024, 1, 7), date(2024, 1, 9))
-    assert at_the_print == (date(2024, 1, 8), date(2024, 1, 10))
-
-
-def test_too_few_sessions_before_a_clock_names_the_clock(tmp_path: Path) -> None:
-    store = catalog(tmp_path / "shallow", bars(RESEARCH), [instrument()])
-    clock = midnight_ns(date(2024, 1, 3))
-
-    with pytest.raises(PreconditionError) as refused:
-        warmup_prefix(warmed(), RESEARCH, store, until_ns=clock)
-
-    assert f"session(s) at or before 2024-01-03 ({clock})" in refused.value.message
-    assert "the catalog holds 2" in refused.value.message
-
-
 def test_an_unresolved_name_is_refused_before_any_lookback(deep: Path) -> None:
     with pytest.raises(PreconditionError, match="holds no definition for OTHR.XNAS"):
         warmup_prefix(warmed(universe=[INSTRUMENT, OTHER]), RESEARCH, deep)
@@ -309,73 +283,9 @@ def test_quotes_and_prints_stamped_on_saturday_are_no_session_either(
         warmup_prefix(ticked(kind, 5), (opens, opens), store)
 
 
-def weekdays(first: date, last: date) -> list[date]:
-    """Every weekday from `first` to `last`."""
-    every = (first + timedelta(days=offset) for offset in range((last - first).days + 1))
-    return [day for day in every if day.weekday() < 5]
-
-
 def new_york_day(stamp: int) -> date:
     """The New York date of the minute a point stamped at its close covers."""
     return datetime.fromtimestamp((stamp - 1) // SECOND_NS, tz=NEW_YORK).date()
-
-
-@pytest.mark.parametrize(
-    ("first", "last"),
-    [
-        pytest.param(date(2022, 8, 22), date(2022, 9, 2), id="EDT"),
-        pytest.param(date(2023, 1, 23), date(2023, 2, 3), id="EST"),
-    ],
-)
-@pytest.mark.parametrize(
-    ("hour", "minute", "back", "begun"),
-    [
-        pytest.param(20, 0, 0, False, id="the evening's last bar"),
-        pytest.param(12, 0, 0, True, id="a bar at noon"),
-        pytest.param(4, 0, 1, False, id="before the day's first bar"),
-    ],
-)
-def test_a_stage_restart_re_feeds_n_whole_sessions_on_every_night_of_the_week(
-    tmp_path: Path,
-    request_for,
-    first: date,
-    last: date,
-    hour: int,
-    minute: int,
-    back: int,
-    begun: bool,
-) -> None:
-    """A stage restart warms on the sessions at or before its clock, the instant its node last
-    reached. On the bar a US equity's evening ends on, stamped past 00:00 UTC on the next
-    date, that evening's day is the last of them on every night of the week, Friday's
-    included: the next date holds nothing of its own session at the clock, so it is no
-    session, and N sessions re-feed N whole ones. A clock inside a day counts the day, whose
-    morning is re-fed beside N - 1 whole sessions, and one before the day's first bar the
-    day before. The window opens on the clock's day and the request takes the prefix as it
-    is."""
-    points = extended(first, last)
-    store = catalog(tmp_path / "extended", points, [instrument()])
-    hyp = warmed(3, resolution="1m")
-    sessions = weekdays(first, last)
-    for at, day in enumerate(sessions[-5:], start=len(sessions) - 5):
-        clock = evening(day, hour, minute)
-        window = (day_of(clock), day_of(clock) + timedelta(days=6))
-        warmed_on = sessions[at - back - 2 : at - back + 1]
-
-        prefix = warmup_prefix(hyp, window, store, until_ns=clock)
-
-        assert prefix == (warmed_on[0], warmed_on[-1]), day
-        opens, _ = request_for(window, prefix=prefix, hypothesis_=hyp).delivered
-        stamps = [int(point.ts_init) for point in points]  # type: ignore[attr-defined]
-        fed = {new_york_day(stamp) for stamp in stamps if opens <= stamp <= clock}
-        whole = {
-            session
-            for session in fed
-            if all(opens <= stamp <= clock for stamp in stamps if new_york_day(stamp) == session)
-        }
-        assert whole == set(warmed_on[:-1] if begun else warmed_on), day
-        assert warmed_on[-1] in fed, day
-    assert len(tail(points, last + timedelta(days=1))) == (1 if first.month == 8 else 61)
 
 
 def test_a_name_with_nothing_before_the_window_adds_no_session(tmp_path: Path) -> None:
@@ -461,15 +371,13 @@ def test_a_market_with_no_calendar_counts_every_day_it_printed_weekends_included
     """A perpetual's venue keeps no calendar on file (`closures.never`), so its days are UTC's:
     its hourly bars over New Year's week, Sunday the 31st to Saturday the 6th, are seven
     sessions, both weekends' days among them. The last bar is stamped at 00:00 UTC on Sunday
-    the 7th and covers Saturday's last hour, so it is Saturday's, as the bar a stage restart's
-    clock stands on at a midnight is the day's it closed."""
+    the 7th and covers Saturday's last hour, so it is Saturday's."""
     from .conftest import PERP, perpetual
 
     points = perpetual_bars(date(2023, 12, 31), date(2024, 1, 6), "1h")
     store = catalog(tmp_path / "perp", points, [perpetual()])
     opens = date(2024, 1, 8)
     week = [date(2023, 12, 31) + timedelta(days=offset) for offset in range(7)]
-    midnight = midnight_ns(date(2024, 1, 3))
 
     assert {day_of(int(point.ts_init)) for point in points} == {*week, date(2024, 1, 7)}  # type: ignore[attr-defined]
     assert tail(points, date(2024, 1, 7)) == [midnight_ns(date(2024, 1, 7))]
@@ -479,13 +387,6 @@ def test_a_market_with_no_calendar_counts_every_day_it_printed_weekends_included
     )
     with pytest.raises(PreconditionError, match="the catalog holds 7 in"):
         warmup_prefix(warmed(8, universe=[PERP], resolution="1h"), (opens, opens), store)
-    assert midnight in [int(point.ts_init) for point in points]  # type: ignore[attr-defined]
-    restarted = warmed(2, universe=[PERP], resolution="1h")
-    window = (date(2024, 1, 3), date(2024, 1, 9))
-    assert warmup_prefix(restarted, window, store, until_ns=midnight) == (
-        date(2024, 1, 1),
-        date(2024, 1, 2),
-    )
 
 
 def test_a_day_counts_when_any_name_printed_on_it_while_its_own_market_was_open(
@@ -581,26 +482,6 @@ def test_n_daily_bars_are_n_sessions_though_a_friday_s_is_stamped_on_saturday(
         assert fed == sessions[-wanted:], wanted
     with pytest.raises(PreconditionError, match=f"the catalog holds {len(sessions)} in"):
         warmup_prefix(warmed(len(sessions) + 1), window, store)
-
-
-def test_a_clock_on_a_friday_s_daily_bar_replays_n_daily_bars(tmp_path: Path, request_for) -> None:
-    """A stage restart whose clock stands on Friday's daily bar, stamped at 05:00 UTC on
-    Saturday, warms on the sessions at or before it: that Saturday is the Friday's, and five
-    reach back over Martin Luther King Jr. Day to the Friday before, five bars."""
-    sessions, points = daily(date(2023, 1, 3), date(2023, 1, 20))
-    store = catalog(tmp_path / "daily", points, [instrument()])
-    clock = int(points[-1].ts_init)  # type: ignore[attr-defined]
-    window = (day_of(clock), day_of(clock) + timedelta(days=6))
-    hyp = warmed(5)
-
-    prefix = warmup_prefix(hyp, window, store, until_ns=clock)
-
-    assert prefix == (date(2023, 1, 14), date(2023, 1, 21))
-    opens, _ = request_for(window, prefix=prefix, hypothesis_=hyp).delivered
-    replayed = [
-        day for day, bar in zip(sessions, points, strict=True) if opens <= int(bar.ts_init) <= clock
-    ]  # type: ignore[attr-defined]
-    assert replayed == [date(2023, 1, 13), *(date(2023, 1, day) for day in (17, 18, 19, 20))]
 
 
 SPAN_DAYS = 6
@@ -772,17 +653,20 @@ def test_a_quote_file_gone_after_the_lookback_listed_it_is_counted_as_the_catalo
 # --- the request ---------------------------------------------------------------
 
 
-def test_a_prefix_ends_before_the_window_opens_or_on_the_day_it_opens(request_for) -> None:
-    """A stage restart's window opens on its clock's day, and the prefix may end there."""
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        (date(2023, 12, 27), date(2024, 1, 2)),
+        (date(2023, 12, 30), date(2024, 1, 1)),
+        (date(2023, 12, 31), date(2023, 12, 27)),
+    ],
+    ids=["past the opening", "on the opening day", "backwards"],
+)
+def test_a_prefix_ends_before_the_window_opens(request_for, prefix: tuple[date, date]) -> None:
+    """A prefix is sessions before the window: one that reaches the window's first day, or runs
+    backwards, is refused."""
     with pytest.raises(ValidationError, match="is not a span of sessions before the window"):
-        request_for(RESEARCH, prefix=(date(2023, 12, 27), date(2024, 1, 2)))
-    with pytest.raises(ValidationError, match="is not a span of sessions before the window"):
-        request_for(RESEARCH, prefix=(date(2023, 12, 31), date(2023, 12, 27)))
-
-    restarted = request_for(RESEARCH, prefix=(date(2023, 12, 30), date(2024, 1, 1)))
-
-    assert restarted.span == (date(2023, 12, 30), RESEARCH[1])
-    assert restarted.bounds == request_for(RESEARCH).bounds
+        request_for(RESEARCH, prefix=prefix)
 
 
 def test_the_delivered_span_widens_the_lower_bound_and_only_that(request_for) -> None:

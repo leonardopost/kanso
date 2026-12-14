@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from kanso.errors import ValidationError
-from kanso.schemas import Limits, Portfolio
+from kanso.schemas import Portfolio
 
 EARLIER: dict[str, Any] = {
     "schema": 1,
@@ -61,10 +61,3 @@ def test_venue_overrides_are_optional_and_typed() -> None:
 def test_any_other_key_is_refused() -> None:
     with pytest.raises(ValidationError, match="Extra inputs"):
         Portfolio.model_validate({"schema": 1, "deployments": []})
-
-
-def test_a_stage_node_s_limits_are_percentages() -> None:
-    limits = Limits(max_gross_pct=100, max_net_pct=50, per_strategy_max_pct=40, daily_loss_pct=3)
-    assert limits.per_strategy_max_pct == 40
-    with pytest.raises(ValidationError, match="per_strategy_max_pct"):
-        Limits(max_gross_pct=100, max_net_pct=50, per_strategy_max_pct=101, daily_loss_pct=3)

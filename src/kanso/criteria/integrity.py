@@ -33,7 +33,7 @@ that walk from any object to any other — to an attribute by a name held in a s
 instance's attributes all at once, to the builtins module — and the frame attributes that
 walk up into the harness's own frames; the Rust bridge names; numpy's file functions; and
 the component clock with its timer API, since a strategy reads data time and wall-clock
-logic cannot agree on the two code paths. The builtins are refused as names only: `Bar.open` and
+logic would read an instant no point carries. The builtins are refused as names only: `Bar.open` and
 the other OHLC attributes are ordinary data, and the ban is on the builtin, not the word.
 A denied attribute named in a string's format field is refused as well, since
 `"{0.cache}".format(self)` reads it by that name.
@@ -132,17 +132,16 @@ runs, never kept as a list: everything `dir` shows of it, the engine's names ben
 included, and every attribute kanso's own classes set on `self`. What it leaves to its
 author is `AUTHORED`, the dunders and the engine's `on_*` handlers.
 
-**`bar_resolution` is kanso's.** It is set on the strategy's config from its hypothesis: on a
-card always, `None` where the file states none, and on a stage from the version's manifest,
-which carries it only where the file states one. So a `Config` default of that name — an
-annotation with a value — would have a stage read bars at its own size where a card reads
-them at the file's, and a binding that hides the field — an assignment with no annotation, a
-tuple's target, a property — would hand the strategy's own reads of it a size the file does
-not state, though the sleeve subscribes bars at the size kanso set past any such binding
-(`kanso.nautilus.strategy._BAR_RESOLUTION`). A top-level class of the file whose instances
-are a `KansoConfig` — reached as the base classes above are — is refused here for binding the
-name in its body, in a nested block too (`KANSO_FIELDS`, `_class_names`), with the line and
-the remedy to rename it. No other class is read: a default declared by a class this scan does
+**`bar_resolution` is kanso's.** It is set on the strategy's config from its hypothesis: on a card
+always, `None` where the file states none, and in a version's manifest only where the file states
+one. So a `Config` default of that name — an annotation with a value — would have a version read
+bars at its own size where a card reads them at the file's, and a binding that hides the field — an
+assignment with no annotation, a tuple's target, a property — would hand the strategy's own reads of
+it a size the file does not state, though the sleeve subscribes bars at the size kanso set past any
+such binding (`kanso.nautilus.strategy._BAR_RESOLUTION`). A top-level class of the file whose
+instances are a `KansoConfig` — reached as the base classes above are — is refused here for binding
+the name in its body, in a nested block too (`KANSO_FIELDS`, `_class_names`), with the line and the
+remedy to rename it. No other class is read: a default declared by a class this scan does
 not reach (*What the scan does not see*, below) is refused where the runner builds the class,
 in the card's child and wherever a version's sleeve is built
 (`kanso.nautilus.strategy.refuse_own_bar_resolution`), and a binding that hides the field
@@ -177,9 +176,8 @@ what the rules above refuse when it is spelt directly:
   nautilus_trader.model.data import pickle` the `pickle` module, and `from
   kanso.nautilus.strategy import actions` kanso's `actions`; and through those a string
   annotation is evaluated by what holds no denied name — `inspect.signature(f,
-  eval_str=True)` on a stage, which imports the file with its annotations as written, and the
-  `register` of a `functools.singledispatch` that `typing.functools` reaches, which evaluates
-  the annotation of the function it is handed;
+  eval_str=True)`, and the `register` of a `functools.singledispatch` that `typing.functools`
+  reaches, which evaluates the annotation of the function it is handed;
 * a class read off an instance: `type(record)` of a period target's record, which a held
   helper builds — `_Stopped(…).record()` — is the `PeriodStop` model under no name the scan
   denies, and a class that subclasses it has its string annotations evaluated;
@@ -527,15 +525,13 @@ DENIED_HISTORY: Final = frozenset(
         "request_join",
         "_trading_from_ns",
         "_delivered_ns",
-        "_fed_from_ns",
         "_warming",
-        "_undelivered",
     }
 )
 """The engine's history requests — every `request_*` an engine actor holds but the two for an
 instrument (`DENIED_SCHEDULE`), the book's among them, which under `depth` would hand the
-author a book the account is not served — and the harness's warmup gate: the three attributes it
-reads and the two methods that combine them. History reaches a strategy only as the prefix
+author a book the account is not served — and the harness's warmup gate: the two attributes it
+reads and the method that combines them. History reaches a strategy only as the prefix
 its hypothesis declares, delivered like the window's own points; a request would be a
 second route to the catalog, and the gate's own state — or its answer — a clock that says
 where the window opens, which is the counter `program.md` tells a proposer not to keep."""
@@ -547,7 +543,6 @@ DENIED_BOOK: Final = frozenset(
         "_period_ns",
         "_cushion",
         "_settled_ns",
-        "_carried_from_ns",
         "_period_index",
         "_period_last_ns",
         "_turn",
@@ -610,33 +605,27 @@ DENIED_TARGET: Final = frozenset(
         "_target_sends",
         "_target_leaves",
         "_target_exact",
-        "_target_close",
         "_target_open",
         "_target_openings",
         "_target_stops",
         "_target_sent",
         "_target_struck",
         "_target_unread",
-        "_target_staged",
         "_target_drop",
         "_target_note",
         "_target_filled",
         "_target_volume",
         "_target_record",
-        "_target_seed",
-        "_target_resume",
     }
 )
 """The harness's period target (`kanso.nautilus.cross_section.target`): the rule, the instant
 the week closes, the equity it is read against and the return it stops at, the stopped week,
 the names due to be flattened, the orders dropped, the quantities each order's modifies asked
 until it closes, the three methods that keep them, the four that read what a stopped week
-sends and what is already working beside it, and the close a stage's flatten sends past it;
-and the record the run keeps of it — the week's opening, every week traded in, every stop, the
-orders sent under each and their fills, the venue's record of the instant each fill's price was
-struck at that they are read at, and the five methods that keep and read it out; and the
-week a stage restart resumes in, as its strategy's newest window on the stage that had one
-open left it, and the method that opens it when the run starts.
+sends and what is already working beside it; and the record the run keeps of it — the week's
+opening, every week traded in, every stop, the orders sent under each and their fills, the
+venue's record of the instant each fill's price was struck at that they are read at, and the
+five methods that keep and read it out.
 The week's opening is a clock of where each week starts and the anchor a number the strategy
 would otherwise have to strike itself; a strategy reads whether it is stopped through
 `period_stopped`, and its position through `held`, since the harness may flatten it."""
@@ -1180,15 +1169,13 @@ RATE_MARKS: Final = frozenset(
         "_command_spend",
         "_command_tally",
         "_drop_rate",
-        "_lift_rate",
         "_pay_rated",
         "_send_deferred",
     }
 )
 """What holds a strategy to its account's order rate (`costs.orders_per_minute`): the bucket
-and the tally, what spends them and counts what they refused, and what lifts the bucket and
-sends what it held back, which only a stage's flatten does; denied, read off a strategy,
-beside the sends."""
+and the tally, what spends them and counts what they refused, and what sends what the bucket
+held back; denied, read off a strategy, beside the sends."""
 
 WHY_RATE: Final = (
     "it is the harness's hold on the account's order rate, costs.orders_per_minute, which a "
@@ -1614,7 +1601,7 @@ def _config_problems(tree: ast.Module) -> Iterator[str]:
                 yield (
                     f"line {line}: '{name}' is a field kanso sets on KansoConfig from the "
                     "hypothesis, and a Config may not bind it: a value bound there would stand "
-                    "in for the file's on a stage, or, where it hides the field, in what the "
+                    "in for the file's in a version, or, where it hides the field, in what the "
                     "strategy reads of it; rename yours"
                 )
 

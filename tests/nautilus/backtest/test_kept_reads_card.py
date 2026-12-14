@@ -220,7 +220,7 @@ class Strategy(Strategy):
             _Engine.handle_quote_tick(self, tick, historical)
             return
         key = tick.instrument_id.value
-        if self._undelivered(tick.ts_init) or self._out_of_scope(key, tick.ts_init):
+        if self._out_of_scope(key, tick.ts_init):
             return
         self._show_book(int(tick.ts_init))
         self._turn(int(tick.ts_init))
@@ -244,7 +244,7 @@ class Strategy(Strategy):
             _Engine.handle_trade_tick(self, tick, historical)
             return
         key = tick.instrument_id.value
-        if self._undelivered(tick.ts_init) or self._out_of_scope(key, tick.ts_init):
+        if self._out_of_scope(key, tick.ts_init):
             return
         self._show_book(int(tick.ts_init))
         self._turn(int(tick.ts_init))

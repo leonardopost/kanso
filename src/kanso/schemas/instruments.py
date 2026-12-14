@@ -4,10 +4,10 @@ The registry of record is the catalog's instrument store; this file is its human
 pin. It is written by instrument resolution and hand-edited only for `override`,
 `attributes`, `corporate_actions` and `manual`.
 
-The venue in `nautilus_id` is the listing venue and is the same in backtest, sandbox,
-broker paper and live: a broker is never a venue, because a forked instrument id would
-break positions, risk checks and reconciliation. A symbol may itself contain dots, so the
-venue is the part after the last one, as the engine parses it (nautilus_trader 1.231.0).
+The venue in `nautilus_id` is the listing venue: a broker is never a venue, because a forked
+instrument id would break positions, risk checks and reconciliation. A symbol may itself contain
+dots, so the venue is the part after the last one, as the engine parses it (nautilus_trader
+1.231.0).
 
 A `manual` entry suppresses resolution, so it must carry the constructor fields itself,
 in `override`; which fields an asset class needs is the business of construction, not of
