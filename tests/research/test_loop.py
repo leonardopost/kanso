@@ -2090,7 +2090,7 @@ def test_every_field_of_a_setup_is_a_reading_or_is_not(ws: Workspace, store: Sta
     neither, which is the only way a claim of completeness can be kept.
     """
     read = {"capital", "folds", "period", "venue_model", "harness", "sleeve_budget", "grains"}
-    read |= {"prefix"}
+    read |= {"prefix", "forecasting"}  # a forecast's: `test_forecast_loop.py` moves it
     pinned = {"hyp", "impl", "host_source", "host_modifiers"}
     no_number = {"max_lines", "catalog", "extensions"}
 

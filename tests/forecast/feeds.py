@@ -30,8 +30,6 @@ from tests.screen.conftest import TAPE_ID, tape
 
 FORECAST = spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["BBB.XNAS"], signals=[TAPE_ID])
 TARGET = "AAA.XNAS"
-AFTER = (date(2024, 12, 4), date(2024, 12, 5))
-"""The calendar's sessions after the window, which the last origins name next."""
 NAIVES = ("level", "ramp")
 
 CONSTANT = "def forecast(history, state, config):\n    return [1.5, 2.5]\n"
@@ -164,12 +162,7 @@ def card(panel: Panel, **options: Any) -> tuple[Header, list[Row]]:
         axis=1,
     )
     basis = {name: np.linspace(1.0, 2.0, sessions) for name in (*panel.bars, *panel.daily)}
-    days = [*panel.days, *AFTER]
-    schedule = np.array(
-        [[calendar(day) for day in days[t + 1 : t + 1 + head.ahead]] for t in range(sessions)],
-        dtype=np.int64,
-    )
-    cut = rows(head, panel, outcomes, naives, targets.scale(bars), basis, schedule)
+    cut = rows(head, panel, outcomes, naives, targets.scale(bars), basis, panel.schedule)
     return head, list(cut)
 
 

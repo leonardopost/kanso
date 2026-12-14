@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date
 
 import numpy as np
+from numpy.typing import NDArray
 
 from kanso.forecast.targets import NO_STAMP, Bars
 
@@ -66,3 +68,15 @@ def cut(bars: Bars, instant: int) -> Bars:
         stamps=np.where(kept, bars.stamps, NO_STAMP),
         through=instant,
     )
+
+
+def ahead(bars: Bars, reach: int) -> NDArray[np.int64]:
+    """The sessions after each session of `bars` as a panel's schedule names them, a session a
+    calendar day as `panel` lays them out, the next `reach` of them, past the last too: sessions
+    × `reach` × (proleptic ordinal of the date, scheduled open, scheduled close)."""
+    later = np.arange(1, reach + 1, dtype=np.int64)
+    opens = np.concatenate([bars.opens, bars.opens[-1] + DAY * later])
+    closes = np.concatenate([bars.closes, bars.closes[-1] + DAY * later])
+    ordinals = opens // DAY + date(1970, 1, 1).toordinal()
+    index = np.arange(bars.sessions)[:, None] + later[None, :]
+    return np.stack([ordinals[index], opens[index], closes[index]], axis=-1)
