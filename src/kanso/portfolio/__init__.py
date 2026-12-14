@@ -36,7 +36,6 @@ from kanso.portfolio.files import (
     halt,
     portfolio_file,
     stage_of,
-    venue_overrides,
 )
 from kanso.portfolio.files import read as read_portfolio
 from kanso.portfolio.files import write as write_portfolio
@@ -106,6 +105,5 @@ __all__ = [
     "show",
     "stage_refusals",
     "subject_of",
-    "venue_overrides",
     "write_portfolio",
 ]
