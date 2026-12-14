@@ -18,6 +18,18 @@ declare ranges, never by a default this package ships. kanso holds no numeric op
 research at all. What it holds instead is a list of things it will not do, and most of this
 page is that list.
 
+**Discovering kanso's facilities.** An agent learns what this build offers from the build,
+never from a page that can fall behind it. `kanso commands --json` lists every command, read
+off the command-line application as it parses, so a command is listed the moment it exists:
+its arguments and options with their types and help, the exit codes it can end with, and
+whether it can call a model, write the workspace or read the state store. `kanso criteria
+list --json`, `kanso screen measures --json` and `kanso construct list --json` list the three
+catalogues an agent decides from — the objectives and gates a classification and a plan are
+drawn from, the measures a screen may take, the constructs a hypothesis may be — each with the
+capabilities and ranges its files declare. They list what the catalogues declare, never what a
+run found: none of them reads a certificate, a run or a catalog, so none can show
+certification-window evidence (`docs/cli.md`, *Discovering what this build can do*).
+
 `docs/constructs.md` is the catalogue of what a hypothesis may be, `docs/workspace.md` the
 files, `docs/cli.md` every command and exit code, `docs/extensions.md` how to add to any of
 it.

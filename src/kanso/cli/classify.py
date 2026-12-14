@@ -27,6 +27,7 @@ import typer
 
 from kanso.classify import catalogue
 from kanso.classify.classify import StatedObjective, classify
+from kanso.cli.commands import declares
 from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.hyp import STRATEGY_FILE, hypothesis_dir
@@ -35,6 +36,7 @@ from kanso.schemas import Hypothesis
 from kanso.workspace import Workspace
 
 
+@declares(exits=(0, 1, 2, 3), calls_model=True, writes_workspace=True, reads_store=True)
 def classify_command(
     ctx: typer.Context,
     hyp_id: IdArgument,

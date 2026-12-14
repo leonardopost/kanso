@@ -29,6 +29,7 @@ from kanso import inbox, models
 from kanso.certify.looks import Declared, Window, forward_start, subject_pin, window_of
 from kanso.certify.looks import forward_looks as forward_looks_at
 from kanso.certify.looks import looks as looks_at
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.cli.research import spared_by, stopped_line
@@ -45,6 +46,7 @@ TOP: Final = 5
 """How many escalations the human view lists before it stops and gives the count."""
 
 
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def status_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """Lanes, card rate, best metric per hypothesis, today's spend and what is waiting."""
     emit(as_json or global_json(ctx), lambda: _status(open_workspace(ctx)))

@@ -27,6 +27,7 @@ from typing import Annotated, Any
 import typer
 
 from kanso import inbox
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.research import explore
@@ -43,6 +44,7 @@ included — keeps a space before its subject.
 
 
 @app.callback(invoke_without_command=True)
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def inbox_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """List the escalations nobody has acknowledged."""
     if ctx.invoked_subcommand is not None:
@@ -51,6 +53,7 @@ def inbox_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
 
 
 @app.command("ack")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def ack_command(
     ctx: typer.Context,
     entry_id: Annotated[str, typer.Argument(metavar="ID", help="An escalation id.")],
