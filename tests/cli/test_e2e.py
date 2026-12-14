@@ -182,7 +182,7 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert state_of(runner, root, HYP_ID, 1) == "paper", "a demoted version returns to paper"
     assert stage_of(runner, root, "live")["strategies"] == []
     kinds = [entry["kind"] for entry in ok(runner, root, "inbox")["entries"]]
-    assert kinds == ["demoted"]
+    assert kinds == [], "a demotion by hand escalates only past a halted stage"
 
     # -- a filter attached to that sleeve gives the host a second version ----------
     filter_path = write_hypothesis(root, CEILING, base=FILTER_DRAFT)

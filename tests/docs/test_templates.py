@@ -37,9 +37,14 @@ def line_with(text: str, key: str) -> str:
 
 
 def test_the_config_template_renders_every_section_the_parser_declares() -> None:
+    """All but `[monitor]`, which the parser still reads from an earlier kanso's file and which
+    nothing in this one runs on, so a new workspace is given none."""
     rendered = render_config("0.1.0")
     headers = set(re.findall(r"^#? ?\[([a-z]+)", rendered, re.M))
+    assert "monitor" not in headers and "monitor" in Config.model_fields
     for name in Config.model_fields:
+        if name == "monitor":
+            continue
         if name in ("kanso_version", "schema_version"):
             assert re.search(rf"^{name} = ", rendered, re.M), name
         else:
