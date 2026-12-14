@@ -42,6 +42,15 @@ and supports a member forecasts, what it reads, and the window and parameters it
 Every functional it lists must be scored on some support it lists, and every support under some
 functional, since a member no target can admit is a misfiled one. Its arithmetic lives in
 `kanso.forecast.naive` and nowhere else.
+
+`ForecastDigest` is what a forecast card's answers did, beside the one skill it is scored on:
+each horizon's skill and its error, the strongest naive there and its loss — the bar the card
+was scored against — and the calibration reading of its answers there, which no card gate is
+needed to read and which judges nothing here; each fold's skill and each year's, which are
+reported and never scored, since a fold or a year whose baseline loss is tiny makes a ratio of
+it unstable. It is computed in the lane from the card's run and the run's reference
+(`kanso.research.forecasting.digest_of`) and recorded with the card as a trading card's digest
+is, told from it by `kind`.
 """
 
 from __future__ import annotations
@@ -360,3 +369,61 @@ def _number(value: ParamValue | RangeEnd, kind: str, field: str) -> float:
     if kind == "int" and not isinstance(value, int):
         raise ValueError(f"{field}: {value!r} is not a whole number")
     return float(value)
+
+
+Year = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}$")]
+Finite = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class ForecastHorizon(KansoModel):
+    """One horizon of a forecast card's digest (module docstring): its skill `S_h` and the error
+    read off its own influences at the reference's ladder of lags; `naive`, the strongest member
+    there, and `naive_loss`, its weighted loss `c_h` on the research window, the bar; and the
+    calibration reading's `p` and relative gap at it (`kanso.criteria.calibration`), the gap
+    `None` where it is not finite — a mean other than nought over outcomes whose scale is
+    nought."""
+
+    h: int = Field(ge=1, le=MAX_HORIZON, strict=True)
+    skill: Finite
+    skill_se: float = Field(ge=0, allow_inf_nan=False)
+    naive: CatalogueId
+    naive_loss: float = Field(gt=0, allow_inf_nan=False)
+    calibration_p: float = Field(ge=0, le=1)
+    calibration_gap: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
+class ForecastDigest(KansoModel):
+    """What a forecast card's answers did (module docstring). `origins` is every origin the card
+    answered, its warmup's among them, and `scored` the scored ones, the card's `n_forecasts`;
+    `folds` each fold's skill in window order, and `years` each calendar year's, both the mean of
+    the atoms `z` over the scored origins in them, whose mean over the folds is the skill."""
+
+    kind: Literal["forecast"] = "forecast"
+    loss: CatalogueId
+    origins: int = Field(ge=0)
+    scored: int = Field(ge=0)
+    horizons: list[ForecastHorizon] = Field(min_length=1)
+    folds: list[Finite] = Field(min_length=1)
+    years: dict[Year, Finite] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> ForecastDigest:
+        steps = [each.h for each in self.horizons]
+        if any(later <= earlier for earlier, later in zip(steps, steps[1:], strict=False)):
+            raise ValueError(f"horizons: {steps} are not strictly increasing")
+        if self.scored > self.origins:
+            raise ValueError(
+                f"scored: {self.scored} scored origins among {self.origins} answered; every "
+                "scored origin is answered"
+            )
+        if list(self.years) != sorted(self.years):
+            raise ValueError("years: in calendar order")
+        return self
+
+    def cells(self) -> tuple[str, str]:
+        """The `results.tsv` cells of `FORECAST_COLUMNS`: each horizon's skill and each
+        horizon's calibration `p`, comma separated in horizon order."""
+        return (
+            ",".join(f"{each.skill:.4f}" for each in self.horizons),
+            ",".join(f"{each.calibration_p:.4f}" for each in self.horizons),
+        )

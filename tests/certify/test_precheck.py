@@ -28,8 +28,11 @@ import pytest
 
 from kanso.certify import certificate, run
 from kanso.certify.run import (
+    LEFT_AT_FORECAST_STALL,
     LEFT_TO_CHILD,
+    NOTHING_JUDGED,
     RESEARCH_FAILED,
+    SKIP_REASON,
     Precheck,
     certify,
     certify_at_stall,
@@ -197,7 +200,8 @@ def test_the_lane_leaves_the_research_plateau_to_the_child(
     assert (plateau.skipped, plateau.passed, plateau.evidence) == (LEFT_TO_CHILD, True, {})
     assert read_of(checked, "walk_forward_consistency").skipped is None
     assert not checked.spared
-    assert len(LEFT_TO_CHILD) <= 200 and len(RESEARCH_FAILED) <= 200
+    assert len(LEFT_TO_CHILD) <= SKIP_REASON and len(RESEARCH_FAILED) <= SKIP_REASON
+    assert len(LEFT_AT_FORECAST_STALL) <= SKIP_REASON and len(NOTHING_JUDGED) <= SKIP_REASON
 
 
 def test_the_lane_spares_a_best_whose_folds_do_not_recur_without_reading_any_window(
@@ -238,7 +242,7 @@ def test_a_declared_grid_is_among_the_draws_the_precheck_deflates_by(
     ws: Workspace, store: StateStore
 ) -> None:
     """The stall's correction counts the search the certificate's would: the cards that ran
-    and traded and the settings the family declared, from the same spread. The research
+    and acted and the settings the family declared, from the same spread. The research
     window here holds eight periods, too few to resample, so the expected maximum judges."""
     sha = best_with(ws, store, *WIDE)
     alone = precheck(ws, store, HYP_ID, sha, plan_of(ws))

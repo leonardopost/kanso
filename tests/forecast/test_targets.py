@@ -963,6 +963,19 @@ def test_a_target_the_catalogue_does_not_admit_is_refused_with_a_remedy(
         assert refused.value.remedy == remedy
 
 
+def test_a_binary_target_s_remedy_is_its_probability_and_that_probability_is_admitted() -> None:
+    """The remedy for a mean of a binary target names its probability, and the schema admits
+    the file that follows it: `forecast_calibration` ships, so no probability is refused."""
+    with pytest.raises(ValidationError, match="no loss scores a mean of a binary") as refused:
+        target("path_event", {"direction": "up", "threshold": 0.1}, functional="mean", grid="1m")
+    assert refused.value.remedy == "state functional: probability"
+
+    resolved = target(
+        "path_event", {"direction": "up", "threshold": 0.1}, functional="probability", grid="1m"
+    )
+    assert resolved.support == "binary"
+
+
 @st.composite
 def random_bars(draw: st.DrawFn, sessions: tuple[int, int] = (2, 7)) -> Bars:
     """A few sessions of five-minute slots, some early, some empty, some slots empty, every bar

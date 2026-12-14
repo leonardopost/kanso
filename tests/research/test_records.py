@@ -395,7 +395,7 @@ def test_a_hypothesis_not_yet_registered_inherits_the_draws_its_parents_are_pric
     ws: Workspace, store: StateStore, registered: str
 ) -> None:
     """What a draft naming `parents` will be priced from once registered, before a card of its
-    own: each parent's family's cards that ran and traded, plus their grids, each member and
+    own: each parent's family's cards that ran and acted, plus their grids, each member and
     each grid once — so the count is the one `candidates` plus `prior_trials` strike for the
     draft once it is registered and has carded nothing. A crash, a card that placed no order
     and a parent nothing registered count nothing."""
@@ -451,7 +451,7 @@ def test_the_trials_a_spread_and_a_ranking_read_are_one_set_of_cards(
 ) -> None:
     """`trial_metrics` and `trial_folds` read their trials through one query, so the cards a
     deflation's spread is taken over and the cards a selection is ranked among cannot drift
-    apart: every card of the family that ran and traded, crashes and cards that placed no
+    apart: every card of the family that ran and acted, crashes and cards that placed no
     order left out, in the order they were recorded, with what each was measured from."""
     edge = pinned_run(store, registered, 1, b"objective: {id: net_edge_bps}\n")
     first = pinned_run(store, registered, 2, b"objective: {id: wf_contribution_bps}\n")

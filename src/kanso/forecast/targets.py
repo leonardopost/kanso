@@ -628,6 +628,17 @@ def catalogue() -> dict[str, QuantityItem]:
     return items
 
 
+def _unscored(support: str) -> str:
+    """What to state instead of a functional no loss scores on `support`: a probability of a
+    binary target, and a binary target or a mean otherwise."""
+    if support != "binary":
+        return (
+            "forecast a binary target, a path_event or a signal stated binary, or state "
+            "functional: mean"
+        )
+    return "state functional: probability"
+
+
 def resolve(spec: ForecastSpec) -> Target:
     """The `forecast:` block's target, checked against the catalogue, with its support."""
     from kanso.schemas.duration import parse_duration, render_duration
@@ -645,10 +656,7 @@ def resolve(spec: ForecastSpec) -> Target:
     if not admitted(spec.kind, support):
         raise ValidationError(
             f"forecast.functional: no loss scores a {spec.kind} of a {support} target",
-            remedy="state functional: probability"
-            if support == "binary"
-            else "forecast a binary target, a path_event or a signal stated binary, or state "
-            "functional: mean",
+            remedy=_unscored(support),
         )
     return Target(
         instrument=spec.target.instrument,

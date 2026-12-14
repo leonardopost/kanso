@@ -14,9 +14,12 @@ than `τ_t`.
 * `horizons`, `origin`, `day`, `decision_ns`, `days` — the declared horizons; this origin's
   index, date and decision instant in nanoseconds; every session's date up to today.
 * `decisions`, `closes` — every session's decision instant and scheduled close up to today.
-* `schedule()` — the calendar's next `max(horizons)` sessions (`Session`): the date, the
-  scheduled open and close, early closes among them, and the calendar days since the session
-  before it, from the calendar the parent read and never from data.
+* `schedule()` — the next `max(horizons)` sessions (`Session`) on the calendar as published in
+  advance: the date, the scheduled open and close, early closes among them, and the calendar
+  days since the session before it, from the calendar the parent read and never from data. A
+  session the exchanges later close, or close early, by an order of their own is named here as
+  the published calendar had it, so the session horizon `h` is scored on can fall later than
+  the `h`-th one named, and close earlier.
 * `bars(inst)` — sessions up to today × slots × (open, high, low, close, volume), in the panel's
   share basis; today's slots after `τ_t` are NaN, because they have not been sent.
 * `today(inst)`, `session(inst, k)` — today's slots to the decision; the `k`-th complete session
@@ -71,8 +74,8 @@ INITIAL: Final = 64
 
 @dataclass(frozen=True)
 class Session:
-    """One of the calendar's next sessions: its date, scheduled open and close in nanoseconds,
-    and the calendar days since the session before it."""
+    """One of the next sessions on the calendar as published in advance: its date, scheduled open
+    and close in nanoseconds, and the calendar days since the session before it."""
 
     day: date
     open: int
@@ -187,7 +190,8 @@ class History:
         return self._times.view()[:, 1]
 
     def schedule(self) -> tuple[Session, ...]:
-        """The calendar's next `max(horizons)` sessions after today."""
+        """The next `max(horizons)` sessions after today on the calendar as published in
+        advance."""
         return self._schedule
 
     def bars(self, inst: str) -> Array:
