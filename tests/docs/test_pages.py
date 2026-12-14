@@ -975,8 +975,9 @@ def test_the_pages_say_where_a_bar_s_session_is_read() -> None:
         assert session_of(ny(day, 10, 0))[::2] == ("rth", 599)
 
     clock_doc = prose(clock.__doc__ or "")
-    assert "the ledger places an entry sent on the first in regular hours" in clock_doc
-    assert "refuses one sent on the second as outside them" in clock_doc
+    assert "a sleeve reads the first as `pre` and the second as `rth`" in clock_doc
+    assert "where the instants themselves are `rth` and `post`" in clock_doc
+    assert "ledger" not in clock_doc
 
 
 def test_the_workspace_page_names_the_session_among_a_sleeve_s_readers() -> None:
