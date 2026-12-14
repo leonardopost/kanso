@@ -24,7 +24,14 @@ from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.criteria.run import midnight_ns
 from kanso.nautilus import backtest, session
-from tests.replay.conftest import FORWARD, INSTRUMENT, bars, hypothesis, instrument, request_for
+from tests.nautilus.paths.conftest import (
+    FORWARD,
+    INSTRUMENT,
+    bars,
+    hypothesis,
+    instrument,
+    request_for,
+)
 
 MS = 1_000_000
 T0 = midnight_ns(date(2024, 3, 4)) + 15 * 3_600 * 1_000 * MS

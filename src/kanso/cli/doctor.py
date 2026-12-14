@@ -759,7 +759,7 @@ def _certificates(ws: Workspace, unread: Unread | None) -> Check:
     """Every certified subject against the bytes that must still be held for it.
 
     A certificate and a strategy version each name their subject by `strategy_sha`, and
-    those bytes are what `research show`, composition and a replay read. They are held
+    those bytes are what `research show` and composition read. They are held
     twice: as a blob in state and as `<sha7>.py` beside the certificate, so a subject is
     lost only when both are gone — or the file beside the certificate holds other bytes.
     That is a failure, because every command that reads the subject stops on it; the

@@ -1,7 +1,7 @@
 """`kanso.nautilus.tape` as a fill model asked directly: what a print credits, to whom, and once.
 
 The venue-level behaviour — both code paths, every scenario measured — is in
-`tests/replay/test_print_through.py`; here the model is handed points and asked about orders
+`tests/nautilus/paths/test_print_through.py`; here the model is handed points and asked about orders
 the way the matching engine asks, so each answer reads off its arguments.
 """
 
@@ -292,8 +292,8 @@ def test_a_print_reaches_only_the_side_it_hit() -> None:
 def test_the_observer_leaves_any_other_fill_model_alone_and_the_module_s_hooks_do_nothing() -> None:
     """Under `touch` and `through` the venue's fill model is the engine's and nothing is told
     it (that the module itself moves no fill there is measured on both paths, in
-    `tests/replay/test_print_through.py`); the hooks the exchange calls after a drain, at the
-    end of a run and on a reset hold nothing to act on."""
+    `tests/nautilus/paths/test_print_through.py`); the hooks the exchange calls after a drain,
+    at the end of a run and on a reset hold nothing to act on."""
     asked: list[object] = []
     exchange = SimpleNamespace(fill_model=FillModel(), get_matching_engine=asked.append)
     module = Tape(SimulationModuleConfig(component_id="Tape-XNAS"))

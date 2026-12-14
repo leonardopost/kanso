@@ -19,7 +19,6 @@ from kanso.criteria.run import (
     midnight_ns,
 )
 from kanso.forecast.naive import NAIVE_HISTORY
-from kanso.replay.record import Session
 from kanso.research.records import Measurement
 from kanso.schemas import (
     TAGS,
@@ -1097,30 +1096,6 @@ def forecast_applies(draw: st.DrawFn) -> dict[str, list[str]]:
     functional = draw(st.lists(st.sampled_from(FUNCTIONAL_NAMES), min_size=1, unique=True))
     support = draw(st.none() | st.lists(st.sampled_from(SUPPORT_NAMES), min_size=1, unique=True))
     return {"functional": functional} | ({} if support is None else {"support": support})
-
-
-@st.composite
-def sessions(draw: st.DrawFn) -> Session:
-    """A session record as a replay, a parity comparison or a stage node writes one."""
-    start = draw(st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1)))
-    return Session(
-        session_id=draw(IDENTIFIERS),
-        mode=draw(st.sampled_from(["node", "engine", "paper", "live"])),
-        target=draw(IDENTIFIERS),
-        instruments=draw(st.lists(IDENTIFIERS, max_size=3)),
-        from_=start,
-        to=draw(st.dates(min_value=start, max_value=date(2030, 1, 1))),
-        speed=draw(NON_NEGATIVE),
-        exec_=draw(IDENTIFIERS),
-        released=draw(st.integers(0, 10**9)),
-        stream_sha256=draw(st.none() | SHAS),
-        intents=draw(st.integers(0, 10**9)),
-        commands=draw(st.none() | commands()),
-        period_stops=draw(st.none() | period_stops()),
-        clock_ns=draw(st.none() | st.integers(0, 2**63 - 1)),
-        started_at=draw(TIMESTAMPS),
-        ended_at=draw(st.none() | TIMESTAMPS),
-    )
 
 
 SCREEN_LEGS = st.from_regex(r"\Al[a-z0-9]{0,6}\Z")

@@ -1010,7 +1010,7 @@ def _research_context(
     records a reading before the child has judged, are handed the same, while another
     certification of the family judged at the same time is not seen.
     Nothing the certification window yields is set: no dataset facts, no volume, no cost re-run, no
-    session prices and no replay. `rerun`, where given, runs the subject over the research
+    session prices. `rerun`, where given, runs the subject over the research
     window again with parameters moved.
     """
     objective = cast("ObjectiveRef", hyp.objective).id

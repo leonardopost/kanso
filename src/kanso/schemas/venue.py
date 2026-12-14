@@ -85,10 +85,6 @@ The resolved model records the origin of each block — `account`, `currency` an
 rather than of each field (`Origins`): a number on a card, a certificate or a strategy
 version is traceable to the venue that produced it, and its block to the last layer that
 stated anything in it, which for a cost need not be the layer that set that number.
-
-An execution client declares how its capital is funded and which clock it runs on. Those
-two declarations are what forbid real money off the live stage and a historical replay
-feeding a broker that matches against current prices.
 """
 
 from __future__ import annotations
@@ -114,8 +110,6 @@ Account = Literal["margin", "cash"]
 Spread = Literal["quotes", "fixed_bps", "dated"]
 LimitFill = Literal["touch", "through", "print_through", "print_through_whole"]
 Origin = Literal["default", "config", "broker", "venue_override", "hypothesis"]
-Funding = Literal["simulated", "broker_paper", "real"]
-Clock = Literal["replay", "wall"]
 
 VenueCode = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{1,16}$")]
 Currency = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9]{1,7}$")]
@@ -399,18 +393,6 @@ class VenueModel(KansoModel):
         if self.account == "cash" and self.default_leverage is not None:
             raise ValueError("default_leverage: a cash account cannot borrow")
         return self
-
-
-class ExecutionClientSpec(KansoModel):
-    """How an execution client is funded and which clock it runs on."""
-
-    id: NonEmpty
-    capital: Funding
-    clock: Clock
-
-
-SANDBOX = ExecutionClientSpec(id="sandbox", capital="simulated", clock="replay")
-"""The only execution client the framework itself provides; brokers declare their own."""
 
 
 def _merge_costs(

@@ -364,8 +364,8 @@ def hypothesis_of(ws: Workspace, store: StateStore, hyp_id: str) -> Hypothesis:
     path = hypothesis_file(ws, hyp_id)
     if not path.is_file():
         raise PreconditionError(
-            f"{hyp_id} is neither registered nor present at {path}, so the version's "
-            "universe and forward window cannot be recovered to replay it",
+            f"{hyp_id} is neither registered nor present at {path}, so there is no "
+            "hypothesis to read",
             remedy=f"run `kanso hyp add hypotheses/{hyp_id}/hypothesis.yaml`",
         )
     return load_yaml(Hypothesis, path)

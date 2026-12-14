@@ -384,17 +384,16 @@ remedy: require one of those, or install the extension that registers the type
 A hypothesis that requires the type is handed it. The runner loads the type's points for
 the universe over the window, the harness subscribes the sleeve to the class, and each point
 reaches the author's `on_data` as an instance of it, at the instant it became public — on a
-card and on either replay path. The author subscribes nothing and imports nothing, which is as well: `strategy_integrity` refuses a `strategy.py` that imports `kanso.data` or an
+card and on either code path. The author subscribes nothing and imports nothing, which is as well: `strategy_integrity` refuses a `strategy.py` that imports `kanso.data` or an
 extension's module, so the class a subscription needs is out of its reach. A point read
 back from the catalog travels inside the engine's `CustomData` wrapper, and everything that
 reads a window in this process — a certification's evidence gates among it — groups the
 point by the type inside the wrapper, exactly as a loader's bare output is grouped.
 
-Research, cards, certification, composition and replays all see an extension's type,
+Research, cards, certification and composition all see an extension's type,
 because every process that reads a hypothesis's data imports the workspace's extensions
 before it does: a daemon lane and every `kanso research` command as they set a card up,
-`kanso cert run`, `kanso strat compose`, and `kanso replay run` and `parity` on a card or a
-version. A card is a
+`kanso cert run` and `kanso strat compose`. A card is a
 child process with no workspace — started in the lane directory, on an environment
 allow-list — so it is handed each extension's directory and module name beside its points
 and imports them before it unpickles one: a point names its class by the module it was

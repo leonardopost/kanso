@@ -62,6 +62,19 @@ def test_a_stale_link_is_repointed(fresh: Path) -> None:
     assert link.readlink() == packaged_skills()[0]
 
 
+def test_the_link_of_a_skill_the_package_no_longer_ships_is_left_where_it_is(fresh: Path) -> None:
+    """`docs/workspace.md` tells an operator to delete such a link by hand, because sync
+    removes none: a link a release's removed skill leaves behind points at nothing."""
+    ws = init(fresh)
+    sync(ws)
+    gone = ws.path(ws.config.skills_targets[0], f"{LINK_PREFIX}replay")
+    gone.symlink_to(SKILLS / f"{LINK_PREFIX}replay", target_is_directory=True)
+
+    sync(ws)
+
+    assert gone.is_symlink() and not gone.exists()
+
+
 def test_a_missing_link_is_recreated(fresh: Path) -> None:
     ws = init(fresh)
     sync(ws)

@@ -11,7 +11,6 @@ from hypothesis import strategies as st
 
 from kanso.errors import Exit, ValidationError
 from kanso.schemas import (
-    SANDBOX,
     Costs,
     CostsOverride,
     VenueDeclaration,
@@ -324,11 +323,6 @@ def test_a_mixed_currency_universe_is_refused() -> None:
 def test_an_empty_universe_has_no_currency() -> None:
     with pytest.raises(ValidationError, match="no venue resolved"):
         single_currency({})
-
-
-def test_the_sandbox_is_simulated_and_replayed() -> None:
-    assert SANDBOX.capital == "simulated"
-    assert SANDBOX.clock == "replay"
 
 
 def test_costs_refuse_a_fixed_spread_without_a_width() -> None:

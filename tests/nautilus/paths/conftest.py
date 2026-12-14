@@ -1,6 +1,6 @@
-"""A workspace whose catalog reaches past the forward window, so there is something to replay.
+"""A workspace whose catalog reaches past the forward window, so both paths have days to run.
 
-Replay runs the window nothing else may touch: from the forward window's start to the last
+The node path runs the window nothing else may touch: from the forward window's start to the last
 day the catalog serves. The research suite's workspace stops at the end of certification, so
 this one extends the same saw-tooth into March and adds what a replay needs beside it — a
 card to name a hypothesis by, and a composed version to name a strategy by.

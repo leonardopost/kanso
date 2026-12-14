@@ -1078,11 +1078,11 @@ def test_the_pages_say_nothing_sent_in_a_stopped_week_takes_the_sleeve_past_flat
 
 def test_the_pages_say_a_period_target_s_week_is_a_run_s_own() -> None:
     """kanso runs no stage, so no window restarts and no week carries across one: the pages
-    say a card, a certificate and a replay each record their weeks, and no longer describe a
-    stage restart resuming one."""
+    say a card and a certificate each record their weeks, and no longer describe a stage
+    restart resuming one."""
     workspace = prose(page("workspace.md"))
     concepts = prose(page("concepts.md"))
-    assert "certificate and a replay, and each records what it did as `period_stops`" in workspace
+    assert "a card and a certificate, and each records what it did as `period_stops`" in workspace
     assert "## Stages" not in page("concepts.md")
     for text in (workspace, concepts):
         assert "the week carries across the restart" not in text
@@ -1246,13 +1246,13 @@ def test_the_pages_name_every_step_that_runs_older_stored_bytes_unscanned() -> N
     answer's seed before it runs as the parent's card and refuses bytes the workspace already
     stores, so it runs none of them, and by a sleeve book's card, which scans every member's
     stored bytes again as the book's `strategy_integrity` and runs none of them either. So
-    certification — a book's included, which runs its members as stored — composition, a
-    deploy's measurement, a replay, a stage and a construct's research on its host run them as
-    stored. The concepts page and the release note name each of those steps, what bytes made
-    before `session` was the base's do there, and the way back: `kanso research end` first
-    while a run is active, and `--from-workspace`, which clears the hypothesis's `best`. They
-    say research meets the raise where the scan does not read the binding, as
-    `tests/research/test_loop.py` shows it does."""
+    certification — a book's included, which runs its members as stored — composition and a
+    construct's research on its host run them as stored. The concepts page and the release
+    note name each of those steps, what bytes made before `session` was the base's do there,
+    and the way back: `kanso research end` first while a run is active, and
+    `--from-workspace`, which clears the hypothesis's `best`. They say research meets the
+    raise where the scan does not read the binding, as `tests/research/test_loop.py` shows
+    it does."""
     imports, lanes = scanning()
     assert imports == {
         "kanso.cli.doctor",
@@ -1270,7 +1270,7 @@ def test_the_pages_name_every_step_that_runs_older_stored_bytes_unscanned() -> N
     assert (
         "Every other step runs them as they were stored: certification (`kanso cert run`), "
         "composition (`kanso strat compose`, and the one that follows a passing certificate), "
-        "a replay, and the research of a construct attached to a version, which runs the host's "
+        "and the research of a construct attached to a version, which runs the host's "
         "bytes beside its own"
     ) in concepts
     assert (
@@ -1393,9 +1393,9 @@ def test_the_workspace_page_says_which_refuses_a_config_s_own_bar_size_and_where
     assert f"and begin from that file with {begun}" in text
     assert begun.replace("ID", "demo_mr") in (refused.value.remedy or "")
     assert (
-        "where `strat compose` writes a version's manifest; where such a version is replayed, "
-        "on either path; and where a construct attached to such a version is carded, certified "
-        "or replayed, since the sleeve under it is that version's — those naming the generated "
+        "where `strat compose` writes a version's manifest; and where a construct attached to "
+        "such a version is carded or certified, since the sleeve under it is that version's — "
+        "those naming the generated "
         "module, with the remedy to research from the file of the hypothesis the version was "
         "certified from, the host's under a construct" in text
     )
@@ -1424,7 +1424,7 @@ def test_the_workspace_page_says_an_exit_counts_the_exits_still_working() -> Non
 def test_the_pages_say_the_balance_at_quote_is_the_mid_and_read_by_no_part_of_kanso() -> None:
     """`balance_at_quote` marks at the quote's mid and, without a valid quote, at the last trade
     or bar close; only a strategy reads it; a read of it books what a read of `balance` books
-    (`tests/replay/test_quote_mark.py`, `tests/nautilus/strategy/test_quote_mark.py`)."""
+    (`tests/nautilus/paths/test_quote_mark.py`, `tests/nautilus/strategy/test_quote_mark.py`)."""
     workspace = prose(page("workspace.md"))
     assert (
         "`self.balance_at_quote` is that balance with each open position marked at the mid of"
@@ -1653,7 +1653,7 @@ def test_the_pages_say_a_point_is_credited_to_each_order_it_fills() -> None:
 def test_the_concepts_page_says_where_the_two_paths_part_and_what_it_costs_parity() -> None:
     """The paths part wherever a command lands, a quote or a print being matched again on the
     research path alone, not only where a print stands as the book; and a sleeve that acts on
-    its fills then fails `kanso replay parity`, more often since v0.15.0.
+    its fills then sends different orders on the two paths, more often since v0.15.0.
     Under the print rules they do not part where a sleeve sends no cancel (v0.15.0), and the
     pages say so no more broadly than it was measured."""
     delivery = prose(section(page("concepts.md"), "Delivery"))
@@ -2339,7 +2339,7 @@ def test_the_pages_say_an_entry_past_the_rate_is_dropped_and_counted_and_the_car
 
 
 def test_the_pages_promise_no_order_among_what_waits_that_the_code_does_not_keep() -> None:
-    """Of when what waits for a token goes, the pages keep what the replay tests pin on both
+    """Of when what waits for a token goes, the pages keep what the node-path tests pin on both
     paths and an operator acts on: no entry or modify takes a token while a cancel waits, an
     exit takes one the bucket holds, so exits asked for on every point can keep a cancel
     waiting while its order fills, and what waits goes on a later point, after the venue has
@@ -2391,114 +2391,33 @@ def test_the_pages_say_an_overlay_s_leg_or_clip_past_the_rate_is_not_told_to_use
 def test_the_pages_say_a_second_exit_past_the_rate_leaves_an_exit_rule_s_owed_exit_alone() -> None:
     """kanso owes one exit a side of a name, so a second `submit_exit` asked past the rate while
     the first is owed replaces it rather than adding to it — but not an exit rule's, which its
-    host's ask neither replaces nor adds to, as the replay tests pin on both paths
+    host's ask neither replaces nor adds to, as the node-path tests pin on both paths
     (`test_an_exit_rule_s_owed_exit_is_not_replaced_by_its_host_s`)."""
     said = prose(page("workspace.md"))
     assert "replaces it rather than adding to it" in said
     assert "unless the first was an exit rule's, which its host's ask neither" in said
 
 
-def test_the_pages_say_how_forward_looks_are_counted_and_that_they_move_no_bar() -> None:
-    """Every read of a forward window is in `state.db`, which the forward looks are counted
-    from, so deleting it forgets every look it counted; the concepts page says what a look at
-    the forward window is, what its one exemption is, how looks are counted and what is not
-    counted; the replay rows name what each command prints; and looks across lineages are
-    said to go uncounted."""
+def test_the_pages_say_the_forward_window_is_read_by_nothing_and_count_no_look_at_it() -> None:
+    """kanso runs no replay and no stage, so nothing reads a forward window and nothing counts a
+    look at it: the concepts page says so where it once said how looks were counted, the status
+    row and the `state.db` section say no more of them, and the replay section is gone."""
     concepts = prose(page("concepts.md"))
     cli = prose(page("cli.md"))
     changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
-    assert "**Looks at the forward window are counted and shown too, and they move no bar.**" in (
-        concepts
-    )
+    assert "**The forward window is read by nothing.**" in concepts
+    assert "kanso runs no stage and no replay, so no command reads them either" in concepts
+    assert "a plan's `inputs.forward_looks` is 0" in concepts
     assert "Looks across lineages are not counted." in concepts
-    for anchor in (
-        "a replay that reads any day on or after its target's `windows.forward.start` is a look",
-        "`kanso replay parity` of a version inside the days an earlier kanso's stage already ran "
-        "it over is no look",
-        "A version is one look however many windows its stages closed and however many passes "
-        "judged it",
-        "Stage windows realised and replays made before this release recorded no read and are "
-        "not counted",
-        "The days a stage showed a version are the days each of its reads recorded as `shown`",
-        "Nor are screens, reads across windows",
-        "replays of a certification window, and the passes within one version",
-        "forward look 1 of 1 at demo_mr's forward window from 2025-06-02 · by demo_mr",
-    ):
-        assert anchor in concepts, anchor
-    forward = concepts[
-        concepts.index("**Looks at the forward window are counted") : concepts.index(
-            "**A failing verdict is not an error"
-        )
-    ]
-    assert "demo_child" not in forward and "2024-03-01" not in forward, "the demo has neither"
-    for name in ("`forward_look`", '`exempt: "stage"`', "`where: parity`"):
-        assert name in cli, name
-    assert "a replay that reads any day of it is counted as a look at it" in cli
-    assert "The judgements at the forward window are counted nowhere" not in concepts
-    assert "and no gate reads the forward window" in concepts
-    assert "the planner is shown no paper or live gate and no count of looks at the forward" in (
-        cli
+    assert "**Looks at the forward window are counted" not in concepts
+    assert "forward look(s)" not in concepts + cli
+    assert "`forward_looks`, how many looks" not in cli
+    assert "## Replay" not in page("cli.md")
+    assert "kanso replay" not in concepts + cli + prose(page("workspace.md"))
+    assert "**kanso replays nothing: `kanso replay` and forward-look counting are gone.**" in (
+        changelog
     )
-    assert "its planner is not shown the count — `inputs.forward_looks` is 0 on it" in concepts
-    assert "the planner is shown `forward_looks` beside `n_trials` and `looks`" in changelog
-    assert "`kanso status` prints `N forward look(s)`" in changelog
-    assert "demo_mr researching 9.986730 4 card(s) · 1 forward look(s)" in concepts
-    assert "`forward_looks`, how many looks its lineage has taken at its own forward window" in cli
-    assert "`· N forward look(s)`" in cli
-    assert "and the passes within one version; nor looks across lineages" in concepts
-    assert "A free screen whose window lies wholly after a hypothesis's certification end is" in (
-        concepts
-    )
-    assert "kept from choosing or tuning anything only by the `kanso-replay` skill's" in concepts
-    assert (
-        "**Looks at the forward window are counted per lineage and shown; they move no bar.**"
-        in changelog
-    )
-    assert "Skills `kanso-replay`" in changelog
     state = prose(section(page("workspace.md"), "`state.db`"))
-    assert (
-        "every read of a hypothesis's forward window, a paper or live stage's and a replay's"
-        in (state)
-    )
-    assert "which the forward looks are counted from" in state
-    assert (
-        "nor any record of the forward window's reads, so every look it counted is forgotten"
-        in (state)
-    )
-
-
-def test_the_pages_say_a_stage_showed_a_version_only_as_far_as_its_series_were_served() -> None:
-    """A version whose series lagged its stage-mates' was shown its decisions only as far as the
-    catalog served them, and no later window shows it the rest, so a parity past that day is a
-    look."""
-    concepts = prose(page("concepts.md"))
-    assert (
-        "the days past the last on which the catalog served every series the version reads when "
-        "the window ran, and every day of a window that halted" in concepts
-    )
-    assert "less two kinds" not in concepts
-    assert (
-        "less the days past the last on which the catalog served every series the version reads "
-        "when the window ran" in prose(page("cli.md"))
-    )
-
-
-def test_the_pages_say_a_replay_s_read_is_written_before_its_session_s_files() -> None:
-    """A store that refuses the read leaves no session, and one that fails after it counts a look
-    rather than missing one."""
-    concepts = prose(page("concepts.md"))
-    cli = prose(page("cli.md"))
-    assert "A replay's read is recorded just before its session's files are written" in concepts
-    assert (
-        "a write that fails after the read leaves a look nobody took, counted rather than missed"
-        in concepts
-    )
-    assert "recorded as soon as its session's files are on disk" not in concepts
-    for anchor in (
-        "a store that refuses the read leaves nothing in `sessions/`, and no session on disk is "
-        "uncounted",
-        "a write that fails after it leaves a read with no session, which counts a look rather "
-        "than missing one",
-    ):
-        assert anchor in cli, anchor
-    assert "recorded as soon as the session's files are written" not in cli
+    assert "an earlier kanso's stage or replay recorded, which nothing reads" in state
+    assert "which the forward looks are counted from" not in state
+    assert "so every look it counted is forgotten" not in state

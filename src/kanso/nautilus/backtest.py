@@ -496,19 +496,19 @@ class RunRequest:
     window's record narrowed to the week open at its last point and the week's stop when it had
     one, stated at this window's capital, as the stage's caller reads it. A newer window that
     had no week open — an idle stage's, or a version's with no target — is passed over, so the
-    seed is the week that window left. `None` for a card, a certificate, a replay and a
-    strategy with no window on the stage that had a week open. The harness resumes it only
+    seed is the week that window left. `None` for a card, a certificate and a strategy with no
+    window on the stage that had a week open. The harness resumes it only
     when this window resumes trading inside that week (`resumed`).
 
     `version_source` is the file a composed version's implementation holds the sleeve's bytes
-    in (`kanso.strategy.impl`), set by a replay of a version and by the measurement of a
-    version's expectation (`kanso.strategy.composition`), so that a `Config` giving
-    `bar_resolution` a default of its own is refused there naming that file, with the remedy of
-    a version, whose certified bytes no edit of `strategy.py` changes; None elsewhere. A card,
-    a certification and a replay of an attached construct set it too, to the file its host's
-    version holds the sleeve in, since the sleeve they run is the host's certified bytes, and
-    `version_hyp` to the host's hypothesis, whose file holds the class, so that the remedy
-    names it rather than the construct's own; None names `hyp`.
+    in (`kanso.strategy.impl`), set by the measurement of a version's expectation
+    (`kanso.strategy.composition`), so that a `Config` giving `bar_resolution` a default of its
+    own is refused there naming that file, with the remedy of a version, whose certified bytes
+    no edit of `strategy.py` changes; None elsewhere. A card and a certification of an
+    attached construct set it too, to the file its host's version holds the sleeve in, since
+    the sleeve they run is the host's certified bytes, and `version_hyp` to the host's
+    hypothesis, whose file holds the class, so that the remedy names it rather than the
+    construct's own; None names `hyp`.
     """
 
     hyp: Hypothesis

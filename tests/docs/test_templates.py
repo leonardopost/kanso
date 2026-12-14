@@ -283,7 +283,7 @@ def test_the_program_and_the_scaffold_say_an_overlay_s_closing_leg_or_clip_refus
     """An attached construct's research reads the same `program.md`, and an overlay cannot close
     with `submit_exit`: its leg or clip that closes past the rate refuses the card too, and the
     remedy it is given is fewer commands or the account's own figure. The bullet keeps no order
-    among what waits beyond what the replay tests pin — it once promised that a token coming
+    among what waits beyond what the node-path tests pin — it once promised that a token coming
     back went to the owed exits and the waiting cancels before any entry — and says a second
     ask past the rate does not replace an exit rule's."""
     bullet = re.sub(

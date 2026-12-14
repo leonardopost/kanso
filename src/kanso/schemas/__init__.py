@@ -137,11 +137,9 @@ from kanso.schemas.strategy import (
     VersionState,
 )
 from kanso.schemas.venue import (
-    SANDBOX,
     Account,
     Costs,
     CostsOverride,
-    ExecutionClientSpec,
     LimitFill,
     Origins,
     VenueDeclaration,
@@ -161,7 +159,6 @@ __all__ = [
     "RESULTS_HEADER",
     "TAGS",
     "ROUTING_DEFAULTS",
-    "SANDBOX",
     "SCHEMA_VERSION",
     "TASK_CLASSES",
     "TIERS",
@@ -192,7 +189,6 @@ __all__ = [
     "Envelope",
     "EvaluatedGate",
     "ExcludedGate",
-    "ExecutionClientSpec",
     "Expectation",
     "Family",
     "FlattenFill",

@@ -494,34 +494,17 @@ def test_the_screen_skill_names_what_the_screen_reads_and_refuses() -> None:
     assert "kanso screen draft" in text and "--certify" in text
 
 
-def test_the_replay_skill_says_a_forward_replay_is_a_look_and_names_its_one_exemption() -> None:
-    """An agent told any window may be replayed spends looks at the forward window it cannot
-    take back; told the exemption, it checks parity on a stage's own days for free."""
-    text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-replay"))
-    assert "Any window may be replayed" not in text
-    assert "so a bare replay is a counted look at the forward window" in text
-    assert "is a counted look at its lineage's forward window" in text
-    assert "the look can never be taken back" in text
-    assert "A replay of a certification window reads the hold-out, and nothing counts it" in text
-    assert "never replay either window to choose or tune anything research does" in text
-    assert "`kanso replay parity --strategy <id>@<version>`" in text
-    assert "less the first day of a window that resumed past the stage's clock" in text
-    assert "less any window that halted" in text
-    assert (
-        "less the days past the last on which the catalog served every series the version reads "
-        "when its window ran" in text
-    )
-    assert "The `forward` line says `no look` when it was" in text
-    assert "report the look beside any number taken from forward days" in text
-
-
-def test_the_research_skill_says_a_forward_replay_is_a_look() -> None:
-    """A research agent that reads forward data back into a seed takes a look at the lineage's
-    forward window, and the look is counted; the skill says it never reads that window to
-    decide a seed."""
+def test_no_skill_replays_and_the_research_skill_keeps_the_forward_window_unread() -> None:
+    """kanso replays nothing, so no packaged skill offers `kanso replay` and the replay skill
+    is gone; the research skill still tells its agent never to read the forward window to
+    decide anything, and says no command runs it."""
+    for path in sorted(PACKAGED.iterdir()):
+        assert "kanso replay" not in (path / "SKILL.md").read_text(encoding="utf-8"), path.name
+    assert not (PACKAGED / "kanso-replay").exists()
     text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-research"))
     assert "Never read the forward window to decide a seed, a filter or a program edit" in text
-    assert "is a counted look at the lineage's forward window" in text
+    assert "No kanso command runs it: it is the only span of days nothing has seen" in text
+    assert "is a counted look at the lineage's forward window" not in text
 
 
 def test_no_skill_deploys_promotes_or_demotes_and_the_flow_ends_at_composition() -> None:

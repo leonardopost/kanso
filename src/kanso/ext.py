@@ -24,7 +24,7 @@ measures by the measure library in the package, and no workspace path reaches ei
 **Every process that touches a hypothesis's data imports the extensions first.** A custom
 data type exists in a process only once the extension that registers it has been imported
 there: until then the catalog read cannot name its class and an unpickler cannot find it.
-So research, certification, composition, a replay and a stage call `imported` before they
+So research, certification and composition call `imported` before they
 load anything, and a card — a child process with no workspace and no path to one — is
 handed what `imported` answered and calls `reimport` before it unpickles its points: each
 extension's directory and module name, so it is imported under the very name the parent

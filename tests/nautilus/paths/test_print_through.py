@@ -30,7 +30,7 @@ from kanso.criteria.run import midnight_ns
 from kanso.nautilus import backtest, node, session
 from kanso.nautilus.backtest import HOLD
 from kanso.nautilus.tape import Unlit
-from tests.replay.conftest import INSTRUMENT, hypothesis, instrument, request_for
+from tests.nautilus.paths.conftest import INSTRUMENT, hypothesis, instrument, request_for
 
 MS = 1_000_000
 DAY = 86_400_000 * MS

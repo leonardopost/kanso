@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
 from datetime import date
 from unittest.mock import MagicMock
 
+from kanso.nautilus import backtest, session
 from kanso.nautilus.backtest import _load_stream, checked, execute, run
 from kanso.nautilus.cross_section import batched, coincident, is_marker, ordered, with_cross_section
-from kanso.nautilus.session import run_node
-from kanso.replay.record import Stream
-from kanso.replay.run import ENGINE, NODE, _execute
+from kanso.nautilus.session import Replayed, run_node
 from tests.nautilus.backtest.conftest import (
     INSTRUMENT,
     RESEARCH,
@@ -19,7 +19,7 @@ from tests.nautilus.backtest.conftest import (
     instrument,
     second_bars,
 )
-from tests.replay.test_session import both
+from tests.nautilus.paths.test_session import both
 
 OTHER = "OTHR"
 OTHER_ID = f"{OTHER}.XNAS"
@@ -116,17 +116,41 @@ def test_an_incomplete_instant_still_trades_the_silent_leg_at_last_public_close(
     assert [fill.px for fill in card.fills[:-1]] == [float(bar.close) for bar in other]
 
 
+def _execute(
+    request: backtest.RunRequest,
+    instruments: tuple[object, ...],
+    chunks: Iterator[tuple[tuple[object, ...], ...]],
+    *,
+    node: bool,
+    sink: list[tuple[int, int, str]],
+) -> Replayed:
+    """One code path over the window a chunk at a time, every market point it released taken
+    into `sink` as its instants and its type — what `kanso replay` recorded of a session."""
+    opens = request.bounds[0]
+
+    def released(points: Sequence[object]) -> None:
+        sink.extend(
+            (int(point.ts_init), int(point.ts_event), type(getattr(point, "data", point)).__name__)  # type: ignore[attr-defined]
+            for point in session.measured(points, opens)
+        )
+
+    if node:
+        return session.run_node_chunked(request, instruments, chunks, sink=released)
+    result = backtest.execute_chunked(request, instruments, chunks, sink=released)
+    return Replayed(result, len(sink), None)
+
+
 def test_released_counts_catalog_points_not_flush_markers(request_for) -> None:
     """Session `released` is a market-point count; slicing the marked feed by it drops bars."""
     demo, other = bars(DAYS), bars(DAYS, OTHER)
     request = request_for(source=CROSS_SLEEVE, hypothesis_=_hyp())
     instruments, groups = tuple(_instruments()), tuple(_groups())
-    fed = Stream(), Stream()
-    node = _execute(request, instruments, iter([groups]), mode=NODE, speed=0.0, sink=fed[0])
-    engine = _execute(request, instruments, iter([groups]), mode=ENGINE, speed=0.0, sink=fed[1])
+    fed: tuple[list[tuple[int, int, str]], ...] = [], []
+    node = _execute(request, instruments, iter([groups]), node=True, sink=fed[0])
+    engine = _execute(request, instruments, iter([groups]), node=False, sink=fed[1])
 
-    assert node.released == engine.released == fed[0].count == len(demo) + len(other)
-    assert fed[0].sha256 == fed[1].sha256
+    assert node.released == engine.released == len(fed[0]) == len(demo) + len(other)
+    assert fed[0] == fed[1]
     assert node.intents == engine.intents
 
 
@@ -138,14 +162,14 @@ def test_a_book_instant_is_released_as_one_point_on_both_paths(request_for) -> N
     request = request_for(source=POSTER, hypothesis_=tick_hypothesis())
     groups = tuple(tick_groups())
     instruments = (instrument(),)
-    fed = Stream(), Stream()
-    node = _execute(request, instruments, iter([groups]), mode=NODE, speed=0.0, sink=fed[0])
-    engine = _execute(request, instruments, iter([groups]), mode=ENGINE, speed=0.0, sink=fed[1])
+    fed: tuple[list[tuple[int, int, str]], ...] = [], []
+    node = _execute(request, instruments, iter([groups]), node=True, sink=fed[0])
+    engine = _execute(request, instruments, iter([groups]), node=False, sink=fed[1])
 
     book, prints = groups
     instants = {int(change.ts_init) for change in book}  # type: ignore[attr-defined]
-    assert node.released == engine.released == fed[0].count == len(instants) + len(prints)
-    assert fed[0].sha256 == fed[1].sha256
+    assert node.released == engine.released == len(fed[0]) == len(instants) + len(prints)
+    assert fed[0] == fed[1]
     assert len(instants) < len(book) and len(TICK_DAYS) == 2
     assert node.intents == engine.intents
 

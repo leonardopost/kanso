@@ -3,7 +3,7 @@
 A strategy is not written, it is composed: `compose` turns a hypothesis's passing
 certificate into a version — version 1 of a new strategy for a sleeve composed the first
 time and its own strategy's next version when it is certified again, the host's next version
-for anything attached to one — and generates the implementation a replay loads.
+for anything attached to one — and generates the implementation its measurement loads.
 Certification already does this by itself, so the command is the hand-driven form of an
 automatic act, and repeating it on the same bytes under the same engine returns the version
 that exists rather than making a second.
@@ -13,8 +13,7 @@ stand, with `STRATEGY` it prints that strategy, with `STRATEGY@V` that one versi
 `retire` ends a version: it is marked retired in its strategy file and in the record, and
 nothing else moves, since this kanso runs no stage.
 
-`STRATEGY[@V]` is the notation everything downstream shares, so the parser lives here and
-`replay` imports it.
+`STRATEGY[@V]` is the notation `show` and `retire` share, so the parser lives here.
 """
 
 from __future__ import annotations

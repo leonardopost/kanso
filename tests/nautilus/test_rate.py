@@ -3,7 +3,7 @@
 Both are arithmetic on instants a sleeve hands them, so they are tested as arithmetic: a burst
 the size of the rate, a refill of exactly one token every `60 s / rate`, never past full, and
 an instant that runs backwards refilling nothing. What the sleeve does with a command the
-bucket refuses is tested where it does it (`tests/replay/test_order_rate.py`).
+bucket refuses is tested where it does it (`tests/nautilus/paths/test_order_rate.py`).
 """
 
 from __future__ import annotations

@@ -22,7 +22,7 @@ too late finds the order already filled. Zero, the default, configures no model 
 a venue model that states no latency is built exactly as it was before the key existed. One
 application means one number:
 the same cost arithmetic produces the figure on a card, the figure a certification gate
-reads and the figure a replay or a broker-paper session is compared against, and a cost
+reads and the figure a composed version is measured at, and a cost
 model's charges can be re-applied to recorded fills without re-running anything. A venue
 that also charged would double-count, and the two counts would disagree the moment either
 changed.

@@ -8,13 +8,13 @@ certified, and their sha256 is recorded, so a version is checked against the cer
 that produced it without the state store.
 
 **The check is made where the version is used.** Both ways out of this directory — loading
-an implementation into an engine and reading its sources for a replay — hash every file
+an implementation into an engine and reading its sources for a measurement — hash every file
 they are about to run and refuse the version when a digest is not the one its manifest
 records. The directory is generated and long-lived, so the edit that matters happens long
 after it is written; refusing there is what makes the code on a stage the code that was
 certified rather than the code that happens to be on disk.
 
-**One directory, every stage.** A backtest, a replay and a live node all load from here, so
+**One directory, every stage.** A version's measurement and a node both load from here, so
 they cannot drift apart. A file is named after the module it defines and that module name
 carries a digest of its own bytes, which buys three things at once: the directory is on the
 import path and the manifest's `module:Class` pairs resolve the way the engine resolves

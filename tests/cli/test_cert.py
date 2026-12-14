@@ -651,27 +651,23 @@ def test_a_plan_records_no_forward_look_however_many_its_lineage_has_taken(
     runner: CliRunner, researched: Path
 ) -> None:
     """A plan holds no gate that judges the forward window, so its planner is shown no count of
-    looks there: `cert plan --json` prints 0, and a replan after a replay of the forward window
-    prints 0 too."""
-    from datetime import date
-
-    from kanso.certify.looks import ForwardRead, record_read
-
+    looks there: `cert plan --json` prints 0, and a replan after an earlier kanso's replay
+    recorded a read of the forward window prints 0 too."""
     first = payload(at(runner, researched, "cert", "plan", HYP_ID, "--json"))
     with StateStore(researched / "state.db") as store:
-        record_read(
-            store,
-            ForwardRead(
-                hyp_id=HYP_ID,
-                via="replay",
-                of="session-1",
-                target=f"{HYP_ID}@abcdef0",
-                where="node",
-                session="session-1",
-                forward_start=date(2024, 6, 3),
-                first=date(2024, 6, 3),
-                last=date(2024, 6, 28),
-            ),
+        store.event(
+            "forward_read",
+            HYP_ID,
+            {
+                "via": "replay",
+                "of": "session-1",
+                "target": f"{HYP_ID}@abcdef0",
+                "where": "node",
+                "session": "session-1",
+                "forward_start": "2024-06-03",
+                "first": "2024-06-03",
+                "last": "2024-06-28",
+            },
         )
 
     second = payload(at(runner, researched, "cert", "plan", HYP_ID, "--replan", "--json"))

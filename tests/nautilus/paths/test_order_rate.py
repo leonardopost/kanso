@@ -41,7 +41,7 @@ from kanso.nautilus import backtest, node, session
 from kanso.nautilus.backtest import RunRequest, RunResult
 from kanso.nautilus.sizing import ORDER_RATE, UNFUNDED_ORDER, Refusal, SizingError
 from kanso.schemas import Commands
-from tests.replay.conftest import (
+from tests.nautilus.paths.conftest import (
     FORWARD,
     SECOND_NS,
     SYMBOL,

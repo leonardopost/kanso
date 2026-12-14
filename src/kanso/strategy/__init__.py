@@ -7,9 +7,9 @@ attached construct is its host's next version — and composition writes it:
 holds a verbatim copy of every certified source beside a manifest naming the classes and
 the configuration each is built with.
 
-That directory is the whole of what a replay loads. A backtest and a replay resolve the same
-`module:Class` pairs out of the same files, so the thing that was certified and the thing
-that is replayed cannot be two different programs. kanso deploys nothing: what an operator
+That directory is the whole of what a version's measurement loads: it resolves the
+`module:Class` pairs out of those files, so the thing that was certified and the thing that
+is measured cannot be two different programs. kanso deploys nothing: what an operator
 does with a version beyond that is theirs.
 """
 

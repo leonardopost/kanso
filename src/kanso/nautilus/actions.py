@@ -22,8 +22,8 @@ broker does rather than what its client does. So both of kanso's simulated venue
 module — the research path's through `BacktestEngine.add_venue(modules=...)`, the node
 path's through `kanso.nautilus.sandbox`, each as a part of the one module a venue loads
 (`modules`) — and a deployment against a real broker loads none, because there the broker
-has already done it. One mechanism, one instant, and
-`kanso replay parity` compares the two paths at a tolerance of zero across a split.
+has already done it. One mechanism, one instant, and the two paths agree at a tolerance of
+zero across a split (`tests/nautilus/paths/`).
 
 **The account is left as the engine computed it.** A split moves no money, but the engine's
 own P&L does move across one, and nothing in strategy or module code can stop it:

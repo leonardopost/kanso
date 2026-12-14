@@ -33,7 +33,7 @@ that walk from any object to any other — to an attribute by a name held in a s
 instance's attributes all at once, to the builtins module — and the frame attributes that
 walk up into the harness's own frames; the Rust bridge names; numpy's file functions; and
 the component clock with its timer API, since a strategy reads data time and wall-clock
-logic cannot survive replay parity. The builtins are refused as names only: `Bar.open` and
+logic cannot agree on the two code paths. The builtins are refused as names only: `Bar.open` and
 the other OHLC attributes are ordinary data, and the ban is on the builtin, not the word.
 A denied attribute named in a string's format field is refused as well, since
 `"{0.cache}".format(self)` reads it by that name.

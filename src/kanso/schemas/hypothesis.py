@@ -113,7 +113,7 @@ class DateWindow(KansoModel):
 
 
 class OpenWindow(KansoModel):
-    """A span with no end: paper and live replay run from here to whatever exists."""
+    """A span with no end: the forward window, the days no run reads."""
 
     start: date
 
@@ -190,7 +190,7 @@ class Warmup(KansoModel):
     them before the window, delivers them to the strategy exactly as the window's own points
     are delivered, and drops every order until the first point of the window arrives: the
     indicators warm, nothing fills, and the measured run begins at the open with no cold
-    start. Every path — a card, a certificate, a replay, a stage node — warms on the same
+    start. Every path — a card, a certificate, a node — warms on the same
     rule. Scope, like `sizing`: a run warmed on one prefix is not compared with a card run
     cold.
     """
@@ -430,7 +430,7 @@ class SessionScope(KansoModel):
     names can be researched with only the few in play each session in memory, chosen by a
     rule written down before the session opened. The runner loads nothing outside the scope,
     and the strategy base drops any point outside it that a node delivers, so a card, a
-    certificate, a replay and a stage see the same market. Scope, like `warmup`: changing it
+    certificate and a node see the same market. Scope, like `warmup`: changing it
     clears `best`.
     """
 
@@ -786,7 +786,7 @@ class Hypothesis(Versioned):
         """Depth is a view of a book the hypothesis holds, and the only source of its quotes.
 
         Level one reaches `on_quote_tick`, so a quote series beside it would be a second
-        source of the same handler that neither the author nor a replay could tell apart.
+        source of the same handler that neither the author nor a node could tell apart.
         """
         if self.depth is None:
             return

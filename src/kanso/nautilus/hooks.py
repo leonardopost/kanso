@@ -98,7 +98,7 @@ class HookContext:
 
     `ts_event` is the economic reference time of the last data event the host handled —
     the only clock a strategy or a modifier may read, because the engine runs a test clock
-    in a backtest and a live clock in a node, so anything else breaks replay parity.
+    in a backtest and a live clock in a node, so anything else parts the two code paths.
     `book` is the host sleeve's own signed quantity per instrument — under a sizing rule
     with its unfilled market orders applied and its overlays' clips left out — `clips` is
     what the attached overlays hold the same way, and `prices` is the last print of every

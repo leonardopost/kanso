@@ -33,7 +33,6 @@ from kanso.cli import ext as ext_commands
 from kanso.cli import hyp as hyp_commands
 from kanso.cli import inbox as inbox_commands
 from kanso.cli import models as models_commands
-from kanso.cli import replay as replay_commands
 from kanso.cli import research as research_commands
 from kanso.cli import screen as screen_commands
 from kanso.cli import state as state_commands
@@ -75,7 +74,6 @@ app.add_typer(align_commands.app, name="align")
 app.add_typer(cert_commands.app, name="cert")
 app.add_typer(inbox_commands.app, name="inbox")
 app.add_typer(strat_commands.app, name="strat")
-app.add_typer(replay_commands.app, name="replay")
 app.add_typer(ext_commands.app, name="ext")
 app.add_typer(state_commands.app, name="state")
 

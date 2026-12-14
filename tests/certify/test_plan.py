@@ -815,31 +815,29 @@ def test_a_sleeve_book_records_no_member_readings_and_is_told_only_its_own_selec
 
 
 def a_forward_read(store: StateStore, of: str, last: date, *, via: str = "replay") -> None:
-    """A read of the demo's forward window from its start to `last`, as a replay or a stage
-    records one."""
-    from kanso.certify.looks import ForwardRead, record_read
-
-    record_read(
-        store,
-        ForwardRead(
-            hyp_id=HYP_ID,
-            via=via,
-            of=of,
-            target=of,
-            where="node",
-            session=of,
-            forward_start=date(2025, 6, 2),
-            first=date(2025, 6, 2),
-            last=last,
-        ),
+    """A read of the demo's forward window from its start to `last`, as an earlier kanso's
+    replay or stage recorded one."""
+    store.event(
+        "forward_read",
+        HYP_ID,
+        {
+            "via": via,
+            "of": of,
+            "target": of,
+            "where": "node",
+            "session": of,
+            "forward_start": "2025-06-02",
+            "first": "2025-06-02",
+            "last": last.isoformat(),
+        },
     )
 
 
 def test_the_planner_is_shown_no_forward_look_and_the_plan_records_none(
     ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A plan holds cert gates alone, and none judges the forward window: however many looks
-    the lineage has taken there, the planner is not shown the count and the plan records
+    """A plan holds cert gates alone, and none judges the forward window: however many reads
+    of it an earlier kanso recorded, the planner is not shown a count and the plan records
     none."""
     a_forward_read(store, "demo_mr@1", date(2025, 6, 20), via="stage")
     a_forward_read(store, "session-1", date(2025, 8, 1))

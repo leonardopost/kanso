@@ -95,10 +95,9 @@ version on a stage, promotes it onto real capital or demotes it, and no extensio
 an execution client. Never add a path that moves capital; the approvals table an earlier
 kanso wrote stays in the store, read by nothing.
 
-**One strategy class, one data model, one evaluation path.** Backtest and replay run the
-same generated implementation, and a version pins the engine version it was
-certified under. `kanso replay parity` compares the two code paths element by element and
-exists to be run at a tolerance of zero.
+**One strategy class, one data model, one evaluation path.** A card, a certificate and a
+version's measurement run one strategy class on one runner, and a version pins the engine
+version it was certified under.
 
 **A run optimises exactly one scalar.** Constraints are gates, never terms in an objective.
 
@@ -269,13 +268,12 @@ happens to run at.
 | `schemas/` | a pydantic model for every file kanso reads or writes |
 | `state/` | the store and its migrations |
 | `data/` | the catalog, manifests, snapshots, loaders, instruments, `adapters/<vendor>/` |
-| `nautilus/` | the strategy base, the runner, the venue, the node, replay, `facts.py`, `adapters/<broker>/` |
+| `nautilus/` | the strategy base, the runner, the venue, the node, `facts.py`, `adapters/<broker>/` |
 | `classify/` | the construct catalogue and the classifier |
 | `criteria/` | objectives and gates, with the declared toolbox in `library/` |
 | `hyp/`, `research/` | registration, the loop, the driver, the daemon, alignment |
 | `screen/` | screens: the measure library, the measurements, the data a screen needs |
 | `certify/`, `strategy/` | the planner, certificates, composition and versions |
-| `replay/` | the two code paths |
 | `models/` | the register, the router, the two wire protocols and the mock |
 | `inbox/` | the escalation kinds and the append-only file |
 | `skills/`, `templates/` | what ships into an operator's workspace |

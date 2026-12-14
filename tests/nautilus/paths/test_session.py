@@ -29,7 +29,7 @@ from kanso.nautilus import backtest, session
 from kanso.nautilus.clock import NEW_YORK, session_of
 from kanso.nautilus.cross_section import coincident, is_marker
 from kanso.nautilus.session import Halt, measured, ordered
-from tests.replay.conftest import (
+from tests.nautilus.paths.conftest import (
     BLOCKING_FILTER,
     FLAT,
     FORWARD,
@@ -67,6 +67,11 @@ def both(request: backtest.RunRequest, instruments: list[object], groups: list[t
     engine = backtest.execute(request, instruments, groups)
     node = session.run_node(request, instruments, groups)
     return node.result, engine
+
+
+def _point(point: Any) -> tuple[int, int, str]:
+    """A released point as the instants and the type it carries."""
+    return int(point.ts_init), int(point.ts_event), type(getattr(point, "data", point)).__name__
 
 
 # --- the claim ----------------------------------------------------------------
@@ -577,7 +582,6 @@ def test_the_two_paths_agree_over_a_book_window_handed_in_chunks(
     the second a quiet one whose book changes never begin a batch and some of whose chunks
     hold its prints and none of its changes (`conftest.quiet`), which the research path
     refused to run before, whole or chunked."""
-    from kanso.replay.record import Point
     from tests.nautilus.backtest.conftest import POSTER, QUIET, tick_groups
     from tests.nautilus.backtest.test_exit_flat import chasing_costs
 
@@ -609,8 +613,8 @@ def test_the_two_paths_agree_over_a_book_window_handed_in_chunks(
     assert node.intents == engine.intents
     assert node.result.run == engine.run
     fed = measured(ordered(groups, coincident=True), request.bounds[0])
-    assert [Point.of(point) for point in measured(released, request.bounds[0])] == [
-        Point.of(point) for point in fed
+    assert [_point(point) for point in measured(released, request.bounds[0])] == [
+        _point(point) for point in fed
     ]
     assert node.released == len(fed)
 
@@ -1613,7 +1617,7 @@ def test_stale_prints_at_the_price_fill_by_their_size_on_both_paths() -> None:
     """A buy of 320 at 9.90 and the four prints: the first used to be skipped, and now each
     print fills by its own size. At no latency only — under 20 ms the buy lands on the first
     print's instant, which the venue used to skip on both paths and now applies, and there
-    the two paths credit the print differently (pinned in `tests/replay/test_parity.py`)."""
+    the two paths credit the print differently (pinned in `tests/nautilus/paths/test_parity.py`)."""
     node, engine = posted(320, 9.9, STALE_PRINTS)
 
     assert node.intents == engine.intents

@@ -158,8 +158,7 @@ print.
 When the overlay's resolution is finer than the host's, the runner loads both grains and
 the host's `on_bar` still runs only on the host grain; the host's orders then fill on the
 finer book (`docs/concepts.md`, Delivery). A composed version records the overlay's grain
-and its budget in its manifest, so a stage node and a `--strategy` replay load what a card
-did.
+and its budget in its manifest, so a version's backtest loads what a card did.
 
 Several modifiers may be attached to one sleeve, and they compose without conferring: an
 entry needs **every** filter to allow it, scales multiply, hedge legs are the union, and

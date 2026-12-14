@@ -4,7 +4,7 @@ A broker counts what a strategy sends it — every order, every modify, every ca
 answers past a rate with a refusal or a wait. The simulated venue counts nothing, so a rule
 that re-posts on every change of the touch would trade on a card at a rate no account takes
 and be throttled once it trades through one. Two things close that gap, and both run in the
-sleeve on both code paths, on the data clock, so a card, a replay and a node count the same
+sleeve on both code paths, on the data clock, so a card and a node count the same
 commands at the same instants.
 
 **The tally** (`Tally`) counts every command the sleeve sends, by kind — a submit per order,
