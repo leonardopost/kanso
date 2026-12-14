@@ -93,6 +93,9 @@ def test_a_construct_this_build_cannot_run_is_classified_and_says_so(
     assert answer["runnable"] is False
     human = at(runner, loaded, "classify", HYP_ID)
     assert "not runnable in this build" in human.stdout
+    assert human.stdout.splitlines()[-1] == (
+        "next       this build cannot run a allocation; see `kanso ext show`"
+    )
 
 
 CONTRIBUTION: dict[str, Any] = {

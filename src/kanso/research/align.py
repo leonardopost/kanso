@@ -140,7 +140,7 @@ from kanso.hyp import HYPOTHESIS_FILE, PROGRAM_FILE, STRATEGY_FILE, hypothesis_d
 from kanso.inbox import escalate
 from kanso.models import CallInputs, route
 from kanso.research import diff as diffs
-from kanso.research import lanes, records
+from kanso.research import forecasting, lanes, records
 from kanso.research import loop as research_loop
 from kanso.schemas import Hypothesis, RunRecord, is_duration, parse_yaml
 
@@ -541,7 +541,9 @@ def _ask(
     lane: str,
 ) -> tuple[bool, str | None]:
     """The model half: the thesis and the run's pinned program, the file, what has changed
-    since the last check, and why this run and the hypothesis's earlier runs were rewound.
+    since the last check, and why this run and the hypothesis's earlier runs were rewound —
+    and, for a forecast, the `forecast` block it must still forecast from, under the
+    forecast's own instruction (`kanso.models.tasks.VARIANTS`).
 
     The program is the run's, not the workspace's: a `program.md` edited after the run began
     is not what its proposer was told, so it is not what its proposals are judged by. The
@@ -557,16 +559,20 @@ def _ask(
     earlier = rewound_before(store, run, REWOUND_LINES - len(rewound))
     if earlier:
         dynamic["rewound_in_earlier_runs"] = earlier
+    stable: dict[str, object] = {
+        "thesis": hyp.thesis,
+        "mechanism": hyp.mechanism,
+        "universe": sorted(hyp.universe),
+        "horizon": hyp.horizon,
+        PROGRAM_FILE: store.get_blob(run.program_sha).decode("utf-8", errors="replace"),
+    }
+    if hyp.forecast is not None:
+        stable["forecast"] = hyp.forecast.model_dump(mode="json", exclude_none=True)
     inputs = CallInputs(
         subject=hyp.id,
-        stable={
-            "thesis": hyp.thesis,
-            "mechanism": hyp.mechanism,
-            "universe": sorted(hyp.universe),
-            "horizon": hyp.horizon,
-            PROGRAM_FILE: store.get_blob(run.program_sha).decode("utf-8", errors="replace"),
-        },
+        stable=stable,
         dynamic=dynamic,
+        variant=forecasting.variant(ws, hyp),
     )
     answer = route(ws, store, TASK, inputs, lane=lane)
     if bool(answer.data["aligned"]):

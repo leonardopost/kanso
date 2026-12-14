@@ -27,7 +27,7 @@ written, and kept when every constraint passes, which moves the best as any keep
 card of a book is a draw of it.
 
 **The searches behind a book** (`searches`) are what its selection null resamples: for each
-member, every card of its lineage that ran and traded, as a column where its measurement was
+member, every card of its lineage that ran and acted, as a column where its measurement was
 scored under the book's objective over the book's window and period ends, and as a stand-in
 draw where it was not — beside the settings the lineage declares tried outside kanso, which
 were never measured here.
@@ -388,6 +388,13 @@ class Member:
     measured: records.Measurement
     source: bytes
 
+    @property
+    def sleeve(self) -> CardRun:
+        """The run the member's best measured: a sleeve's, which trades, since a book holds
+        sleeves alone (`_check_members`)."""
+        assert isinstance(self.measured.run, CardRun)  # noqa: S101 - a sleeve's card trades
+        return self.measured.run
+
 
 @dataclass(frozen=True)
 class Carded:
@@ -442,7 +449,7 @@ def _refuse_unlike(book: Hypothesis, members: Sequence[Member]) -> None:
     first = members[0]
     _one_universe(((m.hyp_id, m.hypothesis) for m in members), PreconditionError)
     for member in members:
-        run = member.measured.run
+        run = member.sleeve
         if member.measured.objective.id != objective:
             raise PreconditionError(
                 f"members: {member.hyp_id}'s best was scored on {member.measured.objective.id}, "
@@ -462,7 +469,7 @@ def _refuse_unlike(book: Hypothesis, members: Sequence[Member]) -> None:
                 "book holds sleeves measured on their own",
                 remedy=f"leave {member.hyp_id} out",
             )
-        theirs = first.measured.run
+        theirs = first.sleeve
         for name, mine, other in (
             ("window", run.window, theirs.window),
             ("capital", run.capital, theirs.capital),
@@ -522,19 +529,19 @@ def card(ws: Workspace, store: StateStore, book_id: str) -> Carded:
             remedy=f"keep one of them in {book_id}'s members and `kanso hyp add` it again",
         ) from None
     stated = book.capital or ws.config.research.capital
-    if members[0].measured.run.capital != stated:
+    if members[0].sleeve.capital != stated:
         raise PreconditionError(
             f"members: their bests were struck at a capital of "
-            f"{members[0].measured.run.capital:,.2f}, and {book_id} states {stated:,.2f}; a book "
+            f"{members[0].sleeve.capital:,.2f}, and {book_id} states {stated:,.2f}; a book "
             "holds its members at its own capital",
             remedy=f"state the members' capital in {book_id}, or research them at the book's",
         )
     weighting = str((book.construct.params or {})[WEIGHTING])
     try:
-        weights = strike(weighting, {m.hyp_id: m.measured.run.returns for m in members})
+        weights = strike(weighting, {m.hyp_id: m.sleeve.returns for m in members})
     except ValidationError as exc:
         raise PreconditionError(exc.message, remedy="leave that member out") from None
-    capital = members[0].measured.run.capital
+    capital = members[0].sleeve.capital
     composition = BookComposition(
         book=book_id,
         weighting=cast("Any", weighting),
@@ -555,10 +562,11 @@ def card(ws: Workspace, store: StateStore, book_id: str) -> Carded:
     )
     source = dump_yaml(composition).encode("utf-8")
     _refuse_repeat(store, book_id, sha256(source).hexdigest(), pin)
-    combined = combine([(weights[m.hyp_id], m.measured.run) for m in members])
+    combined = combine([(weights[m.hyp_id], m.sleeve) for m in members])
     prior = records.prior_trials(store, book_id)
     trials = records.candidates(store, book_id) + 1 + prior
     venue_model = members[0].card.venue_model
+    assert venue_model is not None  # a book's members are sleeves, and every sleeve card trades
     with store.transaction():
         sha = store.put_blob(source)
         run = RunRecord(
@@ -706,7 +714,7 @@ def own_draws(store: StateStore, book_id: str, members: Sequence[str]) -> int:
 
     Each such book adds the compositions its `prior_trials` declares its choice was made among —
     member sets with their weighting, its own included — and every card of it that ran and
-    traded beyond its first, which is the composition its file names. Two books are two choices
+    acted beyond its first, which is the composition its file names. Two books are two choices
     even where they cite one evidence file, so each adds its own count. A book that declares
     none adds every card."""
     graph = _graph(store)
@@ -741,7 +749,8 @@ def searches(
         rows = store.connection.execute(
             "SELECT cards.measured_sha, runs.hypothesis_sha FROM cards JOIN runs USING (run_id)"
             f" WHERE cards.hyp_id IN ({', '.join('?' for _ in line)})"
-            " AND cards.status != 'crash' AND cards.n_trades > 0 ORDER BY cards.card_id",
+            f" AND cards.status != 'crash' AND {records.ACTED.format(table='cards.')}"
+            " ORDER BY cards.card_id",
             line,
         ).fetchall()
         columns: dict[str, np.ndarray] = {}

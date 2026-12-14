@@ -492,7 +492,7 @@ def test_a_certificate_whose_correction_skipped_is_a_look_its_correction_judged_
     ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A plan that carries the correction with its threshold still skips it while fewer than
-    two cards ran and traded, and a skip passes: the certificate passes and is a look, its
+    two cards ran and acted, and a skip passes: the certificate passes and is a look, its
     gate keeping the plan's threshold in `params` beside the `skipped` that says it judged by
     none. The bound the pages state counts that look as up to one, not the threshold's
     complement, and this is the case it is stated for."""

@@ -181,7 +181,7 @@ def test_the_pages_say_what_a_draft_s_trials_and_rationale_are() -> None:
     grid; and the summary's cap cut a rationale after the score, which no command then showed."""
     row = explore_row()
     assert (
-        "the cards of the families its `derived_from` names that ran and traded, plus the "
+        "the cards of the families its `derived_from` names that ran and acted, plus the "
         "settings their `prior_trials` grids declared"
     ) in row
     assert "with the whole rationale, which `kanso inbox` shows" in row
@@ -279,24 +279,28 @@ def test_the_pages_name_what_a_baseline_killed_for_its_clock_waits_on() -> None:
     assert "**A hypothesis whose baseline was killed for its clock waits in the queue.**" in lanes
 
 
-def test_the_pages_say_a_card_budget_is_struck_from_the_first_card_that_traded() -> None:
+def test_the_pages_say_a_card_budget_is_struck_from_the_first_card_that_acted() -> None:
     """Struck once from a baseline that traded nothing, a card that traded spent the headroom on
-    its fills; the pages say which card strikes it now, and that one card's wall can still be
-    short for a card that makes several times its fills."""
+    its fills; the pages say which card strikes it now — the first that acted, by trading or by
+    answering a forecast's scored origins, as `records.ACTED` reads one — and that one card's
+    wall can still be short for a card that makes several times its fills."""
     from kanso.research import loop
 
     assert (loop.MIN_CARD_BUDGET_S, loop.HEADROOM) == (60.0, 3.0)
     card = next(
         line for line in page("cli.md").splitlines() if line.startswith("| `kanso research card")
     )
-    struck = "The time budget is three times the wall of the run's first card that traded"
-    assert f"{struck}, never under 60 s" in card
+    struck = (
+        "The time budget is three times the wall of the run's first card that acted — traded, or "
+        "answered a forecast's scored origins — never under 60 s"
+    )
+    assert struck in card
     assert "(`budget`: the seconds, then `struck by` that card's sha7 or `the baseline's`" in card
     concepts = prose(section(page("concepts.md"), "Card"))
     assert (
-        "The wall-time budget is three times the wall of the run's first card that traded"
-        in concepts
-    )
+        "The wall-time budget is three times the wall of the run's first card that acted — "
+        "traded, or answered a forecast's scored origins — and never under 60 s"
+    ) in concepts
     assert (
         "Struck from one card's wall, the budget can still kill a card that makes several times "
         "that card's fills"
@@ -319,7 +323,7 @@ def test_the_pages_say_a_program_already_run_is_judged_on_its_stored_run() -> No
         assert f"`{loop.SAME_PROGRAM}` event" in text
     for text in (card, concepts):
         assert "every distribution installed beside it by name and version" in text
-        assert "first card that traded" in text
+        assert "first card that acted" in text
         assert (
             "a dataset the snapshot pins carries another checksum than the snapshot recorded"
             in text
@@ -581,7 +585,7 @@ def test_the_pages_say_how_hold_out_looks_are_counted_and_that_they_move_no_bar(
 
 def test_every_page_stating_the_bound_says_a_skipped_correction_judged_its_look_by_none() -> None:
     """A deflation gate the plan carries with its threshold still skips — while fewer than
-    two cards behind the subject ran and traded, among other cases — and a skip passes, so
+    two cards behind the subject ran and acted, among other cases — and a skip passes, so
     that look was judged by no correction and adds up to one to the lineage's bound, though
     the gate's `params` still show the threshold. Each place that states the bound says so,
     and none says the threshold holds at every look unqualified, or names a plan that carried
@@ -1686,6 +1690,25 @@ def test_the_construct_table_attaches_each_construct_where_its_item_says() -> No
         assert stated == ATTACHES[entry.item.needs_host], construct_id
 
 
+def test_the_construct_table_says_what_this_version_runs_as_each_item_declares() -> None:
+    """A construct this version cannot run is classification only, and one it runs is never
+    described as refused at `research begin`: the forecast row said so after its runner
+    shipped."""
+    rows = {
+        cells[1].strip("` "): cells[5].strip()
+        for line in section(page("constructs.md"), "The catalogue").splitlines()
+        if line.startswith("| `")
+        for cells in [line.split("|")]
+    }
+    for construct_id, entry in catalogue().entries.items():
+        stated = rows[construct_id]
+        if entry.item.runnable:
+            assert "classification only" not in stated, construct_id
+            assert "research begin" not in stated, construct_id
+        else:
+            assert stated == "classification only", construct_id
+
+
 def test_the_objectives_table_has_a_row_for_every_objective_in_the_toolbox() -> None:
     """The page is where an operator reads which objective scores what; the six skill
     objectives joined the toolbox beside the trading seven."""
@@ -1746,6 +1769,99 @@ def test_the_workspace_page_names_every_field_a_forecast_refuses_and_its_warmup(
     assert f"at least {NAIVE_HISTORY} sessions" in paragraph
     assert f"{NAIVE_HISTORY + 5} at horizons to five" in paragraph
     assert f"warmup: {{sessions: {NAIVE_HISTORY + 5}}}" in paragraph
+
+
+# -- a forecast lane ---------------------------------------------------------------------
+
+
+def test_the_concepts_page_states_how_a_forecast_card_is_made_after_screens() -> None:
+    """`## Forecast` sits between `## Screen` and `## Card`, and states each property a card of
+    a forecast rests on in the words the code keeps: the decision instants, the slots, the
+    lock-step, the after-the-fact bar, the card test's measured size, the stall and the
+    limitations."""
+    from kanso.forecast.naive import NAIVE_HISTORY
+    from tests.criteria.test_skill import CARD_TEST_PASSES
+
+    raw = page("concepts.md")
+    assert raw.index("\n## Screen") < raw.index("\n## Forecast") < raw.index("\n## Card")
+    text = prose(section(raw, "Forecast"))
+    for said in (
+        "less the declared lead, and is never read off the data",
+        "A panel slot holds the points whose `ts_init` falls in it and no other",
+        "a split rescales only the points stamped at or after it",
+        "writes row `t` only once it has read answer `t − 1`, so no later point is in the child "
+        "or its pipe when it answers",
+        "which can only favour the naive. No model and no operator names it.",
+        f"`NAIVE_HISTORY + h` sessions before an origin, {NAIVE_HISTORY} plus the horizon",
+        "a copy of any member scores at most nought, and the strongest itself exactly nought",
+        "starts no certification child however they fall",
+        "`kanso cert run` refuses a forecast card",
+        "The panel holds bars and declared signals, and no quote, print or book",
+        "Its slots are the regular session's",
+        "not the official closing print",
+    ):
+        assert said in text, said
+    persistence = sorted(CARD_TEST_PASSES)
+    laddered = [CARD_TEST_PASSES[phi][0] for phi in persistence]
+    customary = [CARD_TEST_PASSES[phi][1] for phi in persistence]
+    assert f"persisting at {_listed(persistence)}" in text
+    assert f"passed {_listed(laddered)}, where the customary lag alone passed" in text
+    assert f"alone passed {_listed(customary)}" in text
+
+
+def test_the_pages_say_a_forecast_card_digests_its_answers_in_two_more_columns() -> None:
+    """The columns `results.tsv` appends for a forecast are the row's own, and every field of
+    the forecast digest is named where the card is described."""
+    from kanso.schemas import FORECAST_COLUMNS, RESULTS_HEADER, ForecastDigest
+    from kanso.schemas.forecast import ForecastHorizon
+
+    columns = " ".join(f"`{name}`" for name in FORECAST_COLUMNS).replace("` `", "` and `")
+    assert columns in prose(page("workspace.md"))
+    assert columns in prose(page("concepts.md"))
+    assert RESULTS_HEADER in page("concepts.md"), "the sample's header is the row's"
+    card = prose(section(page("concepts.md"), "Card"))
+    fields = set(ForecastDigest.model_fields) | set(ForecastHorizon.model_fields)
+    fields -= {"h", "horizons"}  # the digest is described a horizon at a time
+    assert [name for name in sorted(fields) if f"`{name}`" not in card] == []
+    assert "`n_forecasts`" in card and "**ran and acted**" in card
+
+
+def test_no_page_says_a_trial_ran_and_traded() -> None:
+    """A trial is a card that ran and acted — traded or answered — on every page, skill and
+    docstring, since a forecast card answers and never trades."""
+    sources = [ROOT / "README.md", ROOT / "AGENTS.md", *DOCS.rglob("*.md")]
+    sources += [*(ROOT / "src" / "kanso").rglob("*.md"), *(ROOT / "src" / "kanso").rglob("*.py")]
+    said = [path for path in sources if re.search(r"ran\s+and\s+traded", path.read_text())]
+    assert said == []
+
+
+def test_the_pages_say_a_forecast_is_runnable_and_certified_by_nothing_in_this_version() -> None:
+    """`forecast` is among the runnable constructs, `forecast show` has its row, a stall of one
+    certifies nothing, and AGENTS.md states each invariant the forecast path keeps."""
+    constructs = page("constructs.md")
+    runnable = section(constructs, "The five runnable constructs")
+    assert "\n### `forecast`\n" in runnable
+    assert "### `forecast`" not in section(constructs, "The three that classify but do not run")
+    runs = sorted(name for name, entry in catalogue().entries.items() if entry.item.runnable)
+    assert runs == ["exit", "filter", "forecast", "overlay", "sleeve", "sleeve_book"]
+    cli = page("cli.md")
+    assert any(
+        line.startswith("| `kanso forecast show ID [--sha S] [--series]` |")
+        for line in cli.splitlines()
+    )
+    assert "**A forecast is not certified at a stall.**" in cli
+    agents = prose((ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+    for said in (
+        "A forecaster's card is held the same way without the engine",
+        "A forecast's decision instants are the calendar's scheduled closes",
+        "A forecaster places no order and is charged nothing",
+        "A forecaster is carded by the forecast runner (`forecast/runner.py`) alone, never "
+        "through the engine",
+        "its horizons are averaged with equal weights in units of the strongest naive's loss",
+        "A forecaster is never certified at a stall",
+        "| `forecast/` | the forecast path:",
+    ):
+        assert said in agents, said
 
 
 # -- docs/extensions.md and docs/adapters.md -------------------------------------------
