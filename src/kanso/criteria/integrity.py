@@ -183,10 +183,9 @@ what the rules above refuse when it is spelt directly:
 * a module an allowed leaf holds, which its path passes: `from typing import operator` is the
   `operator` module, `from dataclasses import inspect` the `inspect` module, `from
   nautilus_trader.model.data import pickle` the `pickle` module, and `from
-  kanso.nautilus.strategy import actions` kanso's `actions`; and through those a string
-  annotation is evaluated by what holds no denied name — `inspect.signature(f,
-  eval_str=True)` where a version's implementation is loaded, which imports the file with its
-  annotations as written;
+  kanso.nautilus.strategy import actions` kanso's `actions`. `inspect.signature(f,
+  eval_str=True)`, reached so, runs no string annotation, since the loader postpones them: it
+  evaluates the quoting and hands back the string;
 * a class read off an instance: `type(record)` of a period target's record, which a held
   helper builds — `_Stopped(…).record()` — is the `PeriodStop` model under no name the scan
   denies, and a class that subclasses it has its string annotations evaluated;
@@ -424,12 +423,11 @@ and the scan returned no problem for any until they were named here. Denied as i
 
 DENIED_LOADER: Final = frozenset({"__loader__", "__spec__"})
 """A module's loader, and the spec whose `loader` it is: a module a strategy imports carries
-both, and a file imported as a module, as a version's implementation is, holds its own as
-globals. The loader's `get_data` reads any path it is handed. Measured on Python 3.12.13 and
-3.13.12: `statistics.__loader__.get_data(path)` and `statistics.__spec__.loader.get_data(path)`,
-loaded as a card's child loads a strategy, and a bare `__loader__.get_data(path)` and
-`__spec__.loader.get_data(path)` in a file imported as a module, each read the file, and the scan
-returned no problem for any. Denied as identifiers."""
+both, and the module kanso makes of a strategy holds `None` under each. The loader's `get_data`
+reads any path it is handed. Measured on Python 3.12.13 and 3.13.12, loaded as a card's child
+loads a strategy: `statistics.__loader__.get_data(path)` and
+`statistics.__spec__.loader.get_data(path)` each read the file, and the scan returned no problem
+for either. Denied as identifiers."""
 
 DENIED_MODULE_SPELLINGS: Final = frozenset(
     {"_os", "_sys", "_socket", "_importlib", "_bootstrap", "_bootstrap_external", "bltns"}

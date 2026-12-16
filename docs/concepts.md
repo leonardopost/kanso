@@ -2433,8 +2433,8 @@ string; `__getstate__`, `__reduce__` and `__reduce_ex__`, which hand back an ins
 attributes all at once; `__builtins__`, and a builtin function's `__self__`, which is the
 builtins module and so `open`; `__traceback__` with the frame attributes, which walk up
 into the harness's own frames; and a module's `__loader__` and `__spec__`, whose loader's
-`get_data` reads any file by its path — off a module a strategy imports, or as the globals a
-version's implementation imports the file with. A denied module is refused under every other name a module in a
+`get_data` reads any file by its path, off any module a strategy imports. A denied module is
+refused under every other name a module in a
 strategy's reach holds it by, public or private — `statistics.random._os` is `os`,
 `collections._sys` is `sys`, `dataclasses.inspect.enum.bltns` is `builtins`, and `_socket`,
 `_importlib`, `_bootstrap` and `_bootstrap_external` are held the same way — as an attribute and
@@ -2608,9 +2608,9 @@ module-level function handed `Strategy` — reaches the engine's own `submit_ord
 allowed leaf holds passes on its path: `from typing import operator` is the `operator` module,
 `from dataclasses import inspect` the `inspect` module and `from nautilus_trader.model.data
 import pickle` the `pickle` module.
-Through those a string annotation is evaluated by what names nothing the gate denies:
-`inspect.signature(f, eval_str=True)` where a version's implementation is loaded, which
-imports the file with its annotations as written.
+`inspect.signature(f, eval_str=True)`, reached so, runs no string annotation: kanso loads a
+strategy with its annotations postponed, so what it evaluates is the quoting, and it hands back
+the string.
 On Python 3.14 a forward reference's `evaluate` evaluates its
 string as `_evaluate` does, and is not denied, because a modifier's author writes a hook of
 that name; a forward reference a generic holds, `typing.List["…"].__args__[0]`, reaches it

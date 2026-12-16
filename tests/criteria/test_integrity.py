@@ -1975,13 +1975,6 @@ UNDENIED_FIELD_NAMES = {
     ),
 }
 
-STAGED_INSPECT = (
-    "from dataclasses import inspect\n"
-    f"def probe(x: {REACH_OS!r}): pass\n"
-    "REACHED = inspect.signature(probe, eval_str=True).parameters['x'].annotation\n"
-)
-"""`inspect.signature` evaluating a string annotation, which a stage keeps as written."""
-
 
 @pytest.mark.parametrize(
     "body",
@@ -1998,14 +1991,18 @@ def test_a_string_run_by_what_the_scan_does_not_follow_reaches_os(body: str) -> 
     assert _module(body.encode(), "sleeve").REACHED is os.listdir
 
 
-def test_inspect_s_signature_evaluates_a_string_annotation_a_stage_keeps_as_written() -> None:
-    """A stage imports a file with its annotations as written, where a card's loader postpones
-    them; `inspect` reached through `dataclasses` evaluates the string there, naming nothing
-    denied, and reaches `os.listdir`."""
-    module = ModuleType("integrity_stage_probe")
-    exec(compile(STAGED_INSPECT, "<stage>", "exec", dont_inherit=True), module.__dict__)
+def test_inspect_s_signature_hands_back_a_string_annotation_and_runs_none() -> None:
+    """`inspect`, reached through `dataclasses`, evaluates an annotation under `eval_str`; the
+    loader postpones a strategy's, so what it evaluates is the quoting and the string comes
+    back, as it was written, run by nothing."""
+    from kanso.nautilus.backtest import _module
 
-    assert module.REACHED is os.listdir
+    source = (
+        "from dataclasses import inspect\n"
+        f"def probe(x: {REACH_OS!r}): pass\n"
+        "REACHED = inspect.signature(probe, eval_str=True).parameters['x'].annotation\n"
+    )
+    assert _module(source.encode(), "sleeve").REACHED == REACH_OS
 
 
 @pytest.mark.xfail(strict=True, reason=UNFOLLOWED)
@@ -2014,13 +2011,11 @@ def test_inspect_s_signature_evaluates_a_string_annotation_a_stage_keeps_as_writ
     [
         *UNDENIED_EVALUATION.values(),
         *UNDENIED_FIELD_NAMES.values(),
-        STAGED_INSPECT,
         f"import typing\nREACHED = typing.List[{REACH_OS!r}].__args__[0].evaluate()\n",
     ],
     ids=[
         *UNDENIED_EVALUATION.keys(),
         *UNDENIED_FIELD_NAMES.keys(),
-        "inspect's signature through dataclasses, on a stage",
         "a forward reference's evaluate on Python 3.14",
     ],
 )
@@ -2139,25 +2134,14 @@ def test_each_route_the_trading_set_closed_reaches_what_it_is_refused_for(
     assert any(refused in problem for problem in problems), problems
 
 
-@pytest.mark.parametrize("read", ["__loader__.get_data(READ)", "__spec__.loader.get_data(READ)"])
-def test_a_stage_s_own_loader_reads_a_file_and_is_refused(read: str, tmp_path: Path) -> None:
-    """A stage imports the file as a module, which holds its own loader and spec as globals:
-    measured imported that way, either reads a file by its path, and the scan refuses both as
-    names."""
-    from importlib.util import module_from_spec, spec_from_file_location
+@pytest.mark.parametrize("name", ["__loader__", "__spec__"])
+def test_a_strategy_s_own_loader_is_none_and_is_refused(name: str) -> None:
+    """The module kanso makes of a strategy is imported by nothing, so it holds neither a loader
+    nor a spec to read a file with, and the scan refuses both names all the same."""
+    from kanso.nautilus.backtest import _module
 
-    target = tmp_path / "read.txt"
-    target.write_text("first\nsecond\n")
-    source = f"READ = {str(target)!r}\nREACHED = {read}\n"
-    staged = tmp_path / "staged_probe.py"
-    staged.write_text(source)
-    spec = spec_from_file_location("staged_probe", staged)
-    assert spec is not None and spec.loader is not None
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    assert module.REACHED == b"first\nsecond\n"
-    name = read.partition(".")[0]
+    source = f"REACHED = {name}\n"
+    assert _module(source.encode(), "sleeve").REACHED is None
     problems = scan(source)
     assert any(f"'{name}' is a denied identifier, used as a name" in p for p in problems), problems
 
