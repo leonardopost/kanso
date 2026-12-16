@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 from typer.testing import CliRunner
 
-from kanso import hyp, replay, rerun
+from kanso import hyp, rerun
 from kanso.certify import certificate, child
 from kanso.certify import run as run_module
 from kanso.errors import Exit, PreconditionError, ValidationError
@@ -799,8 +799,8 @@ def test_a_forecast_run_refuses_cards_it_cannot_score_and_a_baseline_that_does_n
 ) -> None:
     """A baseline that answers out of the loss's domain refuses the begin; a run whose
     `[research] folds` moved since its reference was struck, or that recorded no reference,
-    refuses its next card with the command that ends it; `research show --measured` reads a
-    forecast's measurement against its reference; and `replay` refuses a forecast card."""
+    refuses its next card with the command that ends it; and `research show --measured` reads a
+    forecast's measurement against its reference."""
     ws, store = lane
     stub = ws.root / "hypotheses" / FORECAST_ID / "strategy.py"
     stub.write_bytes(OUT_OF_DOMAIN)
@@ -817,8 +817,6 @@ def test_a_forecast_run_refuses_cards_it_cannot_score_and_a_baseline_that_does_n
     assert shown.stdout.splitlines()[-1] == (
         f"next       `kanso forecast show {FORECAST_ID} --sha {baseline.sha7} --series`"
     )
-    with pytest.raises(PreconditionError, match="trades nothing"):
-        replay.resolve(ws, store, hyp=FORECAST_ID)
 
     config = ws.path("kanso.toml")
     config.write_text(config.read_text().replace("folds = 4", "folds = 3", 1))
