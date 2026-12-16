@@ -29,6 +29,7 @@ from typing import Annotated, Final
 
 import typer
 
+from kanso.cli.commands import declares
 from kanso.cli.context import STATE_DB, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field
 from kanso.criteria import criteria_version
@@ -46,6 +47,7 @@ MB: Final = 1_000_000
 
 
 @app.command("prune")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def prune_command(
     ctx: typer.Context,
     dry_run: Annotated[
