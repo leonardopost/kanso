@@ -31,12 +31,19 @@ covers the builtins that open files, evaluate strings or reach attributes by nam
 modules that reach the filesystem, the process or the network; the introspection dunders
 that walk from any object to any other — to an attribute by a name held in a string, to an
 instance's attributes all at once, to the builtins module — and the frame attributes that
-walk up into the harness's own frames; the Rust bridge names; numpy's file functions; and
-the component clock with its timer API, since a strategy reads data time and wall-clock
+walk up into the harness's own frames; the Rust bridge names; numpy's file functions; a
+module's loader and the spec that holds it, whose `get_data` reads any path (`DENIED_LOADER`);
+and the component clock with its timer API, since a strategy reads data time and wall-clock
 logic cannot agree on the two code paths. The builtins are refused as names only: `Bar.open` and
 the other OHLC attributes are ordinary data, and the ban is on the builtin, not the word.
 A denied attribute named in a string's format field is refused as well, since
-`"{0.cache}".format(self)` reads it by that name.
+`"{0.cache}".format(self)` reads it by that name. A denied module is refused under every
+other spelling a module in a strategy's reach holds it by, public or private —
+`statistics.random._os` is `os`, `collections._sys` is `sys`, `dataclasses.inspect.enum.bltns`
+is `builtins` — as an attribute and as a name a `from` import binds, and never as a name of the
+author's own spelt the same (`DENIED_MODULE_SPELLINGS`). A test walks every module a strategy
+reaches by attribute from its allowed leaves, through the standard library and kanso's runtime
+dependencies, and fails on a spelling the set does not hold.
 
 **What runs a string as code is refused.** The scan reads a string for its format fields
 alone, so a string annotation — `def f(x: "…")`, or one a generic is subscripted with,
@@ -44,8 +51,11 @@ alone, so a string annotation — `def f(x: "…")`, or one a generic is subscri
 handed to what would run it; what is refused is what runs it. What evaluates a string
 annotation (`DENIED_EVALUATION`): `typing`'s `get_type_hints`, `_eval_type` and, on Python
 3.14, `evaluate_forward_ref`; `ForwardRef` with a forward reference's `_evaluate`, and its
-`__forward_code__`, the string compiled, which a function built on it runs; and
-`get_annotations`, which `inspect` and `annotationlib` evaluate a string with. Each evaluates
+`__forward_code__`, the string compiled, which a function built on it runs;
+`get_annotations`, which `inspect` and `annotationlib` evaluate a string with; and `functools`'
+`singledispatch`, whose `register` evaluates the annotation of the function it is handed, under
+each name a module in reach holds it by (`singledispatchmethod`, `pkgutil`'s `simplegeneric`),
+so that `from dataclasses import functools` and `typing.functools` reach none. Each evaluates
 in globals whose builtins reach `os`. A string annotation alone, which nothing the scan admits
 evaluates, passes. Every annotation of a file a card loads is such a string, since the
 loader compiles it under the postponed annotations of the module that loads it, and an engine
@@ -179,9 +189,7 @@ what the rules above refuse when it is spelt directly:
   nautilus_trader.model.data import pickle` the `pickle` module, and `from
   kanso.nautilus.strategy import actions` kanso's `actions`; and through those a string
   annotation is evaluated by what holds no denied name — `inspect.signature(f,
-  eval_str=True)` on a stage, which imports the file with its annotations as written, and the
-  `register` of a `functools.singledispatch` that `typing.functools` reaches, which evaluates
-  the annotation of the function it is handed;
+  eval_str=True)` on a stage, which imports the file with its annotations as written;
 * a class read off an instance: `type(record)` of a period target's record, which a held
   helper builds — `_Stopped(…).record()` — is the `PeriodStop` model under no name the scan
   denies, and a class that subclasses it has its string annotations evaluated;
@@ -256,7 +264,7 @@ the path of an allowed leaf, is refused as `import functools` is — every other
 under which what it reaches holds a module it must not reach (`DENIED_FORECAST_HELD`), numpy's
 packages that hold files, processes, frames or the clock (`DENIED_FORECAST_NUMPY`: its tests and
 test helpers, `f2py`, `ctypeslib`, `core` and `npyio`), what reads or writes a file past
-`DENIED_NUMPY_FILE` (`DENIED_FORECAST_FILE`, a module's `__loader__` and `__spec__` among them),
+`DENIED_NUMPY_FILE` and `DENIED_LOADER` (`DENIED_FORECAST_FILE`),
 and the wall clock read off a `datetime` (`DENIED_FORECAST_CLOCK`). A test walks every module
 attribute a forecaster can read from its allowed leaves and every submodule of theirs it may
 import, and fails on a public spelling of a module of `FORECAST_UNREACHABLE` that the set does not
@@ -397,8 +405,52 @@ strategy on Python 3.12.13 and 3.13.12, and with the standard library alone on 3
 dunder. Denied as attributes, the only way to reach one."""
 DENIED_BRIDGE: Final = frozenset({"nautilus_pyo3", "capsule_to_list"})
 DENIED_NUMPY_FILE: Final = frozenset(
-    {"load", "save", "savez", "fromfile", "tofile", "loadtxt", "genfromtxt", "savetxt", "memmap"}
+    {
+        "load",
+        "save",
+        "savez",
+        "savez_compressed",
+        "fromfile",
+        "fromregex",
+        "tofile",
+        "dump",
+        "loadtxt",
+        "genfromtxt",
+        "savetxt",
+        "memmap",
+    }
 )
+"""numpy's functions and an array's methods that read or write a file by its path. Measured on
+numpy 2.5.2, loaded as a card's child loads a strategy on Python 3.12.13 and 3.13.12:
+`numpy.savez_compressed` and an array's `dump` each wrote a file and `numpy.fromregex` read one,
+and the scan returned no problem for any until they were named here. Denied as identifiers."""
+
+DENIED_LOADER: Final = frozenset({"__loader__", "__spec__"})
+"""A module's loader, and the spec whose `loader` it is: a module a strategy imports carries
+both, and a module a stage imports holds its own as globals. The loader's `get_data` reads any
+path it is handed. Measured on Python 3.12.13 and 3.13.12: `statistics.__loader__.get_data(path)`
+and `statistics.__spec__.loader.get_data(path)`, loaded as a card's child loads a strategy, and
+a bare `__loader__.get_data(path)` and `__spec__.loader.get_data(path)` in a file imported as a
+stage imports one, each read the file, and the scan returned no problem for any. Denied as
+identifiers."""
+
+DENIED_MODULE_SPELLINGS: Final = frozenset(
+    {"_os", "_sys", "_socket", "_importlib", "_bootstrap", "_bootstrap_external", "bltns"}
+)
+"""Every other spelling under which a module in a strategy's reach holds a module of
+`DENIED_MODULES`, or one under it: `random`, `tempfile`, `threading`, `argparse` and `pyarrow`
+hold `os` as `_os`; `collections`, `pprint`, `tempfile`, `threading`, `argparse` and `pyarrow`
+hold `sys` as `_sys`; `ssl` holds `socket` as `_socket`; `pyarrow` holds `importlib` as
+`_importlib`; `zipimport` holds
+`importlib._bootstrap` and `importlib._bootstrap_external` under their last names; and `enum`
+holds `builtins` as `bltns`. Measured by walking every module a strategy reaches by attribute from
+its allowed leaves and every submodule of theirs it may import, through the standard library and
+kanso's runtime dependencies, on Python 3.12.13 and 3.13.12 with numpy 2.5.2 and nautilus_trader
+1.231.0; loaded as a card's child loads a strategy, `statistics.random._os` was `os`,
+`collections._sys` was `sys` and `dataclasses.inspect.enum.bltns.__import__("os")` reached `os`,
+and the scan returned no problem for any. `tests/criteria/test_integrity.py` walks the installed
+modules again and fails on a spelling this set does not hold. Denied as attributes and as names
+a `from` import binds (`DENIED_HELD`)."""
 DENIED_NUMPY_EXEC: Final = frozenset({"runstring", "measure"})
 """`numpy.testing`'s two functions that run a string as code: `runstring` executes it in the
 mapping it is handed and `measure` in the globals of the frame that calls it. Measured on numpy
@@ -415,19 +467,28 @@ DENIED_EVALUATION: Final = frozenset(
         "__forward_code__",
         "evaluate_forward_ref",
         "get_annotations",
+        "singledispatch",
+        "singledispatchmethod",
+        "simplegeneric",
     }
 )
 """What evaluates a string annotation as code: `typing.get_type_hints` and `typing._eval_type`;
 a forward reference — `typing.ForwardRef`, which `typing` also builds from every string a
 generic is subscripted with (`List["…"]`) — through its `_evaluate`, and its
 `__forward_code__`, the string compiled, which a function built on it runs; on Python 3.14
-`typing.evaluate_forward_ref`; and `get_annotations`, which `inspect` and `annotationlib`
-evaluate a string with under `eval_str`. Each evaluates in the globals of the module the
-annotation was written in, or in an empty mapping, where the builtins reach `__import__`.
-Measured loaded as a card's child loads a strategy on Python 3.12.13, and with the standard
-library alone, executed into a fresh module, on 3.13.12 and 3.14.6: each reached `os.listdir`
-(`evaluate_forward_ref` on 3.14 alone, where it exists), and the scan returned no problem for
-any. Denied as attributes and as names imported (`DENIED_HELD`)."""
+`typing.evaluate_forward_ref`; `get_annotations`, which `inspect` and `annotationlib`
+evaluate a string with under `eval_str`; and `functools.singledispatch`, whose `register`
+evaluates the annotation of the function it is handed, under every name a module in a
+strategy's reach holds it by — itself, `singledispatchmethod`, which builds one, and `pkgutil`'s
+`simplegeneric` — which `tests/criteria/test_integrity.py` walks the installed modules for.
+Each evaluates in the globals of the module the annotation was written in, or in an empty
+mapping, where the builtins reach `__import__`. Measured loaded as a card's child loads a
+strategy on Python 3.12.13, and with the standard library alone, executed into a fresh module,
+on 3.13.12 and 3.14.6: each reached `os.listdir` (`evaluate_forward_ref` on 3.14 alone, where it
+exists), and the scan returned no problem for any; the `register` of a `singledispatch` read off
+`dataclasses.functools` — Python 3.12's `from dataclasses import functools` — and off
+`typing.functools`, loaded as a card's child loads a strategy on 3.12.13 and 3.13.12, reached it
+too. Denied as attributes and as names imported (`DENIED_HELD`)."""
 
 DENIED_DATACLASS_EXEC: Final = frozenset(
     {
@@ -729,9 +790,20 @@ WHY_NUMPY_EXEC: Final = (
 )
 
 WHY_EVALUATION: Final = (
-    "it evaluates a string as code — a string annotation, or any string a forward reference is "
-    "built from — in globals whose builtins reach os; write an annotation as an expression, "
-    "read the type you mean where you wrote it, and give a name of your own another spelling"
+    "it evaluates a string as code — a string annotation, any string a forward reference is "
+    "built from, or the annotation of a function a single dispatch registers — in globals whose "
+    "builtins reach os; write an annotation as an expression, read the type you mean where you "
+    "wrote it, and give a name of your own another spelling"
+)
+
+WHY_LOADER: Final = (
+    "it is a module's loader, or the spec that holds it, whose get_data reads any file by its "
+    "path; a strategy reads the data the harness hands it"
+)
+
+WHY_MODULE_SPELLINGS: Final = (
+    "it is os, sys, socket, importlib or builtins under another name, which a module a strategy "
+    "may import holds for its own use; compute with what the allow-list imports"
 )
 
 WHY_MODELS: Final = (
@@ -808,22 +880,34 @@ WHY: Final = {
     **dict.fromkeys(DENIED_DATACLASS_EXEC, WHY_DATACLASS_EXEC),
     **dict.fromkeys(DENIED_ANNOTATIONS, WHY_ANNOTATIONS),
     **dict.fromkeys(DENIED_CODE, WHY_CODE),
+    **dict.fromkeys(DENIED_LOADER, WHY_LOADER),
+    **dict.fromkeys(DENIED_MODULE_SPELLINGS, WHY_MODULE_SPELLINGS),
 }
 """Why each denial that carries a reason exists, said in the refusal so a proposer can act on it."""
 
 DENIED_IDENTIFIERS: Final = (
-    DENIED_MODULES | DENIED_DUNDERS | DENIED_BRIDGE | DENIED_NUMPY_FILE | DENIED_ANNOTATIONS
+    DENIED_MODULES
+    | DENIED_DUNDERS
+    | DENIED_BRIDGE
+    | DENIED_NUMPY_FILE
+    | DENIED_LOADER
+    | DENIED_ANNOTATIONS
 )
 """Refused as a name, an attribute or an import alias alike."""
 
 DENIED_HELD: Final = (
-    DENIED_NUMPY_EXEC | DENIED_EVALUATION | DENIED_FACTORIES | DENIED_MODELS | DENIED_DATACLASS_EXEC
+    DENIED_NUMPY_EXEC
+    | DENIED_EVALUATION
+    | DENIED_FACTORIES
+    | DENIED_MODELS
+    | DENIED_DATACLASS_EXEC
+    | DENIED_MODULE_SPELLINGS
 )
-"""What a module a strategy may import holds that runs a string as code: refused as an
-attribute and as a name a `from` import binds, and nowhere else. None is a builtin, so each
-reaches a strategy only off the module or the object that holds it, or imported from one; a
-name, a parameter, a `def` or an import alias of the author's own spelt the same — `measure =
-np.mean(closes)` — is the author's, and passes."""
+"""What a module a strategy may import holds that runs a string as code, or that is a module it
+may not import under another spelling: refused as an attribute and as a name a `from` import
+binds, and nowhere else. None is a builtin, so each reaches a strategy only off the module or the
+object that holds it, or imported from one; a name, a parameter, a `def` or an import alias of
+the author's own spelt the same — `measure = np.mean(closes)` — is the author's, and passes."""
 
 DENIED_ATTRIBUTES: Final = (
     DENIED_IDENTIFIERS
@@ -919,27 +1003,16 @@ read one (`linecache.getlines`), read the clock (`numpy.testing.jiffies`), and w
 `string.Formatter().get_field`), each with no problem from the scan."""
 
 DENIED_FORECAST_FILE: Final = frozenset(
-    {
-        "savez_compressed",
-        "fromregex",
-        "dump",
-        "open_memmap",
-        "read_array",
-        "write_array",
-        "fromtextfile",
-        "openfile",
-        "__loader__",
-        "__spec__",
-    }
+    {"open_memmap", "read_array", "write_array", "fromtextfile", "openfile"}
 )
-"""What reads or writes a file in a forecaster's reach that `DENIED_NUMPY_FILE` does not name:
-`numpy.savez_compressed` and an array's `dump` write one and `numpy.fromregex` reads one;
-`numpy.lib.format`'s `open_memmap` maps one, its `read_array` unpickles what it reads off
-anything with a `read` and its `write_array` writes to one; `numpy.ma.mrecords`' `fromtextfile`
-and `openfile` open one; and a module's `__loader__`, which is its `__spec__`'s `loader`, reads
-any path with its `get_data`. Measured loaded as the child loads a forecaster, on numpy 2.5.2:
-`savez_compressed` and `dump` each wrote a file, `fromregex` read one and
-`numpy.__loader__.get_data` read one, with no problem from the scan."""
+"""What reads or writes a file in a forecaster's reach that neither `DENIED_NUMPY_FILE` nor
+`DENIED_LOADER` names: `numpy.lib.format`'s `open_memmap` maps one, its `read_array` unpickles
+what it reads off anything with a `read` and its `write_array` writes to one; and
+`numpy.ma.mrecords`' `fromtextfile` and `openfile` open one. Measured loaded as the child loads a
+forecaster, on numpy 2.5.2: `read_array` unpickled `os.listdir` off a reader of the author's,
+with no problem from the scan. `numpy.savez_compressed`, an array's `dump`, `numpy.fromregex` and
+`numpy.__loader__.get_data`, measured the same way, are in those two families, which a strategy
+is refused as well."""
 
 DENIED_FORECAST_CLOCK: Final = frozenset({"now", "utcnow"})
 """The wall clock read off a `datetime`, which numpy hands back from a `datetime64`'s `item()`:
@@ -1097,6 +1170,7 @@ FORECAST_RULES: Final = Rules(
     attributes=DENIED_FORECAST,
     held=DENIED_FORECAST,
     why={
+        **dict.fromkeys(DENIED_NUMPY_FILE | DENIED_LOADER, WHY_FORECAST_FILE),
         **dict.fromkeys(DENIED_EVALUATION, WHY_EVALUATION),
         **dict.fromkeys(DENIED_DATACLASS_EXEC, WHY_DATACLASS_EXEC),
         **dict.fromkeys(DENIED_ANNOTATIONS, WHY_ANNOTATIONS),

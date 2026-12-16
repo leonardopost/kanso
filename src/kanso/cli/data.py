@@ -28,6 +28,7 @@ from typing import Annotated, Any
 
 import typer
 
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.data import commands
@@ -63,6 +64,7 @@ def as_date(text: str | None, option: str) -> date | None:
 
 
 @app.command("load")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def load_command(
     ctx: typer.Context,
     loader: LoaderOption,
@@ -88,18 +90,21 @@ def load_command(
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def show_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """List the datasets, the spans they served, the days answered empty and the gaps."""
     emit(as_json or global_json(ctx), lambda: _show(open_workspace(ctx)))
 
 
 @app.command("snapshot")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def snapshot_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """Freeze what the workspace holds into a snapshot a run can be pinned to."""
     emit(as_json or global_json(ctx), lambda: _snapshot(open_workspace(ctx)))
 
 
 @app.command("backfill")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def backfill_command(
     ctx: typer.Context,
     loader: LoaderOption,
@@ -123,6 +128,7 @@ def backfill_command(
 
 
 @app.command("sync")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def sync_command(
     ctx: typer.Context,
     loader: Annotated[
@@ -142,6 +148,7 @@ def sync_command(
 
 
 @app.command("adapters")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=False)
 def adapters_command(
     ctx: typer.Context,
     check: Annotated[
@@ -154,6 +161,7 @@ def adapters_command(
 
 
 @instruments_app.command("resolve")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def instruments_resolve(
     ctx: typer.Context,
     ids: Annotated[
@@ -175,6 +183,7 @@ def instruments_resolve(
 
 
 @instruments_app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=False)
 def instruments_show(
     ctx: typer.Context,
     instrument: Annotated[
