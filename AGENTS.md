@@ -236,7 +236,10 @@ the fixtures.
 ## Conventions
 
 - Every CLI command takes `--json` and prints exactly one object under it, exits with the
-  codes `docs/cli.md` lists, and has at least one integration test.
+  codes `docs/cli.md` lists, and has at least one integration test. It states those codes
+  beside its definition with `kanso.cli.commands.declares`, with whether it can call a model,
+  write the workspace or read the state store; `kanso commands` lists them, and
+  `tests/cli/test_commands.py` holds them to `docs/cli.md`'s table.
 - Every schema is a pydantic v2 model in `schemas/` with one property test.
 - Docstrings state the contract a module implements in words, and record the
   NautilusTrader facts it relies on with the engine version. They never point at a document
