@@ -18,6 +18,18 @@ declare ranges, never by a default this package ships. kanso holds no numeric op
 research at all. What it holds instead is a list of things it will not do, and most of this
 page is that list.
 
+**Discovering kanso's facilities.** An agent learns what this build offers from the build,
+never from a page that can fall behind it. `kanso commands --json` lists every command, read
+off the command-line application as it parses, so a command is listed the moment it exists:
+its arguments and options with their types and help, the exit codes it can end with, and
+whether it can call a model, write the workspace or read the state store. `kanso criteria
+list --json`, `kanso screen measures --json` and `kanso construct list --json` list the three
+catalogues an agent decides from — the objectives and gates a classification and a plan are
+drawn from, the measures a screen may take, the constructs a hypothesis may be — each with the
+capabilities and ranges its files declare. They list what the catalogues declare, never what a
+run found: none of them reads a certificate, a run or a catalog, so none can show
+certification-window evidence (`docs/cli.md`, *Discovering what this build can do*).
+
 `docs/constructs.md` is the catalogue of what a hypothesis may be, `docs/workspace.md` the
 files, `docs/cli.md` every command and exit code, `docs/extensions.md` how to add to any of
 it.
@@ -2419,8 +2431,22 @@ introspection that would reach one by another route are denied with it: `__getat
 which `object` and every instance carry and which reads an attribute by a name held in a
 string; `__getstate__`, `__reduce__` and `__reduce_ex__`, which hand back an instance's
 attributes all at once; `__builtins__`, and a builtin function's `__self__`, which is the
-builtins module and so `open`; and `__traceback__` with the frame attributes, which walk up
-into the harness's own frames. A denied attribute named in a format field —
+builtins module and so `open`; `__traceback__` with the frame attributes, which walk up
+into the harness's own frames; and a module's `__loader__` and `__spec__`, whose loader's
+`get_data` reads any file by its path — off a module a strategy imports, or as the globals a
+version's implementation imports the file with. A denied module is refused under every other name a module in a
+strategy's reach holds it by, public or private — `statistics.random._os` is `os`,
+`collections._sys` is `sys`, `dataclasses.inspect.enum.bltns` is `builtins`, and `_socket`,
+`_importlib`, `_bootstrap` and `_bootstrap_external` are held the same way — as an attribute and
+as a name a `from` import binds, and never as a name of your own spelt the same; a test walks
+every module a strategy reaches by attribute, through the standard library and kanso's runtime
+dependencies, and fails on a spelling the gate does not refuse. numpy's
+functions that read or write a file by its path are denied as names and attributes:
+`load`, `save`, `savez`, `savez_compressed`, `fromfile`, `fromregex`, `loadtxt`, `genfromtxt`,
+`savetxt` and `memmap`, and an array's `tofile` and `dump`. Measured on Python 3.12 and 3.13,
+each of `statistics.random._os`, `collections._sys`, `statistics.__loader__.get_data`,
+`numpy.savez_compressed`, `numpy.fromregex` and an array's `dump` reached `os`, `sys` or a file,
+and the gate returned no problem for it. A denied attribute named in a format field —
 `"{0.cache}".format(self)` — is refused as the attribute is, and so is one named as the
 keyword of a class pattern, `case object(__class__=c)`, which reads it as `.__class__`
 does.
@@ -2431,11 +2457,16 @@ in it, so a string annotation — `def f(x: "…")`, or a string a generic is su
 handed to what would run it; what the gate denies is what runs it. What evaluates a string
 annotation: `typing`'s `get_type_hints` and `_eval_type`; `ForwardRef`, with a forward
 reference's `_evaluate` and its `__forward_code__`, the string compiled, which a function built
-on it runs; `evaluate_forward_ref`, which `typing` has from Python 3.14; and `get_annotations`,
-which `inspect` and `annotationlib` evaluate a string with. Each evaluates in globals whose
-builtins reach `__import__`, and so `os`: measured on Python 3.12, 3.13 and 3.14, a strategy
-whose string annotation `get_type_hints` read reached `os.listdir`, and the gate returned no
-problem for it. A string annotation alone, which nothing the gate admits evaluates, passes.
+on it runs; `evaluate_forward_ref`, which `typing` has from Python 3.14; `get_annotations`,
+which `inspect` and `annotationlib` evaluate a string with; and `functools.singledispatch`,
+whose `register` evaluates the annotation of the function it is handed, under every name a
+module in reach holds it by — `singledispatchmethod`, which builds one, and `pkgutil`'s
+`simplegeneric` — so that `typing.functools`, and on Python 3.12 `from dataclasses import
+functools`, reach none. Each evaluates in globals whose builtins reach `__import__`, and so
+`os`: measured on Python 3.12, 3.13 and 3.14, a strategy whose string annotation
+`get_type_hints` read reached `os.listdir`, and on 3.12 and 3.13 one a `singledispatch` read off
+`typing.functools` registered did, and the gate returned no problem for either. A string
+annotation alone, which nothing the gate admits evaluates, passes.
 
 What a module a strategy may import holds that runs a string is denied as an attribute and as a
 name a `from` import binds — the only ways it reaches a strategy, since none is a builtin — and
@@ -2578,8 +2609,8 @@ allowed leaf holds passes on its path: `from typing import operator` is the `ope
 `from dataclasses import inspect` the `inspect` module and `from nautilus_trader.model.data
 import pickle` the `pickle` module.
 Through those a string annotation is evaluated by what names nothing the gate denies:
-`inspect.signature(f, eval_str=True)`, which imports the file with its annotations
-as written, and the `register` of a `functools.singledispatch` reached as `typing.functools`.
+`inspect.signature(f, eval_str=True)` where a version's implementation is loaded, which
+imports the file with its annotations as written.
 On Python 3.14 a forward reference's `evaluate` evaluates its
 string as `_evaluate` does, and is not denied, because a modifier's author writes a hook of
 that name; a forward reference a generic holds, `typing.List["…"].__args__[0]`, reaches it
@@ -2603,7 +2634,7 @@ numpy holds as `numpy.lib._datasource._open`. And numpy, allowed whole, opens a 
 with `numpy.lib.npyio.DataSource`, maps a file with `numpy.lib.format.open_memmap` and loads a
 shared library with `numpy.ctypeslib.load_library`, past the file functions the gate names,
 and `numpy.f2py.crackfortran` evaluates a string it is handed.
-numpy also opens a path with `numpy.fromregex`, `numpy.lib._datasource.open` and
+numpy also opens a path with `numpy.lib._datasource.open` and
 `numpy.ma.mrecords.fromtextfile`, starts a process with `numpy.f2py.run_main` and
 `numpy.test()`, and runs f2py's command line when `numpy.f2py.__main__` is imported, which in a
 card's child process ends the card as a `crash`. Each reaches what the gate refuses when it is

@@ -40,6 +40,7 @@ from kanso.certify.plan import plan as make_plan
 from kanso.certify.plan import plan_file, power_of
 from kanso.certify.run import certify
 from kanso.certify.run import show as newest
+from kanso.cli.commands import declares
 from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent, stopped, verdict
 from kanso.hyp import Registration
@@ -72,6 +73,7 @@ NEXT: dict[str, str] = {
 
 
 @app.command("plan")
+@declares(exits=(0, 1, 2, 3), calls_model=True, writes_workspace=True, reads_store=True)
 def plan_command(
     ctx: typer.Context,
     hyp_id: IdArgument,
@@ -85,6 +87,7 @@ def plan_command(
 
 
 @app.command("run")
+@declares(exits=(0, 1, 2, 3), calls_model=True, writes_workspace=True, reads_store=True)
 def run_command(
     ctx: typer.Context,
     hyp_id: IdArgument,
@@ -98,6 +101,7 @@ def run_command(
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def show_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False) -> None:
     """Print this hypothesis's newest certificate: the verdict, then the gates."""
     emit(as_json or global_json(ctx), lambda: _show(open_workspace(ctx), hyp_id))

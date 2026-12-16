@@ -19,6 +19,7 @@ from typing import Annotated, Any, cast
 
 import typer
 
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent, verdict
 from kanso.errors import PreconditionError
@@ -40,12 +41,14 @@ MARK, GATE = 6, 26
 
 
 @app.command("card")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def card_command(ctx: typer.Context, book_id: IdArgument, as_json: JsonOption = False) -> None:
     """Strike, judge and record one card of a book from its members' research bests."""
     emit(as_json or global_json(ctx), lambda: _card(open_workspace(ctx), book_id))
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def show_command(ctx: typer.Context, book_id: IdArgument, as_json: JsonOption = False) -> None:
     """Print the composition of the book's best card: its members' bytes and weights."""
     emit(as_json or global_json(ctx), lambda: _show(open_workspace(ctx), book_id))
