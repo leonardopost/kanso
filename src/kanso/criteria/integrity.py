@@ -121,12 +121,12 @@ no view.
 
 **The bus and the events are the engine's**, sized or not, with `depth` or without. On the
 message bus, under both the names the engine gives it (`msgbus`, `_msgbus`), a strategy can
-send the execution engine a command — an order, a modify — or a fill, past its own methods
-and a book's check, and take a book's handler off; its data engine topics carry every change
-of a book as well. `apply` hands an order or a position an event as if the engine had applied
-it, and an order moved that way at the venue sends no modify; which receiver is an order the
-scan cannot tell, so the word is denied on any. What these routes do is measured where the
-sets are declared (`DENIED_BUS`, `DENIED_EVENTS`).
+send the execution engine a command — an order, a modify — or a fill, past its own methods;
+its data engine topics carry every change of an order book as well. `apply` hands an order or
+a position an event as if the engine had applied it, and an order moved that way at the venue
+sends no modify; which receiver is an order the scan cannot tell, so the word is denied on
+any. What these routes do is measured where the sets are declared (`DENIED_BUS`,
+`DENIED_EVENTS`).
 
 **The base's names** belong to the base. A top-level class of the file whose instances are a
 `KansoStrategy` or a `KansoModifier` — it names one among its bases as itself, through an
@@ -692,12 +692,10 @@ would otherwise have to strike itself; a strategy reads whether it is stopped th
 
 DENIED_BUS: Final = frozenset({"msgbus", "_msgbus"})
 """The engine's message bus, under both the names every `Strategy` and `Actor` holds it by
-(nautilus_trader 1.231.0). Measured through the backtest runner in a book at no latency and
-at 20 ms, and alone at no latency: a `SubmitOrder` or a `ModifyOrder` sent on it to
-`ExecEngine.execute` or `RiskEngine.execute` reached the venue past the strategy's own
-methods, and a book did not refuse it; an `OrderFilled` sent to `ExecEngine.process` was
-recorded as a fill at a price no venue printed; and unsubscribing the bus's `events.order.*`
-handlers took the book's check away. Its data engine topics carry every change of a book as
+(nautilus_trader 1.231.0). Measured through the backtest runner: a `SubmitOrder` or a
+`ModifyOrder` sent on it to `ExecEngine.execute` or `RiskEngine.execute` reached the venue past
+the strategy's own methods, and an `OrderFilled` sent to `ExecEngine.process` was recorded as a
+fill at a price no venue printed. Its data engine topics carry every change of an order book as
 well."""
 
 DENIED_EVENTS: Final = frozenset({"apply"})
@@ -758,7 +756,7 @@ WHY_DECODING: Final = (
 
 WHY_BUS: Final = (
     "it is the engine's message bus, which hands the execution engine a command or a fill "
-    "past the strategy's own methods and a book's check; place orders through "
+    "past the strategy's own methods; place orders through "
     "submit_entry(instrument_id, side) and submit_exit(instrument_id), and read data in the "
     "on_* handlers"
 )
@@ -1262,7 +1260,7 @@ calls one on the instance or on `super()` is a send (`sends`)."""
 
 WHY_SEND: Final = (
     "it is the harness's own send, which hands the engine whatever it is given as an order "
-    "kanso sized, past the limits, the room and a book's check; call "
+    "kanso sized, past the limits and the room; call "
     "submit_entry(instrument_id, side) or submit_exit(instrument_id), and give a name of "
     "your own another spelling"
 )

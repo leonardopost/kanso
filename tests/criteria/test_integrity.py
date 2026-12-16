@@ -1775,7 +1775,7 @@ def test_the_methods_the_harness_overrides_are_read_from_the_installed_class() -
 )
 def test_a_method_the_harness_overrides_reached_past_it_is_refused(source: str) -> None:
     """Read off anything but the instance or `super()`, `submit_order` can be the engine's
-    own, which records no intent, sizes nothing and, in a book, is past the book's check."""
+    own, which records no intent and sizes nothing."""
     (problem,) = scan(source)
 
     assert re.match(r"line \d+: '\w+' is read off '.+', where it can be the engine's own", problem)
@@ -1796,8 +1796,8 @@ def test_a_method_the_harness_overrides_is_read_off_the_instance_or_super() -> N
 def test_every_name_the_engine_gives_the_bus_is_refused_to_every_strategy() -> None:
     """Read off the engine rather than off the set, so a name it adds is refused the day it
     is added: on the bus a strategy hands the execution engine a command or a fill past its
-    own methods and a book's check, whatever its hypothesis declares. Measured on
-    nautilus_trader 1.231.0: `msgbus` and `_msgbus`, on `Strategy` and `Actor` alike."""
+    own methods, whatever its hypothesis declares. Measured on nautilus_trader 1.231.0:
+    `msgbus` and `_msgbus`, on `Strategy` and `Actor` alike."""
     from nautilus_trader.common.actor import Actor
 
     routes = {name for cls in (Strategy, Actor) for name in dir(cls) if "msgbus" in name}
@@ -1874,7 +1874,7 @@ ROUTE_HEAD = (
         "a submit to the risk engine",
         "a modify on the bus",
         "a submit in another strategy's name",
-        "the book's handler unsubscribed",
+        "an engine handler unsubscribed",
         "a fill of the strategy's own making",
         "an event applied to kanso's own exit",
     ],
