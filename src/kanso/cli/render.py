@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from math import isfinite
 
 import click
 import typer
@@ -69,6 +70,22 @@ def field(label: str, value: object) -> str:
 def indent(text: str, width: int = LABEL) -> str:
     """A continuation line, aligned under the value column."""
     return f"{'':<{width}}{text}"
+
+
+def finite(value: object) -> object:
+    """`value` with every number JSON cannot hold made `null`.
+
+    JSON has no infinity, and `json.dumps` writes one as `Infinity`, which a strict parser
+    refuses. A catalogue states an unbounded end of a range as `.inf`, so a listing states it
+    as no bound at all, the way the planner's prompt does (`kanso.criteria.resolved_ranges`).
+    """
+    if isinstance(value, float) and not isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: finite(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [finite(item) for item in value]
+    return value
 
 
 def verdict(gate: GateResult | EvaluatedGate, mark: int, name: int) -> str:

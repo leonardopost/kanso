@@ -29,6 +29,7 @@ from typing import Annotated, Any
 import numpy as np
 import typer
 
+from kanso.cli.commands import declares
 from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.criteria.run import ForecastRun
@@ -46,12 +47,14 @@ app = typer.Typer(
 
 
 @app.command("baseline")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def baseline_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False) -> None:
     """Strike the strongest naive on the research window and print it, per horizon."""
     emit(as_json or global_json(ctx), lambda: _baseline(open_workspace(ctx), hyp_id))
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def show_command(
     ctx: typer.Context,
     hyp_id: IdArgument,
