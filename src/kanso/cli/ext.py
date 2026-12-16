@@ -35,6 +35,7 @@ import typer
 
 from kanso import ext
 from kanso.classify.construct import Catalogue, catalogue
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace
 from kanso.cli.render import Report, emit, field, indent
 from kanso.data.loader import loaders
@@ -110,6 +111,7 @@ class Provision:
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=False)
 def show_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """List the extensions, what each declares, and which registry took each id."""
     emit(as_json or global_json(ctx), lambda: _show(open_workspace(ctx)))

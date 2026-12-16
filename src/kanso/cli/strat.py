@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 import typer
 
 from kanso import strategy as strategies
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.errors import ValidationError
@@ -68,6 +69,7 @@ def target(text: str) -> tuple[str, int | None]:
 
 
 @app.command("compose")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def compose_command(
     ctx: typer.Context,
     hyp_id: Annotated[str, typer.Argument(metavar="ID", help="The certified hypothesis id.")],
@@ -78,6 +80,7 @@ def compose_command(
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=False)
 def show_command(
     ctx: typer.Context,
     strategy: Annotated[
@@ -91,6 +94,7 @@ def show_command(
 
 
 @app.command("retire")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def retire_command(
     ctx: typer.Context, strategy: TargetArgument, as_json: JsonOption = False
 ) -> None:
