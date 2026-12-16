@@ -47,6 +47,7 @@ from kanso import research
 from kanso.certify import certificate
 from kanso.certify.plan import read_plan
 from kanso.certify.run import pinned_sha
+from kanso.cli.commands import declares
 from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspace, store
 from kanso.cli.forecast import digest_lines as forecast_digest_lines
 from kanso.cli.render import Report, emit, field, indent, stopped
@@ -67,6 +68,7 @@ app.add_typer(queue_app, name="queue")
 
 
 @app.command("begin")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def begin_command(
     ctx: typer.Context,
     hyp_id: IdArgument,
@@ -85,6 +87,7 @@ def begin_command(
 
 
 @app.command("card")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def card_command(
     ctx: typer.Context,
     hyp_id: IdArgument,
@@ -96,6 +99,7 @@ def card_command(
 
 
 @app.command("run")
+@declares(exits=(0, 1, 2, 3), calls_model=True, writes_workspace=True, reads_store=True)
 def run_command(
     ctx: typer.Context,
     hyp_id: IdArgument,
@@ -110,18 +114,21 @@ def run_command(
 
 
 @app.command("end")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def end_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False) -> None:
     """End the active run and remove its lane directory, and nothing else."""
     emit(as_json or global_json(ctx), lambda: _end(open_workspace(ctx), hyp_id))
 
 
 @app.command("start")
+@declares(exits=(0, 1, 2, 3), calls_model=True, writes_workspace=True, reads_store=True)
 def start_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """Start the daemon: one worker per lane the envelope allows, plus the monitor."""
     emit(as_json or global_json(ctx), lambda: _start(open_workspace(ctx)))
 
 
 @app.command("stop")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=False)
 def stop_command(
     ctx: typer.Context,
     drain: Annotated[
@@ -135,12 +142,14 @@ def stop_command(
 
 
 @app.command("status")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def status_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """The daemon, its lanes, the active runs and the queue."""
     emit(as_json or global_json(ctx), lambda: _status(open_workspace(ctx)))
 
 
 @queue_app.command("add")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def queue_add_command(
     ctx: typer.Context,
     hyp_id: IdArgument,
@@ -154,6 +163,7 @@ def queue_add_command(
 
 
 @queue_app.command("remove")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def queue_remove_command(
     ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False
 ) -> None:
@@ -162,6 +172,7 @@ def queue_remove_command(
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def show_command(
     ctx: typer.Context,
     hyp_id: IdArgument,

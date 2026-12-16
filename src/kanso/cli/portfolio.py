@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.cli.strat import TargetArgument, target
@@ -61,18 +62,21 @@ the two-column layout's label, and a wrapped id is harder to read than a wider c
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def show_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """The two stages: how each is configured, whether it is current, and what it has made."""
     emit(as_json or global_json(ctx), lambda: _show(open_workspace(ctx)))
 
 
 @app.command("clients")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=False)
 def clients_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """List the execution clients: what each trades, on which clock, on which stage."""
     emit(as_json or global_json(ctx), lambda: _clients(open_workspace(ctx)))
 
 
 @app.command("deploy")
+@declares(exits=(0, 1, 2, 3, 4), calls_model=False, writes_workspace=True, reads_store=True)
 def deploy_command(
     ctx: typer.Context,
     stage: Annotated[str, typer.Option("--stage", metavar="STAGE", help="`paper` or `live`.")],
@@ -82,6 +86,7 @@ def deploy_command(
     emit(as_json or global_json(ctx), lambda: _deploy(open_workspace(ctx), stage))
 
 
+@declares(exits=(0, 1, 2, 3, 4), calls_model=False, writes_workspace=True, reads_store=True)
 def promote_command(
     ctx: typer.Context,
     strategy: TargetArgument,
@@ -100,6 +105,7 @@ def promote_command(
     )
 
 
+@declares(exits=(0, 1, 2, 3, 4), calls_model=False, writes_workspace=True, reads_store=True)
 def demote_command(
     ctx: typer.Context, strategy: TargetArgument, as_json: JsonOption = False
 ) -> None:
