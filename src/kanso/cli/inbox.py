@@ -4,10 +4,9 @@ With no argument it lists the entries nobody has acknowledged, oldest first, eac
 commands its kind offers over its subject — so the answer to "what now" is on the line
 that raised the question. `ack` marks one entry read.
 
-`ack` is never an approval. It writes one timestamp on one row: it moves no capital,
-changes no status and stands for no decision, so acknowledging that a hypothesis failed
-still leaves it failed and acknowledging that a version is promotable still leaves the
-promotion to `promote --live --as NAME`. Acknowledging twice is the same as once.
+`ack` is never an approval. It writes one timestamp on one row: it changes no status and
+stands for no decision, so acknowledging that a hypothesis failed still leaves it failed.
+Acknowledging twice is the same as once.
 
 The file `escalations/inbox.md` is append-only and is never rewritten, so a line
 acknowledged an hour ago still reads as unchecked there; the rows are what this command

@@ -113,7 +113,7 @@ your own risk. Each section below says which.
 
 Every one of these is a refusal against workspace state, and each is explained where its file
 is. Exit 2 is a precondition the workspace or the engine forbids; exit 3 is input you wrote
-that is wrong; exit 4 is an operator act that is missing rather than a fault.
+that is wrong.
 
 | you do this | you get |
 |---|---|
