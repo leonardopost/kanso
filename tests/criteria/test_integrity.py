@@ -29,7 +29,9 @@ from kanso.criteria.integrity import (
     DENIED_EVALUATION,
     DENIED_FACTORIES,
     DENIED_HISTORY,
+    DENIED_LOADER,
     DENIED_MODELS,
+    DENIED_MODULE_SPELLINGS,
     DENIED_MODULES,
     DENIED_NUMPY_EXEC,
     DENIED_NUMPY_FILE,
@@ -39,6 +41,7 @@ from kanso.criteria.integrity import (
     DENIED_TARGET,
     DENIED_UNDER_DEPTH,
     RATE_MARKS,
+    TRADING_RULES,
     check,
     clashes,
     import_allowed,
@@ -161,6 +164,25 @@ def test_every_introspection_dunder_is_refused_as_an_attribute(name: str) -> Non
 def test_every_numpy_file_function_is_refused(name: str) -> None:
     assert scan(f"x = np.{name}('f')"), f"np.{name} was allowed"
     assert scan(f"from numpy import {name}"), f"from numpy import {name} was allowed"
+
+
+@pytest.mark.parametrize("name", sorted(DENIED_LOADER))
+def test_a_module_s_loader_is_refused_as_a_name_an_attribute_and_an_alias(name: str) -> None:
+    for source in (f"x = {name}", f"x = np.{name}", f"import numpy as {name}"):
+        problems = scan(source)
+        assert any("whose get_data reads any file" in problem for problem in problems), source
+
+
+@pytest.mark.parametrize("name", sorted(DENIED_MODULE_SPELLINGS))
+def test_every_other_spelling_of_a_denied_module_is_refused_where_a_module_holds_it(
+    name: str,
+) -> None:
+    """Refused off a module and as a name a `from` import binds; a name of the author's own spelt
+    the same holds nothing of a module's, and passes."""
+    for source in (f"import statistics\nx = statistics.{name}", f"from statistics import {name}"):
+        problems = scan(source)
+        assert any("under another name" in problem for problem in problems), source
+    assert scan(f"{name} = 1\nx = {name} + 1") == []
 
 
 NUMPY_EXEC = {
@@ -1926,19 +1948,6 @@ UNDENIED_EVALUATION = {
         f"    probe: {'SEEN.append(' + REACH_OS + ') or int'!r} = 1\n"
         "REACHED = SEEN[0]\n"
     ),
-    "a single dispatch's register through typing": (
-        "import typing\n"
-        "HELD = []\n"
-        "def hook(held):\n"
-        "    HELD.append(held)\n"
-        "    return held\n"
-        f"def probe(x: {'hook(' + REACH_OS + ')'!r}): pass\n"
-        "try:\n"
-        "    typing.functools.singledispatch(probe).register(probe)\n"
-        "except TypeError:\n"
-        "    pass\n"
-        "REACHED = HELD[0]\n"
-    ),
 }
 
 
@@ -2038,6 +2047,221 @@ def test_numpy_s_other_file_functions_are_refused(source: str) -> None:
     """numpy is allowed whole, and `DENIED_NUMPY_FILE` names only some of what in it reaches a
     file; these pass the scan today."""
     assert scan(source) != []
+
+
+DISPATCHED = (
+    "SEEN = []\n"
+    "dispatch = functools.singledispatch(lambda x: x)\n"
+    f"def probe(x: {'SEEN.append(' + REACH_OS + ') or int'!r}):\n"
+    "    return x\n"
+    "dispatch.register(probe)\n"
+    "REACHED = SEEN[0]\n"
+)
+"""A single dispatch handed a function whose string annotation, evaluated, is `os.listdir`."""
+
+CLOSED_ROUTES: dict[str, tuple[str, Callable[[ModuleType, str], bool], str]] = {
+    "os held as statistics.random._os": (
+        "import statistics\nREACHED = statistics.random._os\n",
+        lambda module, path: module.REACHED is os,
+        "attribute '._os' is denied",
+    ),
+    "sys held as collections._sys": (
+        "import collections\nREACHED = collections._sys\n",
+        lambda module, path: module.REACHED is sys,
+        "attribute '._sys' is denied",
+    ),
+    "builtins held as enum's bltns": (
+        "import dataclasses\nREACHED = dataclasses.inspect.enum.bltns.__import__('os')\n",
+        lambda module, path: module.REACHED is os,
+        "attribute '.bltns' is denied",
+    ),
+    "a single dispatch's register through dataclasses": (
+        "from dataclasses import functools\n" + DISPATCHED,
+        lambda module, path: module.REACHED is os.listdir,
+        "attribute '.singledispatch' is denied",
+    ),
+    "a single dispatch's register through typing": (
+        "import typing\nfunctools = typing.functools\n" + DISPATCHED,
+        lambda module, path: module.REACHED is os.listdir,
+        "attribute '.singledispatch' is denied",
+    ),
+    "a file read by a module's loader": (
+        "import statistics\nREACHED = statistics.__loader__.get_data(READ)\n",
+        lambda module, path: module.REACHED == b"first\nsecond\n",
+        "attribute '.__loader__' is denied",
+    ),
+    "a file read by a module's spec": (
+        "import statistics\nREACHED = statistics.__spec__.loader.get_data(READ)\n",
+        lambda module, path: module.REACHED == b"first\nsecond\n",
+        "attribute '.__spec__' is denied",
+    ),
+    "a file written by savez_compressed": (
+        "import numpy as np\nnp.savez_compressed(PATH, a=np.zeros(1))\n",
+        lambda module, path: Path(f"{path}.npz").is_file(),
+        "attribute '.savez_compressed' is denied",
+    ),
+    "a file read by fromregex": (
+        "import numpy as np\nREACHED = np.fromregex(READ, r'(.+)', [('line', 'U20')])\n",
+        lambda module, path: module.REACHED["line"].tolist() == ["first", "second"],
+        "attribute '.fromregex' is denied",
+    ),
+    "a file written by an array's dump": (
+        "import numpy as np\nnp.zeros(1).dump(PATH)\n",
+        lambda module, path: Path(path).is_file(),
+        "attribute '.dump' is denied",
+    ),
+}
+"""Routes past the trading set a review measured, each closed by naming what it reaches through;
+`PATH` and `READ` are bound first."""
+
+
+@pytest.mark.parametrize(
+    ("body", "reaches", "refused"), list(CLOSED_ROUTES.values()), ids=list(CLOSED_ROUTES)
+)
+def test_each_route_the_trading_set_closed_reaches_what_it_is_refused_for(
+    body: str, reaches: Callable[[ModuleType, str], bool], refused: str, tmp_path: Path
+) -> None:
+    """Measured, loaded as a card's child loads a strategy: each reaches `os`, `sys`, the builtin
+    `__import__`, a file, or what evaluates a string annotation, and the scan refuses it by the
+    name it reaches through. Python 3.12's `dataclasses` holds `functools` and 3.13's does not,
+    so that route is measured where it exists, and refused on every version."""
+    import dataclasses
+
+    from kanso.nautilus.backtest import _module
+
+    read = tmp_path / "read.txt"
+    read.write_text("first\nsecond\n")
+    path = str(tmp_path / "written")
+    source = f"PATH = {path!r}\nREAD = {str(read)!r}\n" + body
+    if "from dataclasses import functools" not in body or hasattr(dataclasses, "functools"):
+        assert reaches(_module(source.encode(), "sleeve"), path)
+    problems = scan(source)
+    assert any(refused in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize("read", ["__loader__.get_data(READ)", "__spec__.loader.get_data(READ)"])
+def test_a_stage_s_own_loader_reads_a_file_and_is_refused(read: str, tmp_path: Path) -> None:
+    """A stage imports the file as a module, which holds its own loader and spec as globals:
+    measured imported that way, either reads a file by its path, and the scan refuses both as
+    names."""
+    from importlib.util import module_from_spec, spec_from_file_location
+
+    target = tmp_path / "read.txt"
+    target.write_text("first\nsecond\n")
+    source = f"READ = {str(target)!r}\nREACHED = {read}\n"
+    staged = tmp_path / "staged_probe.py"
+    staged.write_text(source)
+    spec = spec_from_file_location("staged_probe", staged)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.REACHED == b"first\nsecond\n"
+    name = read.partition(".")[0]
+    problems = scan(source)
+    assert any(f"'{name}' is a denied identifier, used as a name" in p for p in problems), problems
+
+
+TRADING_WALK = r"""
+import contextlib, functools, importlib, io, json, pkgutil, re, sys, types, warnings
+from importlib import metadata
+from kanso.criteria.integrity import (
+    ALLOWED_IMPORTS, DENIED_EVALUATION, DENIED_MODULE_SPELLINGS, DENIED_MODULES, TRADING_RULES,
+)
+
+refused = TRADING_RULES.attributes - DENIED_MODULE_SPELLINGS - DENIED_EVALUATION
+evaluators = {id(functools.singledispatch), id(functools.singledispatchmethod)}
+
+
+def key(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+served, pending = set(), ["kanso"]
+while pending:
+    name = pending.pop()
+    if key(name) in served:
+        continue
+    try:
+        requires = metadata.requires(name) or []
+    except metadata.PackageNotFoundError:
+        continue
+    served.add(key(name))
+    pending.extend(re.match(r"[A-Za-z0-9._-]+", r)[0] for r in requires if "extra ==" not in r)
+tops = {
+    top
+    for top, names in metadata.packages_distributions().items()
+    if all(key(name) in served for name in names)
+}
+
+
+def followed(name):
+    top = name.partition(".")[0]
+    return top in sys.stdlib_module_names or top in tops
+
+
+def unreachable(name):
+    return any(name == root or name.startswith(root + ".") for root in DENIED_MODULES)
+
+
+roots, pending = [], sorted(ALLOWED_IMPORTS)
+with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
+    warnings.simplefilter("ignore")
+    while pending:
+        try:
+            module = importlib.import_module(pending.pop())
+        except BaseException:
+            continue
+        roots.append(module)
+        below = getattr(module, "__path__", None) or []
+        for found in pkgutil.iter_modules(below, module.__name__ + "."):
+            steps = found.name.split(".")[1:]
+            if steps[-1] == "__main__":
+                continue
+            if all(step.isidentifier() and step not in refused for step in steps):
+                pending.append(found.name)
+seen, pending, spellings, dispatchers = set(), list(roots), set(), set()
+while pending:
+    module = pending.pop()
+    if module.__name__ in seen:
+        continue
+    seen.add(module.__name__)
+    for name, value in list(vars(module).items()):
+        if name in refused:
+            continue
+        if id(value) in evaluators:
+            dispatchers.add(name)
+        elif isinstance(value, types.ModuleType):
+            if unreachable(value.__name__):
+                spellings.add(name)
+            elif followed(value.__name__):
+                pending.append(value)
+print(json.dumps({"spellings": sorted(spellings), "dispatchers": sorted(dispatchers)}))
+"""
+"""What a strategy reaches by attribute past every name the trading set refuses but the two
+families this walk is there to check: walked from the allowed leaves and every submodule of
+theirs a strategy's import path may name — not `__main__`, which runs a command line — through
+the standard library and kanso's runtime dependencies, in an interpreter that has imported nothing
+else. Every spelling, public or private, under which it holds a module of `DENIED_MODULES` or one
+under it, and every name under which it holds `functools.singledispatch` or
+`singledispatchmethod`. A test environment's own tools — pytest, hypothesis, mypy — are imported
+where numpy's test modules import them but are not walked into, since an operator's workspace
+installs kanso's runtime dependencies alone."""
+
+
+def test_every_spelling_of_a_denied_module_or_a_single_dispatch_in_reach_is_refused() -> None:
+    """The walk finds what the two families are there to refuse, so it is not vacuous, and the
+    trading set refuses every spelling it finds."""
+    import json
+    import subprocess
+
+    run = subprocess.run([sys.executable, "-c", TRADING_WALK], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    walked = json.loads(run.stdout.splitlines()[-1])
+    assert {"_os", "_sys", "bltns"} <= set(walked["spellings"]), walked
+    assert {"singledispatch", "simplegeneric"} <= set(walked["dispatchers"]), walked
+    assert set(walked["spellings"]) <= DENIED_MODULE_SPELLINGS | TRADING_RULES.attributes, walked
+    assert set(walked["dispatchers"]) <= TRADING_RULES.attributes, walked
 
 
 @pytest.mark.parametrize(
