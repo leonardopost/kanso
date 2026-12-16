@@ -18,6 +18,98 @@ current directory, from which discovery walks up to the nearest `kanso.toml`.
 | 3 | validation failed: operator-authored input is malformed or wrong |
 | 4 | reserved: no command in this kanso exits with it — an earlier kanso's `promote` did, missing its named approval |
 
+## Discovering what this build can do
+
+Four commands say what the installed kanso offers, read off the package itself rather than off
+this page, so they cannot fall behind it. None calls a model, writes anything or reads the
+state store, and none can show certification-window evidence: what they read is the command
+line's own parser, what each command declares beside its definition, and the catalogues'
+files — never a certificate, a run or a catalog.
+
+| command | what it does |
+|---|---|
+| `kanso commands` | every command, by name in the order the parser holds them: its help, which is its docstring; its arguments and options, each with its name, `type` (`string`, `boolean`, `integer`, `number`, `path` or `choice`, with its `choices`), whether it is `required`, its `default`, whether it takes `many` values, its `metavar` and help, and for an option whether it is a `flag` and its `aliases`; and what the table below states of it, as `exits`, `calls_model`, `writes_workspace` and `reads_store`. `--json` carries the exit codes' meanings (`exit_codes`) and the application's own options (`global_options`) once; `--json` is left out of each command's options, since every command takes it. A command is listed the moment it is registered: one that declares nothing is listed with those four `null` |
+| `kanso criteria list` | every objective and gate of the criteria toolbox as its file under `kanso/criteria/library/` declares it, under `objectives` and `gates`: for an objective, the hypotheses it `applies` to and its `priority`; for a gate, its `stage` and the claims it makes (`required`, `deflates`, `required_for`, `together`, `reads`, `books`, `forecasts`); for each, `meaningful_when`, its `params` and the `ranges` each may be chosen from. A bound written on a run's own scale (`1 * folds`) is listed as written, since no hypothesis is named to resolve it, and an unbounded end as `null`, because JSON has no infinity. `criteria_version` is the digest a run records of the toolbox. A workspace cannot provide an objective or a gate, so this reads none |
+| `kanso screen measures` | every measure a screen may take, under `measures`, with `meaningful_when` and the `ranges` each parameter admits, and `screen_version`, the digest a result records of the library that measured it. A workspace cannot provide a measure, so this reads none |
+| `kanso construct list` | every construct a hypothesis of this workspace may be classified onto — the package's and those its extensions provide, which it imports, as `kanso classify` does — each as its catalogue item declares it (`description`, `needs_host`, `objective_mode`, `evaluates`, `params`, `runnable`) with its `source`: `kanso`, or the extension's name. An extension claiming a built-in id is named under `shadowed`, since the built-in wins, and one whose items could not be read under `errors`. It reads the workspace, so it exits 2 outside one and 3 on a malformed `kanso.toml` |
+
+### What each command declares
+
+The exit codes each command can end with, and whether it can call a model, write the workspace
+or read the state store, as `kanso commands --json` gives them. 0, 1 and 2 are open to every
+command, 2 being also how the parser refuses a usage error — an unknown option, a missing
+argument; 3 to every command that reads an existing workspace's configuration, since a
+malformed `kanso.toml` is operator input, which leaves out `init`, the one that writes it; and
+4 to none, being reserved. *Model* is whether it, or a process it starts, can make a call to a
+model on the register: `cert run` makes one only when no plan is pinned yet, and `align check`
+only once the syntax-tree checks pass. *Writes* is whether it can change anything under the
+workspace — a file, the catalog or the state store — by itself or through a process it starts
+or stops. *Store* is whether it, or a process it starts, opens the state store. The suite fails
+when this table and the commands disagree, or when a command is missing from either.
+
+| command | exits | model | writes | store |
+|---|---|---|---|---|
+| `align check` | 0 1 2 3 | yes | yes | yes |
+| `book card` | 0 1 2 3 | no | yes | yes |
+| `book show` | 0 1 2 3 | no | no | yes |
+| `cert plan` | 0 1 2 3 | yes | yes | yes |
+| `cert run` | 0 1 2 3 | yes | yes | yes |
+| `cert show` | 0 1 2 3 | no | no | yes |
+| `classify` | 0 1 2 3 | yes | yes | yes |
+| `commands` | 0 1 2 | no | no | no |
+| `construct list` | 0 1 2 3 | no | no | no |
+| `criteria list` | 0 1 2 | no | no | no |
+| `data adapters` | 0 1 2 3 | no | no | no |
+| `data backfill` | 0 1 2 3 | no | yes | yes |
+| `data instruments resolve` | 0 1 2 3 | no | yes | yes |
+| `data instruments show` | 0 1 2 3 | no | no | no |
+| `data load` | 0 1 2 3 | no | yes | yes |
+| `data show` | 0 1 2 3 | no | no | yes |
+| `data snapshot` | 0 1 2 3 | no | yes | yes |
+| `data sync` | 0 1 2 3 | no | yes | yes |
+| `doctor` | 0 1 2 3 | no | no | yes |
+| `env detect` | 0 1 2 3 | no | yes | no |
+| `ext show` | 0 1 2 3 | no | no | no |
+| `forecast baseline` | 0 1 2 3 | no | no | yes |
+| `forecast show` | 0 1 2 3 | no | no | yes |
+| `hyp add` | 0 1 2 3 | no | yes | yes |
+| `hyp explore` | 0 1 2 3 | yes | yes | yes |
+| `hyp new` | 0 1 2 3 | no | yes | no |
+| `hyp resume` | 0 1 2 3 | no | yes | yes |
+| `hyp retire` | 0 1 2 3 | no | yes | yes |
+| `hyp show` | 0 1 2 3 | no | no | yes |
+| `hyp validate` | 0 1 2 3 | no | no | no |
+| `inbox` | 0 1 2 3 | no | no | yes |
+| `inbox ack` | 0 1 2 3 | no | yes | yes |
+| `init` | 0 1 2 | no | yes | yes |
+| `migrate` | 0 1 2 3 | no | yes | yes |
+| `models check` | 0 1 2 3 | yes | yes | yes |
+| `replay parity` | 0 1 2 3 | no | yes | yes |
+| `replay run` | 0 1 2 3 | no | yes | yes |
+| `replay show` | 0 1 2 3 | no | no | no |
+| `research begin` | 0 1 2 3 | no | yes | yes |
+| `research card` | 0 1 2 3 | no | yes | yes |
+| `research end` | 0 1 2 3 | no | yes | yes |
+| `research queue add` | 0 1 2 3 | no | yes | yes |
+| `research queue remove` | 0 1 2 3 | no | yes | yes |
+| `research run` | 0 1 2 3 | yes | yes | yes |
+| `research show` | 0 1 2 3 | no | no | yes |
+| `research start` | 0 1 2 3 | yes | yes | yes |
+| `research status` | 0 1 2 3 | no | no | yes |
+| `research stop` | 0 1 2 3 | no | yes | no |
+| `screen draft` | 0 1 2 3 | no | yes | yes |
+| `screen measures` | 0 1 2 | no | no | no |
+| `screen new` | 0 1 2 3 | no | yes | no |
+| `screen run` | 0 1 2 3 | no | yes | yes |
+| `screen show` | 0 1 2 3 | no | no | yes |
+| `screen validate` | 0 1 2 3 | no | no | yes |
+| `skills sync` | 0 1 2 3 | no | yes | no |
+| `state prune` | 0 1 2 3 | no | yes | yes |
+| `status` | 0 1 2 3 | no | no | yes |
+| `strat compose` | 0 1 2 3 | no | yes | yes |
+| `strat retire` | 0 1 2 3 | no | yes | yes |
+| `strat show` | 0 1 2 3 | no | no | no |
+
 ## Workspace
 
 | command | what it does |
