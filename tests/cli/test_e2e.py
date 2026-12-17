@@ -1,8 +1,7 @@
 """The whole life of a hypothesis, in the commands an operator types, on synthetic data.
 
 One test, one workspace, one sequence, and nothing mocked but the model: a thesis is
-classified as a sleeve, researched, certified — the parity gate included, which is a replay
-of both code paths over the certification window — composed by nothing but the certificate
+classified as a sleeve, researched, certified, composed by nothing but the certificate
 passing, deployed to paper by the operator, judged promotable by the monitor, refused the live stage
 without a name, promoted with one, and then demoted when the market it was promoted into
 stops being the market it was measured on. A filter is then attached to that same sleeve and
@@ -136,15 +135,10 @@ def test_a_hypothesis_travels_from_a_draft_to_live_and_back(
     assert researched["best_sha"]
     assert at(runner, root, "research", "end", HYP_ID).exit_code == Exit.OK
 
-    # -- certified, the parity gate included ---------------------------------------
+    # -- certified -----------------------------------------------------------------
     certificate = ok(runner, root, "cert", "run", HYP_ID)
     assert certificate["verdict"] == "pass", certificate
     assert certificate["strategy_sha"] == researched["best_sha"]
-    parity = next(gate for gate in certificate["gates"] if gate["id"] == "parity_replay")
-    assert parity["skipped"] is None, "the required gate judged rather than skipping"
-    assert parity["pass"] is True
-    assert parity["evidence"]["identical"] is True
-    assert parity["evidence"]["compared"] > 0
     assert ok(runner, root, "hyp", "show", HYP_ID)["status"] == "certified"
 
     # -- composed without being asked, and deployed to paper by the operator --------

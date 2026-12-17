@@ -53,7 +53,7 @@ prompt.
   an idea rests on exists and clears the round-trip cost, without a model call.
 - **Certify on data research never saw.** `kanso cert plan` has a model choose gates from a
   declared library — deflated Sharpe and edge, walk-forward, bootstrap, cost and latency stress,
-  capacity, replay parity and more — and `kanso cert run` judges them on an embargoed window.
+  capacity and more — and `kanso cert run` judges them on an embargoed window.
   Every search is charged for the trials it ran.
 - **Run many lanes unattended.** `kanso research start` runs a daemon that serves a priority
   queue of hypotheses across the lanes the host can hold, and certifies a lane when it stalls.

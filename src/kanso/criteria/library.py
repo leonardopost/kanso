@@ -97,6 +97,18 @@ from kanso.schemas.screen import hours_minutes
 NO_IMPLEMENTATION: Final = "this version of kanso has no implementation for it"
 """Why a declared-but-unbuilt gate is refused, in the words the planner is retried with."""
 
+RETIRED: Final = frozenset({"parity_replay"})
+"""Gate ids an earlier kanso shipped and this one does not. A plan pinned before one left still
+names it, and is read as if it named nothing there: `validate_plan` holds the rest of the plan
+to the toolbox and certification records the gate skipped (`RETIRED_SKIP`), so an operator is
+never made to replan for it. The planner is offered none of them, and a plan it answers naming
+one is refused as naming a gate the toolbox does not hold."""
+
+RETIRED_SKIP: Final = (
+    "this gate was retired from the toolbox after the plan was pinned, so it judged nothing"
+)
+"""Why a pinned plan's retired gate is recorded as skipped on a certificate."""
+
 COST_SCENARIO: Final = "cost_scenario"
 """The gate that re-prices a run's recorded fills under a schedule its parameters state."""
 
@@ -758,6 +770,20 @@ def stage_shortfall(stage: str, included: Sequence[Any], hyp: Hypothesis, folds:
     return shortfall
 
 
+def pinned_complaints(
+    plan: CertificationPlan, hyp: Hypothesis, folds: int, n_trials: int
+) -> list[str]:
+    """`plan_complaints` of a plan already pinned, behind a search of `n_trials` draws.
+
+    A gate the toolbox has retired since the plan was pinned (`RETIRED`) is read as neither
+    included nor excluded, so a plan is never refused, nor its operator made to replan, for a
+    gate that left: the rest of it is held to the toolbox as any plan is.
+    """
+    named = [gate for gate in plan.gates if gate.id not in RETIRED]
+    left = [gate for gate in plan.excluded if gate.id not in RETIRED]
+    return plan_complaints(named, left, hyp, folds, n_trials)
+
+
 def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, folds: int) -> None:
     """Refuse a certification plan that breaks a structural invariant of the toolbox.
 
@@ -765,9 +791,11 @@ def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, 
     had to agree would eventually not. The search it is checked against is the one the plan
     records it was made behind, `inputs.n_trials` and `inputs.prior_trials` together. Its
     reader did not choose the plan's values, so it is not told they are theirs (`as_pinned`).
+    A gate the toolbox has retired is read as neither included nor excluded
+    (`pinned_complaints`).
     """
     model = plan if isinstance(plan, CertificationPlan) else CertificationPlan.model_validate(plan)
     searched = model.inputs.n_trials + model.inputs.prior_trials
-    problems = plan_complaints(model.gates, model.excluded, hyp, folds, searched)
+    problems = pinned_complaints(model, hyp, folds, searched)
     if problems:
         raise ValidationError("; ".join(as_pinned(problem) for problem in problems))

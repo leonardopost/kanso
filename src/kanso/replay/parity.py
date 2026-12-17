@@ -36,8 +36,8 @@ tolerance lets differ, only at zero. A session under no stated rate records none
 with no layer stating the rate, the broker's declaration included, two paths are judged on
 their stream and their orders alone, as they were before kanso counted — so a sleeve whose two
 paths already fill apart, and so cancel apart, keeps the verdict it had — and where neither
-session recorded any the payload carries neither path's counts, so a `parity_replay` gate's
-evidence is what it was before kanso counted (`Parity.payload`).
+session recorded any the payload carries neither path's counts, and is what it was before
+kanso counted (`Parity.payload`).
 
 **What a period target did on each path is compared last, exactly, at any tolerance.** A
 session whose hypothesis declares `period_target` records it (`kanso.criteria.run.CardRun`):
@@ -252,8 +252,8 @@ class Parity:
     def payload(self) -> dict[str, object]:
         """The result as one JSON object. Each path's command counts are carried only when
         either session recorded them, under a stated rate: where neither did the object is the
-        one kanso wrote before it counted, so a `parity_replay` gate's evidence, and the
-        certificate holding it, are written as they were then. Each path's period stops are
+        one kanso wrote before it counted, and a certificate that holds one, struck before the
+        `parity_replay` gate retired, reads as it did then. Each path's period stops are
         carried the same way, under a `period_target`, as how many weeks it traded in and how
         many it stopped: the records themselves are the sessions', and a divergence names the
         element where they parted."""

@@ -924,8 +924,8 @@ card did — though not only the series its card did: the manifest carries neith
 `data_by_instrument` nor `session_scope`, so a stage sleeve subscribes every required type of
 every name — the signal's quotes and prints, the traded name's bars — as it does for any file
 that narrows what an instrument is asked for. A replay builds the sleeve from the hypothesis its
-target pins, as a card's runner does, not from the manifest, so neither `kanso replay parity`
-nor the `parity_replay` gate sees what a stage sleeve subscribes past its card; and a stage,
+target pins, as a card's runner does, not from the manifest, so `kanso replay parity` does not
+see what a stage sleeve subscribes past its card; and a stage,
 fed the distinct series of every version it runs, hands a stage-mate's bars of a name in this
 sleeve's universe, at the size it reads bars at, to this sleeve's `on_bar`. A bar is stamped at
 its close and the window is merged by `ts_init` with a stable sort, so a minute's bar reaches
@@ -2219,7 +2219,7 @@ under this. Where no layer states either key — the broker's declaration includ
 records, nothing is held back or dropped, and each path, the research engine and the node,
 sends, fills and refuses exactly what it did before the keys existed: a card runs, records
 and digests as it did, its digest's `commands` aside, which every card carries, and a
-replay records and a `parity_replay` gate judges and writes its evidence as before. That
+replay records as before. That
 holds where the two paths already part: a cancel of an order the engine was never handed is
 held back, as the cancel of any order not yet handed to the venue is, and sent once the
 strategy submits that same order, which the research engine answers as not found, the order
@@ -3412,7 +3412,7 @@ client, its stage and each version's recorded approval before it reaches this on
 One directory per run of a node: `session.yaml` and the order intents that came back
 (`intents.jsonl`). Replay writes one, a parity comparison writes two — one per code path —
 and a deployment that actually runs a node writes one. They are the evidence behind a
-`parity_replay` gate and behind a stage's realised window. The sessions a warmed target was
+parity comparison and behind a stage's realised window. The sessions a warmed target was
 fed before its range are not among the points released, and `clock_ns` is never inside
 them: a session claims what it was asked for, and a stage resumes into its window rather
 than into its prefix.
@@ -3425,8 +3425,7 @@ handed, every point of which the catalog already holds. Written out it was most 
 session and nothing read it — measured on 2026-10-02 at 0.5 to 0.8 GB a parity pair for a
 month of five-second bars on a dozen names and 1.5 GB a pair on a level-two book, the node's
 copy and the engine's byte for byte the same. The digest keeps what those copies proved:
-`kanso replay parity` and the `parity_replay` gate compare the two paths' counts and digests
-before their orders, and two paths released different points fail whatever they submitted.
+`kanso replay parity` compares the two paths' counts and digests before their orders, and two paths released different points fail whatever they submitted.
 To see the points themselves, replay the session over its range again; on the same catalog
 it releases the same stream, and the digest says whether it did. A book's changes of one
 instrument at one instant are released as one point, so they are one line of that stream.
@@ -3457,8 +3456,7 @@ zero. Where no layer states the rate, the broker's declaration included, a sessi
 none, as one an earlier kanso wrote has none, and parity judges the two paths on their
 streams and their intents alone, as it did before kanso counted: a sleeve whose two paths
 already fill apart, and so cancel apart, keeps the verdict it had. Where neither session
-recorded any, `--json` carries neither field, and a `parity_replay` gate's evidence — and the
-certificate that holds it — is written as it was before kanso counted; and a session that
+recorded any, `--json` carries neither field; and a session that
 recorded none is printed by `kanso replay run --json` and `kanso replay show --json` with no
 `commands` field, as it was before.
 
@@ -3468,7 +3466,7 @@ it traded in, each it was handed a point in; `stops`, each week it stopped, with
 stopped; and `last`, the week open at its last point. `kanso replay parity` compares the two
 paths' records after their commands, element by element and exactly at any tolerance, since a
 stop is the harness's decision at a point both paths are handed, and names the first element
-they part at; its payload, and a `parity_replay` gate's evidence, carry how many weeks each
+they part at; its payload carries how many weeks each
 path traded in and stopped. A session of a hypothesis with no target, and one an earlier kanso
 wrote, holds no such field and is compared on the rest alone.
 
@@ -3491,8 +3489,9 @@ end; one killed part-way left it behind. Nothing reads one either:
 rm sessions/.spool-*.jsonl
 ```
 
-**What a certificate's citation rests on.** Its `parity_replay` evidence names the two
-sessions (`node`, `engine`) and carries what was compared: each path's count and digest
+**What an earlier certificate's citation rests on.** A certificate struck under a plan that
+named `parity_replay`, before that gate left the toolbox, carries its evidence, which names the
+two sessions (`node`, `engine`) and carries what was compared: each path's count and digest
 (`node_released`, `node_stream`, …), each path's intent count, the widest instant apart and
 the first divergence. `kanso cert show` prints it. So the citation stays meaningful without
 the directories — the verdict and what it was taken over are in the certificate — and what a

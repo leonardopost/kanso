@@ -125,7 +125,13 @@ from kanso.criteria import plan_complaints, plannable, plannable_for, resolved_r
 from kanso.criteria.band import SHARPE_FOLD, to_resolve
 from kanso.criteria.calibration import MIN_ATTAINABLE_P
 from kanso.criteria.gates import realised
-from kanso.criteria.library import SEARCH_TRIALS, as_pinned, deflation_gate, required_cert_gates
+from kanso.criteria.library import (
+    SEARCH_TRIALS,
+    as_pinned,
+    deflation_gate,
+    pinned_complaints,
+    required_cert_gates,
+)
 from kanso.criteria.objectives import REGISTRY
 from kanso.data.manifest import manifests
 from kanso.errors import PreconditionError, ValidationError
@@ -622,7 +628,7 @@ BOOK: Final = (
     "period; its p is multiplied by the declared compositions and cards of every book over the "
     "same lineages, and the gate passes when 1 - p reaches the threshold you set. "
     "research_plateau and param_plateau move each member's own parameters, re-running that "
-    "member; parity_replay replays every member"
+    "member"
 )
 """The invariant a sleeve book's plan is shown, stating what judging one does differently."""
 
@@ -865,7 +871,7 @@ def _refuse_unusable(pinned: CertificationPlan, hyp: Hypothesis, folds: int, n_t
     the second card, or before a grid was declared, is not a plan for the best of many. Its
     reader did not choose the plan's values, so it is not told they are theirs (`as_pinned`).
     """
-    problems = complaints_about(pinned.gates, pinned.excluded, hyp, folds, n_trials)
+    problems = pinned_complaints(pinned, hyp, folds, n_trials)
     if problems:
         raise ValidationError(
             f"the plan pinned for {pinned.hyp_id} is not one this kanso can run: "

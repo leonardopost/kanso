@@ -288,8 +288,8 @@ def test_a_plan_naming_a_gate_this_version_cannot_run_is_refused(
         "excluded": [],
     }
     mocked.scripted(researched, certify_plan=[unrunnable, unrunnable])
-    # `parity_replay` needs replay sessions, so this version neither offers it to the
-    # planner nor accepts it from one; the plan is complained about and asked for again.
+    # `parity_replay` has left the toolbox, so this version neither offers it to the planner
+    # nor accepts it from one; the plan is complained about and asked for again.
 
     result = at(runner, researched, "cert", "plan", HYP_ID, "--json")
 

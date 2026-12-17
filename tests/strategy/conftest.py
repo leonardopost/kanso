@@ -136,12 +136,6 @@ CERT_GATES: list[dict[str, Any]] = [
         "rationale": "availability is the load-bearing invariant",
     },
     {
-        "id": "parity_replay",
-        "stage": "cert",
-        "params": {"ts_ns": 0},
-        "rationale": "required; the deployed code path must be the researched one",
-    },
-    {
         "id": "walk_forward_consistency",
         "stage": "cert",
         "params": {"min_positive_folds": 1},

@@ -186,7 +186,7 @@ WRITTEN_BEFORE_KANSO_COUNTED = (
 
 def test_a_payload_neither_session_counted_for_is_the_one_written_before_kanso_counted() -> None:
     """Where no layer states the rate neither session records its commands, and the payload —
-    the evidence of a `parity_replay` gate, which a certificate holds — carries neither path's
+    the evidence a certificate struck before `parity_replay` retired holds — carries neither path's
     counts: its keys are the ones it had before kanso counted, in their order, so the
     certificate is written as it was then. A session that recorded them beside one that did
     not, as an earlier kanso's did not, carries both, that one `null`."""
@@ -870,9 +870,9 @@ def test_the_venue_module_parts_the_paths_intents_where_a_sleeve_acts_on_its_fil
 ) -> None:
     """The same quotes and a fourth after them, from whose handler the sleeve sells what it
     holds: 100 on the node and 200 on the research path, so the intents part and parity
-    fails — as `parity_replay` would fail the certification. Without the module the venue
+    fails. Without the module the venue
     skips the stale quote, nothing fills, nothing is sold, and parity holds: v0.15.0 brings
-    the quote into the parting, and with it a certification that passed before."""
+    the quote into the parting."""
     points = [*AT_THE_QUOTE_POINTS, quote(9.95, 10.0, 40, 40)]
 
     node, engine = two_paths(AT_THE_QUOTE, points)
