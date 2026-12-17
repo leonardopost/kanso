@@ -249,7 +249,8 @@ forecast is certified, never composed` — composing with the remedy `kanso cert
 a forecast ends, and a host run with the remedy of dropping `construct.host`. A file stating a
 `forecast` block that validation admits (`docs/workspace.md`) is classified onto it, and
 `kanso research begin` runs it; `kanso forecast baseline` reads the bar it is scored against
-before any run, and `kanso forecast show` what a card answered (`docs/cli.md`). `kanso cert run`
+before any run, `kanso forecast show` what a card answered, and `kanso forecast next` its
+number for the sessions ahead, labelled certified or unproven (`docs/cli.md`). `kanso cert run`
 alone certifies it, by hand (`docs/concepts.md`, *A forecast's certification*): a stall judges its
 research gates on research data and reads no certification window. An extension may not provide
 a construct that evaluates forecasts (`docs/extensions.md`). A forecast's plan is offered the

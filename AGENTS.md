@@ -95,10 +95,22 @@ builds its decision panel from the window a card may name and streams it to a ca
 one decision instant at a time, writing what became public by an origin only after the child has
 answered the origin before it, so no later point is in the child or its pipe when it answers; no
 reference struck on a certification window is stored, and what research is shown of a
-certificate stays the ids of its failing gates. A forecast's certification window is read by
-`kanso cert run` alone, once none of its research gates has refused it, and the read is
-recorded before it is made, so a run that dies in the window is still a look
-(`certify/looks.py`).
+certificate stays the ids of its failing gates. Until a forecaster passes, its certification
+window is read by `kanso cert run` alone, once none of its research gates has refused it, and the
+read is recorded before it is made, so a run that dies in the window is still a look
+(`certify/looks.py`). `kanso forecast next` and `kanso forecast issued` are the only other
+commands that read past a forecaster's research window, and they serve no part of research:
+`next` runs the forecaster to the last session to close, and `issued` computes the outcomes its
+forecasts met. Until a passing certificate of the same bytes stands under the registered forecast
+block and windows, and the newest card of those bytes still answers as the card it judged, both
+build their panels from `kanso.forecast.seal`'s catalog. It asks for no instant of the
+certification window and drops what is published later about its days, so those sessions stand
+as sessions without data. Only `corporate_action` points are read across it, to check splits,
+and none reaches a forecaster. Only `cli/forecast.py` names `forecast/live.py`, and no other
+module reads what it records. A number is printed under `certified` only with that certificate,
+no dataset of unknown publication or vendor-adjusted among those it reads, and every input no
+older than research was scored on (`tests/forecast/test_isolation.py`,
+`tests/forecast/test_live.py`).
 
 **Only `strategy.py` is mutable by the research loop.** Everything fixed lives in the
 package. A proposal that names another file, does not apply, changes nothing, or produces bytes
@@ -125,7 +137,8 @@ and certified by the engine runner (`nautilus/backtest.py`), a forecaster by the
 through backtest's readers (`market_points`, `_custom_points`) at `ts_init`, and a version pins
 the engine version it was certified under. A forecaster's certification answers its research
 window again before the hold-out is read, and once more in the stream that reaches it, and is
-refused unless every answer equals the card's stored one bit for bit — a tolerance of zero. Its
+refused unless every answer equals the card's stored one bit for bit — a tolerance of zero.
+`kanso forecast next` holds its forecaster to the same before it gives a number. A certificate's
 report records the numpy, Python and platform it was answered on, beside the engine version the
 certificate pins.
 
@@ -322,7 +335,7 @@ happens to run at.
 | `criteria/` | objectives and gates, with the declared toolbox in `library/` |
 | `hyp/`, `research/` | registration, the loop, the driver, the daemon, alignment |
 | `screen/` | screens: the measure library, the measurements, the data a screen needs |
-| `forecast/` | the forecast path: targets, losses, the decision panel, the naive library, the lock-step runner and its child |
+| `forecast/` | the forecast path: targets, losses, the decision panel, the naive library, the lock-step runner and its child, the sealed catalog and the forecast of the sessions ahead |
 | `certify/`, `strategy/` | the planner, certificates, composition and versions |
 | `models/` | the register, the router, the two wire protocols and the mock |
 | `inbox/` | the escalation kinds and the append-only file |

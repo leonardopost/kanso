@@ -497,14 +497,35 @@ def test_the_screen_skill_names_what_the_screen_reads_and_refuses() -> None:
 def test_no_skill_replays_and_the_research_skill_keeps_the_forward_window_unread() -> None:
     """kanso replays nothing, so no packaged skill offers `kanso replay` and the replay skill
     is gone; the research skill still tells its agent never to read the forward window to
-    decide anything, and says no command runs it."""
+    decide anything, and keeps it from the two commands that read those days, which it once
+    said no command did."""
     for path in sorted(PACKAGED.iterdir()):
         assert "kanso replay" not in (path / "SKILL.md").read_text(encoding="utf-8"), path.name
     assert not (PACKAGED / "kanso-replay").exists()
     text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-research"))
     assert "Never read the forward window to decide a seed, a filter or a program edit" in text
-    assert "No kanso command runs it: it is the only span of days nothing has seen" in text
+    assert (
+        "never run `kanso forecast next` or `kanso forecast issued` while you write forecasters: "
+        "no research or certification run reads those days, and what `issued` prints of them is "
+        "no longer unseen. After a pass `next` also reads the certification window."
+    ) in text
+    assert "No kanso command runs it" not in text
     assert "is a counted look at the lineage's forward window" not in text
+
+
+def test_the_certify_skill_says_a_pass_opens_the_window_to_the_sessions_ahead_for_its_bytes() -> (
+    None
+):
+    """An agent asked why `kanso forecast next` still says `unproven`, or reads a window it did
+    not read yesterday, reads here what lifts the seal, as `kanso.forecast.live` decides it: the
+    newest certificate of those bytes a pass, and their newest card answering as the one judged."""
+    text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
+    assert (
+        "A pass also opens the certification window to `kanso forecast next`, for those bytes "
+        "alone, and only while the newest certificate of them is that pass and their newest card "
+        "answers as the one it judged; until then `next` labels its numbers `unproven` and reads "
+        "none of the window."
+    ) in text
 
 
 def test_no_skill_deploys_promotes_or_demotes_and_the_flow_ends_at_composition() -> None:
