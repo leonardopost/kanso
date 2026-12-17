@@ -2159,26 +2159,10 @@ def _judge(
             return _book_prices(subject, keys)
         return _session_prices(subject, keys)
 
-    registry = gates()
-    research = research_gates()
-    taken = {found.id: found for found in readings}
-    # A research gate is recorded as it was read, before the window was: never judged again.
-    verdicts: dict[str, EvaluatedGate] = {
-        gate.id: _evaluated(gate, taken[gate.id]) for gate in planned if gate.id in research
-    }
-    for gate in _perturbation_last([gate for gate in planned if gate.id not in research]):
-        implemented = registry.get(gate.id)
-        if implemented is None:
-            verdicts[gate.id] = _skipped(
-                gate, RETIRED_SKIP if gate.id in RETIRED else UNIMPLEMENTED
-            )
-            continue
-        if gate.id in LAST and _window_failed(verdicts):
-            verdicts[gate.id] = _skipped(
-                gate, WINDOW_FAILED if gate.id in RERUNNING else TIMING_SPARED
-            )
-            continue
-        context = GateContext(
+    def context(gate: PlannedGate) -> GateContext:
+        """What a gate of the certification window reads: both windows' runs and what they
+        measured."""
+        return GateContext(
             hyp=subject.hyp,
             construct=subject.harness.construct,
             stage=CERT_STAGE,
@@ -2200,14 +2184,45 @@ def _judge(
             rerun_costs=rerun_costs,
             session_prices=session_prices,
         )
-        verdicts[gate.id] = _evaluated(gate, implemented.evaluate(context))
+
     return (
-        [verdicts[gate.id] for gate in planned],
+        _window_verdicts(planned, readings, context),
         ObjectiveResult(id=objective.id, value=value, se=se),
         stated,
         net_per_trade(measured.certification),
         measured.certification.period_stops,
     ), checked
+
+
+def _window_verdicts(
+    planned: Sequence[PlannedGate],
+    readings: Sequence[GateResult],
+    context: Callable[[PlannedGate], GateContext],
+) -> list[EvaluatedGate]:
+    """Every gate the plan judges at certification, in the plan's order, once the window is read:
+    each research gate as `readings` took it before the window was, never judged again, and
+    every other evaluated on what `context` hands it — the ones that re-run the subject or read
+    its window again last, and spared once the window gate has refused it."""
+    registry = gates()
+    research = research_gates()
+    taken = {found.id: found for found in readings}
+    verdicts: dict[str, EvaluatedGate] = {
+        gate.id: _evaluated(gate, taken[gate.id]) for gate in planned if gate.id in research
+    }
+    for gate in _perturbation_last([gate for gate in planned if gate.id not in research]):
+        implemented = registry.get(gate.id)
+        if implemented is None:
+            verdicts[gate.id] = _skipped(
+                gate, RETIRED_SKIP if gate.id in RETIRED else UNIMPLEMENTED
+            )
+            continue
+        if gate.id in LAST and _window_failed(verdicts):
+            verdicts[gate.id] = _skipped(
+                gate, WINDOW_FAILED if gate.id in RERUNNING else TIMING_SPARED
+            )
+            continue
+        verdicts[gate.id] = _evaluated(gate, implemented.evaluate(context(gate)))
+    return [verdicts[gate.id] for gate in planned]
 
 
 def net_per_trade(run: CardRun) -> NetPerTrade | None:
