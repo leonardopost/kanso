@@ -155,8 +155,8 @@ That route is refused too for a subject scored under an objective a cert gate gu
 every parameter set, at any number of cards: its certificate would credit a drift held as
 timing.
 
-**Every certificate is a look at its window, and records which.** The certificates the
-subject's lineage has already made at a certification window intersecting the subject's
+**Every certificate is a look at its window, and records which.** The looks the subject's
+lineage has already taken at a certification window intersecting the subject's
 (`kanso.certify.looks`) are counted when the certificate is written, under the write lock its
 row is written under, so two certifications of one lineage judged at once are two looks in
 the order they were written; the certificate records the window, its look — one more than
@@ -170,7 +170,8 @@ stall's precheck as well, and a correction that skips passes at any look as at t
 correction's own readings of the search are another count, of the research window rather than
 the hold-out, and it prices them itself: each reading is struck at the threshold raised for the
 readings of the same search before it (`kanso.criteria.gates.priced`). One struck on a snapshot
-that cannot support a claim read no window and records none.
+that cannot support a claim read no window and records none, nor does a forecast's that a
+research gate refused.
 
 The verdict moves the hypothesis and never ends it: a pass certifies it, a fail returns it
 to research with the ids of its failing gates recorded where the proposer reads them, and
@@ -416,8 +417,8 @@ WINDOW_FAILED: Final = (
 )
 
 RESEARCH_REFUSED: Final = (
-    "a research gate refused the forecaster, so no certificate of it can pass: the "
-    "certification window was not read and no look was taken"
+    "a research gate refused the forecaster, so no certificate of it can pass under this plan: "
+    "the certification window was not read and no look was taken"
 )
 """Why a forecast's every other gate is skipped once a research gate has refused it."""
 
@@ -2564,9 +2565,13 @@ def _certifiable_window(ws: Workspace, subject: ForecastSubject, snapshot: Snaps
         ) from exc
 
 
-def _another_card(subject: ForecastSubject) -> str:
-    """The way out of a card that cannot be certified as it was answered: another one."""
-    return f"run `kanso research begin {subject.hyp.id}`, then certify a card that answers"
+def _another_card(subject: ForecastSubject, that: str = "answers") -> str:
+    """The way out of a card that cannot be certified as it was answered: another one, which the
+    same bytes will not be where the fault is theirs."""
+    return (
+        f"run `kanso research begin {subject.hyp.id}`, then certify a card that {that}; a "
+        "forecaster that fails this way again has to be changed"
+    )
 
 
 def _reproduced(
@@ -2590,7 +2595,7 @@ def _reproduced(
         f"{sha7} of {hyp_id} does not reproduce its card: at {day} for {h} session(s) ahead it "
         f"answered {now!r}, and the card holds {was!r}; numpy, Python or the platform moved "
         "since, or it reads more than its history",
-        remedy=_another_card(subject),
+        remedy=_another_card(subject, "answers the same twice"),
     )
 
 

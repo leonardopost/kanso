@@ -140,7 +140,7 @@ def _plan(ws: Workspace, hyp_id: str, replan: bool) -> Report:
     lines.append(field("excluded", str(len(pinned.excluded))))
     lines += [indent(f"{'':<{MARK}}{item.id:<{GATE}}{item.reason}") for item in pinned.excluded]
     if pinned.inputs.construct_.id in forecasting(ws):
-        taken = f"{pinned.inputs.looks} taken at the certification window"
+        taken = f"{pinned.inputs.looks} taken at the certification window when this plan was made"
         bound = f" · {_passed_by_luck('passed', 'them', pinned.inputs.looks_bound)}"
         lines.append(field("looks", taken + (bound if pinned.inputs.looks else "")))
     lines.append(field("power", NO_BEST if stated is None else _power(stated)))
@@ -257,8 +257,8 @@ def _forecast_lines(made: Certificate) -> list[str]:
         field(
             "test",
             f"p {test.p:.4f} against {test.level:.4f} (max_p {test.max_p:g} over a family of "
-            f"{test.family_size}) · worst at {test.worst.kind} {test.worst.length} of "
-            f"{len(test.entries)} entries",
+            f"{test.family_size}) · the largest of {len(test.entries)} p's, each widened for "
+            f"persistence, at {test.worst.kind} {test.worst.length}",
         ),
         field(
             "size",
@@ -289,7 +289,8 @@ def _horizon(row: HoldoutHorizon) -> str:
         calibrated = f"calibration not read off {row.events} of the rarer outcome"
     else:
         gap = "" if row.calibration_gap is None else f" gap {row.calibration_gap:.3f}"
-        calibrated = f"calibration p {row.calibration_p:.3f}{gap}, reported and not judged"
+        p = "<0.001" if row.calibration_p < 0.001 else f"{row.calibration_p:.3f}"
+        calibrated = f"calibration p {p}{gap}, reported and not judged"
     return (
         f"h {row.h:<{H}}skill {row.skill:.5f} ± {row.skill_se:.5f} · naive {row.naive} at "
         f"{row.naive_loss:.6g} · {calibrated}"
@@ -338,8 +339,12 @@ def _holdout_line(made: Certificate) -> list[str]:
 
 
 def _passed_by_luck(passes: str, looks: str, bound: float) -> str:
-    """The most often a lineage with no skill passes the hold-out test at one of its looks."""
-    return f"a forecaster with no skill {passes} one of {looks} at most {bound:.2%} of the time"
+    """The most often a lineage with no skill passes the hold-out test at one of its looks, which
+    is as good as the test's own size."""
+    return (
+        f"a forecaster with no skill {passes} one of {looks} at most {bound:.2%} of the time, if "
+        "the test holds its level"
+    )
 
 
 def _power(stated: Power) -> str:

@@ -346,6 +346,14 @@ def _gates(made: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {gate["id"]: gate for gate in made["gates"]}
 
 
+def _other_way(that: str = "answers") -> str:
+    """The way out a card that cannot be certified as it was answered is refused with."""
+    return (
+        f"run `kanso research begin {FORECAST_ID}`, then certify a card that {that}; a "
+        "forecaster that fails this way again has to be changed"
+    )
+
+
 # -- the window is read once, after everything else ---------------------------------------
 
 
@@ -548,7 +556,7 @@ def test_one_flipped_bit_of_the_card_is_refused_with_the_window_unread(
     assert f"does not reproduce its card: at {day} for 1 session(s) ahead it answered" in error
     assert f"and the card holds {was!r}; numpy, Python or the platform moved since" in error
     assert certify_run.READ_BY_THEN not in error
-    assert remedy == (f"run `kanso research begin {FORECAST_ID}`, then certify a card that answers")
+    assert remedy == _other_way("answers the same twice")
     assert windows == [RESEARCH] and _reads(known) == []
     assert _looks(known).prior == ()
     with StateStore(known / "state.db") as store:
@@ -566,7 +574,7 @@ def test_a_card_that_crashes_when_it_is_answered_again_is_refused_with_the_windo
         monkeypatch.setattr(forecaster, "card", crash)
         error, remedy = _refused(known)
         assert error.endswith(f" of {FORECAST_ID} did not answer again: exception{said}")
-        assert f"kanso research begin {FORECAST_ID}" in remedy
+        assert remedy == _other_way()
     assert _read(windows) == 0 and _reads(known) == []
 
 
@@ -715,7 +723,7 @@ def test_answers_that_change_on_the_longer_stream_are_refused_and_counted(
 
     assert f"does not reproduce its card: at {RESEARCH[0]} for 1 session(s) ahead" in error
     assert error.endswith(certify_run.READ_BY_THEN)
-    assert f"kanso research begin {FORECAST_ID}" in remedy
+    assert remedy == _other_way("answers the same twice")
     assert len(_looks(known).prior) == 1
     with StateStore(known / "state.db") as store:
         assert certificate.latest(store, FORECAST_ID) is None
@@ -1258,9 +1266,13 @@ def test_cert_run_and_show_print_the_report(known: Path) -> None:
 
 def test_cert_plan_prints_the_looks_a_forecast_s_plan_was_shown(known: Path) -> None:
     """None, then one a certificate passed at its plan's level, then that one again and a read that
-    left no certificate, which judged at none and adds nothing to the chance."""
-    taken = "taken at the certification window"
-    chance = "a forecaster with no skill passed one of them at most 5.00% of the time"
+    left no certificate, which judged at none and adds nothing to the chance. A plan read again
+    once another look was taken says the count is the one it was made on."""
+    taken = "taken at the certification window when this plan was made"
+    chance = (
+        "a forecaster with no skill passed one of them at most 5.00% of the time, if the test "
+        "holds its level"
+    )
 
     def planned_again(*replan: str) -> list[str]:
         made = at(CliRunner(), known, "cert", "plan", FORECAST_ID, *replan)
@@ -1270,10 +1282,14 @@ def test_cert_plan_prints_the_looks_a_forecast_s_plan_was_shown(known: Path) -> 
     assert planned_again() == [f"looks      0 {taken}"]
     _certified(known)
     assert planned_again("--replan") == [f"looks      1 {taken} · {chance}"]
+    _certified(known)
+    assert len(_looks(known).prior) == 2
+    assert planned_again() == [f"looks      1 {taken} · {chance}"]
     with StateStore(known / "state.db") as store:
-        [read] = store.events(kind=looks.READ)
-        store.event(looks.READ, FORECAST_ID, {**read.detail, "plan_version": 2})
-    assert planned_again("--replan") == [f"looks      2 {taken} · {chance}"]
+        [*_, read] = store.events(kind=looks.READ)
+        store.event(looks.READ, FORECAST_ID, {**read.detail, "plan_version": 3})
+    both = chance.replace("5.00%", "10.00%")
+    assert planned_again("--replan") == [f"looks      3 {taken} · {both}"]
 
 
 def test_an_unread_certificate_prints_that_it_was_not_measured(walked: Path) -> None:
@@ -1384,7 +1400,8 @@ def test_the_report_states_each_window_horizon_and_fold_by_hand(card: Card) -> N
 
 def test_a_horizon_with_too_few_events_states_them_and_no_calibration(card: Card) -> None:
     """Twenty sessions of an event hold fewer than its calibration is read off: the report counts
-    the rarer outcome and reads nothing, and the printed line says so."""
+    the rarer outcome and reads nothing, and the printed line says so. A p that was read is
+    printed, one under a thousandth as that and never as nought."""
     hyp = card.hyp.model_copy(update={"forecast": EVENT})
     research = reference.build(card.panel, EVENT, loss="brier", folds=3)
     window = card.certified.window
@@ -1402,6 +1419,10 @@ def test_a_horizon_with_too_few_events_states_them_and_no_calibration(card: Card
         assert row.events == min(happened, found.origins - happened)
         assert (row.calibration_p, row.calibration_gap) == (None, None)
         assert f"calibration not read off {row.events} of the rarer outcome" in horizon_line(row)
+    for p, said in ((0.000335, "<0.001"), (0.0012, "0.001"), (0.6858, "0.686")):
+        read = row.model_copy(update={"calibration_p": p, "calibration_gap": 0.138})
+        line = f"calibration p {said} gap 0.138, reported and not judged"
+        assert horizon_line(read).endswith(line)
 
 
 def test_the_answers_two_runs_hold_alike_are_compared_by_their_bits() -> None:

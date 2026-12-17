@@ -83,9 +83,9 @@ class PlanInputs(KansoModel):
     kanso's own cards in `n_trials`: the plan carries its search correction once the two
     together reach two. 0 where none is declared, and on a plan made before kanso read them."""
     looks: int = Field(default=0, ge=0)
-    """How many certificates the hypothesis's lineage had already made, when the plan was
-    made, that read a window sharing a day with the certification window its subject is read
-    on: the one declared by the file the run that carded its best — or the card the
+    """How many looks the hypothesis's lineage had already taken (`kanso.certify.looks`), when
+    the plan was made, at a window sharing a day with the certification window its subject is
+    read on: the one declared by the file the run that carded its best — or the card the
     certification that made the plan names — pinned (`kanso.certify.looks.subject_pin`), so
     that subject's next certificate is look `looks + 1`; 0 on a plan made before kanso
     counted them."""
@@ -282,9 +282,9 @@ class Holdout(KansoModel):
 
     `window_start` and `window_end` are the certification window the certificate read, and
     `lineage` the hypotheses joined to its own by `derived_from` when it was made
-    (`kanso.research.records.lineage`), its own first. `look` is one more than the
-    certificates of that lineage already made on a window intersecting this one that read a
-    window at all (`kanso.certify.looks`), counted when this one was written. It is shown and
+    (`kanso.research.records.lineage`), its own first. `look` is one more than the looks that
+    lineage had already taken at a window intersecting this one (`kanso.certify.looks`),
+    counted when this one was written. It is shown and
     judges nothing: the certificate's gates judged by the thresholds its plan pins, where they
     judged at all.
     """
@@ -347,8 +347,8 @@ class Certificate(Versioned):
     holdout: Holdout | None = None
     """Which look at its certification window this certificate was, over which window and
     by whose lineage; `None` on a certificate written before kanso counted looks, and on one
-    struck on a snapshot nothing could be measured on, which read no window and so is no
-    look."""
+    that read no window and so is no look: one struck on a snapshot nothing could be measured
+    on, or a forecast's that a research gate refused."""
     forecast: ForecastReport | None = None
     """What a forecast's certification window showed beside its gates
     (`kanso.schemas.forecast`); `None` on a trading certificate, on one written before kanso

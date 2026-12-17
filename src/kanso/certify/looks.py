@@ -230,10 +230,10 @@ def looks(
     pinned: MutableMapping[object, Window | None] | None = None,
     declared: Declared | None = None,
 ) -> Looks:
-    """The looks `hyp_id`'s lineage has taken at a certification window intersecting `window`,
-    oldest first: its certificates that read one, and each recorded read that left no such
-    certificate, at the instant it was first recorded. `own` is the certification about to be
-    recorded, whose own read is its look and not one before it.
+    """The looks `hyp_id`'s lineage has taken at a certification window intersecting `window`:
+    its certificates that read one, then each recorded read that left no such certificate, at
+    the instant it was first recorded. `own` is the certification about to be recorded, whose
+    own read is its look and not one before it.
 
     A caller asking about many hypotheses at once — `kanso status`, one row each — passes the
     graph `records.links` read once as `linked`, and one `pinned` for every call, which holds
@@ -282,7 +282,6 @@ def looks(
         if key not in counted:
             counted.add(key)
             took(key.hypothesis_sha, _look(key, str(row["ts"]), None))
-    prior.sort(key=lambda look: look.created_at)
     return Looks(window=window, lineage=lineage, prior=tuple(prior))
 
 

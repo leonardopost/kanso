@@ -197,7 +197,7 @@ def _holdout_looks(
     counted: dict[tuple[frozenset[str], Window], int],
     declared: Declared,
 ) -> int | None:
-    """The certificates this hypothesis's lineage has made at a window intersecting the
+    """The looks this hypothesis's lineage has taken at a window intersecting the
     certification window the next certificate of its best reads — that of `pin`, the file
     the run that carded the best pinned, or its own with no best (`kanso.certify.looks`) —
     so that certificate is the look after them; `None` where that file is not held or
