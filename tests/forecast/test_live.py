@@ -19,6 +19,8 @@ import numpy as np
 import pytest
 import yaml
 from nautilus_trader.model.data import Bar
+from nautilus_trader.model.instruments import Instrument
+from nautilus_trader.persistence.catalog import ParquetDataCatalog
 from typer.testing import CliRunner
 
 from kanso import hyp as hypotheses
@@ -26,6 +28,7 @@ from kanso.criteria.skill import score
 from kanso.data import catalog
 from kanso.data.closures import US_EQUITY
 from kanso.data.loaders.points import bar_type, instrument_id, make_bar
+from kanso.data.types import CorporateAction
 from kanso.errors import Exit, PreconditionError
 from kanso.forecast import live, runner, targets
 from kanso.forecast import panel as panels
@@ -527,6 +530,49 @@ def test_an_uncertified_forecast(held: Path, ran: dict[str, list[Any]]) -> None:
     assert recorded(held) == [record.model_dump(mode="json")]
 
 
+def queried(patch: pytest.MonkeyPatch) -> list[tuple[type, int, int]]:
+    """Every query for points the engine's own store answers from here on, its class and span;
+    the definitions alone are asked for with no span."""
+    asked: list[tuple[type, int, int]] = []
+    query = ParquetDataCatalog.query
+
+    def spied(self: Any, data_cls: type, *args: Any, **options: Any) -> Any:
+        if not issubclass(data_cls, Instrument):
+            asked.append((data_cls, options["start"], options["end"]))
+        return query(self, data_cls, *args, **options)
+
+    patch.setattr(ParquetDataCatalog, "query", spied)
+    return asked
+
+
+def test_neither_command_asks_the_store_for_a_sealed_instant(
+    held: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever opens the catalog and by whatever route: every query that reaches the engine's
+    own store, of a forecast of bytes not certified and of what it has met, ends before the window
+    opens or starts after it ends, but the one for corporate actions. Once the bytes are certified
+    the window is asked for."""
+    asked = queried(monkeypatch)
+    opens, closes = (
+        ny(CERTIFICATION[0], "00:00"),
+        ny(CERTIFICATION[1] + timedelta(days=1), "00:00"),
+    )
+
+    def inside() -> set[type]:
+        return {each for each, start, end in asked if start <= closes and end > opens}
+
+    given(held)
+    assert inside() == {CorporateAction}
+    assert {each for each, _, end in asked if end <= opens} > {Bar}
+    assert {each for each, start, _ in asked if start > closes} > {Bar}
+    asked.clear()
+    met(held)
+    assert inside() == {CorporateAction} and asked
+    certify(held)
+    given(held)
+    assert inside() > {CorporateAction, Bar}
+
+
 def test_the_same_run_twice_is_one_record_and_a_changed_one_is_two(held: Path, clock: Any) -> None:
     """Asked again an hour later with nothing changed, the forecast is the one first given, at
     the instant it was first given. Asked after a pass it is another: certified, on the whole
@@ -666,16 +712,17 @@ def test_an_origin_in_the_sealed_window_is_refused_before_a_point_is_read(
     held: Path, monkeypatch: pytest.MonkeyPatch, clock: Any
 ) -> None:
     """The last session to close inside the window, or the one before it: nothing is built, and
-    the catalog is never opened. The second session after it is answered, and so is a session
+    the store is asked for no point. The second session after it is answered, and so is a session
     inside it once the bytes are certified."""
     monkeypatch.setattr(panels, "build", _never)
-    monkeypatch.setattr(live.seal, "sealed", _never)
+    asked = queried(monkeypatch)
     for day, before in ((15, "2023-09-14"), (28, "2023-09-27"), (29, "2023-09-28")):
         clock(datetime(2023, 9, day, 21, tzinfo=UTC))
         error = refused(held)
         assert f"2023-09-{day}, or the one before it, {before}, lies in" in error.message
         assert "certification window 2023-09-01..2023-09-28" in error.message
         assert f"kanso cert run {FORECAST_ID}" in str(error.remedy)
+    assert asked == []
     monkeypatch.undo()
 
     clock(datetime(2023, 10, 2, 21, tzinfo=UTC))
