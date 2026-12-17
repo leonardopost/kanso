@@ -269,6 +269,7 @@ def _check_host(
 
 def _pins(passed: Certificate) -> Pins:
     """What the version was certified under, copied from the certificate and nowhere else."""
+    assert passed.venue_model is not None  # every subject that composes was charged its fills
     return Pins(
         kanso_version=__version__,
         nautilus_version=passed.nautilus_version,

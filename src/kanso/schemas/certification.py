@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from math import isfinite
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import Field, model_validator
 
@@ -32,6 +32,7 @@ from kanso.schemas.base import (
     Sha256,
     Versioned,
 )
+from kanso.schemas.forecast import ForecastReport
 from kanso.schemas.hypothesis import ConstructRef
 from kanso.schemas.run import PeriodStops
 from kanso.schemas.venue import VenueModel
@@ -42,6 +43,11 @@ Verdict = Literal["pass", "fail"]
 PLAN_STAGES: tuple[PlanStage, ...] = ("cert",)
 """The stages a plan written by this version holds gates at: certification alone. A
 plan pinned before may also hold paper and live gates, which `PlanStage` still reads."""
+
+HOLDOUT_SKILL: Final = "holdout_skill"
+"""The gate that tests a forecast's skill on its hold-out, at `max_p` over the size of the
+forecast family its hypothesis declares, and whose evidence a forecast's report states its test
+from."""
 
 
 class Span(KansoModel):
@@ -99,6 +105,11 @@ class PlanInputs(KansoModel):
     """The chance a search with no edge passed at least one of those readings, each at the
     level it was struck at, under independent draws (`kanso.criteria.gates.realised`): 0 with
     none, on a sleeve book, and on a plan made before kanso counted them. It judges nothing."""
+    looks_bound: float = Field(default=0.0, ge=0.0, le=1.0)
+    """The sum, over those looks, of the level a forecast's hold-out test was judged at at each
+    (`kanso.certify.looks.Looks.bound`): the chance a lineage with no skill passed one of them
+    is at most that. 0 with no look, where none of them made the test, and on a plan made before
+    kanso struck it. It judges nothing."""
 
     @property
     def construct(self) -> ConstructRef:  # type: ignore[override]
@@ -282,6 +293,10 @@ class Holdout(KansoModel):
     window_end: date
     look: int = Field(ge=1)
     lineage: list[HypId] = Field(min_length=1)
+    bound: float | None = Field(default=None, ge=0.0, le=1.0)
+    """The most often a lineage with no skill passes one of its looks so far, this one included,
+    by the level each judged at (`kanso.certify.looks.Looks.holdout`); `None` on a trading
+    certificate and on one written before it was struck. It judges nothing."""
 
     @model_validator(mode="after")
     def _ordered_and_named_once(self) -> Holdout:
@@ -301,7 +316,9 @@ class Certificate(Versioned):
     """The hypothesis file the card's run was pinned to; `None` on a certificate written
     before pins were recorded, which refuses a repeat under any pin."""
     nautilus_version: NonEmpty
-    venue_model: VenueModel
+    venue_model: VenueModel | None = None
+    """What the certified strategy's fills were charged under; `None` for a forecast, which
+    fills nothing."""
     snapshot_id: NonEmpty
     criteria_version: NonEmpty
     plan_version: int = Field(ge=1)
@@ -332,6 +349,10 @@ class Certificate(Versioned):
     by whose lineage; `None` on a certificate written before kanso counted looks, and on one
     struck on a snapshot nothing could be measured on, which read no window and so is no
     look."""
+    forecast: ForecastReport | None = None
+    """What a forecast's certification window showed beside its gates
+    (`kanso.schemas.forecast`); `None` on a trading certificate, on one written before kanso
+    certified forecasts, and on one that read no window."""
 
     @property
     def construct(self) -> ConstructRef:  # type: ignore[override]
@@ -367,6 +388,11 @@ class Certificate(Versioned):
             raise ValueError("gates: names a gate twice")
         if self.holdout is not None and self.hyp_id not in self.holdout.lineage:
             raise ValueError(f"holdout: its lineage does not name {self.hyp_id}")
+        traded = self.net_per_trade is not None or self.period_stops is not None
+        if self.venue_model is None and traded:
+            raise ValueError("venue_model: a certificate that states trades charged them under one")
+        if self.forecast is not None:
+            self._states_its_forecast(self.forecast)
         evaluated = [g for g in self.gates if g.skipped is None]
         expected: Verdict = "pass" if all(g.passed for g in evaluated) else "fail"
         if self.verdict != expected:
@@ -375,3 +401,19 @@ class Certificate(Versioned):
                 f"verdict: {self.verdict!r} but the gates say {expected!r} (failing: {failed})"
             )
         return self
+
+    def _states_its_forecast(self, report: ForecastReport) -> None:
+        """Refuse a report that says otherwise than the certificate it is on."""
+        if self.venue_model is not None:
+            raise ValueError("forecast: a forecast fills nothing, so it holds no venue model")
+        if (self.objective.value, self.objective.se) != (report.skill, report.skill_se):
+            raise ValueError("forecast: its skill and error are not the certificate's objective")
+        look = self.holdout
+        if look is None or (look.window_start, look.window_end) != (
+            report.window_start,
+            report.window_end,
+        ):
+            raise ValueError("forecast: holdout does not state the window it was read on")
+        judged = next((gate.evidence for gate in self.gates if gate.id == HOLDOUT_SKILL), {})
+        if (judged.get("p"), judged.get("level")) != (report.test.p, report.test.level):
+            raise ValueError(f"forecast: its test is not the one {HOLDOUT_SKILL} judged")

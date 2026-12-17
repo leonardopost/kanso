@@ -51,10 +51,19 @@ reported and never scored, since a fold or a year whose baseline loss is tiny ma
 it unstable. It is computed in the lane from the card's run and the run's reference
 (`kanso.research.forecasting.digest_of`) and recorded with the card as a trading card's digest
 is, told from it by `kind`.
+
+`ForecastReport` is what a forecast's certificate says its certification window showed, beside
+the verdict of the plan's gates: the skill and its error there and on research, each fold's and
+each horizon's, the hold-out test as its gate recorded it, how often the suite measured that test
+passing noise at that level, what skill it could detect, and the table of the forecast family
+the hypothesis declares. Nothing in it judged: what judged is the certificate's gates. It holds
+one number per fold, horizon, naive member, ladder entry and family member, and none per origin,
+so nothing a forecaster could be fitted to leaves the certification window.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Final, Literal
 
 from pydantic import Field, StringConstraints, model_validator
@@ -68,6 +77,7 @@ from kanso.schemas.base import (
     Params,
     ParamValue,
     RemedyError,
+    Sha256,
 )
 from kanso.schemas.duration import Duration, is_duration, parse_duration
 
@@ -373,6 +383,8 @@ def _number(value: ParamValue | RangeEnd, kind: str, field: str) -> float:
 
 Year = Annotated[str, StringConstraints(pattern=r"^[0-9]{4}$")]
 Finite = Annotated[float, Field(allow_inf_nan=False)]
+NonNegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+Probability = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 
 
 class ForecastHorizon(KansoModel):
@@ -427,3 +439,163 @@ class ForecastDigest(KansoModel):
             ",".join(f"{each.skill:.4f}" for each in self.horizons),
             ",".join(f"{each.calibration_p:.4f}" for each in self.horizons),
         )
+
+
+class HoldoutHorizon(KansoModel):
+    """One horizon of a forecast's certification window: its skill and the error read off its own
+    influences; `naive`, the strongest member chosen on that window, and `naive_loss`, its loss
+    there, which the skill is over; `losses`, every member the library offers the target and its
+    loss there, `None` where it is not eligible; `events`, how many of the rarer outcome a
+    quantile or a probability met, `None` for a mean; and the calibration reading's `p` and
+    relative gap, which judge nothing here — both `None` where too few events left it skipped,
+    and the gap `None` where it is not finite."""
+
+    h: int = Field(ge=1, le=MAX_HORIZON, strict=True)
+    skill: Finite
+    skill_se: NonNegative
+    naive: CatalogueId
+    naive_loss: float = Field(gt=0, allow_inf_nan=False)
+    losses: dict[CatalogueId, Finite | None]
+    events: int | None = Field(default=None, ge=0)
+    calibration_p: Probability | None = None
+    calibration_gap: NonNegative | None = None
+
+
+class HoldoutWorst(KansoModel):
+    """Which entry of the hold-out test's ladder gave its p: a Newey–West lag or a bootstrap
+    block, and how long. A lag is nought where the window scored fewer than four origins."""
+
+    kind: Literal["lag", "block"]
+    length: int = Field(ge=0)
+
+
+class HoldoutEntry(HoldoutWorst):
+    """One entry of the hold-out test's ladder: the variance ratio it was widened by and its
+    own p."""
+
+    factor: NonNegative
+    p: Probability
+
+
+class HoldoutTest(KansoModel):
+    """The hold-out test as its gate recorded it (`kanso.criteria.gates.forecast`), copied and
+    never computed again: the p that judged, the plan's `max_p`, the family's size and the level
+    they come to; the smallest p the test can read; the error the test read, off another
+    influence than `ForecastReport.skill_se`, so the two differ; the ladder's lags and blocks,
+    the seed its blocks were drawn under, its worst entry and every entry."""
+
+    p: Probability
+    max_p: Probability
+    family_size: int = Field(ge=1)
+    level: Probability
+    min_attainable_p: Probability
+    standard_error: NonNegative
+    lags: list[int]
+    blocks: list[int]
+    seed: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
+    worst: HoldoutWorst
+    entries: list[HoldoutEntry] = Field(min_length=1)
+
+
+class HoldoutSize(KansoModel):
+    """How often the suite measured the hold-out test passing a forecaster no better than its
+    naive: `passed` of `windows` windows at `level`, the smallest level measured that is at or
+    above the one judged, so the share is a ceiling on the one judged's. `inside` says whether
+    this certification's loss, origins and horizons are among those the suite builds; where it is
+    false the share was measured on other windows than this one."""
+
+    level: Probability
+    passed: int = Field(ge=0)
+    windows: int = Field(ge=1)
+    inside: bool
+
+
+class HoldoutPower(KansoModel):
+    """What a forecast's certification window could resolve, from research's error scaled by the
+    weights of the two windows' scored origins: the error it is expected to carry, the true skill
+    a one-sided five-percent test detects four times in five, and the true skill the hold-out
+    test detects as often at most at the level it judged."""
+
+    standard_error: NonNegative
+    resolves: NonNegative
+    holdout_resolves: NonNegative
+
+
+class FamilyMember(KansoModel):
+    """One registered forecast of a family: the newest of its certificates that judged the
+    hold-out test on a window sharing a day with this one — its subject, the p it read and that p
+    Holm-adjusted over the family's declared size — and how many such certificates it has. The
+    three are `None` for a member with none."""
+
+    hyp_id: HypId
+    sha7: str | None = None
+    looks: int = Field(ge=0)
+    p: Probability | None = None
+    holm_p: Probability | None = None
+
+
+class ForecastFamily(KansoModel):
+    """The forecast family a certified hypothesis declares, as it stood when the certificate was
+    written: its declared size, which divided the level judged, and its registered members, the
+    certified one first. Descriptive: the adjusted p's judged nothing."""
+
+    id: HypId
+    size: int = Field(ge=1)
+    members: list[FamilyMember] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _members_once(self) -> ForecastFamily:
+        ids = [each.hyp_id for each in self.members]
+        if len(set(ids)) != len(ids):
+            raise ValueError("members: names a hypothesis twice")
+        return self
+
+
+class ForecastReport(KansoModel):
+    """What a forecast's certification window showed (module docstring).
+
+    `origins` and `research_origins` count the two windows' scored origins. `skill` and
+    `skill_se` are the certificate's objective, `research_skill` and `research_se` the card's,
+    and `folds` each fold's skill on the certification window. `power` is `None` where the
+    research error is nought, which states no dispersion, and `family` where the hypothesis
+    declares none. `panel_sha` and `reference_sha` address the certification panel and its
+    reference, neither of which is stored, so a run made again can be checked against them;
+    `builder` is the panel builder's version, and `numpy`, `python` and `platform` what the
+    answers were computed and scored on.
+    """
+
+    window_start: date
+    window_end: date
+    loss: CatalogueId
+    tau: Finite | None = None
+    origins: int = Field(ge=1)
+    research_origins: int = Field(ge=1)
+    skill: Finite
+    skill_se: NonNegative
+    research_skill: Finite
+    research_se: NonNegative
+    folds: list[Finite] = Field(min_length=1)
+    horizons: list[HoldoutHorizon] = Field(min_length=1)
+    test: HoldoutTest
+    size: HoldoutSize
+    power: HoldoutPower | None = None
+    family: ForecastFamily | None = None
+    panel_sha: Sha256
+    reference_sha: Sha256
+    builder: int = Field(ge=1)
+    numpy: NonEmpty
+    python: NonEmpty
+    platform: NonEmpty
+
+    @model_validator(mode="after")
+    def _consistent(self) -> ForecastReport:
+        if self.window_end < self.window_start:
+            raise ValueError(f"window_end: {self.window_end} is before {self.window_start}")
+        steps = [each.h for each in self.horizons]
+        if any(later <= earlier for earlier, later in zip(steps, steps[1:], strict=False)):
+            raise ValueError(f"horizons: {steps} are not strictly increasing")
+        rungs = [("lag", lag) for lag in self.test.lags]
+        rungs += [("block", block) for block in self.test.blocks]
+        if [(entry.kind, entry.length) for entry in self.test.entries] != rungs:
+            raise ValueError("test.entries: are not one per lag and then one per block, in order")
+        return self

@@ -90,7 +90,7 @@ from kanso.schemas import (
     parse_duration,
     parse_yaml,
 )
-from kanso.schemas.certification import PLAN_STAGES
+from kanso.schemas.certification import HOLDOUT_SKILL, PLAN_STAGES
 from kanso.schemas.screen import hours_minutes
 
 NO_IMPLEMENTATION: Final = "this version of kanso has no implementation for it"
@@ -120,10 +120,6 @@ RETIRED_SKIP: Final = (
 
 COST_SCENARIO: Final = "cost_scenario"
 """The gate that re-prices a run's recorded fills under a schedule its parameters state."""
-
-HOLDOUT_SKILL: Final = "holdout_skill"
-"""The gate that tests a forecast's skill on its hold-out, at `max_p` over the size of the
-forecast family its hypothesis declares."""
 
 LIBRARY: Final = Path(__file__).resolve().parent / "library"
 """One YAML file per toolbox item, named by its id."""

@@ -776,3 +776,41 @@ def test_the_daemon_entry_point_refuses_before_it_takes_the_lock(
 
     with pytest.raises(PreconditionError, match="written by a later kanso"):
         main(["serve", str(root)])
+
+
+def test_a_certificate_recorded_before_forecasts_were_certified_reads_back_with_no_report(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0021 adds `certificates.forecast` over certificates that exist: one written before holds
+    NULL and reads back as the trading certificate it is, its look stating no bound."""
+    from kanso.certify import certificate
+    from kanso.schemas import resolve_venue_model
+
+    venue = json.dumps(resolve_venue_model("XNAS", max_leverage=1.0).model_dump(mode="json"))
+    gates = json.dumps([{"id": "embargoed_window", "stage": "cert", "pass": True}])
+    look = {"window_start": "2024-01-01", "window_end": "2024-12-31", "look": 1}
+    older = migrations()[:20]
+    monkeypatch.setattr(store_module, "migrations", lambda: older)
+    with StateStore(db_path) as store:
+        assert store.migrate() == [m.name for m in older]
+        conn = store.connection
+        conn.execute(
+            "INSERT INTO hypotheses (hyp_id, status, created_at, updated_at)"
+            " VALUES ('demo_mr', 'certified', 't', 't')"
+        )
+        conn.execute(
+            "INSERT INTO certificates (hyp_id, hypothesis_sha, strategy_sha, plan_version,"
+            " nautilus_version, venue_model, snapshot_id, criteria_version, construct, objective,"
+            " gates, n_trials, verdict, path, created_at, holdout) VALUES ('demo_mr', '', ?, 1,"
+            " '1.231.0', ?, 's1', '0.20.0', '{\"id\": \"sleeve\"}',"
+            ' \'{"id": "wf_sharpe_net", "value": 1.0, "se": 0.5}\', ?, 4, \'pass\', \'p\','
+            " '2026-01-01T00:00:00+00:00', ?)",
+            ("a" * 64, venue, gates, json.dumps({**look, "lineage": ["demo_mr"]})),
+        )
+        conn.commit()
+    monkeypatch.undo()
+    with StateStore(db_path) as store:
+        assert store.migrate() == [m.name for m in migrations()[20:]]
+        (held,) = certificate.of(store, "demo_mr")
+        assert held.forecast is None and held.venue_model is not None
+        assert held.holdout is not None and held.holdout.bound is None

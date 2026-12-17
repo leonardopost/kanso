@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from kanso.certify.plan import certificates_dir
 from kanso.errors import PreconditionError, ValidationError
+from kanso.research import records
 from kanso.schemas import Certificate, load_yaml, write_yaml
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
@@ -84,6 +85,7 @@ _COLUMNS: Final = (
     "net_per_trade",
     "period_stops",
     "holdout",
+    "forecast",
 )
 
 _INSERT: Final = (
@@ -256,7 +258,9 @@ def write(ws: Workspace, store: StateStore, certificate: Certificate, source: by
             certificate.hypothesis_sha or "",
             certificate.plan_version,
             certificate.nautilus_version,
-            _dump(certificate.venue_model.model_dump(mode="json")),
+            records.NO_VENUE_MODEL
+            if certificate.venue_model is None
+            else _dump(certificate.venue_model.model_dump(mode="json")),
             certificate.snapshot_id,
             certificate.criteria_version,
             _dump(certificate.construct.model_dump(mode="json")),
@@ -276,6 +280,9 @@ def write(ws: Workspace, store: StateStore, certificate: Certificate, source: by
             None
             if certificate.holdout is None
             else _dump(certificate.holdout.model_dump(mode="json")),
+            None
+            if certificate.forecast is None
+            else _dump(certificate.forecast.model_dump(mode="json")),
         ),
     )
     return path
@@ -308,7 +315,7 @@ def _certificate(row: Any) -> Certificate:
             "strategy_sha": row["strategy_sha"],
             "hypothesis_sha": row["hypothesis_sha"] or None,
             "nautilus_version": row["nautilus_version"],
-            "venue_model": json.loads(str(row["venue_model"])),
+            "venue_model": json.loads(str(row["venue_model"])) or None,
             "snapshot_id": row["snapshot_id"],
             "criteria_version": row["criteria_version"],
             "plan_version": row["plan_version"],
@@ -326,5 +333,6 @@ def _certificate(row: Any) -> Certificate:
             if row["period_stops"] is None
             else json.loads(str(row["period_stops"])),
             "holdout": None if row["holdout"] is None else json.loads(str(row["holdout"])),
+            "forecast": None if row["forecast"] is None else json.loads(str(row["forecast"])),
         }
     )

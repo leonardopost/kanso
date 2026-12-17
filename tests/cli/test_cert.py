@@ -610,6 +610,7 @@ def test_a_certificate_says_which_look_at_its_window_it_was(
         "window_end": window[1],
         "look": 1,
         "lineage": [HYP_ID],
+        "bound": None,
     }
     assert window[0] <= window[1]
     assert f"hold-out   look 1 of {window[0]}..{window[1]} by {HYP_ID}" in printed.splitlines()

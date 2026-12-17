@@ -404,7 +404,9 @@ run's reference, which `research begin` stores once for the run: the outcomes, e
 naive member's forecasts, the scored origins and their fold weights, and the strongest member
 and its loss per horizon. Its row's `n_forecasts` is the scored origins it answered, and
 `venue_model` holds `{}`, since it fills nothing; on every other card `n_forecasts` is 0
-(migration `0020_card_forecasts`).
+(migration `0020_card_forecasts`). A forecast's certificate holds its report in
+`certificates.forecast` (migration `0021_certificate_states_its_forecast`), `NULL` on every
+other, and its `venue_model` is `{}`.
 
 **Deleting `state.db` is not a reset — it is a loss.** The next command creates an empty
 database, reports it behind by every migration this kanso ships, and after `kanso migrate`
@@ -3051,8 +3053,11 @@ live gates it was planned with, which nothing reads — pinned once, re-minted o
 the `net_per_trade` of its window: `net_per_trade_bp`, `net_se_session`, `net_t`,
 `sessions_with_trades` and `trades`, struck from the certification run, or `null` for a window
 that closed no trade (`docs/concepts.md`, *Certification*); under a `period_target`, the
-`period_stops` that same run recorded (`docs/concepts.md`, Card); and `holdout` —
-`window_start`, `window_end`, `look` and `lineage` — which look of the hypothesis's lineage at
+`period_stops` that same run recorded (`docs/concepts.md`, Card); for a forecast, its report
+under `forecast`, `null` on every other; and `holdout` — `window_start`, `window_end`, `look`,
+`lineage` and `bound`, the sum of the levels its lineage's forecasts were tested at over the
+looks so far, this one included, and `null` on a trading certificate — which look of the
+hypothesis's lineage at
 its certification window it was — the window the file the run that carded its subject pinned
 declares — counted when it was written and judging nothing (`docs/concepts.md`, *Hold-out
 looks*), or `null` on a certificate written before kanso counted looks and on one struck on a

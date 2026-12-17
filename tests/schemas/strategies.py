@@ -91,9 +91,18 @@ from kanso.schemas.forecast import (
     NUMERIC,
     Decision,
     Family,
+    FamilyMember,
     ForecastDigest,
+    ForecastFamily,
     ForecastHorizon,
+    ForecastReport,
     ForecastSpec,
+    HoldoutEntry,
+    HoldoutHorizon,
+    HoldoutPower,
+    HoldoutSize,
+    HoldoutTest,
+    HoldoutWorst,
     NaiveItem,
     PanelSpec,
     Quantile,
@@ -790,6 +799,7 @@ def plans(draw: st.DrawFn) -> CertificationPlan:
             forward_looks=draw(st.integers(0, 50)),
             readings=draw(st.integers(0, 50)),
             readings_bound=draw(st.floats(0.0, 1.0)),
+            looks_bound=draw(st.floats(0.0, 1.0)),
         ),
         gates=[
             PlannedGate(id=gid, stage=stage, params=draw(PARAMS), rationale=draw(SAFE_TEXT))
@@ -855,6 +865,173 @@ def holdouts(draw: st.DrawFn, hyp_id: str | None = None) -> Holdout:
         window_end=draw(st.dates(min_value=start, max_value=date(2030, 12, 31))),
         look=draw(st.integers(1, 200)),
         lineage=lineage or [draw(HYP_IDS)],
+        bound=draw(st.none() | PROBABILITY),
+    )
+
+
+@st.composite
+def holdout_horizons(draw: st.DrawFn, h: int | None = None) -> HoldoutHorizon:
+    """One horizon of a forecast's hold-out: the strongest naive among the members whose losses
+    it holds, one of them not eligible, and a calibration that may have been skipped."""
+    naive = draw(CATALOGUE_IDS)
+    loss = draw(st.floats(1e-9, 1e6, allow_nan=False))
+    others = draw(st.dictionaries(CATALOGUE_IDS, st.none() | FINITE, max_size=3))
+    return HoldoutHorizon(
+        h=draw(st.integers(1, MAX_HORIZON)) if h is None else h,
+        skill=draw(FINITE),
+        skill_se=draw(NON_NEGATIVE),
+        naive=naive,
+        naive_loss=loss,
+        losses={**others, naive: loss},
+        events=draw(st.none() | st.integers(0, 5000)),
+        calibration_p=draw(st.none() | PROBABILITY),
+        calibration_gap=draw(st.none() | NON_NEGATIVE),
+    )
+
+
+@st.composite
+def holdout_tests(draw: st.DrawFn) -> HoldoutTest:
+    """A hold-out test: one entry per lag of its ladder and then one per block, a rung it may
+    hold twice and a lag of nought among them, its p the worst entry's."""
+    lags = draw(st.lists(st.integers(0, 60), min_size=1, max_size=3))
+    blocks = draw(st.lists(st.integers(1, 60), max_size=3))
+    entries = [
+        HoldoutEntry(kind=kind, length=length, factor=draw(NON_NEGATIVE), p=draw(PROBABILITY))
+        for kind, lengths in (("lag", lags), ("block", blocks))
+        for length in lengths
+    ]
+    worst = max(entries, key=lambda entry: entry.p)
+    max_p, size = draw(st.floats(0.001, 0.1)), draw(st.integers(1, 20))
+    return HoldoutTest(
+        p=worst.p,
+        max_p=max_p,
+        family_size=size,
+        level=max_p / size,
+        min_attainable_p=0.001,
+        standard_error=draw(NON_NEGATIVE),
+        lags=lags,
+        blocks=blocks,
+        seed=draw(st.text(alphabet="0123456789abcdef", min_size=16, max_size=16)),
+        worst=HoldoutWorst(kind=worst.kind, length=worst.length),
+        entries=entries,
+    )
+
+
+@st.composite
+def forecast_families(draw: st.DrawFn, hyp_id: str | None = None) -> ForecastFamily:
+    """A forecast family's table, a member that certified nothing in this window holding none of
+    the three numbers its certificate would give it."""
+    others = draw(st.lists(HYP_IDS, max_size=3, unique=True))
+    first = draw(HYP_IDS) if hyp_id is None else hyp_id
+    members = []
+    for name in [first, *(other for other in others if other != first)]:
+        looked = draw(st.integers(0, 5))
+        members.append(
+            FamilyMember(
+                hyp_id=name,
+                sha7=draw(SHAS)[:7] if looked else None,
+                looks=looked,
+                p=draw(PROBABILITY) if looked else None,
+                holm_p=draw(PROBABILITY) if looked else None,
+            )
+        )
+    return ForecastFamily(
+        id=draw(HYP_IDS), size=len(members) + draw(st.integers(0, 4)), members=members
+    )
+
+
+@st.composite
+def forecast_reports(
+    draw: st.DrawFn, window: tuple[date, date] | None = None, hyp_id: str | None = None
+) -> ForecastReport:
+    """What a forecast's certification window showed, over `window` where one is given."""
+    if window is None:
+        start = draw(st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1)))
+        window = start, draw(st.dates(min_value=start, max_value=date(2030, 12, 31)))
+    steps = sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1, max_size=3)))
+    dispersed = draw(st.booleans())
+    return ForecastReport(
+        window_start=window[0],
+        window_end=window[1],
+        loss=draw(st.sampled_from(("qlike", "squared", "poisson", "pinball", "brier", "log"))),
+        tau=draw(st.none() | st.floats(0.01, 0.99)),
+        origins=draw(st.integers(1, 5000)),
+        research_origins=draw(st.integers(1, 5000)),
+        skill=draw(FINITE),
+        skill_se=draw(NON_NEGATIVE),
+        research_skill=draw(FINITE),
+        research_se=draw(NON_NEGATIVE),
+        folds=draw(st.lists(FINITE, min_size=1, max_size=8)),
+        horizons=[draw(holdout_horizons(h)) for h in steps],
+        test=draw(holdout_tests()),
+        size=HoldoutSize(
+            level=draw(PROBABILITY),
+            passed=draw(st.integers(0, 1000)),
+            windows=1000,
+            inside=draw(st.booleans()),
+        ),
+        power=HoldoutPower(
+            standard_error=draw(NON_NEGATIVE),
+            resolves=draw(NON_NEGATIVE),
+            holdout_resolves=draw(NON_NEGATIVE),
+        )
+        if dispersed
+        else None,
+        family=draw(st.none() | forecast_families(hyp_id)),
+        panel_sha=draw(SHAS),
+        reference_sha=draw(SHAS),
+        builder=draw(st.integers(1, 9)),
+        numpy=draw(VERSION_STRINGS),
+        python=draw(VERSION_STRINGS),
+        platform=draw(SAFE_TEXT),
+    )
+
+
+@st.composite
+def forecast_certificates(draw: st.DrawFn) -> Certificate:
+    """A forecast's certificate: charged under no venue model and stating no trade, its report's
+    skill its objective, its window the one its look names, and its test the one its hold-out gate
+    judged; or one that read no window, which holds neither a report nor a look."""
+    hyp_id = draw(HYP_IDS)
+    read = draw(st.booleans())
+    look = draw(holdouts(hyp_id)) if read else None
+    report = (
+        None
+        if look is None
+        else draw(forecast_reports((look.window_start, look.window_end), hyp_id))
+    )
+    judged = report is not None and report.test.p <= report.test.level
+    evidence = {} if report is None else {"p": report.test.p, "level": report.test.level}
+    return Certificate(
+        hyp_id=hyp_id,
+        strategy_sha=draw(SHAS),
+        hypothesis_sha=draw(SHAS),
+        nautilus_version=draw(VERSION_STRINGS),
+        venue_model=None,
+        snapshot_id=draw(IDENTIFIERS),
+        criteria_version=draw(VERSION_STRINGS),
+        plan_version=draw(st.integers(1, 20)),
+        construct=draw(construct_refs()),
+        objective=ObjectiveResult(
+            id=draw(CATALOGUE_IDS),
+            value=draw(FINITE) if report is None else report.skill,
+            se=draw(NON_NEGATIVE) if report is None else report.skill_se,
+        ),
+        gates=[
+            EvaluatedGate(
+                id="holdout_skill",
+                stage="cert",
+                params={"max_p": 0.05},
+                evidence=evidence,
+                **{"pass": judged},
+            )
+        ],
+        n_trials=draw(st.integers(1, 5000)),
+        verdict="pass" if judged else "fail",
+        created_at=draw(TIMESTAMPS),
+        power=draw(st.none() | powers()),
+        holdout=look,
+        forecast=report,
     )
 
 
