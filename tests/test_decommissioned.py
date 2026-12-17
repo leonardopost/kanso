@@ -75,9 +75,23 @@ _NAMED = re.compile(
 )
 
 
+_IMPORTED = re.compile(r"\bfrom[ \t]+(kanso[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n]+)")
+"""An import of names from a package of kanso's, on one line or in parentheses. A module taken
+from its package so is spelled in two halves, and `from kanso import replay` holds no dotted
+path of it."""
+
+
 def names_a_removed_module(text: str) -> list[str]:
-    """Every name of a removed module `text` holds, as written."""
-    return [match.group(0) for match in _NAMED.finditer(text)]
+    """Every name of a removed module `text` holds: as written, or joined from the two halves of
+    an import that takes it from its package."""
+    taken = [
+        f"{package}.{name}"
+        for package, names in _IMPORTED.findall(text)
+        for name in re.findall(r"(?:^|[(,])\s*(\w+)", re.sub(r"#[^\n]*", "", names))
+    ]
+    return [match.group(0) for match in _NAMED.finditer(text)] + [
+        name for name in taken if name in REMOVED
+    ]
 
 
 def kept_files() -> list[Path]:
@@ -101,7 +115,12 @@ def kept_files() -> list[Path]:
 @pytest.mark.parametrize(
     ("text", "named"),
     [
-        ("from kanso.nautilus import node", []),
+        ("from kanso.nautilus import node", ["kanso.nautilus.node"]),
+        ("from kanso import hyp, replay, rerun", ["kanso.replay"]),
+        ("from kanso import replay as again", ["kanso.replay"]),
+        ("from kanso import (\n    hyp,  # and replay\n    monitor,\n)", ["kanso.monitor"]),
+        ("from kanso import hyp, rerun as replay", []),
+        ("from kanso.nautilus import node_names", []),
         ("from kanso.nautilus.node import run_node", ["kanso.nautilus.node"]),
         ("import kanso.portfolio.deploy", ["kanso.portfolio"]),
         ("see `kanso.strategy.impl`", ["kanso.strategy.impl"]),
