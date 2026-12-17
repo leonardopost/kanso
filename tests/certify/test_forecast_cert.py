@@ -397,7 +397,8 @@ def test_a_passing_forecast_is_certified_and_composes_nothing(known: Path) -> No
 
 def test_a_failing_forecast_returns_to_research(walked: Path) -> None:
     """A forecaster the certification window refuses: the failure counts, the hypothesis goes
-    back to research, and the inbox names the gates that refused it and none of their numbers."""
+    back to research, and the inbox names the gates that refused it and none of their numbers.
+    Asked to compose it, kanso says no forecast ever is, not that a pass would let it."""
     toml = walked / "kanso.toml"
     toml.write_text(toml.read_text("utf-8").replace("n_fail = 3", "n_fail = 1"), encoding="utf-8")
     _begun(walked, FADING)
@@ -418,6 +419,11 @@ def test_a_failing_forecast_returns_to_research(walked: Path) -> None:
     )
     with StateStore(walked / "state.db") as store:
         assert store.events(kind=certify_run.FORECAST_CERTIFIED) == []
+
+    refused = _command(walked, "strat", "compose", FORECAST_ID, exits=Exit.PRECONDITION)
+
+    assert refused["error"] == f"{FORECAST_ID}: {NEVER_COMPOSED}"
+    assert refused["remedy"] == f"kanso cert show {FORECAST_ID}"
 
 
 # -- what leaves the window unread --------------------------------------------------------

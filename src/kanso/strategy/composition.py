@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from kanso import __version__
 from kanso.certify import certificate
-from kanso.classify.construct import FORECAST, HostRef
+from kanso.classify.construct import HostRef
 from kanso.classify.construct import get as construct_for
 from kanso.classify.constructs.forecast import NEVER_COMPOSED
 from kanso.errors import PreconditionError
@@ -69,20 +69,20 @@ NO_HOST: Final = "none"
 def compose(ws: Workspace, store: StateStore, hyp_id: str) -> StrategyVersion:
     """Turn this hypothesis's newest passing certificate into a strategy version.
 
-    Appends the version to `strategy.yaml` and indexes it. Refuses a hypothesis with no
-    passing certificate and one certified as a forecast, whose certificate names no venue model
-    to pin, and returns the version already composed when this subject has been composed before.
+    Appends the version to `strategy.yaml` and indexes it. Refuses a forecast, whether or not it
+    has been certified, and any other hypothesis with no passing certificate, and returns the
+    version already composed when this subject has been composed before.
     """
+    current = _hypothesis(ws, store, hyp_id)
+    if current.forecast is not None:
+        raise PreconditionError(f"{hyp_id}: {NEVER_COMPOSED}", remedy=f"kanso cert show {hyp_id}")
     passed = _certificate(store, hyp_id)
     construct = construct_for(passed.construct.id, ws)
-    if construct.evaluates == FORECAST:
-        raise PreconditionError(f"{hyp_id}: {NEVER_COMPOSED}", remedy=f"kanso cert show {hyp_id}")
     strategy_id = _strategy_id(construct, passed, hyp_id)
     held = files.read(ws, strategy_id)
     already = _composed(held, passed, construct)
     if already is not None:
         return already
-    current = _hypothesis(ws, store, hyp_id)
     run = _run_of(store, passed)
     if run is not None:
         _check_scope(store, passed, run, current)
