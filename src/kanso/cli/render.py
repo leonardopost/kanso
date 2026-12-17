@@ -9,7 +9,8 @@ document and branches on the exit code without scanning for a prefix.
 
 An unexpected exception is rendered the same way, as the generic error with exit 1,
 because a caller reading `--json` must never get a traceback where an object was
-promised.
+promised. An interrupt prints nothing and exits 130, but one that says what had been done by
+then, which is said on standard error.
 
 `verdict` lives here rather than beside one command because a gate reads the same way
 wherever it is printed and two renderers of one thing would eventually disagree about it;
@@ -50,6 +51,10 @@ def emit(as_json: bool, work: Callable[[], Report]) -> None:
     except KansoError as error:
         _render_error(error, as_json)
         raise typer.Exit(int(error.code)) from None
+    except KeyboardInterrupt as interrupt:
+        if interrupt.args:
+            click.echo(str(interrupt), err=True)
+        raise
     except Exception as error:
         _render_error(KansoError(f"{type(error).__name__}: {error}"), as_json)
         raise typer.Exit(int(Exit.ERROR)) from None

@@ -3,8 +3,8 @@
 A certificate is immutable, so this module is deliberately poor in verbs: it writes one
 and it reads them; it never updates one. Everything that could make a second write
 contradict a first is refused before anything runs — `refuse_repeat` is called with the
-four facts that identify a certification and nothing else, so a certification that will
-not be allowed to land costs no backtest.
+facts that identify a certification and its bytes, and nothing else, so a certification that
+will not be allowed to land costs no backtest.
 
 **Three refusals, one meaning.** The state store's primary key is the subject, the
 hypothesis file its run was pinned to, the plan version and the engine version together,
@@ -31,6 +31,12 @@ certificate as `<sha7>.py`, so a certified subject is legible from the files alo
 workspace whose state store was lost or was never copied. Writing those bytes over a
 different file is refused rather than done quietly: two subjects sharing a seven-character
 prefix are rare, and silently replacing one with the other would be worse than saying so.
+`refuse_repeat` refuses that too, so it is known before anything runs.
+
+**Asked before anything runs, and again before anything is written.** Two certifications of one
+subject can be judged at once, and each finds nothing to repeat when it starts. So certification
+asks `refuse_repeat` a second time under the write lock it calls `write` under: the one that
+would be written second is refused with the first's file and row as they were.
 
 The certificate document is written to a file *and* recorded as a row, and the row carries
 every field the document does. Reading goes to the row, so `cert show`, the proposer's
@@ -168,8 +174,10 @@ def refuse_repeat(
     n_trials: int,
     plan_version: int,
     nautilus_version: str,
+    source: bytes,
 ) -> None:
-    """Refuse a certification that would contradict one already recorded or on disk."""
+    """Refuse a certification that would contradict one already recorded or on disk, or whose
+    bytes, `source`, would be written over another subject's."""
     held = store.connection.execute(
         "SELECT created_at FROM certificates WHERE hyp_id = ? AND strategy_sha = ?"
         " AND plan_version = ? AND nautilus_version = ?"
@@ -202,6 +210,13 @@ def refuse_repeat(
             "workspace's state store does not record it — this is a clone whose record did "
             "not travel",
             remedy="research a better strategy, replan, or upgrade the engine",
+        )
+    beside = source_file(ws, hyp_id, strategy_sha)
+    if beside.exists() and beside.read_bytes() != source:
+        raise PreconditionError(
+            f"{beside} holds different bytes than the strategy being certified; two subjects "
+            f"share the prefix {strategy_sha[:7]}",
+            remedy="certify under a workspace whose certificates directory is not shared",
         )
 
 
@@ -238,17 +253,12 @@ def _pin_named(path: Path) -> str | None:
 
 
 def write(ws: Workspace, store: StateStore, certificate: Certificate, source: bytes) -> Path:
-    """Write the certificate, the certified bytes beside it, and the row that indexes both."""
+    """Write the certificate, the certified bytes beside it, and the row that indexes both, over
+    whatever is there: `refuse_repeat` is what refuses, and the caller asks it under the same
+    write lock."""
     directory = certificates_dir(ws, certificate.hyp_id)
     directory.mkdir(parents=True, exist_ok=True)
-    beside = source_file(ws, certificate.hyp_id, certificate.strategy_sha)
-    if beside.exists() and beside.read_bytes() != source:
-        raise PreconditionError(
-            f"{beside} holds different bytes than the strategy being certified; two subjects "
-            f"share the prefix {certificate.sha7}",
-            remedy="certify under a workspace whose certificates directory is not shared",
-        )
-    beside.write_bytes(source)
+    source_file(ws, certificate.hyp_id, certificate.strategy_sha).write_bytes(source)
     path = write_yaml(certificate, certificate_file(ws, certificate))
     store.connection.execute(
         _INSERT,

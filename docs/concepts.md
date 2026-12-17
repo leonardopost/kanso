@@ -3493,8 +3493,10 @@ before it reads the certification window, and reads that window once:
 
 A refusal before step 5 exits 2 with nothing of the window read. From step 5 on the look is
 taken. A run that ends there — the forecaster raised, an answer fell outside the loss's domain,
-the process was killed — writes no certificate, and the recorded read stands as the look; a
-refusal there says so. The same certification run again is the same look. No stage of a
+the process was killed — writes no certificate, and the recorded read stands as the look. A
+refusal or a fault there says so after its message, and a Ctrl-C there, which prints nothing
+elsewhere, says it on standard error; a killed process says nothing, and `kanso status` counts
+the look. The same certification run again is the same look. No stage of a
 certification is bounded in time or memory, since a bound broken in the window would spend the
 look on nothing.
 
@@ -3893,11 +3895,10 @@ it. A trading certification that raises while it reads the window records nothin
 is not counted. The count is struck from the certificates and those events each time, so
 certificates written before kanso counted looks count at once; a certificate records the count
 standing when it is written, taken under the lock its row is written under, so two
-certifications of one lineage judged at once are two looks, in the order they were written —
-save two of one subject under one pin, plan and engine judged at once: both pass the repeat
-check, which runs before judging, and the second counts look 2, writes its file over the
-first's and then fails on the certificate's key (`sqlite3.IntegrityError`), so the store holds
-look 1 while the file beside it says look 2.
+certifications of one lineage judged at once are two looks, in the order they were written.
+Two of one subject under one pin, plan and engine are one certification made twice: the repeat
+check runs before judging and again under that lock, so the second is refused (exit 2) as a
+repeat, and the first's file and row stand as they were written.
 
 The count judges nothing. At every look each gate that judges, the search correction
 included, judges by the threshold of the plan its hypothesis has pinned when the look is

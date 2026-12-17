@@ -56,7 +56,7 @@ from kanso.forecast.reference import Reference
 from kanso.hyp import show
 from kanso.hyp.registry import hypothesis_of
 from kanso.research import forecasting, records, scheduler
-from kanso.schemas import EvaluatedGate
+from kanso.schemas import Certificate, EvaluatedGate, load_yaml
 from kanso.state import StateStore
 from kanso.workspace import find
 from tests.cli import mocked
@@ -657,6 +657,26 @@ def test_a_snapshot_short_of_one_series_names_that_series_alone(
     assert "30m" not in error and windows == [] and _reads(walked) == []
 
 
+def test_a_file_of_other_bytes_at_the_certified_name_is_refused_before_the_read(
+    known: Path, windows: list[tuple[date, date]]
+) -> None:
+    """The certified bytes are filed beside the certificate, so other bytes standing there refuse
+    it: something that is known before anything is read."""
+    _planned(known)
+    [sha] = _shas(known)
+    beside = certificate.source_file(find(known), FORECAST_ID, sha)
+    beside.write_bytes(KNOWING.encode() + b"\n")
+    windows.clear()
+
+    error, _ = _refused(known)
+
+    assert error == (
+        f"{beside} holds different bytes than the strategy being certified; two subjects share "
+        f"the prefix {sha[:7]}"
+    )
+    assert windows == [] and _reads(known) == [] and _looks(known).prior == ()
+
+
 def _registered(root: Path, *more: dict[str, Any], **changes: Any) -> None:
     """The forecast registered again with these fields of its file, and classified."""
     added(CliRunner(), root, **changes)
@@ -759,6 +779,72 @@ def test_a_run_that_dies_after_the_read_is_one_look_however_often_it_dies(
 
 def _killed(*_args: object) -> None:
     raise KeyboardInterrupt
+
+
+def test_an_interrupt_says_the_look_was_taken_once_the_window_is_read(
+    known: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before the read it prints nothing, as everywhere; after it, the one line an operator
+    needs, on standard error, with standard output still holding no object."""
+    with monkeypatch.context() as early:
+        early.setattr(forecaster, "card", _killed)
+        stopped = at(CliRunner(), known, "cert", "run", FORECAST_ID, "--json")
+    assert (stopped.exit_code, stopped.stdout, stopped.stderr) == (130, "", "")
+    assert _looks(known).prior == ()
+
+    monkeypatch.setattr(certify_run, "_judge_holdout", _killed)
+    stopped = at(CliRunner(), known, "cert", "run", FORECAST_ID, "--json")
+
+    assert (stopped.exit_code, stopped.stdout) == (130, "")
+    assert stopped.stderr == f"interrupted{certify_run.READ_BY_THEN}\n"
+    assert len(_looks(known).prior) == 1
+
+
+def test_a_fault_recording_the_certificate_says_the_look_was_taken(
+    known: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disk that fills as the certificate is written, after everything was judged: the fault
+    reads as it would anywhere, and says what it cost."""
+
+    def full(*_args: object) -> None:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(certificate, "write", full)
+
+    failed = _command(known, "cert", "run", FORECAST_ID, exits=Exit.ERROR)
+
+    assert failed["error"] == f"OSError: no space left on device{certify_run.READ_BY_THEN}"
+    assert len(_looks(known).prior) == 1
+    with StateStore(known / "state.db") as store:
+        assert certificate.latest(store, FORECAST_ID) is None
+
+
+def test_the_second_of_two_certifications_made_at_once_leaves_the_first_s_whole(
+    known: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both find nothing to repeat when they start. The one that finishes second is refused, with
+    the file and the row the first wrote as they were, and the two are one look."""
+    judge = certify_run._judge_holdout
+    first: list[dict[str, Any]] = []
+
+    def overtaken(*args: Any) -> Any:
+        monkeypatch.setattr(certify_run, "_judge_holdout", judge)
+        first.append(_certified(known))
+        return judge(*args)
+
+    monkeypatch.setattr(certify_run, "_judge_holdout", overtaken)
+
+    error, remedy = _refused(known)
+
+    assert " already certified " in error and "a certificate is immutable" in error
+    assert error.endswith(certify_run.READ_BY_THEN)
+    assert remedy == "research a better strategy, replan, or upgrade the engine"
+    [made] = first
+    with StateStore(known / "state.db") as store:
+        held = certificate.latest(store, FORECAST_ID)
+    assert held == load_yaml(Certificate, Path(made["path"]))
+    assert held is not None and held.holdout is not None and held.holdout.look == 1
+    assert len(_reads(known)) == 2 and len(_looks(known).prior) == 1
 
 
 def test_the_look_a_certificate_records_leaves_out_its_own_read(known: Path) -> None:

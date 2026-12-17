@@ -726,6 +726,34 @@ def test_a_certificate_that_names_no_pin_refuses_a_repeat_under_any_pin(
     assert legacy.name in refused.value.message
 
 
+def test_the_second_of_two_certifications_made_at_once_is_refused_as_a_repeat(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each finds nothing to repeat when it starts, so the repeat is asked again under the lock
+    the certificate is written under: the file the first wrote stands, and the store says what
+    it says."""
+    classify(ws, store, DOCUMENT, REVERTING)
+    a_card(ws, store, REVERTING)
+    write_plan(ws)
+    judge = run._judge
+    first: list[Certificate] = []
+
+    def overtaken(*args: Any) -> Any:
+        monkeypatch.setattr(run, "_judge", judge)
+        first.append(certify(ws, store, HYP_ID))
+        return judge(*args)
+
+    monkeypatch.setattr(run, "_judge", overtaken)
+
+    with pytest.raises(PreconditionError, match="immutable") as refused:
+        certify(ws, store, HYP_ID)
+
+    assert run.READ_BY_THEN not in refused.value.message, "a trading read is recorded as no look"
+    [made] = first
+    assert load_yaml(Certificate, certificate.certificate_file(ws, made)) == made
+    assert certificate.of(store, HYP_ID) == [made]
+
+
 def test_certified_bytes_are_never_written_over_another_subject_bytes(
     ws: Workspace, store: StateStore
 ) -> None:

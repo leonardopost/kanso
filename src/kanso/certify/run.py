@@ -160,7 +160,10 @@ lineage has already taken at a certification window intersecting the subject's
 (`kanso.certify.looks`) are counted when the certificate is written, under the write lock its
 row is written under, so two certifications of one lineage judged at once are two looks in
 the order they were written; the certificate records the window, its look — one more than
-those — and the lineage (`holdout`). The window is the subject's, read off the file its run
+those — and the lineage (`holdout`). Two of one subject under one file, plan and engine judged
+at once are one certification made twice: the repeat is refused again under that lock
+(`certificate.refuse_repeat`), so the one that would be written second leaves the first's file
+and row as they were. The window is the subject's, read off the file its run
 pinned, and a plan certification makes where none is pinned is shown the looks taken there,
 not at the window the hypothesis is registered under now (`plan`'s `sha`), so a card carded
 before a re-pin that moved the window is the look after those its planner was told of. The
@@ -194,7 +197,8 @@ the availability gate measures.
 from __future__ import annotations
 
 import gc
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from functools import partial
@@ -425,7 +429,8 @@ RESEARCH_REFUSED: Final = (
 READ_BY_THEN: Final = (
     "; the certification window had been read by then, so this run counts as a look at it"
 )
-"""What a refusal of a forecast's certification adds once its window has been read."""
+"""What a forecast's certification that ends without its certificate adds once its window has
+been read."""
 
 TIMING: Final = "entry_timing"
 """The cert gate that reads the certification window again, to price the subject's trades at
@@ -848,7 +853,8 @@ def _certify(
             remedy=f"research it further with `kanso research begin {hyp_id}` until two cards "
             f"are scored under {subject.objective_id}",
         )
-    certificate.refuse_repeat(
+    refuse_repeat = partial(
+        certificate.refuse_repeat,
         ws,
         store,
         hyp_id,
@@ -857,7 +863,9 @@ def _certify(
         n_trials=n_trials,
         plan_version=plan.plan_version,
         nautilus_version=engine,
+        source=subject.source,
     )
+    refuse_repeat()
 
     def spare(readings: Sequence[GateResult]) -> Precheck:
         """The stall's research gates on the research run just made; a candidate if they
@@ -884,8 +892,10 @@ def _certify(
     # The look is counted under the write lock the row is written under, so a certificate of
     # the lineage written while this one was judged — a sibling's lane, a `cert run` by hand —
     # is counted before it, and the next one to write counts this one. A forecast's own recorded
-    # read is this look and not one before it, and its family's table is struck here with it.
-    with store.transaction():
+    # read is this look and not one before it, and its family's table is struck here with it. The
+    # repeat is asked again first: the same certification may have been written meanwhile.
+    with _window_read() if report is not None else nullcontext(), store.transaction():
+        refuse_repeat()
         taken = looks_at(store, hyp_id, subject.certification, own=key)
         if report is not None:
             of_family = reporting.family(store, subject.hyp, report, subject.strategy_sha[:7])
@@ -914,6 +924,20 @@ def _certify(
         certificate.write(ws, store, made, subject.source)
     _apply(ws, store, made)
     return made, checked
+
+
+@contextmanager
+def _window_read() -> Iterator[None]:
+    """Where a forecast's certification window has been read: whatever ends the certification
+    here without its certificate — a refusal, a fault, an operator's interrupt — says the look was
+    taken (`READ_BY_THEN`), and ends it as it would have."""
+    try:
+        yield
+    except KeyboardInterrupt as exc:
+        raise KeyboardInterrupt(f"interrupted{READ_BY_THEN}") from exc
+    except Exception as exc:
+        said = exc if isinstance(exc, KansoError) else KansoError(f"{type(exc).__name__}: {exc}")
+        raise KansoError(f"{said.message}{READ_BY_THEN}", said.code, said.remedy) from exc
 
 
 def _candidate(store: StateStore, registration: Registration) -> None:
@@ -2405,8 +2429,9 @@ def _judge_forecast(
     card answered again and compared, the research gates judged on its stored answers, and only
     where none refused the read recorded under `key` and the certification window judged.
 
-    The order is what it guards: every refusal above `record_read` leaves the window unread and
-    no look, and every one below it says the look was taken (`READ_BY_THEN`)."""
+    The order is what it guards: whatever ends it above `record_read` leaves the window unread
+    and no look, and whatever ends it below, but a kill, says the look was taken
+    (`_window_read`)."""
     planned = plan.stage_gates(CERT_STAGE)
     hyp, card = subject.hyp, subject.reading
     objective = forecast_objectives()[subject.objective_id]
@@ -2443,12 +2468,9 @@ def _judge_forecast(
     refused = [found.id for found in readings if _refused(found)]
     if refused:
         return _unread(planned, readings, refused), nothing, stated, None, None, None
-    fc.forget(subject.run.run_id)
     record_read(store, key)
-    try:
+    with _window_read():
         return _judge_holdout(ws, plan, subject, snapshot, readings, stated)
-    except KansoError as exc:
-        raise KansoError(f"{exc.message}{READ_BY_THEN}", exc.code, exc.remedy) from exc
 
 
 def _judge_holdout(
