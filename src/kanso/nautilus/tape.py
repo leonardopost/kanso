@@ -24,8 +24,8 @@ would have taken it first; a print at its price fills what of it is left past th
 under either rule.
 
 **The size ahead is estimated from the top of the book.** When an order takes its place it is
-the size the quote in force shows at the order's price, less what the sleeve's own takers have
-taken there since that quote; nothing, when the order's price is better than the quote's side
+the size the quote in force shows at the order's price, less what the venue's takers have taken
+there since that quote; nothing, when the order's price is better than the quote's side
 of the book, as an order inside the spread is alone at its price; and unknown, when the price is
 behind the touch or no quote is in force, and then, until a quote shows the price, only a print
 through the order fills it. Each later quote cuts the estimate to the size it shows at the
@@ -35,10 +35,10 @@ a quote whose side has moved away from the order's price — a bid under a resti
 nothing there and leaves nothing ahead, one whose side is better than the order's price leaves
 the estimate as it was, and one whose side is at a price whose size ahead was unknown starts it
 at the size shown. A print at the price cuts it by what of the print is left once the orders it
-is through have taken their share, a sleeve's own taker filled at the touch cuts it by what the
-taker took there, and a print through the price leaves nothing ahead. A sleeve's own orders at
-one price queue among themselves by the time each took its place: a later one fills only past
-all that is left of an earlier one, which counts as ahead of it beside the estimate. The
+is through have taken their share, a taker filled at the touch cuts it by what the taker took
+there, and a print through the price leaves nothing ahead. The orders resting at one price queue
+among themselves by the time each took its place: a later one fills only past all that is left
+of an earlier one, which counts as ahead of it beside the estimate. The
 estimate is the model's own (`PrintThrough`) and not the engine's queue model, which kanso's
 top-of-book venues leave off: that snapshots the size ahead off the matching engine's own book,
 which a print sets to the print's price and size, cuts it on every print the venue applies,
@@ -54,7 +54,7 @@ print with no terms held is read as lit: it fills and moves the queue as a lit o
 
 Either way a taker — a market order, or a limit marketable when it lands — fills against the
 last quote the venue applied while that quote is in force, at its touch and up to the size it
-shows less what the sleeve's own takers have taken from it since, never against a print standing
+shows less what the venue's takers have taken from it since, never against a print standing
 as the book: three market buys of 100 sent while one quote shows 100 at the ask take those 100
 once, and the next two take theirs one increment past it. An IOC limit takes no more than that
 and is cancelled for the rest, and a FOK fills whole from it or not at all, so neither ever
@@ -65,11 +65,19 @@ offered. With no quote in force a market order is refused for want of a market, 
 side of the quote shows nothing, and a limit rests at its price. A limit's rest past the size
 the quote shows also rests at its own price, so a buy limit never pays above its limit, and a
 market order's rest walks one increment past the touch, as the engine walks any market order
-larger than its top level — the whole order, when the sleeve's own takers have taken all the
-quote showed. A rest priced through the quote is a resting order like any other: no quote fills
+larger than its top level — the whole order, when the venue's takers have taken all the quote
+showed. A rest priced through the quote is a resting order like any other: no quote fills
 it, and a later print at or through it fills it as a maker, at its limit. Under `touch` and
 `through` nothing here does anything: the venue keeps the engine's own fill model and `Tape`
 returns on its first line.
+
+**One model serves a venue, and every strategy on it.** A venue builds one fill model and one
+`Tape` from its configuration, so where strategies share a venue — a stage's versions, a book's
+members — the takers that share the quote in force and the orders that queue at a price are all
+of theirs, not one sleeve's: a version's market buy into a quote another version's takers have
+taken all of walks one increment, and its buy joining a price where another's rests queues
+behind it. Under `touch` and `through` the engine's own fill model fills two takers of one
+touch each from all of it.
 
 **Two pieces, because the engine hands a fill model too little.** The matching engine asks its
 fill model for the fills of every order it has matched — a market order, a limit marketable
@@ -331,7 +339,7 @@ class _Answer(OrderBook):  # type: ignore[misc]
 class PrintThrough(FillModel):  # type: ignore[misc]
     """The venue's fill model under the print rules: a resting limit fills from a print at
     its price past the size ahead of it or from one through it, a taker from the last quote,
-    less what the sleeve's own takers have taken from it."""
+    less what every taker on the venue has taken from it, whichever strategy sent it."""
 
     def __init__(
         self,
@@ -346,8 +354,8 @@ class PrintThrough(FillModel):  # type: ignore[misc]
         self._print: dict[Any, _Print | None] = {}
         self._places: dict[Any, dict[Any, _Place]] = {}
         self._taken: dict[Any, list[int]] = {}
-        """What the sleeve's own takers have taken from the quote in force, raw: from its bid
-        and from its ask."""
+        """What every taker on the venue has taken from the quote in force, raw, whichever
+        strategy sent it: from its bid and from its ask."""
         self.exchange: Any = None
         """The exchange the model fills for, set by `observe`: an IOC limit it answers nothing
         is cancelled on that exchange's matching engine."""
@@ -485,7 +493,7 @@ class PrintThrough(FillModel):  # type: ignore[misc]
         self, instrument: Any, order: Any, best_bid: Any, best_ask: Any
     ) -> Any:
         """The book an order the engine has matched is filled from: the rule's fills for a
-        resting limit, the last quote less what the sleeve's takers took from it for a taker —
+        resting limit, the last quote less what the venue's takers took from it for a taker —
         or `None`, the engine's own book, for a stage's closing market order the quote cannot
         fill."""
         if order.liquidity_side == LiquiditySide.MAKER:
@@ -530,7 +538,7 @@ class PrintThrough(FillModel):  # type: ignore[misc]
             )
         if not order.has_price:
             # A market order: the quote's touch, its rest walking one increment past it — the
-            # whole order once the sleeve's takers have taken all the quote showed there — an
+            # whole order once the venue's takers have taken all the quote showed there — an
             # IOC's cancelled instead; refused with no quote in force or when the side it takes
             # shows nothing — except a stage's flatten, which the engine fills from its own book.
             if spent and not filled:
@@ -558,8 +566,8 @@ class PrintThrough(FillModel):  # type: ignore[misc]
 
     def _took(self, instrument_id: Any, buy: bool, filled: Sequence[tuple[Any, Any]]) -> None:
         """Count what a taker was answered at the touch against the quote in force: a buy from
-        its ask, a sale from its bid, and against the size ahead of each of the sleeve's own
-        orders resting at that price on that side."""
+        its ask, a sale from its bid, whichever strategy sent it, and against the size ahead of
+        each order resting at that price on that side."""
         raw = sum(qty.raw for _, qty in filled)
         if not raw:
             return
@@ -592,7 +600,7 @@ def _ahead(
     quote: QuoteTick | None, taken: Sequence[int] | None, price: Any, buy: bool
 ) -> int | None:
     """The size estimated ahead of an order taking its place at `price`: what the quote in force
-    shows there less what the sleeve's takers have taken from it, nothing when the price is
+    shows there less what the venue's takers have taken from it, nothing when the price is
     better than the quote's side, and unknown behind the touch or with no quote in force."""
     if quote is None:
         return None
@@ -617,7 +625,7 @@ def _shown(quote: QuoteTick, price: Any, buy: bool) -> int | None:
 def _less(
     quote: QuoteTick, taken: Sequence[int] | None, buy: bool, instrument: Any
 ) -> tuple[QuoteTick, bool]:
-    """The quote in force less what the sleeve's takers have taken from it, and whether the
+    """The quote in force less what the venue's takers have taken from it, and whether the
     side a taker takes from showed a size they have taken all of."""
     if not taken or not (taken[1] if buy else taken[0]):
         return quote, False
@@ -654,9 +662,10 @@ def _shares(
     first first. An order the print is through takes what is left of it or of the print,
     whichever is less, and has nothing ahead of it from then on; at the print's own price what
     of the print the orders through it left first trades the size ahead of each order — the
-    estimate, and all that is left of the sleeve's own orders ahead of it there — and the order
-    takes what is left past that, and the estimate is cut by what was left of the print. Orders
-    that took their places at one instant keep the order the engine holds them in."""
+    estimate, and all that is left of the orders ahead of it there, whichever strategy's — and
+    the order takes what is left past that, and the estimate is cut by what was left of the
+    print. Orders that took their places at one instant keep the order the engine holds them
+    in."""
     left = point.size.raw
     price = point.price
     hit = point.aggressor_side

@@ -30,7 +30,7 @@ from kanso.criteria.run import midnight_ns
 from kanso.nautilus import backtest, node, session
 from kanso.nautilus.backtest import HOLD
 from kanso.nautilus.tape import Unlit
-from tests.replay.conftest import INSTRUMENT, hypothesis, instrument, request_for
+from tests.replay.conftest import CAPITAL, INSTRUMENT, hypothesis, instrument, request_for
 
 MS = 1_000_000
 DAY = 86_400_000 * MS
@@ -738,6 +738,74 @@ def test_a_market_order_past_the_displayed_size_walks_one_increment() -> None:
     node, engine = scripted(points, {2: [("market", "BUY", 300, 0)]}, "print_through")
 
     assert fills_of(engine) == fills_of(node) == [(20, 100.0, 9.52, T), (20, 200.0, 9.53, T)]
+
+
+def booked(
+    points: list[object], scripts: tuple[dict[int, list[tuple[Any, ...]]], ...], rule: str
+) -> tuple[list[list[tuple[int, float, float, bool]]], tuple[Any, ...]]:
+    """A book of one scripted member per script, run in one engine on one venue under
+    `limit_fill: rule`: each member's fills, as `fills_of` lists them, and the book's cuts. A
+    book runs a window its members declare, so each member's research window is the month
+    the points fall in."""
+    from datetime import UTC, datetime
+
+    from kanso.nautilus.book import BookMember, execute_book
+    from kanso.schemas import Hypothesis, SharedBook
+
+    block = SharedBook.model_validate(
+        {"capital": CAPITAL, "leverage": {"rth": 4}, "rank_key": "net_per_trade_bp", "k_min": 1}
+    )
+    month = (date(2024, 3, 1), date(2024, 3, 31))
+    members: list[BookMember] = []
+    groups: list[list[tuple[object, ...]]] = []
+    instruments: list[Any] = []
+    for n, script in enumerate(scripts):
+        subject, instruments, own = _subject(points, script, rule)
+        windows = {
+            "research": {"start": month[0], "end": month[1]},
+            "certification": {"start": date(2024, 4, 8), "end": date(2024, 4, 30)},
+            "forward": {"start": date(2024, 5, 1)},
+        }
+        hyp = Hypothesis.model_validate(
+            {**subject.hyp.model_dump(mode="json", by_alias=True), "windows": windows}
+        )
+        subject = replace(subject, hyp=hyp, window=month)
+        joined = datetime(2024, 1, 1, tzinfo=UTC)
+        members.append(BookMember(id=f"m{n}", version=1, joined_at=joined, request=subject))
+        groups.append(own)
+    made = execute_book(block, members, instruments, groups)
+    return [
+        [(round((f.ts_ns - T0) / MS), f.qty, f.px, f.maker) for f in run.fills] for run in made.runs
+    ], made.cuts
+
+
+@pytest.mark.parametrize("rule", RULES)
+def test_two_strategies_on_one_venue_share_the_quote_and_the_queue_whoever_sent_them(
+    rule: str,
+) -> None:
+    """One fill model serves a venue and every strategy on it — a book's members, a stage's
+    versions — so the quote in force is shared among every strategy's takers and a price's
+    queue among every strategy's resting orders, not one sleeve's. `a` buys 80 at market on a
+    quote showing 100 at the ask; `b` buys 80 on a print inside that quote an instant later,
+    which the book's touch budget, one per instant, places whole: alone `b` fills 80 at the
+    ask, and beside `a` the 20 left there and 60 one increment past it. `a`, then `b`, rests a
+    buy of 80 inside the spread, where nothing is ahead of either but the other's order: a
+    print of 100 at their price fills `a` 80 and `b` the 20 left, where alone `b` takes 80."""
+    taking = [q(9.48, 9.52, 10, ask_size=100), t(9.5, 10, 20), q(9.48, 9.52, 100, ask_size=100)]
+    take_first, take_next = {1: [("market", "BUY", 80, 0)]}, {2: [("market", "BUY", 80, 0)]}
+    resting = [q(9.48, 9.52, 10), q(9.48, 9.52, 50), t(9.5, 100, 100)]
+    rest_first, rest_next = {1: [("limit", "BUY", 80, 9.5)]}, {2: [("limit", "BUY", 80, 9.5)]}
+
+    (took_alone,), _ = booked(taking, (take_next,), rule)
+    took, cuts = booked(taking, (take_first, take_next), rule)
+    (rested_alone,), _ = booked(resting, (rest_next,), rule)
+    rested, _ = booked(resting, (rest_first, rest_next), rule)
+
+    assert took_alone == [(20, 80.0, 9.52, T)]
+    assert took == [[(10, 80.0, 9.52, T)], [(20, 20.0, 9.52, T), (20, 60.0, 9.53, T)]]
+    assert cuts == (), "the book's budget placed `b` whole: the venue shared the quote"
+    assert rested_alone == [(100, 80.0, 9.5, M)]
+    assert rested == [[(100, 80.0, 9.5, M)], [(100, 20.0, 9.5, M)]]
 
 
 @pytest.mark.parametrize(
