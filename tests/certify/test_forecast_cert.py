@@ -146,6 +146,12 @@ FADING = KNOWING.replace("loud = t % 4 < 2", f"loud = (t % 4 < 2) == (t <= {OPEN
 DYING = faulty(f'if t > {DAYS.index(date(2023, 9, 15))}: raise RuntimeError("lost in the window")')
 """A forecaster that raises part way through the certification window."""
 
+SEEDED = KNOWING.replace(
+    "    return answers\n",
+    "    return [answer * (1 + history.seed / 2**64) for answer in answers]\n",
+)
+"""One whose answers are scaled by the card's own seed."""
+
 BRITTLE = faulty('if config.low != 0.0015: raise ValueError("low is not mine")')
 """A forecaster that runs only where its `Config` was left."""
 
@@ -429,6 +435,16 @@ def test_a_failing_forecast_returns_to_research(walked: Path) -> None:
     assert refused["remedy"] == f"kanso cert show {FORECAST_ID}"
 
 
+def test_a_forecaster_is_streamed_under_its_card_s_seed(walked: Path) -> None:
+    """One that draws from `history.seed` answers the certification stream as it answered its
+    card, so it is certified rather than refused once its window has been read."""
+    _begun(walked, SEEDED)
+
+    made = _certified(walked)
+
+    assert made["verdict"] == "pass" and made["forecast"]["skill"] > 0
+
+
 # -- what leaves the window unread --------------------------------------------------------
 
 
@@ -472,6 +488,36 @@ def test_a_refused_research_gate_leaves_the_window_unread(
     with StateStore(walked / "state.db") as store:
         [reading] = looks.readings(store, FORECAST_ID, "deflated_skill")
     assert reading.trials == 2
+
+
+def test_every_stored_research_gate_is_judged_after_the_first_refuses(
+    walked: Path, windows: list[tuple[date, date]]
+) -> None:
+    """A forecaster far under the naive, named by its sha: its search correction refuses it and
+    `walk_forward_consistency` is judged all the same, so the certificate names both as what
+    refused it, and as why the window was left unread. `research_plateau`, which would answer
+    the window again, is not judged."""
+    _begun(walked, CONSTANT.decode())
+    _carded(walked, KNOWING, "know the walk")
+    weak, _ = _shas(walked)
+    _planned(walked, CORRECTION, PLATEAU)
+    windows.clear()
+
+    made = _command(walked, "cert", "run", FORECAST_ID, "--sha", weak)
+
+    assert _read(windows) == 0 and _reads(walked) == []
+    gates = _gates(made)
+    refused = ["deflated_skill", "walk_forward_consistency"]
+    assert [name for name, gate in gates.items() if not gate["pass"]] == refused
+    assert all(gates[name]["skipped"] is None for name in refused)
+    assert gates["research_plateau"]["skipped"] == certify_run.RESEARCH_FAILED
+    assert gates["holdout_skill"]["evidence"] == {looks.UNREAD: refused}
+
+
+def _shas(root: Path) -> list[str]:
+    """The forecasters carded, oldest first."""
+    with StateStore(root / "state.db") as store:
+        return [card.strategy_sha for card in records.cards_of(store, FORECAST_ID)]
 
 
 def _flipped(root: Path) -> tuple[date, float]:
