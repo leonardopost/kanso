@@ -3307,14 +3307,17 @@ widened for persistence (`kanso.criteria.calibration`). It passes where that p i
 declares none: a family's forecasts share one level on one hold-out, and how many questions it
 asks is the operator's statement. Over 150 to 250 hold-out origins at horizons one to five,
 through the gate, forecasters no better than their naive passed 3.1% of 1,000 windows at a
-`max_p` of 0.05 and 0.8% over a family of five, judged at 0.01. Its p is never under a
+`max_p` of 0.05 and 0.8% over a family of five, judged at 0.01. The same 1,000 windows at other
+levels: 7.6% at 0.1, 2.1% at 0.03, 1.6% at 0.02, 0.8% at 0.0125, 0.5% at 0.005, 0.1% at 0.002 and
+at 0.001 (`kanso.criteria.calibration.SIZES`). Its p is never under a
 thousandth, the smallest its bootstrap of 999 draws reads, recorded as `min_attainable_p`, so a
 `max_p` under a thousandth of the family's size would fail every forecaster as if none had
 skill, and spend a look doing it: the planner is told so, and a plan naming one is sent back,
 or refused pinned (exit 3, `kanso cert plan ID --replan`), naming the smallest `max_p` the
 family admits — `0.005` for a family of five, and none in the range past a family of a
 hundred. It judges at its level at every look the lineage takes at the window
-(`kanso.certify.looks`), and nothing strikes a bound across the looks from it. A card gate,
+(`kanso.certify.looks`), and the sum of the levels those looks were judged at is shown beside
+their count and moves no level (*Hold-out looks*, below). A card gate,
 `horizon_floor`, holds each horizon's skill to a floor where the classifier names it or you
 require it.
 
@@ -3858,6 +3861,15 @@ correction judged and by none where it judged nothing — and shown neither thos
 nor which looks skipped — and that the threshold it sets adds its complement at every look
 its plan judges where the correction judges, and up to one where it skips, and sets that
 threshold inside the gate's range at a plan or a replan, as it always does.
+
+For a forecast the sum of its hold-out test's levels is struck and shown: its planner is sent
+`looks_bound` beside `looks`, the level `holdout_skill` was judged at at each look already taken,
+added up — one for a look whose test skipped, which passes, and nothing for a look that made no
+such test, as a trading relative's does not — and at most one. A lineage with no skill passed
+that test at one of those looks at most that often, as far as the test holds its level. Nothing
+applies the sum, and a lower `max_p` at a later look is the planner's to set. The family and the
+lineage are different sets: a family's size divides the level of each look, and repeated looks
+are counted per lineage.
 
 **A search read again is priced for its readings.** The correction judges the search behind a
 best at every stall's precheck and on every certificate, each time on the draws it had then,

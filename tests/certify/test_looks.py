@@ -8,7 +8,9 @@ that intersects, that read a window at all, read off any spelling of a day the s
 that the count a certificate records is the one standing when it was written, and that the
 count moves no verdict: the certificate's correction, the certification child's precheck and
 the lane's judge by the plan's own threshold at every look, and a correction that skips is a
-look it judged by none.
+look it judged by none. And, for a forecast, that the sum of the levels its looks' hold-out
+tests were judged at is what a certificate and the planner are shown, and that a read recorded
+before a window was read is a look until a certificate stands for it.
 
 The workspace is the research suite's synthetic saw-tooth. A certificate a test needs only
 as a prior look is written by `certificate.write` from a document built here, since what is
@@ -29,7 +31,15 @@ from hypothesis import strategies as st
 from kanso.certify import certificate, run
 from kanso.certify import looks as looks_module
 from kanso.certify import plan as plan_module
-from kanso.certify.looks import Look, certification_window, looks, read_no_window
+from kanso.certify.looks import (
+    READ,
+    Key,
+    Look,
+    certification_window,
+    looks,
+    read_no_window,
+    record_read,
+)
 from kanso.certify.run import certify, certify_at_stall, precheck
 from kanso.cli import status
 from kanso.data import snapshot as snapshots
@@ -88,10 +98,12 @@ def looked(
     plan_version: int = 1,
     engine: str = "1.231.0",
     inadmissible: bool = False,
+    tested: dict[str, Any] | None = None,
 ) -> Certificate:
     """A certificate of `hyp_id`, written as certification writes one: under `pin` — the
     demo's own window where it is left empty, none at all where it is `None` — and, where
-    `inadmissible`, struck on a snapshot nothing could be measured on."""
+    `inadmissible`, struck on a snapshot nothing could be measured on. `tested` is the hold-out
+    test's gate beside the first, as a forecast's certificate records it."""
     source = f"# certified {hyp_id} {seq}\n".encode()
     evidence: dict[str, Any] = (
         {"snapshot_id": "s1", "inadmissible": ["nobody declared when its points became public"]}
@@ -117,7 +129,8 @@ def looked(
                     "stage": "cert",
                     "evidence": evidence,
                     "pass": verdict == "pass" and not inadmissible,
-                }
+                },
+                *([] if tested is None else [{"id": "holdout_skill", "stage": "cert", **tested}]),
             ],
             "n_trials": 1,
             "verdict": "fail" if inadmissible else verdict,
@@ -297,6 +310,136 @@ def test_the_looks_are_what_a_certificate_records_as_its_hold_out(
     assert looks(store, HYP_ID, WINDOW).holdout() == Holdout(
         window_start=WINDOW[0], window_end=WINDOW[1], look=2, lineage=[HYP_ID, CHILD]
     )
+
+
+# --- a forecast's looks: the level each was judged at, and the read recorded first ------------
+
+
+def judged_at(level: float) -> dict[str, Any]:
+    """The hold-out test's gate where it judged, at `level`, and passed."""
+    return {"evidence": {"level": level, "p": level / 2}, "pass": True}
+
+
+SKIPPED: dict[str, Any] = {"pass": True, "skipped": "no max_p was chosen"}
+
+
+def test_the_looks_bound_is_the_sum_of_the_levels_their_hold_out_tests_judged_at(
+    ws: Workspace, store: StateStore
+) -> None:
+    """Two looks judged at 0.01 show 0.02, whose they are in the lineage aside; a relative that
+    trades makes no such test and adds nothing; a test that skipped passes whatever it is shown
+    and adds one, and the sum stops there."""
+    classify(ws, store, DOCUMENT)
+    derived(ws, store, SIBLING, HYP_ID)
+    assert looks(store, HYP_ID, WINDOW).bound == 0.0
+    looked(ws, store, HYP_ID, 1, tested=judged_at(0.01))
+    looked(ws, store, SIBLING, 2, tested=judged_at(0.01))
+
+    taken = looks(store, HYP_ID, WINDOW)
+    assert [look.level for look in taken.prior] == [0.01, 0.01]
+    assert taken.bound == 0.02
+
+    looked(ws, store, SIBLING, 3)
+    trading = looks(store, HYP_ID, WINDOW)
+    assert [look.level for look in trading.prior] == [0.01, 0.01, None]
+    assert trading.bound == 0.02 and trading.look == 4
+
+    looked(ws, store, HYP_ID, 4, tested=SKIPPED)
+    skipped = looks(store, HYP_ID, WINDOW)
+    assert skipped.prior[-1].level == 1.0 and skipped.bound == 1.0
+
+
+def test_a_forecast_s_certificate_records_the_bound_with_its_own_level_added(
+    ws: Workspace, store: StateStore
+) -> None:
+    """The sum over the looks before it and its own, held to one; a certificate that made no
+    hold-out test — a trading one — states none, whatever its relatives' judged at."""
+    classify(ws, store, DOCUMENT)
+    assert looks(store, HYP_ID, WINDOW).holdout(0.01).bound == 0.01
+    looked(ws, store, HYP_ID, 1, tested=judged_at(0.01))
+    taken = looks(store, HYP_ID, WINDOW)
+
+    second = taken.holdout(0.04)
+    assert (second.look, second.bound) == (2, 0.05)
+    assert taken.holdout(1.0).bound == 1.0
+    assert taken.holdout().bound is None
+
+
+def test_a_recorded_read_is_one_look_until_a_certificate_that_read_stands_for_it(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A run that died in the window leaves its read and no certificate: a look, once, however
+    many runs of that certification died, at the instant the first was recorded and at no level,
+    and not one before the certification that is about to be recorded under its key. The
+    certificate that at last reads the window is that look; one that read none is not."""
+    classify(ws, store, DOCUMENT)
+    derived(ws, store, SIBLING, HYP_ID)
+    pin = pinned(store, WINDOW)
+    source = f"# certified {HYP_ID} 5\n".encode()
+    own = Key(HYP_ID, sha256(source).hexdigest(), pin, 1, "1.231.0")
+    record_read(store, own)
+    record_read(store, own)
+    first = store.events(kind=READ, subject=HYP_ID)[0]
+    assert set(first.detail) == {
+        "strategy_sha",
+        "hypothesis_sha",
+        "plan_version",
+        "nautilus_version",
+    }
+
+    died = looks(store, SIBLING, WINDOW)
+    assert [(look.hyp_id, look.sha7, look.level) for look in died.prior] == [
+        (HYP_ID, own.strategy_sha[:7], None)
+    ]
+    assert (died.look, died.bound) == (2, 0.0)
+    assert looks(store, HYP_ID, WINDOW, own=own).look == 1, "its own read is the look it makes"
+
+    looked(ws, store, HYP_ID, 5, inadmissible=True)
+    assert looks(store, HYP_ID, WINDOW).look == 2, "a certificate that read no window hides none"
+
+    other = Key(HYP_ID, own.strategy_sha, pin, 2, "1.231.0")
+    record_read(store, other)
+    looked(ws, store, HYP_ID, 5, plan_version=2, tested=judged_at(0.02))
+    stood = looks(store, HYP_ID, WINDOW)
+    assert [(look.plan_version, look.level) for look in stood.prior] == [(2, 0.02), (1, None)], (
+        "each certification once, by the instant it was recorded at"
+    )
+
+
+def test_a_recorded_read_of_a_window_sharing_no_day_is_no_look_at_this_one(
+    ws: Workspace, store: StateStore
+) -> None:
+    """The read's window is the one its own pin declares, as a certificate's is; a file the store
+    does not hold cannot show it read elsewhere."""
+    classify(ws, store, DOCUMENT)
+    later = (WINDOW[1] + timedelta(days=1), WINDOW[1] + timedelta(days=30))
+    record_read(store, Key(HYP_ID, "a" * 64, pinned(store, later), 1, "1.231.0"))
+    assert looks(store, HYP_ID, WINDOW).look == 1
+    assert looks(store, HYP_ID, later).look == 2
+
+    record_read(store, Key(HYP_ID, "b" * 64, "f" * 64, 1, "1.231.0"))
+    assert looks(store, HYP_ID, WINDOW).look == 2
+
+
+def test_a_forecast_its_research_gates_refused_read_no_window(
+    ws: Workspace, store: StateStore
+) -> None:
+    """Its window gates say which research gates left the window unread, beside research gates
+    that judged: one gate that says so is enough, where every gate must say a snapshot could not
+    support a claim."""
+    classify(ws, store, DOCUMENT)
+    looked(
+        ws,
+        store,
+        HYP_ID,
+        1,
+        verdict="fail",
+        tested={"evidence": {"unread": ["deflated_skill"]}, "pass": False},
+    )
+
+    assert looks(store, HYP_ID, WINDOW).look == 1
+    assert read_no_window(each for each in ({"level": 0.9}, {"unread": ["deflated_skill"]}))
+    assert not read_no_window(each for each in ({"level": 0.9}, {"inadmissible": ["why"]}))
 
 
 # --- a window read as the schema reads it ----------------------------------
