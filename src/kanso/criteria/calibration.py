@@ -117,7 +117,8 @@ windows of each of four designs — QLIKE whose forecasters' errors persist as a
 2.8%, 4.0%, 3.2% and 2.4% of them at 0.05, 3.1% of the 1,000, and 1.2%, 1.6%, 0.4% and none at
 0.01, 0.8% of them. Of the QLIKE windows at 0.9 over 150 origins it passed 2.8% of read off the
 atom, it passed 4.4% read off the linearised atom, and 4.8% read off the atom unwidened — each
-factor the Bartlett factor alone and each resampled deviation as drawn.
+factor the Bartlett factor alone and each resampled deviation as drawn. `SIZES` counts what it
+passed of the same 1,000 windows at other levels, and `size_at` names the row a level is read off.
 """
 
 from __future__ import annotations
@@ -150,6 +151,8 @@ if TYPE_CHECKING:
 __all__ = [
     "EVENT_FLOOR",
     "MIN_ATTAINABLE_P",
+    "SIZES",
+    "SIZE_WINDOWS",
     "Calibration",
     "Decile",
     "Entry",
@@ -157,11 +160,13 @@ __all__ = [
     "Horizon",
     "holdout",
     "holm",
+    "holm_adjusted",
     "judge",
     "mincer_zarnowitz",
     "reading",
     "recalibration",
     "reliability",
+    "size_at",
 ]
 
 Array = NDArray[np.float64]
@@ -174,6 +179,24 @@ MIN_ATTAINABLE_P: Final = 1 / (RESAMPLES + 1)
 """The smallest p a hold-out reads at the default resamples, a thousandth: a bootstrap entry's p
 is never under it, and the hold-out's is the largest of its entries', so a level under it passes
 nothing, whatever the skill."""
+
+SIZE_WINDOWS: Final = 1000
+"""How many windows of forecasters no better than their naive `SIZES` counts the passes of: 250 of
+each of the four designs the module docstring names."""
+
+SIZES: Final = (
+    (0.1, 76),
+    (0.05, 31),
+    (0.03, 21),
+    (0.02, 16),
+    (0.0125, 8),
+    (0.01, 8),
+    (0.005, 5),
+    (0.002, 1),
+    (0.001, 1),
+)
+"""How many of `SIZE_WINDOWS` windows with no skill the hold-out's p passed at each level, the
+levels falling from the largest `max_p` the toolbox admits to the smallest p the test reads."""
 
 DECILES: Final = 10
 """How many groups of the forecast's rank the reliability table holds."""
@@ -242,6 +265,20 @@ def holm(p: Sequence[float], level: float) -> tuple[bool, ...]:
             break
         rejected[i] = True
     return tuple(rejected)
+
+
+def holm_adjusted(p: Sequence[float], size: int) -> tuple[float, ...]:
+    """Each of `p`, in the order given, adjusted for a family of `size` by Holm's step-down: the
+    smallest level at which `holm` rejects it. The `i`-th smallest is multiplied by
+    `size − i + 1`, held to at most one and to no less than the adjusted p of any smaller. A
+    member of the family whose p is not among them counts as the largest, so none of these rises
+    when its p comes in."""
+    adjusted = [1.0] * len(p)
+    running = 0.0
+    for rank, i in enumerate(sorted(range(len(p)), key=lambda i: p[i])):
+        running = max(running, min(1.0, (size - rank) * p[i]))
+        adjusted[i] = running
+    return tuple(adjusted)
 
 
 def reading(
@@ -553,6 +590,12 @@ def holdout(
         p = (1 + int(np.count_nonzero(drawn_t >= t))) / (resamples + 1)
         found.append(Entry("block", length, held.common_widen**2, p))
     return HoldOut(skill, error, tuple(found), max(entry.p for entry in found))
+
+
+def size_at(level: float) -> tuple[float, int]:
+    """The row of `SIZES` a level is read off: the smallest level measured that is not under it,
+    so what it says passed is no less than passed at the level itself."""
+    return min(row for row in SIZES if row[0] >= level)
 
 
 def _held(block: int, origins: int) -> int:

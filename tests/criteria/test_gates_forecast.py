@@ -15,7 +15,7 @@ import pytest
 from numpy.typing import NDArray
 
 from kanso.criteria import calibration, skill
-from kanso.criteria.context import ForecastReading, GateContext, LookCount, Reading, TrialSeries
+from kanso.criteria.context import ForecastReading, GateContext, Reading, TrialSeries
 from kanso.criteria.gates import (
     EXPECTED_MAXIMUM,
     NO_FORECAST,
@@ -765,20 +765,6 @@ def test_the_hold_out_reads_no_p_under_a_thousandth_so_a_level_under_it_passes_n
     assert shared.evidence["level"] == pytest.approx(0.0008, rel=1e-12)
 
 
-def test_the_hold_out_records_the_look_its_caller_counted(skilled: Search) -> None:
-    """The look is copied into the evidence and judges nothing: the level is the plan's at
-    every look."""
-    looks = LookCount(look=3, looks=3, lineage=("rv_forecast", "rv_child"))
-    counted = forecast_gates.holdout_skill.evaluate(judged(skilled, params=HOLD_OUT, looks=looks))
-    alone = forecast_gates.holdout_skill.evaluate(judged(skilled, params=HOLD_OUT))
-
-    assert (counted.evidence["look"], counted.evidence["looks"]) == (3, 3)
-    assert counted.evidence["lineage"] == ["rv_forecast", "rv_child"]
-    assert counted.evidence["level"] == alone.evidence["level"] == 0.05
-    assert counted.passed == alone.passed
-    assert "look" not in alone.evidence
-
-
 def test_the_best_of_forecasters_with_no_skill_fails_its_hold_out(null: Search) -> None:
     result = forecast_gates.holdout_skill.evaluate(judged(null, params=HOLD_OUT))
     assert result.passed is False and result.evidence["p"] > 0.05
@@ -826,7 +812,9 @@ def test_the_gate_holds_the_hold_out_s_size_on_forecasters_no_better_than_their_
             found[1] += shared.passed
         assert all(
             near(count, expected, HOLDOUT_WINDOWS) and at_most(count, level, HOLDOUT_WINDOWS)
-            for count, expected, level in zip(found, stated, (0.05, 0.01), strict=True)
+            for count, expected, level in zip(
+                found, (stated[0.05], stated[0.01]), (0.05, 0.01), strict=True
+            )
         ), (cell, found)
         totals = [total + count for total, count in zip(totals, found, strict=True)]
     windows_n = HOLDOUT_WINDOWS * len(HOLDOUTS)

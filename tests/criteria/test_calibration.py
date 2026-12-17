@@ -34,19 +34,27 @@ from typing import Any
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from kanso.criteria import calibration
 from kanso.criteria.calibration import (
     EVENT_FLOOR,
+    MIN_ATTAINABLE_P,
+    SIZE_WINDOWS,
+    SIZES,
     Decile,
     holdout,
     holm,
+    holm_adjusted,
     judge,
     mincer_zarnowitz,
     reading,
     recalibration,
     reliability,
+    size_at,
 )
+from kanso.criteria.library import catalogue
 from kanso.criteria.quantities import long_run_factor, mean, variance
 from kanso.criteria.reality import (
     Layout,
@@ -85,6 +93,58 @@ def test_holm_steps_down_from_the_smallest_p() -> None:
     assert holm([0.0125] * 4, 0.05) == (True, True, True, True)
     assert holm([0.5, 0.0125, 0.0125, 0.0125], 0.05) == (False, True, True, True)
     assert holm([], 0.05) == ()
+
+
+def test_holm_s_adjusted_p_is_the_p_times_the_family_not_yet_rejected() -> None:
+    """By hand over a family of five whose other two members recorded no p: the smallest times
+    five, the next times four, the third times three but no less than the second's; capped at
+    one, and in the order given."""
+    assert holm_adjusted([0.012, 0.001, 0.015], 5) == pytest.approx((0.048, 0.005, 0.048))
+    assert holm_adjusted([0.3, 0.02], 5) == pytest.approx((1.0, 0.1))
+    assert holm_adjusted([0.04], 1) == (0.04,)
+    assert holm_adjusted([], 3) == ()
+
+
+THOUSANDTHS = st.integers(1, 1000).map(lambda count: count / 1000)
+"""A p as the hold-out reads one: a count of a thousand."""
+
+
+@given(
+    p=st.lists(THOUSANDTHS, min_size=1, max_size=8),
+    unknown=st.integers(0, 4),
+    level=st.integers(0, 1000).map(lambda count: (count + 0.5) / 1000),
+)
+def test_an_adjusted_p_is_never_under_its_p_and_rejects_what_holm_does(
+    p: list[float], unknown: int, level: float
+) -> None:
+    """Over a family with `unknown` members that recorded none, counted as the largest: an
+    adjusted p is at least its p and at most one, orders as the p's do, and is at most a level
+    exactly where `holm` rejects the hypothesis at it — at levels no product of a p and a count
+    lands on, where the two divisions round apart."""
+    adjusted = holm_adjusted(p, len(p) + unknown)
+
+    assert all(raw <= found <= 1.0 for raw, found in zip(p, adjusted, strict=True))
+    ordered = [found for _, found in sorted(zip(p, adjusted, strict=True))]
+    assert ordered == sorted(ordered)
+    assert [found <= level for found in adjusted] == list(
+        holm([*p, *[1.0] * unknown], level)[: len(p)]
+    )
+
+
+@given(
+    p=st.lists(THOUSANDTHS, min_size=1, max_size=8),
+    known=st.integers(1, 8),
+    spare=st.integers(0, 3),
+)
+def test_an_adjusted_p_never_rises_as_more_of_its_family_certifies(
+    p: list[float], known: int, spare: int
+) -> None:
+    """The p a member is shown while others have certified nothing is no less than the one it is
+    shown once they have, whatever they certify at."""
+    size = len(p) + spare
+    before = holm_adjusted(p[:known], size)
+    after = holm_adjusted(p, size)[: len(before)]
+    assert all(late <= early + 1e-12 for late, early in zip(after, before, strict=True))
 
 
 # --- the reading, by hand ---------------------------------------------------------------------
@@ -954,39 +1014,43 @@ def test_a_hold_out_reads_the_atom_whose_weighted_mean_is_the_skill() -> None:
 
 def holdout_passes(
     cell: Forecast, searches: int, seed: int, *, linearised: bool = False
-) -> tuple[int, int]:
+) -> dict[float, int]:
     """How many of `searches` seeded windows of a forecaster no better than its naive — one
-    trial exchangeable with a library of one, shaped as `cell` — the hold-out `p` passes at 0.05
-    and at 0.01, read off the forecaster's atom `z`, or off its linearised atom `a`, at the
-    ladder of lags `cell`'s origins and deepest horizon give and at blocks of the cube root of
-    the origins, twice and four times it."""
+    trial exchangeable with a library of one, shaped as `cell` — the hold-out `p` passes at each
+    level of `SIZES`, one reading of a window serving every level, read off the forecaster's atom
+    `z`, or off its linearised atom `a`, at the ladder of lags `cell`'s origins and deepest
+    horizon give and at blocks of the cube root of the origins, twice and four times it."""
     rng = np.random.default_rng(seed)
     grid = a_forecast_grid(cell)
     cube = block_length(cell.periods)
-    at_five = at_one = 0
+    read = []
     for search in range(searches):
         y, naive, forecasts, tau = a_reading(rng, cell)
         if linearised:
             atom = skill_of(y, naive, forecasts, cell.loss, tau, grid)[2][0]
         else:
             atom = atoms_of(y, naive, forecasts, cell.loss, tau, grid)[0]
-        p = holdout(atom, grid, grid.lags, (cube, 2 * cube, 4 * cube), seed=search).p
-        at_five += p <= 0.05
-        at_one += p <= 0.01
-    return at_five, at_one
+        read.append(holdout(atom, grid, grid.lags, (cube, 2 * cube, 4 * cube), seed=search).p)
+    return {level: sum(p <= level for p in read) for level, _ in SIZES}
 
 
 HOLDOUTS = {
-    Forecast("qlike", phi=0.9, periods=150, library=1, trials=1): (7, 3),
-    Forecast("pinball", phi=0.5, periods=189, library=1, trials=1): (10, 4),
-    Forecast("brier", phi=0.0, periods=150, library=1, trials=1): (8, 1),
-    Forecast("qlike", phi=0.5, periods=250, library=1, trials=1): (6, 0),
+    Forecast(loss, phi=phi, periods=periods, library=1, trials=1): dict(
+        zip((level for level, _ in SIZES), passed, strict=True)
+    )
+    for loss, phi, periods, passed in (
+        ("qlike", 0.9, 150, (19, 7, 5, 5, 3, 3, 3, 0, 0)),
+        ("pinball", 0.5, 189, (20, 10, 6, 5, 4, 4, 2, 1, 1)),
+        ("brier", 0.0, 150, (20, 8, 6, 3, 1, 1, 0, 0, 0)),
+        ("qlike", 0.5, 250, (17, 6, 4, 3, 0, 0, 0, 0, 0)),
+    )
 }
 """Forecasters no better than their naive over 150 to 250 hold-out origins at horizons one to
 five, the target's volatility persisting at 0.95: QLIKE on a lognormal target whose forecasters'
 errors persist at 0.9 over 150 origins and at 0.5 over 250, pinball on a heavy-tailed return's
 five per cent quantile at 0.5 over 189, and Brier on an event at nought over 150 — how many of
-250 windows each the hold-out `p` read off the atom passed at 0.05 and at 0.01, at seeds 0 to 3."""
+250 windows each the hold-out `p` read off the atom passed at each level of `SIZES`, at seeds 0
+to 3."""
 
 HOLDOUT_WINDOWS = 250
 
@@ -994,19 +1058,38 @@ HOLDOUT_WINDOWS = 250
 def test_the_hold_out_p_holds_its_size_on_forecasters_no_better_than_their_naive() -> None:
     """The hold-out `p`, the worst of three Newey–West and three bootstrap entries each widened
     for persistence and read off the atom, passed 2.8%, 4.0%, 3.2% and 2.4% of windows at 0.05 —
-    3.1% of the 1,000 — and 1.2%, 1.6%, 0.4% and none at 0.01, 0.8% of them: each held within
-    three of its draws' errors of the level, and of the count stated."""
-    totals = [0, 0]
+    3.1% of the 1,000 — and 1.2%, 1.6%, 0.4% and none at 0.01, 0.8% of them: each, at those and at
+    every other level of `SIZES`, held within three of its draws' errors of the level, and of the
+    count stated. `SIZES` is the sum of the four designs' counts, so a table that says otherwise
+    than the windows do fails here."""
+    assert len(HOLDOUTS) * HOLDOUT_WINDOWS == SIZE_WINDOWS
+    for level, passed in SIZES:
+        assert sum(stated[level] for stated in HOLDOUTS.values()) == passed, level
+    totals = dict.fromkeys((level for level, _ in SIZES), 0)
     for index, (cell, stated) in enumerate(HOLDOUTS.items()):
         found = holdout_passes(cell, HOLDOUT_WINDOWS, seed=index)
-        assert all(
-            near(count, expected, HOLDOUT_WINDOWS) and at_most(count, level, HOLDOUT_WINDOWS)
-            for count, expected, level in zip(found, stated, (0.05, 0.01), strict=True)
-        ), (cell, found)
-        totals = [total + count for total, count in zip(totals, found, strict=True)]
-    windows_n = HOLDOUT_WINDOWS * len(HOLDOUTS)
-    assert near(totals[0], 31, windows_n) and near(totals[1], 8, windows_n), totals
-    assert at_most(totals[0], 0.05, windows_n) and at_most(totals[1], 0.01, windows_n), totals
+        for level, count in found.items():
+            assert near(count, stated[level], HOLDOUT_WINDOWS), (cell, level, found)
+            assert at_most(count, level, HOLDOUT_WINDOWS), (cell, level, found)
+            totals[level] += count
+    for level, passed in SIZES:
+        assert near(totals[level], passed, SIZE_WINDOWS), (level, totals)
+        assert at_most(totals[level], level, SIZE_WINDOWS), (level, totals)
+
+
+def test_a_level_is_read_off_the_smallest_measured_level_not_under_it() -> None:
+    """A level between two measured reads the one above, which passed no fewer of the windows;
+    the levels run from the largest `max_p` the toolbox admits to the smallest p the test reads,
+    and no row passes more than the one above it."""
+    assert [size_at(level) for level, _ in SIZES] == list(SIZES)
+    assert size_at(0.011) == (0.0125, 8)
+    assert size_at(0.05 / 3) == (0.02, 16)
+    assert size_at(0.0015) == (0.002, 1)
+    levels = [level for level, _ in SIZES]
+    passed = [count for _, count in SIZES]
+    assert levels == sorted(levels, reverse=True) and passed == sorted(passed, reverse=True)
+    assert (levels[-1], levels[0]) == tuple(catalogue()["holdout_skill"].ranges["max_p"])
+    assert levels[-1] == MIN_ATTAINABLE_P
 
 
 def test_read_off_its_linearised_atom_or_unwidened_the_hold_out_passes_more_noise(
@@ -1019,12 +1102,12 @@ def test_read_off_its_linearised_atom_or_unwidened_the_hold_out_passes_more_nois
     with each long-run factor the Bartlett factor alone and each resampled deviation as drawn."""
     cell = next(iter(HOLDOUTS))
     linearised = holdout_passes(cell, HOLDOUT_WINDOWS, seed=0, linearised=True)
-    assert near(linearised[0], 11, HOLDOUT_WINDOWS), linearised
-    assert linearised[0] > HOLDOUTS[cell][0], linearised
+    assert near(linearised[0.05], 11, HOLDOUT_WINDOWS), linearised
+    assert linearised[0.05] > HOLDOUTS[cell][0.05], linearised
     monkeypatch.setattr(
         calibration, "long_run_readings", lambda z: (np.asarray(1.0), np.asarray(1.0))
     )
     monkeypatch.setattr(Persistence, "widened", lambda self, deviations, positions: deviations)
     unwidened = holdout_passes(cell, HOLDOUT_WINDOWS, seed=0)
-    assert near(unwidened[0], 12, HOLDOUT_WINDOWS), unwidened
-    assert unwidened[0] > HOLDOUTS[cell][0], unwidened
+    assert near(unwidened[0.05], 12, HOLDOUT_WINDOWS), unwidened
+    assert unwidened[0.05] > HOLDOUTS[cell][0.05], unwidened
