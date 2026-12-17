@@ -352,8 +352,8 @@ def test_a_quote_and_a_trade_carry_their_own_range() -> None:
 
 
 def test_a_quote_marks_at_its_mid_and_a_trade_at_its_price() -> None:
-    """`_price_of` is what the node's end-of-window books are marked at, every point of the
-    window handed to it; a card's marks read a quote and a print from their own fields."""
+    """`_price_of` reads a quote at its mid, a print at its price and a bar at its close, as a
+    card's marks read the three from their own fields."""
     from kanso.nautilus.backtest import _price_of
 
     from .conftest import quotes, trades
@@ -365,6 +365,19 @@ def test_a_quote_marks_at_its_mid_and_a_trade_at_its_price() -> None:
     assert _price_of(trade) == float(trade.price)
     assert _price_of(made) == float(made.close)
     assert _price_of(object()) is None
+
+
+def test_a_bar_belongs_to_the_instrument_of_its_bar_type() -> None:
+    """`_instrument_of` reads a bar's instrument off its bar type and a tick's off the tick,
+    as a card's marks read them, and a market-wide point belongs to none."""
+    from kanso.nautilus.backtest import _instrument_of
+
+    from .conftest import quotes, trades
+
+    made = bars(QUARTER)[0]
+    assert _instrument_of(made) == str(made.bar_type.instrument_id) == INSTRUMENT
+    assert _instrument_of(quotes(QUARTER)[0]) == _instrument_of(trades(QUARTER)[0]) == INSTRUMENT
+    assert _instrument_of(object()) is None
 
 
 def test_a_bar_s_range_is_its_low_and_its_high() -> None:
