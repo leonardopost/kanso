@@ -175,6 +175,8 @@ that is wrong.
 | `research begin` after the store's definitions moved from what the newest covering snapshot pins | 2 · by name; `kanso data snapshot` pins what is held now |
 | run a warmed hypothesis — `research begin`, `cert run`, `strat compose` — over a catalog holding fewer sessions before its window than `warmup` asks for | 2 · naming what it found and how far back to `kanso data load`; a snapshot has to cover the sessions too |
 | `cert run` on bytes already certified under the same plan and engine | 2 · a certificate is immutable |
+| `cert run` on a forecast's card whose run was begun on a snapshot of the research window alone | 2 · naming what it does not cover; load the certification window's data, `kanso data snapshot`, then `kanso research begin ID` |
+| `cert run` on a forecast's card whose stored answers it does not answer again bit for bit | 2 · naming the session, the horizon and both answers; `kanso research begin ID` cards it again under what is installed now |
 | `models check` or `cert plan` with no `models.yaml` | 2 · there is no default plan |
 
 ## `kanso.toml`
@@ -1252,7 +1254,9 @@ on one carries `forecast_calibration` with `min_p` and `max_gap` both set, in `c
 `required_constraints`: `kanso classify` sends an answer back without it, and validation
 refuses it missing (`docs/constructs.md`). The `family`, where stated, is the forecast family
 the hypothesis is one of and how many it holds, and `holdout_skill` judges its hold-out at the
-plan's `max_p` divided by that size (`docs/concepts.md`).
+plan's `max_p` divided by that size (`docs/concepts.md`). A card made before the block changed,
+its `family` included, cannot be certified: `kanso cert run --sha` refuses it (exit 2), since the
+file its run pinned states another block than the registered one.
 
 Those rules are the file's own, and the schema asks them of every command that reads it.
 The rest is the workspace's to answer, and `kanso hyp validate` asks it of a file that states
@@ -3057,12 +3061,13 @@ that closed no trade (`docs/concepts.md`, *Certification*); under a `period_targ
 under `forecast`, `null` on every other; and `holdout` — `window_start`, `window_end`, `look`,
 `lineage` and `bound`, the sum of the levels its lineage's forecasts were tested at over the
 looks so far, this one included, and `null` on a trading certificate — which look of the
-hypothesis's lineage at
-its certification window it was — the window the file the run that carded its subject pinned
+hypothesis's lineage at its certification window it was — the window the file the run that
+carded its subject pinned
 declares — counted when it was written and judging nothing (`docs/concepts.md`, *Hold-out
-looks*), or `null` on a certificate written before kanso counted looks and on one struck on a
-snapshot that cannot support a claim, which read no window. The count is struck from `state.db`
-each time, so a certificate file moved or deleted does not move it. A certificate whose
+looks*), or `null` on a certificate written before kanso counted looks and on one that read no
+window: one struck on a snapshot that cannot support a claim, and a forecast's that a research
+gate refused, whose `forecast` is `null` too. The count is struck from `state.db` each time, so
+a certificate file moved or deleted does not move it. A certificate whose
 `net_per_trade` holds a NaN or an infinity, or a value over its error past the largest float, is
 refused. The `.py` beside it is the certified source, byte for byte, so a certified subject
 travels with the files even where `state.db` does not:

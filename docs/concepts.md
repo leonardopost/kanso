@@ -765,16 +765,16 @@ searches of noise it builds. A forecast's plan carries `holdout_skill`, which ju
 plan's `max_p` over the size of the forecast family the operator declares, and a quantile's or a
 probability's carries `forecast_calibration` among its card gates (`docs/constructs.md`).
 
-**No forecast is certified at a stall, nor in this version.** A forecast's stall judges its
+**A forecast is certified by hand, never at a stall.** A forecast's stall judges its
 research gates on research data — `deflated_skill` first — and starts no certification child
 however they fall: spared where one refuses the best; recorded `ready` only where the lane read
 the best card's measurement, a gate judged it and none refused it; and otherwise recorded
 neither, its `unjudged` saying why — the card measured under other `[research]` settings or
 another criteria version, which a trading stall's child would have run again, no measurement
 kept, or every reading skipped. `research_plateau` re-runs the forecaster, so a stall leaves it
-to the forecaster's certification and records why. Its certification window is read by
-nothing in this version: `kanso cert run` refuses a forecast card, and no reference struck on a
-certification window is stored.
+to the forecaster's certification and records why. `kanso cert run` is the one command that
+reads its certification window (*A forecast's certification*, below), and no reference struck on
+that window is stored.
 
 **What it does not do.** The panel holds bars and declared signals, and no quote, print or
 book. Its slots are the regular session's: no pre- or post-market point is a forecaster's. And
@@ -2361,8 +2361,9 @@ A forecaster's card is held the same way without the engine. The parent builds i
 panel from the window a card may name and streams it to a catalog-less child one decision
 instant at a time, writing what became public by an origin only after the child has answered
 the origin before it, so no later point is in the child or its pipe when it answers (Forecast,
-above). No reference struck on a certification window is stored, and what research is shown of
-a certificate stays the ids of its failing gates.
+above). `kanso cert run` alone reads its certification window, outside any lane. No reference
+struck on that window is stored, and what research is shown of a certificate stays the ids of
+its failing gates.
 
 A `warmup` widens only the lower bound of that check. The runner resolves the sessions
 before the window in the parent, puts them on the request as a span, and the child admits
@@ -3309,8 +3310,10 @@ asks is the operator's statement. Over 150 to 250 hold-out origins at horizons o
 through the gate, forecasters no better than their naive passed 3.1% of 1,000 windows at a
 `max_p` of 0.05 and 0.8% over a family of five, judged at 0.01. The same 1,000 windows at other
 levels: 7.6% at 0.1, 2.1% at 0.03, 1.6% at 0.02, 0.8% at 0.0125, 0.5% at 0.005, 0.1% at 0.002 and
-at 0.001 (`kanso.criteria.calibration.SIZES`). Its p is never under a
-thousandth, the smallest its bootstrap of 999 draws reads, recorded as `min_attainable_p`, so a
+at 0.001 (`kanso.criteria.calibration.SIZES`). A forecast's certificate says which of them it
+reads, and whether its own loss, length and horizons are among those measured. Its p is never
+under a thousandth, the smallest its bootstrap of 999 draws reads, recorded as
+`min_attainable_p`, so a
 `max_p` under a thousandth of the family's size would fail every forecaster as if none had
 skill, and spend a look doing it: the planner is told so, and a plan naming one is sent back,
 or refused pinned (exit 3, `kanso cert plan ID --replan`), naming the smallest `max_p` the
@@ -3375,8 +3378,9 @@ so its best stays certifiable, and every later stall of the same best starts a c
 the research window and its moves again, to the same refusal.
 `cert run` by hand is never spared: every research gate is judged, the plateau's backtests are
 not made once another has refused (the certificate says so), and the certification window is
-read regardless. A stall that would certify under a pinned plan this kanso cannot run is not
-recorded: the refusal is raised before the `stalled` event is written, so
+read regardless — but a forecast's, which is left unread once a research gate has refused (*A
+forecast's certification*, below). A stall that would certify under a pinned plan this kanso
+cannot run is not recorded: the refusal is raised before the `stalled` event is written, so
 `reseed_after_stalls`, `explore_after_stalls` and `park_after_stalls` do not count it, and the
 lane records `lane_failed`, naming `kanso cert plan ID --replan`, at every such stall until the
 plan is made again. A stall that would not certify is recorded whatever plan is pinned: one
@@ -3456,6 +3460,59 @@ written    /…/certificates/demo_mr/f729a53-h860b93a-4-p1-e1.231.0.yaml
 source     /…/certificates/demo_mr/f729a53.py
 next       kanso cert show demo_mr
 ```
+
+**A forecast's certification.** `kanso cert run` on a forecast's card asks everything it can
+before it reads the certification window, and reads that window once:
+
+1. The card has to have kept its answers, and the file its run pinned has to state the
+   `forecast` block the hypothesis is registered with: the plan is held to the registered one,
+   whose family's size divides `max_p`.
+2. The snapshot the run pinned has to cover the panel from its first warmup session to the
+   certification window's last day, so load and snapshot that window's data before you begin the
+   run whose card you will certify. One that cannot support a claim fails every gate with the
+   window unread, as it does for any hypothesis. Every fold of the window has to hold a session
+   that can be scored, and the calendar has to hold the sessions its last forecasts are for. All
+   of it is read off the manifests and the calendar, never off a point of the window.
+3. The run's panel is built again, and refused where `[research] folds`, the catalog or the
+   forecast arithmetic moved since the run began (*A run is its panel and its reference*,
+   above). The forecaster answers the research window over it, and every answer is compared with
+   the one its card stored. One differing bit refuses the card. Another numpy, Python or platform
+   can move one, and `kanso research begin ID` then cards the best again under what is installed
+   now.
+4. The research gates are judged on the card's stored answers, and `research_plateau`, which no
+   stall of a forecast judges, by answering the research window again at each move. Where one
+   refuses, **the certification window is not read**: the certificate is written as a failure,
+   each gate of that window is recorded as skipped, saying why, and it holds no `holdout` and no
+   `forecast`.
+5. The read is recorded, as a `holdout_read` event, and then the window is read: one panel from
+   the first warmup session to the window's last day, answered in one lock-step stream. The
+   sessions between the two windows are history and are not scored. The research answers are
+   compared with the card's again inside that stream. The reference is struck on the
+   certification window, with its own fold weights and its own strongest naive per horizon.
+6. The plan's other gates judge the window, and the certificate is written with its report.
+
+A refusal before step 5 exits 2 with nothing of the window read. From step 5 on the look is
+taken. A run that ends there — the forecaster raised, an answer fell outside the loss's domain,
+the process was killed — writes no certificate, and the recorded read stands as the look; a
+refusal there says so. The same certification run again is the same look. No stage of a
+certification is bounded in time or memory, since a bound broken in the window would spend the
+look on nothing.
+
+The report is the certificate's `forecast`: the skill and its error on both windows, and each
+fold's on this one; each horizon's skill, the naive it was scored against, every naive's loss and
+its calibration; the hold-out test with every p of its ladder; how often that test passed noise
+when the suite measured it, at the smallest measured level at or above the one judged, and
+whether this window is of a kind the suite builds (`kanso.criteria.calibration.SIZES`); the
+smallest skill the test could have been expected to see; the family's table; and the numpy,
+Python and platform. The report judges nothing: the gates did, and calibration and the family's
+Holm-adjusted p's are there to be read. It holds no number per session, and the panel, the
+answers and the reference of the window are not stored. `docs/cli.md` shows one as `cert run`
+prints it (*Certification*).
+
+A pass makes the hypothesis `certified`, records a `forecast_certified` event and composes
+nothing. A fail returns it to research as any other does. The same bytes are certified once
+under one pinned file, plan and engine, whatever numpy they were answered on: `kanso cert plan ID
+--replan` is the way to certify them again, and it is another look.
 
 **The certificate's `objective` is measured the way a card's metric is**, and so is the
 `certification` number `embargoed_window` records: the hypothesis's objective over the
@@ -3556,7 +3613,9 @@ the strategy's — one of kanso's own refusals, a catalog that could not be read
 memory — says nothing of the move and refuses the certification, as it does a run that is not
 moved. A move of the certification window that raises still refuses the certification, as any
 run of that window that raises does, after the window was read: no certificate is written, so
-the look it took is not counted. `param_plateau` stays the
+the look it took is not counted. A forecast's does not: a move of its certification stream at
+which the forecaster raises, or answers outside the loss's domain, kept nothing there either, so
+`param_plateau` fails it and the certificate is written. `param_plateau` stays the
 planner's to include: it holds each move to a fraction of the certification score, after the
 certification window is read.
 
@@ -3826,10 +3885,14 @@ window of the card it was made for — the best's, or the named card's where `ce
 made it — and the certificate's `hold-out` line says which look it was. A certificate
 written before kanso recorded its pin is read under its hypothesis's file as it stands, and
 one whose file declares no window that reads is counted wherever asked. A certificate struck
-on a snapshot that cannot support a claim read no window and is no look, and a spared stall
-writes none. The count is struck from the certificates each time, so certificates written
-before kanso counted looks count at once; a certificate records the
-count standing when it is written, taken under the lock its row is written under, so two
+on a snapshot that cannot support a claim read no window and is no look, nor is a forecast's that
+a research gate refused, and a spared stall writes none. A forecast's read that left no
+certificate is a look: `cert run` records it as a `holdout_read` event before it reads the
+window, and it counts until a certificate of the same bytes, file, plan and engine stands for
+it. A trading certification that raises while it reads the window records nothing, and its look
+is not counted. The count is struck from the certificates and those events each time, so
+certificates written before kanso counted looks count at once; a certificate records the count
+standing when it is written, taken under the lock its row is written under, so two
 certifications of one lineage judged at once are two looks, in the order they were written —
 save two of one subject under one pin, plan and engine judged at once: both pass the repeat
 check, which runs before judging, and the second counts look 2, writes its file over the
@@ -3865,11 +3928,12 @@ threshold inside the gate's range at a plan or a replan, as it always does.
 For a forecast the sum of its hold-out test's levels is struck and shown: its planner is sent
 `looks_bound` beside `looks`, the level `holdout_skill` was judged at at each look already taken,
 added up — one for a look whose test skipped, which passes, and nothing for a look that made no
-such test, as a trading relative's does not — and at most one. A lineage with no skill passed
-that test at one of those looks at most that often, as far as the test holds its level. Nothing
-applies the sum, and a lower `max_p` at a later look is the planner's to set. The family and the
-lineage are different sets: a family's size divides the level of each look, and repeated looks
-are counted per lineage.
+such test, as a trading relative's does not, or that left no certificate — and at most one. A
+forecast's certificate records the same sum with its own level in it, as `bound`. A lineage with
+no skill passed that test at one of those looks at most that often, as far as the test holds its
+level. Nothing applies the sum, and a lower `max_p` at a later look is the planner's to set. The
+family and the lineage are different sets: a family's size divides the level of each look, and
+repeated looks are counted per lineage.
 
 **A search read again is priced for its readings.** The correction judges the search behind a
 best at every stall's precheck and on every certificate, each time on the draws it had then,
@@ -3907,9 +3971,9 @@ is not held exactly: the subject passes only past every resampled maximum, which
 time in a thousand.
 
 The certificate
-records its look (`holdout`: the window, the look and the lineage), which `cert run` and
-`cert show` print on a `hold-out` line, and `kanso status` gives each hypothesis the looks
-its lineage has taken:
+records its look (`holdout`: the window, the look, the lineage and a forecast's `bound`), which
+`cert run` and `cert show` print on a `hold-out` line, and `kanso status` gives each hypothesis
+the looks its lineage has taken:
 
 ```
 $ kanso cert plan demo_mr --replan        # after one certificate; the plan's lines are elided
@@ -3947,9 +4011,8 @@ subject travels with the files even where `state.db` does not.
 The search correction is one gate per objective. `deflated_contribution` is the
 multiple-testing control for a run scored on a contribution, `deflated_edge` for one scored on
 a per-trade edge, `deflated_sharpe` for one scored on a Sharpe, and `deflated_skill` for a
-forecast scored on a skill — which no certificate reaches in this version, since a forecast's
-stall judges it on research data and `cert run` refuses a forecast card (`## Forecast`) — each
-skipping on the others: the
+forecast scored on a skill — judged at a stall and by `cert run`, on research data both times —
+each skipping on the others: the
 research estimate — in basis points per period or per trade, the annualised Sharpe, or the
 share of the strongest naive's loss a forecast removes — over the error its card carried, held against the best the search behind it throws up when none of
 its trials has an edge, reported as a probability (`dsr` under `deflated_sharpe`) and held to
