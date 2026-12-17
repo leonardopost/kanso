@@ -242,6 +242,9 @@ def plannable_for(hyp: Hypothesis) -> dict[str, CriteriaItem]:
     return {gate_id: item for gate_id, item in offered.items() if bool(item.books)}
 
 
+JUDGES_A_CARD: Final = "it judges a card, not a certificate"
+"""Why a plan names no card gate, in the words the planner is retried with."""
+
 NOT_A_BOOK: Final = "its library file does not declare that it judges a sleeve book"
 """Why a gate a book's plan names is refused, in the words the planner is retried with."""
 
@@ -731,6 +734,8 @@ def _unpassable(included: Sequence[Any], hyp: Hypothesis, folds: int) -> list[st
 
 def _unoffered(item: CriteriaItem, hyp: Hypothesis, runnable: Mapping[str, CriteriaItem]) -> str:
     """Why a gate of the toolbox is not one this hypothesis's plan may name."""
+    if item.stage not in PLAN_STAGES:
+        return JUDGES_A_CARD
     if item.id not in runnable:
         return NO_IMPLEMENTATION
     return forecast_refusal(item, hyp) or NOT_A_BOOK
