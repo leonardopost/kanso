@@ -184,12 +184,14 @@ def test_a_sealed_catalog_answers_only_what_a_panel_asks() -> None:
     assert held.spans == []
 
 
-def action(announced: int, ex: date, *, kind: str = "split", event: int | None = None) -> Any:
-    """A four-for-one split of AAA on `ex`, public at `announced`."""
+def action(
+    announced: int, ex: date, *, kind: str = "split", event: int | None = None, of: str = "AAA"
+) -> Any:
+    """A four-for-one split of `of` on `ex`, public at `announced`."""
     return CorporateAction(
         ts_event=announced if event is None else event,
         ts_init=announced,
-        instrument_id=InstrumentId.from_str("AAA.XNAS"),
+        instrument_id=InstrumentId.from_str(f"{of}.XNAS"),
         kind=kind,
         ratio=4.0,
         cash=0.0,
@@ -203,31 +205,35 @@ SPAN = (date(2022, 1, 3), date(2023, 12, 15))
 
 
 @pytest.mark.parametrize(
-    ("announced", "ex"),
+    ("announced", "ex", "of"),
     [
-        (at(date(2023, 10, 25), "08:00"), date(2023, 11, 1)),
-        (at(date(2023, 10, 25), "08:00"), date(2023, 12, 4)),
-        (at(date(2023, 11, 20), "08:00"), date(2023, 11, 1)),  # said after the seal, of inside it
-        (at(date(2023, 10, 25), "08:00"), date(2023, 9, 5)),  # said inside it, of before it
+        (at(date(2023, 10, 25), "08:00"), date(2023, 11, 1), "AAA"),
+        (at(date(2023, 10, 25), "08:00"), date(2023, 12, 4), "AAA"),
+        (at(date(2023, 11, 20), "08:00"), date(2023, 11, 1), "AAA"),  # said after, of inside it
+        (at(date(2023, 10, 25), "08:00"), date(2023, 9, 5), "AAA"),  # said inside it, of before it
+        (at(date(2023, 10, 25), "08:00"), date(2023, 11, 1), "BBB"),  # a daily member alone
     ],
 )
 def test_a_split_on_file_since_the_seal_opened_must_be_scheduled(
-    monkeypatch: pytest.MonkeyPatch, announced: int, ex: date
+    monkeypatch: pytest.MonkeyPatch, announced: int, ex: date, of: str
 ) -> None:
     """The panel checks the actions it reads and never sees the ones behind the seal, so a split
-    among them that no schedule holds is refused here; scheduled, the catalog is handed over."""
-    held = Asked([action(announced, ex)], definitions=[instrument("AAA")])
+    among them that no schedule holds is refused here, of a member of the panel's instruments or
+    of its daily series; scheduled, the catalog is handed over."""
+    others = [instrument(name) for name in ("AAA", "BBB") if name != of]
+    held = Asked([action(announced, ex, of=of)], definitions=[*others, instrument(of)])
     monkeypatch.setattr(seal, "open_catalog", lambda ws: held)
     ws: Any = None
+    asked = spec(daily=("BBB.XNAS",))
 
-    with pytest.raises(PreconditionError, match=f"AAA.XNAS: .* split effective {ex} .* none"):
-        seal.sealed(ws, spec(), WINDOW, SPAN, zone=NEW_YORK.key)
+    with pytest.raises(PreconditionError, match=f"{of}.XNAS: .* split effective {ex} .* none"):
+        seal.sealed(ws, asked, WINDOW, SPAN, zone=NEW_YORK.key)
     assert held.spans == [(midnight_ns(WINDOW[0]), midnight_ns(date(2023, 12, 16)) - 1)]
-    assert isinstance(seal.sealed(ws, spec(), None, SPAN, zone=NEW_YORK.key), SealedCatalog)
+    assert isinstance(seal.sealed(ws, asked, None, SPAN, zone=NEW_YORK.key), SealedCatalog)
 
     schedule = {"splits": [{"ex_date": ex.isoformat(), "ratio": 4.0}], "timezone": NEW_YORK.key}
-    held.definitions = [instrument("AAA", info=schedule)]
-    sealed = seal.sealed(ws, spec(), WINDOW, SPAN, zone=NEW_YORK.key)
+    held.definitions = [*others, instrument(of, info=schedule)]
+    sealed = seal.sealed(ws, asked, WINDOW, SPAN, zone=NEW_YORK.key)
     assert sealed.query(CorporateAction, identifiers=None, start=FIRST, end=LAST) == []
 
 
