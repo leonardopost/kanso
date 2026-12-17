@@ -112,6 +112,7 @@ __all__ = [
     "Reading",
     "Window",
     "certification_window",
+    "intersect",
     "looks",
     "read_no_window",
     "readings",
@@ -258,7 +259,7 @@ def looks(
     def took(pin: object, look: Look) -> None:
         """Count a look taken under the hypothesis file `pin`, where its window is this one."""
         seen = window_of(store, pin, windows, declared)
-        if seen is None or _intersect(seen, window):
+        if seen is None or intersect(seen, window):
             prior.append(look)
 
     counted = {own}
@@ -465,7 +466,7 @@ def _windows(store: StateStore, pin: object) -> Mapping[str, object] | None:
     return windows if isinstance(windows, dict) else None
 
 
-def _intersect(one: Window, other: Window) -> bool:
+def intersect(one: Window, other: Window) -> bool:
     """Whether two closed spans of days share a day."""
     return one[0] <= other[1] and other[0] <= one[1]
 

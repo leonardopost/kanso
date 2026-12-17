@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -268,6 +269,16 @@ def test_what_a_window_can_score_is_read_off_the_calendar_as_the_scored_set_find
     assert date(2024, 11, 29) in held.days, "the early close is one of its sessions"
     with pytest.raises(PreconditionError, match="fold 3 of the 3 equal spans"):
         reference.scorable(US_EQUITY, test_panel.spec(), test_panel.WINDOW, 3)
+
+
+def test_a_window_the_calendar_ends_with_is_refused_as_its_panel_would_be(tmp_path: Path) -> None:
+    """The sessions a window's last origins forecast are dates a panel of it states, so one that
+    ends with its calendar is refused off the calendar, in the words its panel is refused in."""
+    ends = replace(US_EQUITY, last=test_panel.WINDOW[1])
+    said = f"window: its last session, {test_panel.WINDOW[1]}, names the"
+    with pytest.raises(PreconditionError) as refused:
+        reference.scorable(ends, test_panel.spec(), test_panel.WINDOW, 2)
+    assert refused.value.message.startswith(said)
 
 
 def test_a_fold_that_scores_no_origin_is_refused() -> None:

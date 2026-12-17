@@ -53,6 +53,7 @@ from kanso.criteria.calibration import (
     recalibration,
     reliability,
     size_at,
+    sized,
 )
 from kanso.criteria.library import catalogue
 from kanso.criteria.quantities import long_run_factor, mean, variance
@@ -1090,6 +1091,23 @@ def test_a_level_is_read_off_the_smallest_measured_level_not_under_it() -> None:
     assert levels == sorted(levels, reverse=True) and passed == sorted(passed, reverse=True)
     assert (levels[-1], levels[0]) == tuple(catalogue()["holdout_skill"].ranges["max_p"])
     assert levels[-1] == MIN_ATTAINABLE_P
+
+
+def test_the_kinds_of_window_the_size_was_measured_on_are_the_designs() -> None:
+    """Every design's loss, length and horizons are ones the measured size speaks of, and a window
+    of another loss, one origin shorter than the shortest or longer than the longest, or one
+    horizon deeper is not."""
+    assert {cell.loss for cell in HOLDOUTS} == {"qlike", "pinball", "brier"}
+    for cell in HOLDOUTS:
+        assert sized(cell.loss, cell.periods, cell.deepest), cell
+    fewest, most = min(c.periods for c in HOLDOUTS), max(c.periods for c in HOLDOUTS)
+    for loss, count, deepest in (
+        ("crps", fewest, 5),
+        ("qlike", fewest - 1, 5),
+        ("qlike", most + 1, 5),
+        ("qlike", fewest, 6),
+    ):
+        assert not sized(loss, count, deepest), (loss, count, deepest)
 
 
 def test_read_off_its_linearised_atom_or_unwidened_the_hold_out_passes_more_noise(

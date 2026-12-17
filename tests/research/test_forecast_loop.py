@@ -530,29 +530,6 @@ def test_a_precheck_is_ready_only_where_a_gate_judged_what_the_lane_read(
     assert (told.ready, told.unjudged) == (None, "planning raised")
 
 
-def test_cert_run_refuses_a_forecast_card_and_reads_no_window(
-    lane: tuple[Workspace, StateStore], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A forecast's best is a card `cert run` cannot certify in this version: it refuses
-    before it plans or reads anything, naming the command that shows the card instead."""
-    ws, store = lane
-    (ws.root / "hypotheses" / FORECAST_ID / "strategy.py").write_bytes(BLEND)
-    loop.begin(ws, store, FORECAST_ID)
-    [best] = records.cards_of(store, FORECAST_ID)
-    mocked.scripted(ws.root, certify_plan=[PLAN])
-    built: list[object] = []
-    monkeypatch.setattr(panels, "build", lambda *a, **k: built.append(a))
-
-    refused = at(CliRunner(), ws.root, "cert", "run", FORECAST_ID, "--json")
-
-    assert refused.exit_code == Exit.PRECONDITION, refused.stdout
-    found = payload(refused)
-    assert "is a forecast card, and this version certifies no forecast" in found["error"]
-    assert f"`kanso forecast show {FORECAST_ID} --sha {best.strategy_sha[:7]}`" in found["remedy"]
-    assert built == []
-    assert certificate.latest(store, FORECAST_ID) is None
-
-
 def test_forecast_show_prints_a_card_s_digest_and_refuses_what_answered_nothing(
     lane: tuple[Workspace, StateStore], monkeypatch: pytest.MonkeyPatch
 ) -> None:

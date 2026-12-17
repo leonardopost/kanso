@@ -114,6 +114,7 @@ def test_the_plan_reads_as_the_gates_the_stages_and_the_reasons(
     assert "embargoed_window" in result.stdout and "min_fraction=0.0" in result.stdout
     assert "research_plateau" in result.stdout and "perturb_pct=10.0" in result.stdout
     assert "bootstrap" in result.stdout, "an exclusion is part of the plan"
+    assert "\nlooks " not in result.stdout, "only a forecast's looks sum to a chance"
     assert f"kanso cert run {HYP_ID}" in result.stdout
 
 

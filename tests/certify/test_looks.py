@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -46,7 +47,8 @@ from kanso.data import snapshot as snapshots
 from kanso.research import records
 from kanso.schemas import Certificate, DateWindow, Holdout
 from kanso.state import StateStore
-from kanso.workspace import Workspace
+from kanso.workspace import Workspace, find
+from tests.certify.test_forecast_cert import FORECAST_ID, _known, _walked, known
 from tests.certify.test_precheck import STRONG, TIGHT, best_with, plan_of, searched
 from tests.certify.test_run import (
     CERT_GATES,
@@ -57,6 +59,8 @@ from tests.certify.test_run import (
     write_plan,
 )
 from tests.research.conftest import CERTIFICATION, DOCUMENT, FLAT, HYP_ID, REVERTING, classify
+
+__all__ = ["_known", "_walked", "known"]
 
 WINDOW = CERTIFICATION
 """The demo's certification window: 2024-02-06 to 2024-02-29."""
@@ -363,6 +367,26 @@ def test_a_forecast_s_certificate_records_the_bound_with_its_own_level_added(
     assert (second.look, second.bound) == (2, 0.05)
     assert taken.holdout(1.0).bound == 1.0
     assert taken.holdout().bound is None
+
+
+def test_a_forecast_s_verdict_and_its_gates_do_not_move_with_the_looks(known: Path) -> None:
+    """The same bytes certified under three plans alike: three looks, whose bound adds up, and at
+    each the hold-out test judged at the level the plan pins, every gate read as at the first."""
+    ws = find(known)
+    made = []
+    with StateStore(ws.path("state.db")) as store:
+        for number in range(3):
+            plan_module.plan(ws, store, FORECAST_ID, replan=number > 0)
+            made.append(certify(ws, store, FORECAST_ID))
+
+    held = [each.holdout for each in made if each.holdout is not None]
+    assert [(each.look, each.bound) for each in held] == [
+        (1, pytest.approx(0.05)),
+        (2, pytest.approx(0.1)),
+        (3, pytest.approx(0.15)),
+    ]
+    assert made[0].gates == made[1].gates == made[2].gates
+    assert {each.verdict for each in made} == {"pass"}
 
 
 def test_a_recorded_read_is_one_look_until_a_certificate_that_read_stands_for_it(

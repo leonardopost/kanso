@@ -167,6 +167,7 @@ __all__ = [
     "recalibration",
     "reliability",
     "size_at",
+    "sized",
 ]
 
 Array = NDArray[np.float64]
@@ -197,6 +198,15 @@ SIZES: Final = (
 )
 """How many of `SIZE_WINDOWS` windows with no skill the hold-out's p passed at each level, the
 levels falling from the largest `max_p` the toolbox admits to the smallest p the test reads."""
+
+SIZED_LOSSES: Final = frozenset({"qlike", "pinball", "brier"})
+"""The losses the windows `SIZES` counts are scored by."""
+
+SIZED_ORIGINS: Final = (150, 250)
+"""The fewest and the most scored origins those windows hold."""
+
+SIZED_DEEPEST: Final = 5
+"""Their deepest horizon, each of them forecasting every horizon from one to it."""
 
 DECILES: Final = 10
 """How many groups of the forecast's rank the reliability table holds."""
@@ -596,6 +606,14 @@ def size_at(level: float) -> tuple[float, int]:
     """The row of `SIZES` a level is read off: the smallest level measured that is not under it,
     so what it says passed is no less than passed at the level itself."""
     return min(row for row in SIZES if row[0] >= level)
+
+
+def sized(loss: str, origins: int, deepest: int) -> bool:
+    """Whether a hold-out of this loss, this many scored origins and this deepest horizon is of a
+    kind the windows `SIZES` counts are: elsewhere what it says passed was measured on other
+    windows than the one judged."""
+    fewest, most = SIZED_ORIGINS
+    return loss in SIZED_LOSSES and fewest <= origins <= most and deepest <= SIZED_DEEPEST
 
 
 def _held(block: int, origins: int) -> int:

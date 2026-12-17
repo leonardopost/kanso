@@ -32,8 +32,9 @@ from typing import TYPE_CHECKING, Any, Final, cast
 
 from kanso import __version__
 from kanso.certify import certificate
-from kanso.classify.construct import HostRef
+from kanso.classify.construct import FORECAST, HostRef
 from kanso.classify.construct import get as construct_for
+from kanso.classify.constructs.forecast import NEVER_COMPOSED
 from kanso.errors import PreconditionError
 from kanso.hyp import HYPOTHESIS_FILE, Registration, moved, scope_of
 from kanso.hyp import show as registration_of
@@ -69,11 +70,13 @@ def compose(ws: Workspace, store: StateStore, hyp_id: str) -> StrategyVersion:
     """Turn this hypothesis's newest passing certificate into a strategy version.
 
     Appends the version to `strategy.yaml` and indexes it. Refuses a hypothesis with no
-    passing certificate, and returns the version already composed when this subject has been
-    composed before.
+    passing certificate and one certified as a forecast, whose certificate names no venue model
+    to pin, and returns the version already composed when this subject has been composed before.
     """
     passed = _certificate(store, hyp_id)
     construct = construct_for(passed.construct.id, ws)
+    if construct.evaluates == FORECAST:
+        raise PreconditionError(f"{hyp_id}: {NEVER_COMPOSED}", remedy=f"kanso cert show {hyp_id}")
     strategy_id = _strategy_id(construct, passed, hyp_id)
     held = files.read(ws, strategy_id)
     already = _composed(held, passed, construct)
