@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 import yaml
+from nautilus_trader.model.data import Bar
 from typer.testing import CliRunner
 
 from kanso.certify import certificate, looks
@@ -79,6 +80,8 @@ from tests.cli.test_forecast import (
     RESEARCH,
     WARMUP,
     added,
+    daily_bars,
+    daily_dataset,
     sessions_of,
 )
 from tests.forecast.test_reference import EVENT
@@ -585,6 +588,21 @@ def test_a_snapshot_of_research_alone_is_refused_before_anything_is_read(
     assert windows == [] and _reads(walked) == []
 
 
+def test_a_snapshot_short_of_one_series_names_that_series_alone(
+    walked: Path, windows: list[tuple[date, date]]
+) -> None:
+    """The panel's slot bars are held to the window's end and its daily ones are not, so the
+    daily ones are what there is to load."""
+    _with_daily(walked, sessions_of(FIRST, RESEARCH[1]))
+    _begun(walked, KNOWING)
+    windows.clear()
+
+    error, _ = _refused(walked)
+
+    assert f" does not cover {INSTRUMENT} bar 1d over {FIRST}..{CERTIFICATION[1]}, " in error
+    assert "30m" not in error and windows == [] and _reads(walked) == []
+
+
 def _registered(root: Path, *more: dict[str, Any], **changes: Any) -> None:
     """The forecast registered again with these fields of its file, and classified."""
     added(CliRunner(), root, **changes)
@@ -819,17 +837,57 @@ def _taped(root: Path, early: date) -> None:
     )
     points = tape(tape_type(root / "kanso_ext"), INSTRUMENT, rows, events)
     catalog.write(find(root), points, ref=ref, source="synthetic")
-    [path] = (root / "catalog" / "manifests").glob(f"*-{TAPE_ID}-*.yaml")
-    held = yaml.safe_load(path.read_text(encoding="utf-8"))
-    ruled = {**held, "publication": "delayed", "publication_rule": "delayed_trade"}
-    path.write_text(yaml.safe_dump(ruled), encoding="utf-8")
-    assert at(CliRunner(), root, "data", "snapshot").exit_code == Exit.OK
+    _frozen_under(root, f"*-{TAPE_ID}-*", "delayed_trade")
     panel = {**FORECAST_FILE["forecast"]["panel"], "signals": [TAPE_ID]}
     _registered(
         root,
         data_requirements=["bar", TAPE_ID],
         forecast={**FORECAST_FILE["forecast"], "panel": panel},
     )
+
+
+def _frozen_under(root: Path, dataset: str, rule: str) -> None:
+    """The one dataset of this name declared delayed under `rule`, and a snapshot taken."""
+    [path] = (root / "catalog" / "manifests").glob(f"{dataset}.yaml")
+    held = yaml.safe_load(path.read_text(encoding="utf-8"))
+    ruled = {**held, "publication": "delayed", "publication_rule": rule}
+    path.write_text(yaml.safe_dump(ruled), encoding="utf-8")
+    assert at(CliRunner(), root, "data", "snapshot").exit_code == Exit.OK
+
+
+def _with_daily(root: Path, days: list[date], early: date | None = None) -> None:
+    """The workspace holding these sessions' daily bars as well, each published fifteen minutes
+    after the close it is stamped at, as the `official_close` rule says, but for the one of
+    `early`, published at once; and the forecast reading them beside its realtime slot bars."""
+    bars = [
+        bar
+        if day == early
+        else Bar.from_dict({**Bar.to_dict(bar), "ts_init": bar.ts_event + 900 * 10**9})
+        for day, bar in zip(days, daily_bars(days), strict=True)
+    ]
+    catalog.write(find(root), bars, ref=daily_dataset(days), source="synthetic")
+    _frozen_under(root, "*-bar-1d-*", "official_close")
+    panel = {**FORECAST_FILE["forecast"]["panel"], "daily": [INSTRUMENT]}
+    _registered(root, forecast={**FORECAST_FILE["forecast"], "panel": panel})
+
+
+@pytest.mark.parametrize("early", [None, date(2023, 9, 20)], ids=["as ruled", "one early"])
+def test_an_instrument_s_daily_bars_are_held_to_their_own_publication(
+    walked: Path, early: date | None
+) -> None:
+    """A panel reads two sizes of one instrument's bars, each published its own way: slot bars on
+    their close and daily ones fifteen minutes after theirs. The daily ones are late enough
+    however early the slot bars are, and where one is not, theirs is the dataset named."""
+    _with_daily(walked, DAYS, early)
+    _begun(walked, KNOWING)
+
+    made = _certified(walked)
+
+    lag = _gates(made)["publication_lag"]
+    [daily] = [path.stem for path in (walked / "catalog" / "manifests").glob("*-bar-1d-*")]
+    assert lag["evidence"]["published_too_early"] == ([] if early is None else [daily])
+    assert (lag["pass"], lag["evidence"]["n_datasets"]) == (early is None, 3)
+    assert made["verdict"] == ("pass" if early is None else "fail")
 
 
 @pytest.mark.parametrize(

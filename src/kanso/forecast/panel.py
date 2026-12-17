@@ -177,8 +177,10 @@ Array = NDArray[np.float64]
 Ints = NDArray[np.int64]
 Span = tuple[int, int]
 Reads = Callable[[Span], Sequence[Span]]
-Seen = Callable[[str, str, Ints, Ints], None]
-"""Handed an instrument, the type its points were read as, and their `ts_init`s and `ts_event`s."""
+FiledUnder = tuple[str, str, str | None]
+"""A series as a dataset of it is filed: its instrument, its type and its resolution."""
+Seen = Callable[[FiledUnder, Ints, Ints], None]
+"""Handed a series and the `ts_init`s and `ts_event`s of the points read of it."""
 
 BUILDER: Final = 1
 """The version of the arithmetic that places a point in a panel; a panel's sha pins it."""
@@ -271,8 +273,9 @@ def build(
     `resolution` is the bar size every `panel.instruments` member is read at, which
     `panel.grid` must be a whole multiple of. `reads` cuts the clamped span into the reads it is
     made in, in order and end to end; the panel is the same however it is cut. `seen` is handed
-    every point read of a bar series or a signal, a read at a time, an instrument of `""` being
-    the whole market: how a caller learns how far behind its event each became public. The panel
+    every point read of a bar series or a signal, a read at a time, an instrument's slot bars and
+    its daily ones as two series and an instrument of `""` being the whole market: how a caller
+    learns how far behind its event each became public. The panel
     and its sha are the same with it and without it.
     """
     target = spec.target.instrument
@@ -308,13 +311,13 @@ def build(
         for name, placed in slots.items():
             series = span_series(catalog, held[name], "bar", resolution, (start, end), FIELDS)
             placed.take(series)
-            _hand(seen, name, series)
+            _hand(seen, name, resolution, series)
             if name == target:
                 audit.take(series)
         for name, kept in daily.items():
             series = span_series(catalog, held[name], "bar", DAILY, (start, end), FIELDS)
             kept.take(series)
-            _hand(seen, name, series)
+            _hand(seen, name, DAILY, series)
         signals.take(catalog, start, end, seen)
     bars = {
         name: placed.bars(opens, closes, decisions, span[1] - 1) for name, placed in slots.items()
@@ -563,11 +566,11 @@ def _restating(schedule: Sequence[splits.Split], first: int, printed: int) -> fl
     return 1.0 / splits.restating(schedule, printed, first)
 
 
-def _hand(seen: Seen | None, name: str, series: Series) -> None:
-    """Hand `seen` the stamps of one read of `name`'s bars."""
+def _hand(seen: Seen | None, name: str, resolution: str, series: Series) -> None:
+    """Hand `seen` the stamps of one read of `name`'s bars of one size."""
     if seen is not None:
         assert series.ts_event is not None
-        seen(name, "bar", series.ts, series.ts_event)
+        seen((name, "bar", resolution), series.ts, series.ts_event)
 
 
 def _ordered(series: Series) -> tuple[Ints, Ints, Array, Array, Array, Array, Array]:
@@ -808,7 +811,7 @@ class _Signals:
             if seen is not None:
                 for instrument in dict.fromkeys(under):
                     at = np.array([name == instrument for name in under])
-                    seen(instrument or "", type_id, stamps[at], events[at])
+                    seen((instrument or "", type_id, None), stamps[at], events[at])
 
     def read(self, decisions: Ints) -> dict[tuple[str, str], Signal]:
         for type_id, filed in self.filed.items():

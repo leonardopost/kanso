@@ -2107,13 +2107,15 @@ def _session_prices(subject: Subject, keys: Sequence[PriceKey]) -> SessionPrices
 
 
 def _dataset_facts(
-    ws: Workspace, snapshot: Snapshot, lags: Mapping[tuple[str, str], float]
+    ws: Workspace, snapshot: Snapshot, observed: Callable[[Manifest], float]
 ) -> tuple[DatasetFacts, ...]:
     """Each pinned dataset with the delay it was published under and the one its class needs.
 
-    The observed delay is the smallest `ts_init - ts_event` seen in the window that was
-    just run, per instrument and type (`_Evidence`); a dataset the window held no point of
-    is recorded as infinitely late, since nothing in it was published too early.
+    The delay `observed` of a dataset is the smallest `ts_init - ts_event` seen in the window
+    that was just run: per instrument and type for a trading subject (`_Evidence`), which reads
+    one size of bar, and per series for a forecast (`_Lags`), whose panel reads two. A dataset the
+    window held no point of is recorded as infinitely late, since nothing in it was published too
+    early.
     """
     held = manifests(ws)
     return tuple(
@@ -2121,7 +2123,7 @@ def _dataset_facts(
             dataset_id=name,
             type=held[name].type,
             publication=held[name].publication,
-            min_lag_s=lags.get((held[name].instrument, held[name].type), inf),
+            min_lag_s=observed(held[name]),
             required_lag_s=_required_lag(held[name]),
         )
         for name in snapshot.datasets
@@ -2170,12 +2172,16 @@ def _facts(
     """Each dataset the subject's runs were pinned to, with the delays its window showed: a
     sleeve book's, every member's snapshot's, each dataset once, at the smallest delay any
     member's window showed it published under (`_merged`)."""
+
+    def observed(dataset: Manifest) -> float:
+        return measured.evidence.lags.get((dataset.instrument, dataset.type), inf)
+
     if not subject.book:
-        return _dataset_facts(ws, snapshot, measured.evidence.lags)
+        return _dataset_facts(ws, snapshot, observed)
     found: dict[str, DatasetFacts] = {}
     for member, _ in subject.members:
         held = read_snapshot(ws, member.snapshot_id)
-        for fact in _dataset_facts(ws, held, measured.evidence.lags):
+        for fact in _dataset_facts(ws, held, observed):
             found.setdefault(fact.dataset_id, fact)
     return tuple(found[name] for name in sorted(found))
 
@@ -2486,7 +2492,7 @@ def _judge_holdout(
     made = answer({})
     _reproduced(subject, made, reference.days)
     held = ForecastReading(made.run, reference)
-    facts = _dataset_facts(ws, snapshot, lags.found)
+    facts = _dataset_facts(ws, snapshot, lambda dataset: lags.found.get(dataset.filed_under, inf))
     tunable = runner.tunable(subject.source)
     rerun = runner.moved(answer, _another_card(subject))
 
@@ -2538,8 +2544,11 @@ def _certifiable_window(ws: Workspace, subject: ForecastSubject, snapshot: Snaps
     first, _ = warmup_start(calendar, subject.research[0], warmup)
     last = subject.certification[1]
     wanted, daily = baseline.series(ws, hyp)
-    if not covers(ws, snapshot, wanted, (first, last), definitions, daily):
-        named = ", ".join(" ".join(part for part in key if part) for key in wanted)
+    short = [
+        key for key in wanted if not covers(ws, snapshot, [key], (first, last), definitions, daily)
+    ]
+    if short:
+        named = ", ".join(" ".join(part for part in key if part) for key in short)
         raise PreconditionError(
             f"the snapshot {snapshot.snapshot_id[:12]} that {subject.strategy_sha[:7]} was carded "
             f"on does not cover {named} over {first}..{last}, the warmup to the end of the "
@@ -2609,15 +2618,14 @@ class _Lags:
 
     def __init__(self, opens_ns: int) -> None:
         self.opens_ns = opens_ns
-        self.found: dict[tuple[str, str], float] = {}
+        self.found: dict[panels.FiledUnder, float] = {}
 
-    def __call__(self, instrument: str, kind: str, stamps: Ints, events: Ints) -> None:
+    def __call__(self, series: panels.FiledUnder, stamps: Ints, events: Ints) -> None:
         """Fold one read of one series: its publication instants and its event ones."""
         inside = stamps >= self.opens_ns
         if inside.any():
             delay = float((stamps[inside] - events[inside]).min()) / NANOS_PER_SECOND
-            key = (instrument, kind)
-            self.found[key] = min(self.found.get(key, inf), delay)
+            self.found[series] = min(self.found.get(series, inf), delay)
 
 
 def net_per_trade(run: CardRun) -> NetPerTrade | None:

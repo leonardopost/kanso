@@ -29,7 +29,7 @@ from kanso.data.loaders.points import bar_type, instrument_id, make_bar
 from kanso.data.types import CorporateAction
 from kanso.errors import PreconditionError, ValidationError
 from kanso.forecast import panel as panels
-from kanso.forecast.panel import Panel, build, months
+from kanso.forecast.panel import FiledUnder, Panel, build, months
 from kanso.forecast.targets import NO_STAMP, compute, resolve
 from kanso.nautilus import backtest
 from kanso.schemas.forecast import ForecastSpec
@@ -1095,10 +1095,11 @@ def test_reads_that_do_not_cut_the_span_end_to_end_are_refused(tmp_path: Path, r
 def test_seen_is_handed_every_point_s_two_stamps_and_moves_nothing_of_the_panel(
     tmp_path: Path, tape_cls: type
 ) -> None:
-    """Each slot and daily bar under its instrument and each signal under the one it is filed
-    under, the whole market being `""`, with the instant it became public and the one it refers
-    to, once each however the reads are cut — the points no slot holds among them; and the panel
-    is the same, sha and all, as the one nobody watched."""
+    """Each point under the series a dataset of it is filed under — an instrument's slot bars and
+    its daily ones being two, and a signal's instrument `""` for the whole market — with the
+    instant it became public and the one it refers to, once each however the reads are cut — the
+    points no slot holds among them; and the panel is the same, sha and all, as the one nobody
+    watched."""
     late = [bar("AAA", ny(date(2024, 11, 26), "09:30"), 10_000, late=7 * MINUTE)]
     rows = [(ny(day, "08:00"), float(n), n) for n, day in enumerate(SESSIONS)]
     events = [ts - 3 * MINUTE for ts, _, _ in rows]
@@ -1111,12 +1112,10 @@ def test_seen_is_handed_every_point_s_two_stamps_and_moves_nothing_of_the_panel(
     ]
     catalog = store(tmp_path, points)
     read = spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["BBB.XNAS"], signals=[TAPE_ID])
-    handed: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    handed: dict[FiledUnder, list[tuple[int, int]]] = {}
 
-    def seen(instrument: str, kind: str, stamps: Any, stamped: Any) -> None:
-        handed.setdefault((instrument, kind), []).extend(
-            zip(stamps.tolist(), stamped.tolist(), strict=True)
-        )
+    def seen(series: FiledUnder, stamps: Any, stamped: Any) -> None:
+        handed.setdefault(series, []).extend(zip(stamps.tolist(), stamped.tolist(), strict=True))
 
     watched = made(catalog, read, seen=seen)
 
@@ -1127,20 +1126,28 @@ def test_seen_is_handed_every_point_s_two_stamps_and_moves_nothing_of_the_panel(
         return sorted((p.ts_init, p.ts_event) for p in of if start <= p.ts_init < end)
 
     of_bars = {
-        name: [p for p in points if str(getattr(p, "bar_type", "")).startswith(name)]
-        for name in ("AAA.XNAS", "BBB.XNAS")
+        (name, "bar", size): [
+            p for p in points if str(getattr(p, "bar_type", "")).startswith(f"{name}-{spelled}-")
+        ]
+        for name, size, spelled in (
+            ("AAA.XNAS", "30m", "30-MINUTE"),
+            ("BBB.XNAS", "30m", "30-MINUTE"),
+            ("BBB.XNAS", "1d", "1-DAY"),
+        )
     }
-    assert set(handed) == {("AAA.XNAS", "bar"), ("BBB.XNAS", "bar"), ("AAA.XNAS", TAPE_ID)}
-    for name, expected in of_bars.items():
-        assert sorted(handed[(name, "bar")]) == held(expected)
-    assert sorted(handed[("AAA.XNAS", TAPE_ID)]) == [
+    signal = ("AAA.XNAS", TAPE_ID, None)
+    assert set(handed) == {*of_bars, signal}
+    for series, expected in of_bars.items():
+        assert sorted(handed[series]) == held(expected)
+    assert sorted(handed[signal]) == [
         (ts, event) for (ts, _, _), event in zip(rows, events, strict=True)
     ]
     lags = {key: min(ts - event for ts, event in found) for key, found in handed.items()}
     assert lags == {
-        ("AAA.XNAS", "bar"): 0,
-        ("BBB.XNAS", "bar"): 0,
-        ("AAA.XNAS", TAPE_ID): 3 * MINUTE,
+        ("AAA.XNAS", "bar", "30m"): 0,
+        ("BBB.XNAS", "bar", "30m"): 0,
+        ("BBB.XNAS", "bar", "1d"): MINUTE,
+        signal: 3 * MINUTE,
     }
 
 
@@ -1152,15 +1159,15 @@ def test_seen_is_handed_a_market_wide_signal_under_no_instrument(
     rows = [(ny(date(2024, 11, 25), "08:00"), 1.0, 1)]
     catalog = store(tmp_path, [*week(), *tape(tape_cls, "AAA.XNAS", rows)])
     monkeypatch.setattr(backtest, "_instrument_of", lambda point: None)
-    handed: list[tuple[str, str, int]] = []
+    handed: list[tuple[FiledUnder, int]] = []
 
     made(
         catalog,
         spec(signals=[TAPE_ID]),
-        seen=lambda name, kind, stamps, _: handed.append((name, kind, len(stamps))),
+        seen=lambda series, stamps, _: handed.append((series, len(stamps))),
     )
 
-    assert [found for found in handed if found[1] == TAPE_ID] == [("", TAPE_ID, 1)]
+    assert [found for found in handed if found[0][1] == TAPE_ID] == [(("", TAPE_ID, None), 1)]
 
 
 # --- the panel's sha -------------------------------------------------------------------
