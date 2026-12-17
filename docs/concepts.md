@@ -800,35 +800,41 @@ seed, loss and folds. Its answers on the research window have to be the card's s
 for bit, or nothing is given. An answer at the origin that is not finite, or is outside the
 loss's domain, gives no forecast at any horizon. Beside each horizon's number it gives the session
 it is for and the forecast of the card's strongest naive there: how far the forecaster is from
-doing nothing clever, in the same unit. No skill is printed.
+doing nothing clever, in the same unit. That session is the one a card's horizon counts, on the
+calendar as it stands when the forecast is given, so a day the exchanges have since closed by
+order is not named, though the schedule a forecaster is handed, published in advance, names it.
+No skill is printed.
 
 **Until a forecaster is certified, its certification window is sessions without data.** No query
 asks for an instant of it, from just after the market's midnight that opens its first day to the
 one after its last, that one included, and a point published after it about one of its days is
 dropped. An origin inside the window, or one whose session before it lies inside, is refused
-before a point is read. A passing certificate of the same bytes, under the registered forecast
-block and windows, opens it, and the full history is used. A later failing certificate closes it
-again, and so does a file registered since with another forecast block or other windows, or a new
-card of the bytes that answers otherwise than the one certified. A certificate of other bytes
-opens nothing. The sessions between research and certification are read either way. Three things
-cross all the same: the net move of prices over the window; a series published after it that
-was computed partly from its days; and its corporate actions, which kanso reads to check that
-the definitions schedule every split among them, and hands to no forecaster. Where the workspace
-holds no corporate actions there is no split to check. The engine may also open a file that
-straddles an edge.
+before a point is read. A passing certificate of the same bytes, under the registered objective,
+forecast block and windows, opens it, and the full history is used. A later failing certificate
+closes it again, and so does a file registered since with another objective, another forecast
+block or other windows, or a new card of the bytes that answers otherwise than the one certified.
+A certificate of other bytes opens nothing. The sessions between research and certification are
+read either way. Four things cross all the same: the net move of prices over the window; a series
+published after it that was computed partly from its days; its corporate actions, which kanso
+reads to check that the definitions schedule every split among them, and hands to no forecaster;
+and the splits the definitions schedule inside it, which every session's share basis is stated
+by, sealed sessions included, so a forecaster handed `basis` there reads the day a split took
+effect and its ratio. Where the workspace holds no corporate actions there is no split to check.
+The engine may also open a file that straddles an edge.
 
 After a gap, a forecaster that needs a run of sessions answers by its own fallback until it has
 them. kanso sees a finite number and cannot say which it is; `sealed.since` says how many
-sessions there have been since the window.
+sessions there have been since the window, and the `sealed` line says what the count is for.
 
 **A number is `certified` or `unproven`, and `why` says each reason.** It is `certified` only
 when its bytes are, as above, and nothing its panel reads takes the word away: a dataset of
 unknown publication or a vendor-adjusted one, which could support no certificate, or an input
 older at the origin than it ever was at an origin research scored, or one research read that has
 published nothing by the origin. An input's age is counted in sessions from the decision that
-could first read its newest point; a forecaster is handed values without their stamps, so kanso
-says it. The numbers sit under one key, `certified` or `unproven`, and the other is `null`, so a
-reader that asks for a certified number of an unproven forecast gets none.
+could first read its newest point, an instrument's last bar of a session being read by the next
+session's decision; a forecaster is handed values without their stamps, so kanso says it. The
+numbers sit under one key, `certified` or `unproven`, and the other is `null`, so a reader that
+asks for a certified number of an unproven forecast gets none.
 
 **Every forecast given is recorded, and none is ever changed**: an event of the store, written
 before the forecast is printed, under the label it was given with. Asked again with nothing

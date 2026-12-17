@@ -129,11 +129,12 @@ def begun(root: Path, source: str = AVERAGE, when: datetime = CARDED) -> Path:
     return root
 
 
-def registered(root: Path, **changes: Any) -> None:
-    """The forecast registered, with these fields of its file replaced, and classified."""
+def registered(root: Path, *, objective: str = "skill_qlike", **changes: Any) -> None:
+    """The forecast registered, with these fields of its file replaced, and classified onto
+    `objective`."""
     cli = CliRunner()
     added(cli, root, **{**CHANGES, **changes})
-    mocked.scripted(root, classify=[CLASSIFICATION])
+    mocked.scripted(root, classify=[{**CLASSIFICATION, "objective": objective}])
     classified = at(cli, root, "classify", FORECAST_ID)
     assert classified.exit_code == Exit.OK, classified.stdout
 

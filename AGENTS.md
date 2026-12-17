@@ -101,15 +101,15 @@ read is recorded before it is made, so a run that dies in the window is still a 
 (`certify/looks.py`). `kanso forecast next` and `kanso forecast issued` are the only other
 commands that read past a forecaster's research window, and they serve no part of research:
 `next` runs the forecaster to the last session to close, and `issued` computes the outcomes its
-forecasts met. Until a passing certificate of the same bytes stands under the registered forecast
-block and windows, and the newest card of those bytes still answers as the card it judged, both
-build their panels from `kanso.forecast.seal`'s catalog. It asks for no instant of the
-certification window and drops what is published later about its days, so those sessions stand
-as sessions without data. Only `corporate_action` points are read across it, to check splits,
-and none reaches a forecaster. Only `cli/forecast.py` names `forecast/live.py`, and no other
-module reads what it records. A number is printed under `certified` only with that certificate,
-no dataset of unknown publication or vendor-adjusted among those it reads, and every input no
-older than research was scored on (`tests/forecast/test_isolation.py`,
+forecasts met. Until a passing certificate of the same bytes stands under the registered
+objective, forecast block and windows, and the newest card of those bytes still answers as the
+card it judged, both build their panels from `kanso.forecast.seal`'s catalog. It asks for no
+instant of the certification window and drops what is published later about its days, so those
+sessions stand as sessions without data. Only `corporate_action` points are read across it, to
+check splits, and none reaches a forecaster. Only `cli/forecast.py` names `forecast/live.py`,
+and no other module reads what it records. A number is printed under `certified` only with that
+certificate, no dataset of unknown publication or vendor-adjusted among those it reads, and every
+input no older than research was scored on (`tests/forecast/test_isolation.py`,
 `tests/forecast/test_live.py`).
 
 **Only `strategy.py` is mutable by the research loop.** Everything fixed lives in the

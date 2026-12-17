@@ -611,8 +611,9 @@ class ForecastReport(KansoModel):
 
 class IssuedHorizon(KansoModel):
     """One horizon of a forecast given: the session it is of, the `h`-th after the origin on the
-    calendar, with its scheduled open and close; the forecast; and the strongest naive of the
-    card's reference there with its own, `None` where it has none at that origin."""
+    calendar as it stood when it was given, which is the session a card's horizon `h` counts, with
+    its scheduled open and close; the forecast; and the strongest naive of the card's reference
+    there with its own, `None` where it has none at that origin."""
 
     h: int = Field(ge=1, le=MAX_HORIZON, strict=True)
     session: date

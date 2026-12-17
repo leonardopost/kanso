@@ -1895,8 +1895,8 @@ def test_the_pages_say_what_the_sessions_ahead_read_and_what_they_record() -> No
         "**Until a forecaster is certified, its certification window is sessions without data.**",
         "from just after the market's midnight that opens its first day to the one after its "
         "last, that one included",
-        "A passing certificate of the same bytes, under the registered forecast block and "
-        "windows, opens it",
+        "A passing certificate of the same bytes, under the registered objective, forecast block "
+        "and windows, opens it",
         "A certificate of other bytes opens nothing.",
         "The sessions between research and certification are read either way.",
         "and hands to no forecaster",
@@ -1991,7 +1991,8 @@ def test_the_cli_page_s_forecast_ahead_counts_its_sessions_on_the_calendar() -> 
     listed = listed[: listed.index("```")].splitlines()[1:]
     assert len(listed) == 4
     for given, horizon in zip(listed[::2], listed[1::2], strict=True):
-        assert horizon.startswith(f"{given.split()[1].lower()} h 1 ")
+        assert given.startswith("origin ")
+        assert horizon.startswith(f"{given.split()[3].lower()} h 1 ")
 
 
 # -- docs/extensions.md and docs/adapters.md -------------------------------------------

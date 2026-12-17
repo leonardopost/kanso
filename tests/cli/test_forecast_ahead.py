@@ -9,6 +9,8 @@ of it, and nothing a certification measured is in either.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -87,9 +89,13 @@ def numbered(lines: list[str], record: dict[str, Any]) -> list[str]:
     return [line for line in lines if any(number in line for number in numbers)]
 
 
-def test_an_unproven_forecast_says_so_on_every_line_that_holds_a_number(held: Path) -> None:
+def test_an_unproven_forecast_says_so_on_every_line_that_holds_a_number(
+    held: Path, clock: Any
+) -> None:
     """The record as it was kept and how the card was chosen under `--json`, and for a reader the
-    status first, why, the origin, the target, the numbers, and what was withheld."""
+    status first, why, the origin, the target, the numbers, and what was withheld. Asked again once
+    the next session has opened, the forecast is the one first given, and that session is marked
+    open now."""
     given = told(held, "next")
     lines = asked(held, "next")
 
@@ -118,10 +124,17 @@ def test_an_unproven_forecast_says_so_on_every_line_that_holds_a_number(held: Pa
         f"{one['naive_value']:.6g}",
         f"unproven h 2 2023-10-24 · {two['value']:.6g} · naive {two['naive']} "
         f"{two['naive_value']:.6g}",
-        "sealed     2023-09-01..2023-09-28 stands as 19 sessions without data · 16 sessions since",
+        "sealed     2023-09-01..2023-09-28 stands as 19 sessions without data · 16 sessions since: "
+        "a forecaster that needs a longer run of sessions answers by its own fallback until it has "
+        "them",
         "inputs     all current",
     ]
     assert len(numbered(lines, record)) == 2
+    clock(datetime(2023, 10, 23, 14, tzinfo=UTC))
+    again = asked(held, "next")
+    assert again[2] == lines[2]
+    assert again[4].startswith("unproven h 1 2023-10-23 (open now) · ")
+    assert again[5] == lines[5]
 
 
 def test_a_certified_forecast_says_under_what_and_prints_nothing_certification_measured(
@@ -149,7 +162,7 @@ def test_a_certified_forecast_says_under_what_and_prints_nothing_certification_m
     record = last_recorded(held)
     assert given == {
         "id": FORECAST_ID,
-        "chosen": "certified",
+        "chosen": "certified_bytes",
         "best": other,
         "repeated": False,
         "target": TARGET,
@@ -210,7 +223,7 @@ def test_what_the_human_lines_say_of_what_is_not_there(
 ) -> None:
     """Each further reason under the first, sessions lacking since research by date, an input
     that published nothing or that research never read, a naive undefined at the origin, a
-    quantile's level, and a loss that could not be struck."""
+    session that closes early, a quantile's level, and a loss that could not be struck."""
     with StateStore(held / "state.db") as store:
         given = live.ahead(find(held), store, FORECAST_ID)
     stated = given.hyp.forecast
@@ -223,9 +236,15 @@ def test_what_the_human_lines_say_of_what_is_not_there(
         }
     )
     hyp = given.hyp.model_copy(update={"forecast": stated})
+    early = {
+        "naive_value": None,
+        "session": date(2023, 11, 24),
+        "opens_at": datetime(2023, 11, 24, 14, 30, tzinfo=UTC),
+        "closes_at": datetime(2023, 11, 24, 18, tzinfo=UTC),
+    }
     record = given.record.model_copy(
         update={
-            "unproven": [one.model_copy(update={"naive_value": None})],
+            "unproven": [one.model_copy(update=early)],
             "why": ["the first reason", "the second"],
             "missing": [date(2023, 10, 11), date(2023, 10, 12)],
             "cut_short": [date(2023, 10, 16)],
@@ -236,15 +255,18 @@ def test_what_the_human_lines_say_of_what_is_not_there(
             ],
         }
     )
-    monkeypatch.setattr(live, "ahead", lambda *_: live.Given(hyp, "sha", None, False, record))
+    monkeypatch.setattr(
+        live, "ahead", lambda *_: live.Given(hyp, "sha", None, False, record, record.issued_at)
+    )
     lines = asked(held, "next", "--sha", "ab")
     monkeypatch.setattr(
         live, "issued", lambda *_: [(hyp, record, (live.Met(1, "known", 0.5, 0.25, None),))]
     )
 
-    assert "(sha) · not certified" in lines[0]
+    assert "(named by --sha) · not certified" in lines[0]
     assert lines[1:3] == ["because    the first reason", "           the second"]
     assert lines[4] == f"target     {INSTRUMENT} realised_variance · quantile 0.05, scored by qlike"
+    assert lines[5].startswith("unproven h 1 2023-11-24 (closes 18:00Z) · ")
     assert lines[5].endswith(f" · naive {one.naive} undefined")
     assert lines[7:] == [
         "missing    2023-10-11, 2023-10-12",
@@ -252,8 +274,11 @@ def test_what_the_human_lines_say_of_what_is_not_there(
         "inputs     silent has published nothing · scored on up to 2",
         "           new 4 session(s) old, published 2023-10-20 21:00Z · no scored origin read any",
     ]
-    assert asked(held, "issued")[1].endswith(
-        " · naive undefined · outcome 0.5 · qlike 0.25 against undefined"
+    header, line = asked(held, "issued")
+    assert header.endswith(" · because the first reason; the second")
+    assert line.startswith("unproven h 1 2023-11-24 (closes 18:00Z) · ")
+    assert line.endswith(
+        f" · naive {one.naive} undefined · outcome 0.5 · qlike 0.25, the naive's undefined"
     )
 
 
@@ -287,7 +312,7 @@ def test_a_refusal_prints_no_forecast_and_records_none(
     ended(held)
     shorter = {"start": str(CERTIFICATION[0]), "end": "2023-09-27"}
     registered(held, windows={**WINDOWS, "certification": shorter})
-    refused(Exit.PRECONDITION, "was carded under another forecast block", "--sha", sha)
+    refused(Exit.PRECONDITION, "was carded under another objective", "--sha", sha)
     refused(Exit.PRECONDITION, "has kept no card")
 
 
@@ -325,17 +350,54 @@ def test_what_was_given_is_listed_under_the_label_it_was_given_with(held: Path, 
     one, two = first["unproven"]
     sha7 = first["strategy_sha"][:7]
     assert lines == [
-        f"2023-10-19 UNPROVEN {sha7} · issued 2023-10-19 21:00Z",
-        f"unproven h 1 2023-10-20 · {one['value']:.6g} · naive {one['naive_value']:.6g} · outcome "
-        f"{known['outcome']:.6g} · qlike {known['loss']:.6g} against {known['naive_loss']:.6g}",
-        f"unproven h 2 2023-10-23 · {two['value']:.6g} · naive {two['naive_value']:.6g} · open",
-        f"2023-10-20 CERTIFIED {sha7} · issued 2023-10-20 21:00Z",
+        f"origin     2023-10-19 · UNPROVEN {sha7} · issued 2023-10-19 21:00Z · because no "
+        "certificate of these bytes",
+        f"unproven h 1 2023-10-20 · {one['value']:.6g} · naive {one['naive']} "
+        f"{one['naive_value']:.6g} · outcome {known['outcome']:.6g} · qlike {known['loss']:.6g}, "
+        f"the naive's {known['naive_loss']:.6g}",
+        f"unproven h 2 2023-10-23 · {two['value']:.6g} · naive {two['naive']} "
+        f"{two['naive_value']:.6g} · open",
+        f"origin     2023-10-20 · CERTIFIED {sha7} · issued 2023-10-20 21:00Z",
         *(
             f"certified h {each['h']} {each['session']} · {each['value']:.6g} · naive "
-            f"{each['naive_value']:.6g} · open"
+            f"{each['naive']} {each['naive_value']:.6g} · open"
             for each in second["certified"]
         ),
     ]
+
+
+CLOCKED = """
+import sys
+from datetime import datetime
+
+from kanso.cli import app
+from kanso.research import records
+
+clock = datetime.fromisoformat(sys.argv[1])
+records.now = lambda: clock
+sys.argv = ["kanso", *sys.argv[2:]]
+app()
+"""
+"""kanso's command line in a process of its own, its records stamped at the first argument."""
+
+
+def test_issued_in_a_process_of_its_own_imports_the_extensions_it_reads(held: Path) -> None:
+    """A process that gave no forecast has registered no extension's type: `issued` imports the
+    workspace's extensions itself before it reads the signal its panel holds."""
+    told(held, "next")
+    command = ["--workspace", str(held), "forecast", "issued", FORECAST_ID, "--json"]
+
+    done = subprocess.run(
+        [sys.executable, "-c", CLOCKED, NOW.isoformat(), *command],
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+
+    assert done.returncode == Exit.OK, done.stdout + done.stderr
+    [row] = json.loads(done.stdout)["issued"]
+    assert [each["state"] for each in row["outcomes"]] == ["open", "open"]
 
 
 def test_an_unregistered_id_has_none_listed(held: Path) -> None:

@@ -1,9 +1,10 @@
 """The catalog of a forecaster that is not certified: one with its certification window never
 asked for.
 
-The decision panel is the one reader of the catalog on the forecast path
+The decision panel is the one reader of the points a forecaster is handed
 (`kanso.forecast.panel`), and the live forecast hands it a `SealedCatalog`: the workspace's
-catalog behind the four methods a panel asks, with one window of it sealed. No query reaches an
+catalog behind the four methods a panel asks, with one window of it sealed. `sealed` reads the
+catalog beside it, for the corporate actions alone (below). No query reaches an
 instant of that window, so its sessions stand in the panel as sessions without data, and
 nothing the panel places has to be told to leave a point out. A reader added to the panel later
 that asks by another method, or with an argument this class does not take, fails on it rather
@@ -32,8 +33,11 @@ schedule holds would scale every price after it, in silence. An action states a 
 an amount of cash and dates, and only whether a split is scheduled is asked of it.
 
 What the seal does not hold back: the prices after the window, which show the net move across
-it, and a series published after it that was computed partly from its days. The engine may also
-open a file that straddles an edge and filter it by the instants it was asked for.
+it; a series published after it that was computed partly from its days; and the splits the
+instruments' definitions schedule inside it, which the panel states every session's share basis
+by, sealed sessions included, so a forecaster reads there the day a split took effect and its
+ratio (`kanso.forecast.history.History.basis`). The engine may also open a file that straddles an
+edge and filter it by the instants it was asked for.
 
 NautilusTrader facts relied on (nautilus_trader 1.231.0): a catalog query of bars or of a custom
 type filters on `ts_init` inclusively at both ends, and a custom point read back arrives wrapped
@@ -74,7 +78,7 @@ class SealedCatalog:
             self._opens, self._reopens = midnight_ns(window[0]), midnight_ns(after)
 
     def instruments(self, instrument_ids: list[str] | None = None) -> list[Any]:
-        """The definitions, which say nothing of a day."""
+        """The definitions, their split schedules whole."""
         return list(self._inner.instruments(instrument_ids=instrument_ids))
 
     def get_file_list_from_data_cls(self, data_cls: type) -> list[str]:

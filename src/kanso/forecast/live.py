@@ -9,10 +9,13 @@ here.
 **A window that is not certified is not read.** The panel is built from
 `kanso.forecast.seal.sealed`, and until the bytes are certified the registered certification
 window is sealed in it: those sessions stand as sessions without data. The bytes are certified
-(`_standing`) while the newest certificate of them is a pass, struck under the forecast block and
-the research and certification windows the hypothesis is registered with, and the newest card of
-them still answers what the card it judged did: the same bytes carded again under another numpy
-or on other data answer otherwise, and no certificate ever judged those answers.
+(`_standing`) while the newest certificate of them is a pass, struck under the objective, the
+forecast block and the research and certification windows the hypothesis is registered with, and
+the newest card of them still answers what the card it judged did: the same bytes carded again
+under another numpy or on other data answer otherwise, and no certificate ever judged those
+answers. The objective is part of the question, because its loss is what the forecast is scored
+by; how high a gate set its bar is the certificate's own record, and more trials since, carded or
+declared, take no pass away.
 
 **A number is `certified` or it is `unproven`.** It is certified when its bytes are and nothing
 its panel reads takes the word away: a dataset that could not support a certificate
@@ -23,7 +26,8 @@ scored, which is a forecaster reading what it was never judged on. Every reason 
 one.** It is never read off what the catalog holds. Where that session or the one before it is
 not held whole the forecast is refused, because a forecast from an older session would pass for
 today's. Held whole is holding a bar by its decision and one after it, and stopping no further
-from the close than some origin research scored.
+from the close than some origin research scored. Each horizon names the session its outcome is
+scored on, by the calendar as it stands, which a day the exchanges closed by order is not.
 
 **The forecaster must still be the one that was carded.** One stream answers the research window
 again and goes on to the origin, and its research answers must be the card's bit for bit
@@ -92,11 +96,14 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
 
 Ints = NDArray[np.int64]
 Window = tuple[date, date]
-Chosen = Literal["certified", "best", "sha"]
+Chosen = Literal["certified_bytes", "best", "sha"]
 State = Literal["open", "sealed", "missing", "known"]
 
 ISSUED: Final = "forecast_issued"
 """The kind of the event that holds one forecast given, its subject the hypothesis's id."""
+
+_ANOTHER: Final = "another objective, another forecast block or other windows"
+"""What a card or a certificate was struck under that is not the question the hypothesis asks."""
 
 _RELOAD: Final = (
     "run `kanso data sync` after the close; a day loaded before it ended is loaded again with "
@@ -109,13 +116,15 @@ _RELOAD: Final = (
 class Given:
     """One forecast as `ahead` gives it: the file its card was run under, how the card was
     chosen, the best card's sha where that is another one, whether the same forecast had been
-    given before, and the record."""
+    given before, the record, and when it was asked for, which is the record's `issued_at` only
+    where it was not given before."""
 
     hyp: Hypothesis
     chosen: Chosen
     best: str | None
     repeated: bool
     record: IssuedForecast
+    asked_at: datetime
 
 
 @dataclass(frozen=True)
@@ -151,8 +160,7 @@ def ahead(ws: Workspace, store: StateStore, hyp_id: str, sha: str | None = None)
     pinned = _pinned(store, certifying.pinned_sha(store, hyp_id, strategy_sha))
     if _asked(pinned) != _asked(registered):
         raise PreconditionError(
-            f"{named} was carded under another forecast block or other windows than {hyp_id} is "
-            "registered with",
+            f"{named} was carded under {_ANOTHER} than {hyp_id} is registered with",
             remedy=f"run `kanso research begin {hyp_id}` for a card under the registered file",
         )
     subject = certifying._subject(ws, store, hyp_id, strategy_sha)
@@ -162,13 +170,14 @@ def ahead(ws: Workspace, store: StateStore, hyp_id: str, sha: str | None = None)
     calendar, now = _calendar(ws, spec), records.now()
     origin, before = _last_closed(calendar, now)
     shut = _shut(registered, standing, origin)
-    if shut is not None and any(shut[0] <= day <= shut[1] for day in (before, origin)):
+    inside = _inside_said(origin, before, shut)
+    if inside is not None:
         raise PreconditionError(
-            f"the last session to close, {origin}, or the one before it, {before}, lies in the "
-            f"certification window {window[0]}..{window[1]}, which {named} may not read before "
-            "it is certified on it",
-            remedy=f"`kanso cert run {hyp_id}`, or ask again once the second session after "
-            f"{window[1]} has closed",
+            f"{inside} in the certification window {window[0]}..{window[1]}, which {named} may "
+            "not read before it is certified on it",
+            remedy=f"ask again once {_sessions_after(calendar, window[1], 2)[1]} has closed; or "
+            f"certify the bytes with `kanso cert run {hyp_id}`, which reads the certification "
+            "window and counts a look at it",
         )
     panel = _panel(ws, hyp, shut, origin, calendar)
     scored = _scored(panel, hyp)
@@ -195,8 +204,9 @@ def ahead(ws: Workspace, store: StateStore, hyp_id: str, sha: str | None = None)
         *_unprovable(ws, hyp),
         *(said for each in inputs if (said := _stale(each)) is not None),
     ]
+    ahead_of = _sessions_after(calendar, origin, max(reference.horizons))
     horizons = [
-        _horizon(panel, reference, was.strongest[column], column, float(value))
+        _horizon(calendar, ahead_of, reference, was.strongest[column], column, float(value))
         for column, value in enumerate(answers)
     ]
     numpy, python, system, machine = forecasting.runtime()
@@ -232,7 +242,7 @@ def ahead(ws: Workspace, store: StateStore, hyp_id: str, sha: str | None = None)
     )
     kept, repeated = _keep(store, hyp_id, record)
     best, _ = records.best_of(store, hyp_id)
-    return Given(hyp, chosen, None if best == strategy_sha else best, repeated, kept)
+    return Given(hyp, chosen, None if best == strategy_sha else best, repeated, kept, now)
 
 
 def issued(
@@ -271,6 +281,11 @@ def loss_of(hyp: Hypothesis) -> str:
     return forecast_objectives()[hyp.objective.id].loss
 
 
+def early_closes(ws: Workspace, hyp: Hypothesis) -> frozenset[date]:
+    """The days the market of `hyp`'s target closes before its regular close, by its calendar."""
+    return frozenset(_calendar(ws, _spec(hyp)).early_closes)
+
+
 # --- which forecaster, and whether it is certified ---------------------------------------
 
 
@@ -297,12 +312,14 @@ def _forecastable(ws: Workspace, store: StateStore, hyp_id: str) -> Hypothesis:
 def _choose(store: StateStore, registered: Hypothesis, sha: str | None) -> tuple[Chosen, str]:
     """The bytes to run, and how they were chosen. The newest certified ones come before the
     best, which research moves after a certificate, so that no keep takes the command from a
-    certified forecaster to one that was never tested."""
+    certified forecaster to one that was never tested. Bytes chosen for being certified are
+    `certified_bytes` and never `certified`, which a forecast of them is only while nothing it
+    reads takes the word away."""
     if sha is not None:
         return "sha", records.card_sha(store, registered.id, sha)
     for each in dict.fromkeys(made.strategy_sha for made in certificates.of(store, registered.id)):
         if _standing(store, registered, each).reason is None:
-            return "certified", each
+            return "certified_bytes", each
     best, _ = records.best_of(store, registered.id)
     if best is None:
         raise PreconditionError(
@@ -328,8 +345,10 @@ def _certification(hyp: Hypothesis) -> Window:
 
 
 def _asked(hyp: Hypothesis) -> tuple[object, ...]:
-    """What a certificate answers for: the forecast block and the two windows."""
-    return hyp.forecast, runner.research(hyp), _certification(hyp)
+    """What a certificate answers for: the objective, whose loss scores the forecast, the
+    forecast block and the two windows."""
+    objective = None if hyp.objective is None else hyp.objective.id
+    return objective, hyp.forecast, runner.research(hyp), _certification(hyp)
 
 
 def _standing(store: StateStore, registered: Hypothesis, strategy_sha: str) -> Standing:
@@ -357,8 +376,7 @@ def _standing(store: StateStore, registered: Hypothesis, strategy_sha: str) -> S
     ):
         return Standing(
             made,
-            f"passed on {day}, under another forecast block or other windows than "
-            f"{registered.id} is registered with",
+            f"passed on {day}, under {_ANOTHER} than {registered.id} is registered with",
         )
     pins = {
         run.run_id: (run.hypothesis_sha, run.snapshot_id)
@@ -384,6 +402,19 @@ def _answers(store: StateStore, card: Card) -> tuple[tuple[int, ...], bytes] | N
     measured = records.measurement_of(store, card)
     reading = None if measured is None else measured.forecast
     return None if reading is None else (reading.run.origins_ns, reading.run.forecasts.tobytes())
+
+
+def _inside_said(origin: date, before: date, shut: Window | None) -> str | None:
+    """Those of the last session to close and the one before it that lie in `shut`, named, or
+    `None` where neither does."""
+    if shut is None:
+        return None
+    return {
+        (True, True): f"the last session to close, {origin}, and the one before it, {before}, lie",
+        (True, False): f"the last session to close, {origin}, lies",
+        (False, True): f"the session before the last to close, {before}, lies",
+        (False, False): None,
+    }[shut[0] <= origin <= shut[1], shut[0] <= before <= shut[1]]
 
 
 def _shut(registered: Hypothesis, standing: Standing, until: date) -> Window | None:
@@ -444,6 +475,22 @@ def _last_closed(calendar: Calendar, now: datetime) -> Window:
     return found[0], found[1]
 
 
+def _sessions_after(calendar: Calendar, day: date, reach: int) -> list[date]:
+    """The `reach` sessions after `day` on the calendar as it stands, which are the ones a card's
+    horizons count. A day the exchanges closed by order is none of them, though the schedule a
+    forecaster is handed, the calendar as published in advance, names it (`kanso.forecast.panel`).
+    """
+    span = (day + timedelta(days=n) for n in range(1, (calendar.last - day).days + 1))
+    found = [each for each in span if calendar.close_at(each) is not None][:reach]
+    if len(found) < reach:
+        raise PreconditionError(
+            f"the calendar holds its closes only to {calendar.last}, {len(found)} session(s) "
+            f"after {day}, and {reach} are asked for",
+            remedy="a later release of kanso holds the calendar further on",
+        )
+    return found
+
+
 def _panel(
     ws: Workspace, hyp: Hypothesis, shut: Window | None, until: date, calendar: Calendar
 ) -> Panel:
@@ -489,14 +536,22 @@ def _short(panel: Panel, scored: Mask) -> Mask:
 
 def _held_whole(panel: Panel, scored: Mask, short: Mask) -> None:
     """Refuse an origin, or a session before it, that a card's own scored set would not read: one
-    with no data, one cut short, or an origin with no bar by its decision."""
+    with no data, one cut short, or an origin with no bar by its decision. One with no data says
+    the newest session before it the forecast reads a bar of, so a catalog left weeks behind
+    reads as that and not as one missing day."""
     bars, early = panel.bars[panel.target], _early(panel)
     decided, last = targets.decided(bars), bars.stamps.max(axis=1)
     minute = 60 * NS_PER_SECOND
     for t in (len(panel.days) - 1, len(panel.days) - 2):
         at = f"{_moment(int(bars.decisions[t])):%H:%M}Z"
         if last[t] == NO_STAMP:
-            why = "no bar of its session"
+            held = [
+                day
+                for day, stamp in zip(panel.days[:t], last[:t], strict=True)
+                if stamp != NO_STAMP
+            ]
+            newest = f" (the newest session it reads a bar of is {held[-1]})" if held else ""
+            why = f"no bar of its session{newest}"
         elif t == len(panel.days) - 1 and not decided[t]:
             why = f"no bar by its decision at {at}"
         elif not panel.missing[t] and not short[t]:
@@ -518,13 +573,16 @@ def _held_whole(panel: Panel, scored: Mask, short: Mask) -> None:
 def _inputs(panel: Panel, resolution: str, scored: Mask) -> list[IssuedInput]:
     """How old each input but the target's own bars is at the origin, and the oldest it was at an
     origin research scored: the sessions between the decision that first could read its newest
-    point and the one that reads it, a forecaster being handed values and no stamps."""
+    point and the one that reads it, a forecaster being handed values and no stamps. At a
+    decision an instrument's newest bar is the newest of today's slots to it and of every slot of
+    the sessions before, which a forecaster is handed whole."""
     at = panel.bars[panel.target].decisions
     read: dict[str, Ints] = {}
     for name, bars in panel.bars.items():
         if name != panel.target:
-            public = np.where(bars.stamps <= at[:, None], bars.stamps, NO_STAMP)
-            read[f"{name} {resolution}"] = np.maximum.accumulate(public.max(axis=1))
+            today = np.where(bars.stamps <= at[:, None], bars.stamps, NO_STAMP).max(axis=1)
+            whole = np.concatenate([[NO_STAMP], bars.stamps.max(axis=1)[:-1]])
+            read[f"{name} {resolution}"] = np.maximum(np.maximum.accumulate(whole), today)
     for name, daily in panel.daily.items():
         read[f"{name} {DAILY}"] = np.concatenate([[NO_STAMP], daily.stamps])[daily.seen]
     for (type_id, _), signal in panel.signals.items():
@@ -581,18 +639,26 @@ def _answered(
 
 
 def _horizon(
-    panel: Panel, reference: references.Reference, naive: str, column: int, value: float
+    calendar: Calendar,
+    ahead_of: list[date],
+    reference: references.Reference,
+    naive: str,
+    column: int,
+    value: float,
 ) -> IssuedHorizon:
-    """One horizon at the panel's last session: the session it is of, on the calendar as
-    published ahead, the answer and the naive's."""
+    """One horizon at the reference's last session: the session it is of, the `h`-th of
+    `ahead_of`, with its open and close on the calendar as it stands, the answer and the naive's,
+    `None` where the naive has none there."""
     h = reference.horizons[column]
-    ordinal, opens, closes = (int(each) for each in panel.schedule[-1][h - 1])
-    beside = float(reference.naives[naive][-1, column])
+    session, beside = ahead_of[h - 1], float(reference.naives[naive][-1, column])
+    closes = calendar.close_at(session)
+    assert closes is not None and calendar.hours is not None  # a session of the calendar's hours
+    opens = panels._instant(session, calendar.hours[0], ZoneInfo(calendar.zone))
     return IssuedHorizon(
         h=h,
-        session=date.fromordinal(ordinal),
+        session=session,
         opens_at=_moment(opens),
-        closes_at=_moment(closes),
+        closes_at=closes.astimezone(UTC),
         value=value,
         naive=naive,
         naive_value=beside if np.isfinite(beside) else None,
@@ -678,4 +744,4 @@ def _lost(held: _Realised, y: float, f: float | None) -> float | None:
     return float(loss(y, f, held.tau))
 
 
-__all__ = ["ISSUED", "Given", "Met", "Standing", "ahead", "issued", "loss_of"]
+__all__ = ["ISSUED", "Given", "Met", "Standing", "ahead", "early_closes", "issued", "loss_of"]

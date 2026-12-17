@@ -37,7 +37,7 @@ and what each of its horizons met; with none it says so. It changes nothing.
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any
 
 import numpy as np
@@ -323,6 +323,7 @@ def digest_lines(digest: ForecastDigest) -> list[str]:
 def _next(ws: Workspace, hyp_id: str, sha: str | None) -> Report:
     with store(ws) as opened:
         given = live.ahead(ws, opened, hyp_id, sha)
+    early = live.early_closes(ws, given.hyp)
     data = {
         "id": hyp_id,
         "chosen": given.chosen,
@@ -331,7 +332,7 @@ def _next(ws: Workspace, hyp_id: str, sha: str | None) -> Report:
         "target": _target(given.hyp),
         **given.record.model_dump(mode="json"),
     }
-    return Report(data=data, lines=tuple(_next_lines(given)))
+    return Report(data=data, lines=tuple(_next_lines(given, early)))
 
 
 def _target(hyp: Hypothesis) -> dict[str, Any]:
@@ -341,11 +342,14 @@ def _target(hyp: Hypothesis) -> dict[str, Any]:
     return {**stated["target"], "functional": stated["functional"], "loss": live.loss_of(hyp)}
 
 
-def _next_lines(given: live.Given) -> list[str]:
+CHOSEN = {"certified_bytes": "certified bytes", "best": "best", "sha": "named by --sha"}
+"""How the bytes were chosen, as the first line of `next` says it."""
+
+
+def _next_lines(given: live.Given, early: frozenset[date]) -> list[str]:
     record, target = given.record, _target(given.hyp)
     status = _status(record)
-    chosen = "certified bytes" if given.chosen == "certified" else given.chosen
-    named = f"{given.hyp.id}@{record.strategy_sha[:7]} ({chosen})"
+    named = f"{given.hyp.id}@{record.strategy_sha[:7]} ({CHOSEN[given.chosen]})"
     if record.certificate is not None and record.certified is not None:
         made = record.certificate
         said = f"passed {made.created_at.date()} under plan {made.plan_version}"
@@ -370,7 +374,7 @@ def _next_lines(given: live.Given) -> list[str]:
             + (f" ({params})" if params else "")
             + f" · {functional}, scored by {target['loss']}",
         ),
-        *(_ahead(status, record, each, f"{each.naive} ") for each in record.horizons),
+        *(_ahead(status, record, each, early, given.asked_at) for each in record.horizons),
     ]
     if record.sealed is not None:
         shut = record.sealed
@@ -378,7 +382,8 @@ def _next_lines(given: live.Given) -> list[str]:
             field(
                 "sealed",
                 f"{shut.start}..{shut.end} stands as {shut.sessions} sessions without data · "
-                f"{shut.since} sessions since",
+                f"{shut.since} sessions since: a forecaster that needs a longer run of sessions "
+                "answers by its own fallback until it has them",
             )
         )
     for label, days in (("missing", record.missing), ("cut short", record.cut_short)):
@@ -399,12 +404,26 @@ def _block(label: str, said: list[str]) -> list[str]:
     return [field(label, each) if n == 0 else indent(each) for n, each in enumerate(said)]
 
 
-def _ahead(status: str, record: IssuedForecast, each: IssuedHorizon, naive: str = "") -> str:
-    """One horizon's line, under the status its number was given with."""
-    opened = " (already open)" if each.opens_at <= record.issued_at else ""
+def _ahead(
+    status: str,
+    record: IssuedForecast,
+    each: IssuedHorizon,
+    early: frozenset[date],
+    asked_at: datetime | None = None,
+) -> str:
+    """One horizon's line, under the status its number was given with: its session, marked where
+    it had opened when the forecast was first given or has opened since, and with its close where
+    it closes early."""
+    if each.opens_at <= record.issued_at:
+        opened = " (already open)"
+    elif asked_at is not None and each.opens_at <= asked_at:
+        opened = " (open now)"
+    else:
+        opened = ""
+    closes = f" (closes {_clock(each.closes_at)})" if each.session in early else ""
     return (
-        f"{status} h {each.h} {each.session}{opened} · {each.value:.6g} · naive {naive}"
-        f"{_number(each.naive_value)}"
+        f"{status} h {each.h} {each.session}{opened}{closes} · {each.value:.6g} · naive "
+        f"{each.naive} {_number(each.naive_value)}"
     )
 
 
@@ -424,7 +443,11 @@ def _number(value: float | None) -> str:
 
 
 def _instant(at: datetime) -> str:
-    return f"{at:%Y-%m-%d %H:%M}Z"
+    return f"{at:%Y-%m-%d} {_clock(at)}"
+
+
+def _clock(at: datetime) -> str:
+    return f"{at:%H:%M}Z"
 
 
 def _issued(ws: Workspace, hyp_id: str) -> Report:
@@ -438,24 +461,36 @@ def _issued(ws: Workspace, hyp_id: str) -> Report:
         }
         for hyp, record, met in given
     ]
-    lines = [line for hyp, record, met in given for line in _issued_lines(hyp, record, met)]
+    files = {record.hypothesis_sha: hyp for hyp, record, _ in given}
+    early = {sha: live.early_closes(ws, hyp) for sha, hyp in files.items()}
+    lines = [
+        line
+        for hyp, record, met in given
+        for line in _issued_lines(hyp, record, met, early[record.hypothesis_sha])
+    ]
     return Report(
         data={"id": hyp_id, "issued": rows}, lines=tuple(lines or [field("issued", "none")])
     )
 
 
-def _issued_lines(hyp: Hypothesis, record: IssuedForecast, met: tuple[live.Met, ...]) -> list[str]:
+def _issued_lines(
+    hyp: Hypothesis, record: IssuedForecast, met: tuple[live.Met, ...], early: frozenset[date]
+) -> list[str]:
     status, loss = _status(record), live.loss_of(hyp)
+    because = f" · because {'; '.join(record.why)}" if record.why else ""
     lines = [
-        f"{record.origin} {status.upper()} {record.strategy_sha[:7]} · issued "
-        f"{_instant(record.issued_at)}"
+        field(
+            "origin",
+            f"{record.origin} · {status.upper()} {record.strategy_sha[:7]} · issued "
+            f"{_instant(record.issued_at)}{because}",
+        )
     ]
     for each, found in zip(record.horizons, met, strict=True):
         said: str = found.state
         if found.state == "known":
             said = (
-                f"outcome {_number(found.outcome)} · {loss} {_number(found.loss)} against "
+                f"outcome {_number(found.outcome)} · {loss} {_number(found.loss)}, the naive's "
                 f"{_number(found.naive_loss)}"
             )
-        lines.append(f"{_ahead(status, record, each)} · {said}")
+        lines.append(f"{_ahead(status, record, each, early)} · {said}")
     return lines

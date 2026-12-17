@@ -2489,7 +2489,8 @@ def _judge_holdout(
     readings: Sequence[GateResult],
     stated: Power | None,
 ) -> _Judged:
-    """A forecast's certification window read, answered and judged: the one place it is read.
+    """A forecast's certification window read, answered and judged: the one place it is read
+    before the bytes pass, after which `kanso forecast next` reads it too.
 
     The panel runs from the research window's first warmup session to the certification window's
     last and is answered in one stream, whose first answers must be the card's. The gates of the

@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -176,9 +177,9 @@ def standing(root: Path, sha: str | None = None) -> str | None:
 
 
 def test_when_bytes_are_certified(held: Path) -> None:
-    """The newest certificate of the bytes stands while it is a pass on the block and the windows
-    the file registered now states, whatever else of the file moved and whatever engine it was
-    struck on."""
+    """The newest certificate of the bytes stands while it is a pass on the objective, the block
+    and the windows the file registered now states, whatever else of the file moved and whatever
+    engine it was struck on."""
     assert standing(held) == NONE
     certify(held, "fail", plan=1)
     assert standing(held) == f"failed certification on {CERTIFIED.date()}"
@@ -191,11 +192,15 @@ def test_when_bytes_are_certified(held: Path) -> None:
     ended(held)
     registered(held, title="The same question, retitled")
     assert standing(held, sha) is None
-    under = "under another forecast block or other windows than fc_rv is registered with"
+    under = (
+        "under another objective, another forecast block or other windows than fc_rv is "
+        "registered with"
+    )
     for change in (
         {"forecast": {**BLOCK, "horizons": [1]}},
         {"windows": {**WINDOWS, "certification": {"start": "2023-09-01", "end": "2023-09-27"}}},
         {"windows": {**WINDOWS, "research": {"start": "2023-01-03", "end": "2023-07-28"}}},
+        {"objective": "skill_squared"},
     ):
         registered(held, **change)
         assert standing(held, sha) == f"passed on {CERTIFIED.date()}, {under}"
@@ -210,7 +215,7 @@ def test_a_certificate_that_names_no_file_certifies_nothing_now(held: Path) -> N
     """One written before pins were recorded cannot say what question it answered."""
     certify(held, hypothesis_sha=None)
 
-    assert "under another forecast block or other windows" in str(standing(held))
+    assert "under another objective, another forecast block or other windows" in str(standing(held))
 
 
 def test_a_sibling_s_certificate_of_the_same_bytes_certifies_nothing_here(held: Path) -> None:
@@ -244,12 +249,20 @@ def test_bytes_carded_again_with_other_answers_are_not_the_certified_ones(held: 
     begun(held, when=CARDED + timedelta(hours=1))
     assert [card.strategy_sha for card in cards(held)] == [sha, sha]
     assert standing(held) is None
+    again = f"passed on {CERTIFIED.date()}, and was carded again since with other answers"
+    with StateStore(held / "state.db") as store:
+        kept = store.connection.execute("SELECT rowid, measured_sha FROM cards").fetchall()
+        store.connection.execute("UPDATE cards SET measured_sha = NULL")
+    assert standing(held) == again, "two cards that kept no answers answer nothing alike"
+    with StateStore(held / "state.db") as store:
+        store.connection.executemany(
+            "UPDATE cards SET measured_sha = ? WHERE rowid = ?", [(sha, row) for row, sha in kept]
+        )
+    assert standing(held) is None
 
     flipped(held)
 
-    assert standing(held) == (
-        f"passed on {CERTIFIED.date()}, and was carded again since with other answers"
-    )
+    assert standing(held) == again
 
 
 # --- which forecaster ----------------------------------------------------------------------
@@ -257,7 +270,8 @@ def test_bytes_carded_again_with_other_answers_are_not_the_certified_ones(held: 
 
 def test_the_newest_certified_bytes_are_run_before_the_best(held: Path) -> None:
     """Research moves the best after a certificate, and the command stays on the bytes that were
-    tested until others are; `--sha` names any."""
+    tested until others are; bytes whose newest certificate failed are not chosen for it, and say
+    so where `--sha` names them; `--sha` names any."""
     first = cards(held)[0].strategy_sha
     second = carded(held, AVERAGE.replace("-40:", "-30:"))
     with StateStore(held / "state.db") as store:
@@ -265,9 +279,18 @@ def test_the_newest_certified_bytes_are_run_before_the_best(held: Path) -> None:
 
     assert (given(held).chosen, given(held).record.strategy_sha) == ("best", second)
     assert given(held).best is None
-    certify(held, sha=first)
+    certify(held, "fail", sha=first)
     found = given(held)
-    assert (found.chosen, found.record.strategy_sha, found.best) == ("certified", first, second)
+    assert (found.chosen, found.record.strategy_sha, found.record.why) == ("best", second, [NONE])
+    failed = given(held, first[:8]).record
+    assert failed.why == [f"failed certification on {CERTIFIED.date()}"]
+    certify(held, sha=first, plan=3, created_at=CERTIFIED + timedelta(minutes=30))
+    found = given(held)
+    assert (found.chosen, found.record.strategy_sha, found.best) == (
+        "certified_bytes",
+        first,
+        second,
+    )
     certify(held, sha=second, created_at=CERTIFIED + timedelta(hours=1))
     assert given(held).record.strategy_sha == second
     named = given(held, first[:8])
@@ -294,6 +317,34 @@ def test_the_newest_certified_bytes_are_run_before_the_best(held: Path) -> None:
 def test_the_last_session_to_close(now: str, last: tuple[date, date]) -> None:
     """By the market's own hours: never a session in progress, and an early close from its own."""
     assert live._last_closed(US_EQUITY, datetime.fromisoformat(now)) == last
+
+
+def test_a_horizon_is_the_session_a_card_counts_on_the_calendar_as_it_stands() -> None:
+    """A day the exchanges closed by order is no session ahead, though the schedule published in
+    advance names it; an early close is the session's close; a naive with no forecast at the
+    origin has none beside the answer; and no session is named past the calendar's span."""
+    assert live._sessions_after(US_EQUITY, date(2025, 1, 8), 2) == [
+        date(2025, 1, 10),
+        date(2025, 1, 13),
+    ]
+    reference: Any = SimpleNamespace(
+        horizons=(1, 2), naives={"last_value": np.array([[1.0, 2.0], [np.nan, 0.5]])}
+    )
+    ahead_of = live._sessions_after(US_EQUITY, date(2024, 11, 27), 2)
+    one, two = (
+        live._horizon(US_EQUITY, ahead_of, reference, "last_value", n, 0.25) for n in (0, 1)
+    )
+    assert (one.session, one.naive_value, two.naive_value) == (date(2024, 11, 29), None, 0.5)
+    assert (one.opens_at, one.closes_at) == (
+        datetime(2024, 11, 29, 14, 30, tzinfo=UTC),
+        datetime(2024, 11, 29, 18, tzinfo=UTC),
+    )
+    assert (two.session, two.closes_at) == (
+        date(2024, 12, 2),
+        datetime(2024, 12, 2, 21, tzinfo=UTC),
+    )
+    with pytest.raises(PreconditionError, match=f"holds its closes only to {US_EQUITY.last}"):
+        live._sessions_after(US_EQUITY, US_EQUITY.last - timedelta(days=3), 3)
 
 
 def hand_made(stamped: Any, lead: int = 10) -> Panel:
@@ -330,7 +381,7 @@ def test_a_session_cut_short() -> None:
 @pytest.mark.parametrize(
     ("before", "origin", "day", "why"),
     [
-        (WHOLE, [], 4, "no bar of its session"),
+        (WHOLE, [], 4, "no bar of its session (the newest session it reads a bar of is {3})"),
         (WHOLE, [4, 5], 4, "no bar by its decision at 14:50Z"),
         (WHOLE, range(3), 4, "no bar after its decision at 14:50Z"),
         (
@@ -340,7 +391,7 @@ def test_a_session_cut_short() -> None:
             "its last bar is 5 minute(s) before the close, and no scored research session's was "
             "more than 0",
         ),
-        ([], WHOLE, 3, "no bar of its session"),
+        ([], WHOLE, 3, "no bar of its session (the newest session it reads a bar of is {2})"),
         (range(4), WHOLE, 3, "no bar after its decision at 14:50Z"),
         ([4, 5], WHOLE, None, ""),
         (WHOLE, WHOLE, None, ""),
@@ -360,16 +411,18 @@ def test_what_an_origin_must_hold(before: Any, origin: Any, day: int | None, why
         live._held_whole(panel, scored, short)
 
     assert caught.value.message == (
-        f"{panel.target} is not held whole on {panel.days[day]}: {why}, and a forecast from an "
-        "older session would pass for today's"
+        f"{panel.target} is not held whole on {panel.days[day]}: {why.format(*panel.days)}, and a "
+        "forecast from an older session would pass for today's"
     )
     assert str(caught.value.remedy).startswith("run `kanso data sync` after the close")
 
 
 def test_the_age_of_each_input() -> None:
     """In sessions, beside the oldest it was at a scored origin: a minute bar of today, a daily
-    bar of yesterday's session stamped at midnight and last evening's signal are fresh; a signal
-    that stopped ten sessions ago is ten old; one never printed has no age."""
+    bar of yesterday's session stamped at midnight and last evening's signal are fresh; the bars
+    of an instrument that printed nothing today and nothing the session before are one old, counted
+    from its last session's close, which a forecaster is handed; a signal that stopped ten
+    sessions ago is ten old; one never printed has no age."""
     count, scored = 30, np.arange(30) < 15
     bars = slots([[(100.0, 101.0, 99.0, 100.0)] * 6] * count)
     at = bars.decisions
@@ -406,7 +459,7 @@ def test_the_age_of_each_input() -> None:
 
     ages = {name: (each.sessions, each.scored_on) for name, each in found.items()}
     assert ages == {
-        "BBB.XNAS 5m": (2, 0),
+        "BBB.XNAS 5m": (1, 0),
         "AAA.XNAS 1d": (0, 0),
         "evening": (0, 0),
         "stopped": (10, 0),
@@ -414,11 +467,14 @@ def test_the_age_of_each_input() -> None:
         "never": (None, None),
     }
     assert found["stopped"].published_at == datetime.fromtimestamp(stopped[-1] // 10**9, UTC)
+    last = int(bars.stamps[27].max())
+    assert last > at[27], "the newest bar handed over is the close of the last session it holds"
+    assert found["BBB.XNAS 5m"].published_at == datetime.fromtimestamp(last // 10**9, UTC)
     assert found["never"].published_at is None
     said = [live._stale(each) for each in found.values()]
     older = "session(s) old, and no scored research origin read one older than 0"
     assert [each for each in said if each] == [
-        f"BBB.XNAS 5m is 2 {older}",
+        f"BBB.XNAS 5m is 1 {older}",
         f"stopped is 10 {older}",
     ]
 
@@ -588,7 +644,7 @@ def test_the_same_run_twice_is_one_record_and_a_changed_one_is_two(held: Path, c
     proven = given(held)
 
     record = proven.record
-    assert (proven.chosen, proven.repeated) == ("certified", False)
+    assert (proven.chosen, proven.repeated) == ("certified_bytes", False)
     assert record.unproven is None and record.why == [] and record.sealed is None
     assert record.certificate is not None
     assert (record.certificate.verdict, record.certificate.plan_version) == ("pass", 2)
@@ -603,7 +659,8 @@ def test_a_certified_forecaster_on_a_stale_or_undeclared_input_is_unproven(
 ) -> None:
     """Research once read the signal three sessions old. An origin reading it so is certified;
     one reading it four old is not, and neither is one whose daily bars nobody declared the
-    publication of, though nothing is withheld from either."""
+    publication of, though nothing is withheld from either. A dataset of unknown publication the
+    panel does not read takes nothing away."""
     certify(held)
 
     def silent(point: Any, stopped: date) -> bool:
@@ -628,7 +685,10 @@ def test_a_certified_forecaster_on_a_stale_or_undeclared_input_is_unproven(
 
     [manifest] = (held / "catalog" / "manifests").glob("*-bar-1d-*.yaml")
     document = yaml.safe_load(manifest.read_text(encoding="utf-8"))
-    manifest.write_text(yaml.safe_dump({**document, "publication": "unknown"}), encoding="utf-8")
+    unknown = {**document, "publication": "unknown"}
+    unread = {**unknown, "resolution": "5m", "dataset_id": manifest.stem.replace("-1d-", "-5m-")}
+    (manifest.parent / f"{unread['dataset_id']}.yaml").write_text(yaml.safe_dump(unread), "utf-8")
+    manifest.write_text(yaml.safe_dump(unknown), encoding="utf-8")
     undeclared = given(held).record
     assert undeclared.certified is None and undeclared.sealed is None
     assert undeclared.why == [f"{manifest.stem}: nobody declared when its points became public"]
@@ -664,19 +724,24 @@ def test_an_answer_outside_the_domain_at_the_origin_alone_gives_none(
 @pytest.mark.parametrize(
     ("gone", "said"),
     [
-        (lambda ts: ts >= ns(LAST), f"on {LAST}: no bar of its session"),
+        (
+            lambda ts: ts >= ns(date(2023, 10, 18)),
+            f"on {LAST}: no bar of its session (the newest session it reads a bar of is "
+            "2023-10-17)",
+        ),
         (lambda ts: ts > ns(LAST, 19.5), f"on {LAST}: no bar after its decision at 19:30Z"),
         (
             lambda ts: ns(date(2023, 10, 19)) <= ts < ns(LAST),
-            "on 2023-10-19: no bar of its session",
+            "on 2023-10-19: no bar of its session (the newest session it reads a bar of is "
+            "2023-10-18)",
         ),
     ],
-    ids=["not loaded", "loaded at the decision", "the session before it"],
+    ids=["not loaded for days", "loaded at the decision", "the session before it"],
 )
 def test_an_origin_that_is_not_held_is_refused(
     held: Path, monkeypatch: pytest.MonkeyPatch, gone: Any, said: str
 ) -> None:
-    """Never an older session in its place."""
+    """Never an older session in its place, and a catalog left behind says how far."""
     edited(monkeypatch, lambda point: isinstance(point, Bar) and gone(point.ts_init))
 
     error = refused(held)
@@ -711,17 +776,30 @@ def test_sessions_lacking_since_research_are_named(
 def test_an_origin_in_the_sealed_window_is_refused_before_a_point_is_read(
     held: Path, monkeypatch: pytest.MonkeyPatch, clock: Any
 ) -> None:
-    """The last session to close inside the window, or the one before it: nothing is built, and
-    the store is asked for no point. The second session after it is answered, and so is a session
-    inside it once the bytes are certified."""
+    """The last session to close inside the window, or the one before it, from the window's first
+    session to the one after its last: nothing is built, the store is asked for no point, and the
+    refusal names the sessions that lie in it. The second session after it is answered, and so is
+    a session inside it once the bytes are certified. What a forecast of the session before the
+    window met in it is sealed."""
     monkeypatch.setattr(panels, "build", _never)
     asked = queried(monkeypatch)
-    for day, before in ((15, "2023-09-14"), (28, "2023-09-27"), (29, "2023-09-28")):
+    for day, said in (
+        (1, "the last session to close, 2023-09-01, lies"),
+        (15, "the last session to close, 2023-09-15, and the one before it, 2023-09-14, lie"),
+        (28, "the last session to close, 2023-09-28, and the one before it, 2023-09-27, lie"),
+        (29, "the session before the last to close, 2023-09-28, lies"),
+    ):
         clock(datetime(2023, 9, day, 21, tzinfo=UTC))
         error = refused(held)
-        assert f"2023-09-{day}, or the one before it, {before}, lies in" in error.message
-        assert "certification window 2023-09-01..2023-09-28" in error.message
-        assert f"kanso cert run {FORECAST_ID}" in str(error.remedy)
+        assert error.message == (
+            f"{said} in the certification window 2023-09-01..2023-09-28, which "
+            f"{FORECAST_ID}@{cards(held)[0].strategy_sha[:7]} may not read before it is certified "
+            "on it"
+        )
+        assert error.remedy == (
+            "ask again once 2023-10-02 has closed; or certify the bytes with `kanso cert run "
+            f"{FORECAST_ID}`, which reads the certification window and counts a look at it"
+        )
     assert asked == []
     monkeypatch.undo()
 
@@ -731,6 +809,11 @@ def test_an_origin_in_the_sealed_window_is_refused_before_a_point_is_read(
     clock(datetime(2023, 8, 31, 21, tzinfo=UTC))
     ahead = given(held).record
     assert (ahead.origin, ahead.sealed, ahead.why) == (date(2023, 8, 31), None, [NONE])
+    clock(datetime(2023, 9, 1, 21, tzinfo=UTC))
+    assert [[each.state for each in one] for one in met(held)] == [
+        ["open", "open"],
+        ["sealed", "open"],
+    ]
     certify(held)
     clock(datetime(2023, 9, 15, 21, tzinfo=UTC))
     inside = given(held).record
@@ -753,8 +836,9 @@ def test_a_session_past_the_calendar_is_never_answered_from_the_last_it_holds(
 def test_what_has_no_forecaster_to_run_is_refused(
     held: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No definition to read a calendar off, re-pinned to other windows since it was carded, no
-    card kept, ended, no forecast block, or a draft: each refused with the way out."""
+    """No definition to read a calendar off, re-pinned to other windows or another objective since
+    it was carded, no card kept, ended, no forecast block, or a draft: each refused with the way
+    out."""
     sha = cards(held)[0].strategy_sha
     monkeypatch.setattr(live, "current_definitions", lambda ws: {})
     assert "holds no definition for DEMO.SIM" in refused(held).message
@@ -762,13 +846,14 @@ def test_what_has_no_forecaster_to_run_is_refused(
 
     ended(held)
     moved = {**WINDOWS, "certification": {"start": "2023-09-01", "end": "2023-09-27"}}
-    registered(held, windows=moved)
-    error = refused(held, sha)
-    assert error.message == (
-        f"{FORECAST_ID}@{sha[:7]} was carded under another forecast block or other windows than "
-        f"{FORECAST_ID} is registered with"
-    )
-    assert f"kanso research begin {FORECAST_ID}" in str(error.remedy)
+    for change in ({"windows": moved}, {"objective": "skill_squared"}):
+        registered(held, **change)
+        error = refused(held, sha)
+        assert error.message == (
+            f"{FORECAST_ID}@{sha[:7]} was carded under another objective, another forecast block "
+            f"or other windows than {FORECAST_ID} is registered with"
+        )
+        assert f"kanso research begin {FORECAST_ID}" in str(error.remedy)
 
     assert refused(held).message == (
         f"{FORECAST_ID} has kept no card, so there is no forecaster to run"
@@ -810,6 +895,51 @@ def test_a_forecast_that_cannot_be_recorded_is_not_given(
 
 
 # --- what a recorded forecast met ----------------------------------------------------------
+
+
+def test_a_session_closed_by_order_is_none_of_the_sessions_ahead(
+    held: Path, monkeypatch: pytest.MonkeyPatch, clock: Any
+) -> None:
+    """The forecaster is handed the schedule as published in advance, which names a session the
+    exchanges later closed by order, and which printed nothing; the forecast names the session its
+    horizon is scored on, and `issued` scores and prints that one."""
+    closed, calendar = date(2023, 10, 19), panels._calendar
+
+    def ordered(definition: Any, target: str) -> Any:
+        found = calendar(definition, target)
+        return replace(found, closures=found.closures | {closed}, ordered=found.ordered | {closed})
+
+    monkeypatch.setattr(panels, "_calendar", ordered)
+    edited(
+        monkeypatch, lambda point: isinstance(point, Bar) and ns(closed) <= point.ts_init < ns(LAST)
+    )
+    clock(datetime(2023, 10, 18, 21, tzinfo=UTC))
+    record = given(held).record
+    assert [each.session for each in record.horizons] == [LAST, date(2023, 10, 23)]
+    assert record.horizons[0].closes_at == datetime(2023, 10, 20, 20, tzinfo=UTC)
+    clock(NOW)
+    [(one, two)] = met(held)
+    assert (one.state, two.state) == ("known", "open")
+    listed = at(CliRunner(), held, "forecast", "issued", FORECAST_ID)
+    assert f"unproven h 1 {LAST} · " in listed.stdout
+
+
+def test_what_was_met_is_read_through_the_seal_of_the_bytes_given(held: Path, clock: Any) -> None:
+    """Two forecasts under one file from the session before the window, by bytes certified and by
+    bytes that are not: what the first met in the window is known, and what the second met there
+    is sealed."""
+    first = cards(held)[0].strategy_sha
+    other = carded(held, AVERAGE.replace("-40:", "-30:"))
+    certify(held, sha=other)
+    clock(datetime(2023, 8, 31, 21, tzinfo=UTC))
+    assert given(held, other[:8]).record.certified is not None
+    assert given(held, first[:8]).record.unproven is not None
+    clock(NOW)
+
+    assert [[each.state for each in one] for one in met(held)] == [
+        ["known", "known"],
+        ["sealed", "sealed"],
+    ]
 
 
 def test_what_a_recorded_forecast_met(
