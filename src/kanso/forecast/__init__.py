@@ -36,10 +36,13 @@ What runs it is the package's too, apart from the engine:
   origin and writes its answer, exiting 2 on a refused stream and only then;
 * `runner` — the parent side: a card over the research panel alone, refused over any other
   window or a panel that reads past it, and the lock-step stream it runs — which certification
-  alone may run besides — that writes row `t` only once answer `t − 1` is
+  and the live forecast alone may run besides — that writes row `t` only once answer `t − 1` is
   read, to a child in an empty room outside the workspace with no catalog, under the engine
   runner's wall-time and memory watch, and hands the answers back as a `ForecastRun` or a crash
-  naming its reason.
+  naming its reason;
+* `seal` — the workspace's catalog with a certification window that is never asked for;
+* `live` — the forecast of the sessions ahead, over a panel of that catalog to the last session to
+  have closed, labelled `certified` or `unproven`, recorded, and later set beside what it met.
 
 Every point is placed, and every outcome stamped, by its `ts_init`: a bar's `ts_event` is read only
 to state its price in the panel's share basis and to check the calendar against the stream, and

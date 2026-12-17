@@ -12,7 +12,8 @@ window or of the panel streamed is a caller's mistake and is refused as one.
 
 **`stream(panel, reference, source, config, span)`** runs one lock-step stream: `card` calls it,
 and besides `card` only certification may, over a panel it builds to the certification window's
-end, and no other module names it (`tests/forecast/test_isolation.py`).
+end, and the live forecast, over a panel of the sealed catalog (`kanso.forecast.seal`); no other
+module names it (`tests/forecast/test_isolation.py`).
 The span must start at the panel's first session and end inside the panel's reads; the sessions
 up to its last are streamed, and only those are answered.
 
