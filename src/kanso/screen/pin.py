@@ -87,13 +87,11 @@ def newest(
     day earlier, as the days its points cover."""
     closed = closures.by_instrument(defined.values())
     held = manifests(ws)
-    candidates: list[Snapshot] = []
-    for snapshot in sorted(snapshots(ws), key=lambda item: item.created_at, reverse=True):
-        picked = [held[name] for name in snapshot.datasets if name in held]
-        if len(picked) == len(snapshot.datasets) and _covers(
-            picked, wanted, window, closed, stamped
-        ):
-            candidates.append(snapshot)
+    candidates = [
+        snapshot
+        for snapshot in sorted(snapshots(ws), key=lambda item: item.created_at, reverse=True)
+        if _covers(snapshot, held, wanted, window, closed, stamped)
+    ]
     if not candidates:
         return None
     drifts = [instrument_drift(ws, snapshot) for snapshot in candidates]
@@ -109,13 +107,31 @@ def newest(
     )
 
 
+def covers(
+    ws: Workspace,
+    snapshot: Snapshot,
+    wanted: Sequence[tuple[str, str, str | None]],
+    window: tuple[date, date],
+    defined: Mapping[str, object],
+    stamped: Collection[tuple[str, str, str | None]] = (),
+) -> bool:
+    """Whether `snapshot` covers every series `wanted` over `window`, each read as `newest`
+    reads it: what a caller asks of the one snapshot its run is pinned to."""
+    closed = closures.by_instrument(defined.values())
+    return _covers(snapshot, manifests(ws), wanted, window, closed, stamped)
+
+
 def _covers(
-    picked: list[Manifest],
+    snapshot: Snapshot,
+    held: Mapping[str, Manifest],
     wanted: Sequence[tuple[str, str, str | None]],
     window: tuple[date, date],
     closed: Mapping[str, closures.Closed],
     stamped: Collection[tuple[str, str, str | None]],
 ) -> bool:
+    picked = [held[name] for name in snapshot.datasets if name in held]
+    if len(picked) < len(snapshot.datasets):
+        return False
     for key in wanted:
         relied = [manifest for manifest in picked if manifest.filed_under == key]
         if any(manifest.publication == UNKNOWN_PUBLICATION for manifest in relied):

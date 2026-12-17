@@ -261,6 +261,47 @@ def test_the_setup_of_an_ended_run_keeps_no_panel_in_the_process(
     assert not [key for key in forecasting._BUILT if key[0] == run.run_id]
 
 
+def test_an_ended_run_s_refusals_name_research_begin(
+    lane: tuple[Workspace, StateStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ended run has nothing left to end, so each refusal of its panel names the run to begin
+    in its place, where an open run's names the end of it first."""
+    ws, store = lane
+    run = loop.begin(ws, store, FORECAST_ID)
+    loop.end(ws, store, FORECAST_ID)
+    [ended] = [each for each in records.runs_of(store, FORECAST_ID) if each.run_id == run.run_id]
+    hyp = loop._pinned(ws, store, ended)
+    folds = ws.config.research.folds
+    begin = f"begin another with `kanso research begin {FORECAST_ID}`"
+    over = f"end it with `kanso research end {FORECAST_ID}` and begin another"
+
+    def refused(of: Any, count: int = folds) -> tuple[str, str | None]:
+        with pytest.raises(PreconditionError) as caught:
+            forecasting.of_run(ws, store, of, hyp, count)
+        return caught.value.message, caught.value.remedy
+
+    back = f"set `[research] folds` back to {folds} in kanso.toml, or "
+    message, remedy = refused(ended, folds + 1)
+    assert "was begun on" in message and remedy == back + begin
+    assert refused(run, folds + 1)[1] == back + over.replace("end it", "end the run")
+    with monkeypatch.context() as patched:
+        patched.setattr(forecasting, "target_digest", lambda target: "0" * 64)
+        message, remedy = refused(ended)
+        assert "another kanso's forecast arithmetic" in message and remedy == begin
+        assert refused(run)[1] == over
+    with monkeypatch.context() as patched:
+        built = panels.build
+        patched.setattr(panels, "build", lambda *a, **k: replace(built(*a, **k), sha="f" * 64))
+        message, remedy = refused(ended)
+        assert "no longer holds the panel" in message
+        assert remedy == f"{begin} on the catalog as it stands"
+        assert refused(run)[1] == f"{over} on the catalog as it stands"
+    monkeypatch.setattr(forecasting, "reference_sha", lambda *_: None)
+    message, remedy = refused(ended)
+    assert "recorded no reference" in message and remedy == begin
+    assert refused(run)[1] == over
+
+
 def noisy(name: str, comment: str = "") -> bytes:
     """A forecaster answering the naive member `name` times noise drawn from `history.seed`,
     which is struck from its bytes: `comment`, which compiles to nothing, draws other noise."""

@@ -177,6 +177,8 @@ Array = NDArray[np.float64]
 Ints = NDArray[np.int64]
 Span = tuple[int, int]
 Reads = Callable[[Span], Sequence[Span]]
+Seen = Callable[[str, str, Ints, Ints], None]
+"""Handed an instrument, the type its points were read as, and their `ts_init`s and `ts_event`s."""
 
 BUILDER: Final = 1
 """The version of the arithmetic that places a point in a panel; a panel's sha pins it."""
@@ -262,12 +264,16 @@ def build(
     resolution: str,
     warmup: int,
     reads: Reads = months,
+    seen: Seen | None = None,
 ) -> Panel:
     """The decision panel of `spec` over `window` and the `warmup` sessions before it.
 
     `resolution` is the bar size every `panel.instruments` member is read at, which
     `panel.grid` must be a whole multiple of. `reads` cuts the clamped span into the reads it is
-    made in, in order and end to end; the panel is the same however it is cut.
+    made in, in order and end to end; the panel is the same however it is cut. `seen` is handed
+    every point read of a bar series or a signal, a read at a time, an instrument of `""` being
+    the whole market: how a caller learns how far behind its event each became public. The panel
+    and its sha are the same with it and without it.
     """
     target = spec.target.instrument
     slot = _ns(spec.panel.grid, "forecast.panel.grid")
@@ -302,11 +308,14 @@ def build(
         for name, placed in slots.items():
             series = span_series(catalog, held[name], "bar", resolution, (start, end), FIELDS)
             placed.take(series)
+            _hand(seen, name, series)
             if name == target:
                 audit.take(series)
         for name, kept in daily.items():
-            kept.take(span_series(catalog, held[name], "bar", DAILY, (start, end), FIELDS))
-        signals.take(catalog, start, end)
+            series = span_series(catalog, held[name], "bar", DAILY, (start, end), FIELDS)
+            kept.take(series)
+            _hand(seen, name, series)
+        signals.take(catalog, start, end, seen)
     bars = {
         name: placed.bars(opens, closes, decisions, span[1] - 1) for name, placed in slots.items()
     }
@@ -554,6 +563,13 @@ def _restating(schedule: Sequence[splits.Split], first: int, printed: int) -> fl
     return 1.0 / splits.restating(schedule, printed, first)
 
 
+def _hand(seen: Seen | None, name: str, series: Series) -> None:
+    """Hand `seen` the stamps of one read of `name`'s bars."""
+    if seen is not None:
+        assert series.ts_event is not None
+        seen(name, "bar", series.ts, series.ts_event)
+
+
 def _ordered(series: Series) -> tuple[Ints, Ints, Array, Array, Array, Array, Array]:
     """A read's `ts_init`, `ts_event`, open, high, low, close and volume, in `ts_init` order."""
     assert series.ts_event is not None and series.open is not None and series.high is not None
@@ -775,10 +791,11 @@ class _Signals:
         }
         self.filed: dict[str, set[str | None]] = {type_id: set() for type_id in self.types}
 
-    def take(self, catalog: Any, start: int, end: int) -> None:
+    def take(self, catalog: Any, start: int, end: int, seen: Seen | None) -> None:
         for type_id, (data_cls, fields) in self.types.items():
             points = backtest._custom_points(catalog, data_cls, self.universe, start, end - 1)
-            self.filed[type_id].update(backtest._instrument_of(point) for point in points)
+            under = [backtest._instrument_of(point) for point in points]
+            self.filed[type_id].update(under)
             stamps = np.fromiter((point.ts_init for point in points), np.int64, len(points))  # type: ignore[attr-defined]
             events = np.fromiter((point.ts_event for point in points), np.int64, len(points))  # type: ignore[attr-defined]
             for name in fields:
@@ -788,6 +805,10 @@ class _Signals:
                     len(points),
                 )
                 self.days[(type_id, name)].append((start, end, stamps, values, events))
+            if seen is not None:
+                for instrument in dict.fromkeys(under):
+                    at = np.array([name == instrument for name in under])
+                    seen(instrument or "", type_id, stamps[at], events[at])
 
     def read(self, decisions: Ints) -> dict[tuple[str, str], Signal]:
         for type_id, filed in self.filed.items():

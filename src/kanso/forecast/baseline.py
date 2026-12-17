@@ -107,20 +107,15 @@ def struck(ws: Workspace, hyp: Hypothesis, instruments: Mapping[str, Any], folds
     assert calendar is not None  # noqa: S101 - `check_forecast` refused a market without one
     warmup = hyp.warmup.sessions if hyp.warmup is not None else 0
     first, _ = warmup_start(calendar, window[0], warmup)
-    daily: list[Series] = [(name, BAR_TYPE, DAILY) for name in spec.panel.daily]
-    wanted = [
-        *((name, BAR_TYPE, hyp.resolution) for name in spec.panel.instruments),
-        *daily,
-        *_signals(ws, spec),
-    ]
+    wanted, daily = series(ws, hyp)
     defined = current_definitions(ws)
     snapshot = newest(
         ws, wanted, (first, window[1]), defined, reader="a forecast's panel", stamped=daily
     )
     if snapshot is None:
-        series = ", ".join(" ".join(part for part in key if part) for key in wanted)
+        named = ", ".join(" ".join(part for part in key if part) for key in wanted)
         raise PreconditionError(
-            f"no snapshot covers {series} over {first}..{window[1]}, the warmup sessions and "
+            f"no snapshot covers {named} over {first}..{window[1]}, the warmup sessions and "
             "the research window",
             remedy="load the data and run `kanso data snapshot`; a dataset of unknown "
             "publication covers nothing, and `kanso data show` names each one's",
@@ -134,6 +129,16 @@ def struck(ws: Workspace, hyp: Hypothesis, instruments: Mapping[str, Any], folds
         day for day in built.days if window[0] <= day <= window[1] and day in calendar.early_closes
     )
     return Baseline(hyp, hyp.objective.id, snapshot, built, reference, early, calendar)
+
+
+def series(ws: Workspace, hyp: Hypothesis) -> tuple[list[Series], list[Series]]:
+    """Every series a forecast `hyp`'s panel reads, whatever its window, and those of them that
+    are daily bars, each stamped on the date after the session it covers."""
+    spec = hyp.forecast
+    assert spec is not None  # noqa: S101 - its callers read a forecast's file
+    daily: list[Series] = [(name, BAR_TYPE, DAILY) for name in spec.panel.daily]
+    bars: list[Series] = [(name, BAR_TYPE, hyp.resolution) for name in spec.panel.instruments]
+    return [*bars, *daily, *_signals(ws, spec)], daily
 
 
 def _signals(ws: Workspace, spec: ForecastSpec) -> list[Series]:

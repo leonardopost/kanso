@@ -233,6 +233,43 @@ def test_an_origin_decided_on_a_fold_edge_falls_in_the_later_fold_as_the_reality
     assert grid is not None and grid.folds == (0, 1, 1)
 
 
+def test_what_a_window_can_score_is_read_off_the_calendar_as_the_scored_set_finds_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Thanksgiving week whole: the sessions, the decision instants — the early close's among
+    them — and the scored origins that weigh the folds are the ones a panel of the window gives a
+    reference, with no point of it read. A window a fold of which can score nothing is refused as
+    the reference refuses it."""
+    before: list[date] = []
+    day = test_panel.WINDOW[0]
+    while len(before) < HISTORY:
+        day -= timedelta(days=1)
+        if not US_EQUITY.closed(day):
+            before.append(day)
+    inside = [day for day in test_panel.SESSIONS if day >= test_panel.WINDOW[0]]
+    points = test_panel.week(days=[*reversed(before), *inside])
+    held = test_panel.made(test_panel.store(tmp_path, points), warmup=HISTORY)
+    built = reference.build(held, test_panel.spec(), loss="qlike", folds=2)
+    weighed: list[Any] = []
+    weigh = reference.fold_weights
+
+    def spy(*given: Any) -> Any:
+        weighed.append(given)
+        return weigh(*given)
+
+    monkeypatch.setattr(reference, "fold_weights", spy)
+    reference.scorable(US_EQUITY, test_panel.spec(), test_panel.WINDOW, 2)
+
+    ((decisions, scored, window, folds),) = weighed
+    own = slice(HISTORY, None)
+    assert decisions.tolist() == built.decisions[own].tolist()
+    assert scored.tolist() == built.scored[own].tolist() and scored.any()
+    assert (window, folds) == (test_panel.WINDOW, 2)
+    assert date(2024, 11, 29) in held.days, "the early close is one of its sessions"
+    with pytest.raises(PreconditionError, match="fold 3 of the 3 equal spans"):
+        reference.scorable(US_EQUITY, test_panel.spec(), test_panel.WINDOW, 3)
+
+
 def test_a_fold_that_scores_no_origin_is_refused() -> None:
     bars = walk(12)
     days = tuple(day_of(int(opened)) for opened in bars.opens)

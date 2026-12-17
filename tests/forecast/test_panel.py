@@ -1092,6 +1092,77 @@ def test_reads_that_do_not_cut_the_span_end_to_end_are_refused(tmp_path: Path, r
         made(store(tmp_path, week()), reads=reads)
 
 
+def test_seen_is_handed_every_point_s_two_stamps_and_moves_nothing_of_the_panel(
+    tmp_path: Path, tape_cls: type
+) -> None:
+    """Each slot and daily bar under its instrument and each signal under the one it is filed
+    under, the whole market being `""`, with the instant it became public and the one it refers
+    to, once each however the reads are cut — the points no slot holds among them; and the panel
+    is the same, sha and all, as the one nobody watched."""
+    late = [bar("AAA", ny(date(2024, 11, 26), "09:30"), 10_000, late=7 * MINUTE)]
+    rows = [(ny(day, "08:00"), float(n), n) for n, day in enumerate(SESSIONS)]
+    events = [ts - 3 * MINUTE for ts, _, _ in rows]
+    points = [
+        *week(days=[day for day in SESSIONS if day != date(2024, 11, 26)]),
+        *late,
+        *week("BBB"),
+        *(daily_bar("BBB", day, 5_000, late=MINUTE) for day in SESSIONS),
+        *tape(tape_cls, "AAA.XNAS", rows, events),
+    ]
+    catalog = store(tmp_path, points)
+    read = spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["BBB.XNAS"], signals=[TAPE_ID])
+    handed: dict[tuple[str, str], list[tuple[int, int]]] = {}
+
+    def seen(instrument: str, kind: str, stamps: Any, stamped: Any) -> None:
+        handed.setdefault((instrument, kind), []).extend(
+            zip(stamps.tolist(), stamped.tolist(), strict=True)
+        )
+
+    watched = made(catalog, read, seen=seen)
+
+    same(watched, made(catalog, read))
+    start, end = watched.span
+
+    def held(of: Iterable[Any]) -> list[tuple[int, int]]:
+        return sorted((p.ts_init, p.ts_event) for p in of if start <= p.ts_init < end)
+
+    of_bars = {
+        name: [p for p in points if str(getattr(p, "bar_type", "")).startswith(name)]
+        for name in ("AAA.XNAS", "BBB.XNAS")
+    }
+    assert set(handed) == {("AAA.XNAS", "bar"), ("BBB.XNAS", "bar"), ("AAA.XNAS", TAPE_ID)}
+    for name, expected in of_bars.items():
+        assert sorted(handed[(name, "bar")]) == held(expected)
+    assert sorted(handed[("AAA.XNAS", TAPE_ID)]) == [
+        (ts, event) for (ts, _, _), event in zip(rows, events, strict=True)
+    ]
+    lags = {key: min(ts - event for ts, event in found) for key, found in handed.items()}
+    assert lags == {
+        ("AAA.XNAS", "bar"): 0,
+        ("BBB.XNAS", "bar"): 0,
+        ("AAA.XNAS", TAPE_ID): 3 * MINUTE,
+    }
+
+
+def test_seen_is_handed_a_market_wide_signal_under_no_instrument(
+    tmp_path: Path, tape_cls: type, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A type filed under no instrument reaches a reader of its stamps as `""`, as a dataset of
+    one is filed."""
+    rows = [(ny(date(2024, 11, 25), "08:00"), 1.0, 1)]
+    catalog = store(tmp_path, [*week(), *tape(tape_cls, "AAA.XNAS", rows)])
+    monkeypatch.setattr(backtest, "_instrument_of", lambda point: None)
+    handed: list[tuple[str, str, int]] = []
+
+    made(
+        catalog,
+        spec(signals=[TAPE_ID]),
+        seen=lambda name, kind, stamps, _: handed.append((name, kind, len(stamps))),
+    )
+
+    assert [found for found in handed if found[1] == TAPE_ID] == [("", TAPE_ID, 1)]
+
+
 # --- the panel's sha -------------------------------------------------------------------
 
 
