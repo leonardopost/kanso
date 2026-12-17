@@ -113,15 +113,16 @@ THOUSANDTHS = st.integers(1, 1000).map(lambda count: count / 1000)
 @given(
     p=st.lists(THOUSANDTHS, min_size=1, max_size=8),
     unknown=st.integers(0, 4),
-    level=st.integers(0, 1000).map(lambda count: (count + 0.5) / 1000),
+    level=st.integers(0, 999).map(lambda count: (count + 0.5) / 1000),
 )
 def test_an_adjusted_p_is_never_under_its_p_and_rejects_what_holm_does(
     p: list[float], unknown: int, level: float
 ) -> None:
     """Over a family with `unknown` members that recorded none, counted as the largest: an
     adjusted p is at least its p and at most one, orders as the p's do, and is at most a level
-    exactly where `holm` rejects the hypothesis at it — at levels no product of a p and a count
-    lands on, where the two divisions round apart."""
+    exactly where `holm` rejects the hypothesis at it — at levels below one, since an adjusted p
+    is held to one, and that no product of a p and a count lands on, where the two divisions round
+    apart."""
     adjusted = holm_adjusted(p, len(p) + unknown)
 
     assert all(raw <= found <= 1.0 for raw, found in zip(p, adjusted, strict=True))
