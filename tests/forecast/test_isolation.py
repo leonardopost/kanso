@@ -49,7 +49,7 @@ LIVE = "forecast/live.py"
 STREAMERS = frozenset({"forecast/runner.py", CERTIFIER, LIVE})
 """The modules that may name the stream: the runner's card, certification and the live
 forecast."""
-READERS = {"kanso.forecast.seal": LIVE}
+READERS = {"kanso.forecast.live": "cli/forecast.py", "kanso.forecast.seal": LIVE}
 """The one module that may name each."""
 
 
@@ -406,6 +406,8 @@ def test_the_scan_refuses_a_panel_built_from_any_other_catalog(call: str) -> Non
         "import sys\nsys.modules['kanso.forecast.panel'].build(c, s, w)\n",
         "PATH = 'kanso.forecast.runner:stream'\n",
         "from kanso.forecast import seal\nf(seal)\n",
+        "from kanso.forecast import live\nf(live)\n",
+        "import importlib\nimportlib.import_module('kanso.forecast.live').issued(ws, store, i)\n",
         "import importlib\nimportlib.import_module('kanso.forecast.seal').sealed(ws)\n",
         "from kanso.forecast import runner\nvars(runner)['stream'](1)\n",
         "from kanso.forecast import runner\nrunner.__dict__['stream'](1)\n",

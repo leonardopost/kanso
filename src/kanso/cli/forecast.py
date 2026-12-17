@@ -1,4 +1,5 @@
-"""`kanso forecast`: what a forecast hypothesis is scored against, and what a card answered.
+"""`kanso forecast`: what a forecast hypothesis is scored against, what a card answered, and the
+sessions ahead.
 
 `baseline` prints the bar a forecaster must beat on the research window: per horizon, every
 naive member eligible there with its loss under the objective's weights, the strongest of
@@ -20,10 +21,23 @@ the strongest naive's answers, read from what the card and its run's reference s
 is the research window and nothing else. It exits 2 where there is no best and no `--sha`, and
 for bytes no forecast card of the hypothesis answered; 3 for a `--sha` that names no card of it
 or several.
+
+`next` gives one forecaster's numbers for the sessions after the last one to have closed
+(`kanso.forecast.live`), under `certified` or under `unproven` and the other `null`. It records the
+forecast before it prints it. The status heads the output and every line that holds a number, so
+one quoted line still carries it, and neither a skill nor a number a certification struck is
+printed beside an answer. It exits 2, recording nothing and printing no number, for every refusal
+of that module, and 3 as `show` does for a `--sha`. An unproven forecast was asked for and is
+labelled, so it exits 0.
+
+`issued` prints every forecast `next` recorded, oldest first, under the label it was given with,
+and what each of its horizons met; with none it says so. It changes nothing.
 """
 
 from __future__ import annotations
 
+from dataclasses import asdict
+from datetime import datetime
 from typing import Annotated, Any
 
 import numpy as np
@@ -34,14 +48,22 @@ from kanso.cli.context import IdArgument, JsonOption, global_json, open_workspac
 from kanso.cli.render import Report, emit, field, indent
 from kanso.criteria.run import ForecastRun
 from kanso.errors import PreconditionError
+from kanso.forecast import live
 from kanso.forecast.baseline import Baseline, research
 from kanso.research import records
-from kanso.schemas import Card, ForecastDigest
+from kanso.schemas import (
+    Card,
+    ForecastDigest,
+    Hypothesis,
+    IssuedForecast,
+    IssuedHorizon,
+    IssuedInput,
+)
 from kanso.state import StateStore
 from kanso.workspace import Workspace
 
 app = typer.Typer(
-    help="Forecasts: the bar a forecaster must beat, and what a card answered.",
+    help="Forecasts: the bar a forecaster must beat, what a card answered, and the sessions ahead.",
     no_args_is_help=True,
 )
 
@@ -72,6 +94,30 @@ def show_command(
         as_json or global_json(ctx),
         lambda: _show(open_workspace(ctx), hyp_id, sha, series=series),
     )
+
+
+@app.command("next")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
+def next_command(
+    ctx: typer.Context,
+    hyp_id: IdArgument,
+    sha: Annotated[
+        str | None,
+        typer.Option(
+            "--sha", metavar="S", help="A card's sha (default: the newest certified, else `best`)."
+        ),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """Give the forecast of the sessions ahead, certified or unproven, and record it."""
+    emit(as_json or global_json(ctx), lambda: _next(open_workspace(ctx), hyp_id, sha))
+
+
+@app.command("issued")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
+def issued_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = False) -> None:
+    """Print every forecast given of the sessions ahead, and what each has met."""
+    emit(as_json or global_json(ctx), lambda: _issued(open_workspace(ctx), hyp_id))
 
 
 def _baseline(ws: Workspace, hyp_id: str) -> Report:
@@ -271,4 +317,145 @@ def digest_lines(digest: ForecastDigest) -> list[str]:
                 "years", " · ".join(f"{year} {value:+.4f}" for year, value in digest.years.items())
             )
         )
+    return lines
+
+
+def _next(ws: Workspace, hyp_id: str, sha: str | None) -> Report:
+    with store(ws) as opened:
+        given = live.ahead(ws, opened, hyp_id, sha)
+    data = {
+        "id": hyp_id,
+        "chosen": given.chosen,
+        "best": given.best,
+        "repeated": given.repeated,
+        "target": _target(given.hyp),
+        **given.record.model_dump(mode="json"),
+    }
+    return Report(data=data, lines=tuple(_next_lines(given)))
+
+
+def _target(hyp: Hypothesis) -> dict[str, Any]:
+    """What is forecast, as the file states it, and the loss its forecasts are scored by."""
+    assert hyp.forecast is not None  # only a file that states the block is forecast from
+    stated = hyp.forecast.model_dump(mode="json")
+    return {**stated["target"], "functional": stated["functional"], "loss": live.loss_of(hyp)}
+
+
+def _next_lines(given: live.Given) -> list[str]:
+    record, target = given.record, _target(given.hyp)
+    status = _status(record)
+    chosen = "certified bytes" if given.chosen == "certified" else given.chosen
+    named = f"{given.hyp.id}@{record.strategy_sha[:7]} ({chosen})"
+    if record.certificate is not None and record.certified is not None:
+        made = record.certificate
+        said = f"passed {made.created_at.date()} under plan {made.plan_version}"
+    else:
+        said = "not certified: do not present these numbers as tested"
+    best = "" if given.best is None else f" · the best is {given.best[:7]}"
+    functional = target["functional"]
+    if isinstance(functional, dict):
+        functional = f"quantile {functional['quantile']}"
+    params = ", ".join(f"{name}={value}" for name, value in sorted(target["params"].items()))
+    lines = [
+        field(status.upper(), f"{named} · {said}{best}"),
+        *_block("because", record.why),
+        field(
+            "origin",
+            f"{record.origin}, decided {_instant(record.decided_at)} · issued "
+            f"{_instant(record.issued_at)}" + (" · as first given" if given.repeated else ""),
+        ),
+        field(
+            "target",
+            f"{target['instrument']} {target['quantity']}"
+            + (f" ({params})" if params else "")
+            + f" · {functional}, scored by {target['loss']}",
+        ),
+        *(_ahead(status, record, each, f"{each.naive} ") for each in record.horizons),
+    ]
+    if record.sealed is not None:
+        shut = record.sealed
+        lines.append(
+            field(
+                "sealed",
+                f"{shut.start}..{shut.end} stands as {shut.sessions} sessions without data · "
+                f"{shut.since} sessions since",
+            )
+        )
+    for label, days in (("missing", record.missing), ("cut short", record.cut_short)):
+        if days:
+            lines.append(field(label, _days(tuple(days))))
+    if record.inputs:
+        behind = [_input(each) for each in record.inputs if each.sessions != 0]
+        lines += _block("inputs", behind or ["all current"])
+    return lines
+
+
+def _status(record: IssuedForecast) -> str:
+    return "unproven" if record.certified is None else "certified"
+
+
+def _block(label: str, said: list[str]) -> list[str]:
+    """One label over as many lines as there are things to say, and none over nothing."""
+    return [field(label, each) if n == 0 else indent(each) for n, each in enumerate(said)]
+
+
+def _ahead(status: str, record: IssuedForecast, each: IssuedHorizon, naive: str = "") -> str:
+    """One horizon's line, under the status its number was given with."""
+    opened = " (already open)" if each.opens_at <= record.issued_at else ""
+    return (
+        f"{status} h {each.h} {each.session}{opened} · {each.value:.6g} · naive {naive}"
+        f"{_number(each.naive_value)}"
+    )
+
+
+def _input(read: IssuedInput) -> str:
+    """One input that is not of this origin's own session."""
+    if read.published_at is None:
+        age = f"{read.name} has published nothing"
+    else:
+        age = f"{read.name} {read.sessions} session(s) old, published {_instant(read.published_at)}"
+    if read.scored_on is None:
+        return f"{age} · no scored origin read any"
+    return f"{age} · scored on up to {read.scored_on}"
+
+
+def _number(value: float | None) -> str:
+    return "undefined" if value is None else f"{value:.6g}"
+
+
+def _instant(at: datetime) -> str:
+    return f"{at:%Y-%m-%d %H:%M}Z"
+
+
+def _issued(ws: Workspace, hyp_id: str) -> Report:
+    with store(ws) as opened:
+        given = live.issued(ws, opened, hyp_id)
+    rows = [
+        {
+            "target": _target(hyp),
+            **record.model_dump(mode="json"),
+            "outcomes": [asdict(each) for each in met],
+        }
+        for hyp, record, met in given
+    ]
+    lines = [line for hyp, record, met in given for line in _issued_lines(hyp, record, met)]
+    return Report(
+        data={"id": hyp_id, "issued": rows}, lines=tuple(lines or [field("issued", "none")])
+    )
+
+
+def _issued_lines(hyp: Hypothesis, record: IssuedForecast, met: tuple[live.Met, ...]) -> list[str]:
+    status, loss = _status(record), live.loss_of(hyp)
+    lines = [
+        f"{record.origin} {status.upper()} {record.strategy_sha[:7]} · issued "
+        f"{_instant(record.issued_at)}"
+    ]
+    for each, found in zip(record.horizons, met, strict=True):
+        said: str = found.state
+        if found.state == "known":
+            said = (
+                f"outcome {_number(found.outcome)} · {loss} {_number(found.loss)} against "
+                f"{_number(found.naive_loss)}"
+            )
+        lines.append(f"{_ahead(status, record, each)} · {said}")
     return lines
