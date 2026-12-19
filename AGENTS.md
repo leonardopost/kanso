@@ -95,7 +95,10 @@ builds its decision panel from the window a card may name and streams it to a ca
 one decision instant at a time, writing what became public by an origin only after the child has
 answered the origin before it, so no later point is in the child or its pipe when it answers; no
 reference struck on a certification window is stored, and what research is shown of a
-certificate stays the ids of its failing gates.
+certificate stays the ids of its failing gates. A forecast's certification window is read by
+`kanso cert run` alone, once none of its research gates has refused it, and the read is
+recorded before it is made, so a run that dies in the window is still a look
+(`certify/looks.py`).
 
 **Only `strategy.py` is mutable by the research loop.** Everything fixed lives in the
 package. A proposal that names another file, does not apply, changes nothing, or produces bytes
@@ -116,12 +119,15 @@ session. A card and a certificate strike every fill on kanso's own simulated ven
 imports `nautilus_trader.live` or `nautilus_trader.system`, names a trading node or a live
 client, or derives a class from a data or an execution client.
 
-**One strategy class, one data model, one evaluation path.** A card and a certificate run one
-strategy class on one runner, and a version pins the engine version it was certified under. A
-forecaster is carded by the forecast runner (`forecast/runner.py`) alone, never through the
-engine, and both runners read the catalog through backtest's readers (`market_points`,
-`_custom_points`) at `ts_init`. No forecaster is certified in this version: `kanso cert run`
-refuses a forecast card before it reads anything.
+**One data model, and one evaluation path for each kind of construct.** A strategy is carded
+and certified by the engine runner (`nautilus/backtest.py`), a forecaster by the forecast runner
+(`forecast/runner.py`), and neither is ever run through the other's. Both read the catalog
+through backtest's readers (`market_points`, `_custom_points`) at `ts_init`, and a version pins
+the engine version it was certified under. A forecaster's certification answers its research
+window again before the hold-out is read, and once more in the stream that reaches it, and is
+refused unless every answer equals the card's stored one bit for bit — a tolerance of zero. Its
+report records the numpy, Python and platform it was answered on, beside the engine version the
+certificate pins.
 
 **A run optimises exactly one scalar.** Constraints are gates, never terms in an objective.
 A forecast hypothesis declares one target, and its horizons are averaged with equal weights in
@@ -145,14 +151,15 @@ and stays the model's. `criteria/library.py` holds the rule and
 That includes how high it sits at a lineage's later look at its hold-out: every certificate
 of a hypothesis's lineage — every registered hypothesis joined to it by `derived_from` — at a
 certification window sharing a day with the one its subject is read on, which the file the
-run that carded the subject pinned declares, is a look, but one struck on a snapshot that
-cannot support a claim, which read no window. The looks are counted by `certify/looks.py`,
-recorded on the certificate and shown to the planner beside `n_trials` with what a threshold
-bounds across them — a false pass up to the sum of each look's complement of the threshold
-its correction judged it by, one for a look whose correction judged nothing, under a plan
-that carried none or because the gate skipped, which passes; `L × (1 − threshold)` only where
-all `L` judged by one, and never the threshold — and wherever the gate judges, at every look,
-it judges by the threshold the plan pins, raised for the correction's own earlier readings of
+run that carded the subject pinned declares, is a look, but one that read no window: one
+struck on a snapshot that cannot support a claim, or a forecast's that a research gate refused.
+A forecast's recorded read that left no certificate is a look too. The looks are counted by
+`certify/looks.py`, recorded on the certificate and shown to the planner beside `n_trials` with
+what a threshold bounds across them — a false pass up to the sum of each look's complement of
+the threshold its correction judged it by, one for a look whose correction judged nothing, under
+a plan that carried none or because the gate skipped, which passes; `L × (1 − threshold)` only
+where all `L` judged by one, and never the threshold — and wherever the gate judges, at every
+look, it judges by the threshold the plan pins, raised for the correction's own earlier readings of
 the search to `threshold ** (1 / S)` (`criteria/gates`, `priced`), so that its readings so far,
 each struck there, pass noise with the threshold's complement together; struck as each was,
 over `S` they pass it under `1 − threshold ** (1 + ln S)` where every reading was struck so — a
@@ -193,8 +200,8 @@ names. `holdout_skill` is declared `required_for` every forecast objective and j
 plan's `max_p` divided by the size of the forecast family the operator declares, and
 `forecast_calibration` is `required_for` the quantile and probability objectives; their
 thresholds stay the planner's and the classifier's. A forecaster is never certified at a stall:
-a stall judges its research gates on research data and reads no certification window, and in
-this version nothing else reads one either.
+a stall judges its research gates on research data and reads no certification window. `kanso
+cert run` alone certifies it, and its certificate composes nothing.
 
 **Runtime dependencies are exhaustive.** `nautilus_trader`, `pydantic`, `typer`, `pyyaml`,
 `httpx`, `numpy`, and the standard library. `pyarrow`, `pandas` and `msgspec` are reachable

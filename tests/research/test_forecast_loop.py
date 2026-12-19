@@ -261,6 +261,47 @@ def test_the_setup_of_an_ended_run_keeps_no_panel_in_the_process(
     assert not [key for key in forecasting._BUILT if key[0] == run.run_id]
 
 
+def test_an_ended_run_s_refusals_name_research_begin(
+    lane: tuple[Workspace, StateStore], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ended run has nothing left to end, so each refusal of its panel names the run to begin
+    in its place, where an open run's names the end of it first."""
+    ws, store = lane
+    run = loop.begin(ws, store, FORECAST_ID)
+    loop.end(ws, store, FORECAST_ID)
+    [ended] = [each for each in records.runs_of(store, FORECAST_ID) if each.run_id == run.run_id]
+    hyp = loop._pinned(ws, store, ended)
+    folds = ws.config.research.folds
+    begin = f"begin another with `kanso research begin {FORECAST_ID}`"
+    over = f"end it with `kanso research end {FORECAST_ID}` and begin another"
+
+    def refused(of: Any, count: int = folds) -> tuple[str, str | None]:
+        with pytest.raises(PreconditionError) as caught:
+            forecasting.of_run(ws, store, of, hyp, count)
+        return caught.value.message, caught.value.remedy
+
+    back = f"set `[research] folds` back to {folds} in kanso.toml, or "
+    message, remedy = refused(ended, folds + 1)
+    assert "was begun on" in message and remedy == back + begin
+    assert refused(run, folds + 1)[1] == back + over.replace("end it", "end the run")
+    with monkeypatch.context() as patched:
+        patched.setattr(forecasting, "target_digest", lambda target: "0" * 64)
+        message, remedy = refused(ended)
+        assert "another kanso's forecast arithmetic" in message and remedy == begin
+        assert refused(run)[1] == over
+    with monkeypatch.context() as patched:
+        built = panels.build
+        patched.setattr(panels, "build", lambda *a, **k: replace(built(*a, **k), sha="f" * 64))
+        message, remedy = refused(ended)
+        assert "no longer holds the panel" in message
+        assert remedy == f"{begin} on the catalog as it stands"
+        assert refused(run)[1] == f"{over} on the catalog as it stands"
+    monkeypatch.setattr(forecasting, "reference_sha", lambda *_: None)
+    message, remedy = refused(ended)
+    assert "recorded no reference" in message and remedy == begin
+    assert refused(run)[1] == over
+
+
 def noisy(name: str, comment: str = "") -> bytes:
     """A forecaster answering the naive member `name` times noise drawn from `history.seed`,
     which is struck from its bytes: `comment`, which compiles to nothing, draws other noise."""
@@ -487,29 +528,6 @@ def test_a_precheck_is_ready_only_where_a_gate_judged_what_the_lane_read(
     assert unread.unjudged == (None if ready is False else "measured under other settings")
     told = run_module.Precheck(measured=False, reason="planning raised")
     assert (told.ready, told.unjudged) == (None, "planning raised")
-
-
-def test_cert_run_refuses_a_forecast_card_and_reads_no_window(
-    lane: tuple[Workspace, StateStore], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A forecast's best is a card `cert run` cannot certify in this version: it refuses
-    before it plans or reads anything, naming the command that shows the card instead."""
-    ws, store = lane
-    (ws.root / "hypotheses" / FORECAST_ID / "strategy.py").write_bytes(BLEND)
-    loop.begin(ws, store, FORECAST_ID)
-    [best] = records.cards_of(store, FORECAST_ID)
-    mocked.scripted(ws.root, certify_plan=[PLAN])
-    built: list[object] = []
-    monkeypatch.setattr(panels, "build", lambda *a, **k: built.append(a))
-
-    refused = at(CliRunner(), ws.root, "cert", "run", FORECAST_ID, "--json")
-
-    assert refused.exit_code == Exit.PRECONDITION, refused.stdout
-    found = payload(refused)
-    assert "is a forecast card, and this version certifies no forecast" in found["error"]
-    assert f"`kanso forecast show {FORECAST_ID} --sha {best.strategy_sha[:7]}`" in found["remedy"]
-    assert built == []
-    assert certificate.latest(store, FORECAST_ID) is None
 
 
 def test_forecast_show_prints_a_card_s_digest_and_refuses_what_answered_nothing(

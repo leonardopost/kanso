@@ -114,6 +114,7 @@ def test_the_plan_reads_as_the_gates_the_stages_and_the_reasons(
     assert "embargoed_window" in result.stdout and "min_fraction=0.0" in result.stdout
     assert "research_plateau" in result.stdout and "perturb_pct=10.0" in result.stdout
     assert "bootstrap" in result.stdout, "an exclusion is part of the plan"
+    assert "\nlooks " not in result.stdout, "only a forecast's looks sum to a chance"
     assert f"kanso cert run {HYP_ID}" in result.stdout
 
 
@@ -610,6 +611,7 @@ def test_a_certificate_says_which_look_at_its_window_it_was(
         "window_end": window[1],
         "look": 1,
         "lineage": [HYP_ID],
+        "bound": None,
     }
     assert window[0] <= window[1]
     assert f"hold-out   look 1 of {window[0]}..{window[1]} by {HYP_ID}" in printed.splitlines()

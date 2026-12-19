@@ -66,19 +66,6 @@ class DatasetFacts:
 
 
 @dataclass(frozen=True)
-class LookCount:
-    """How many looks a subject's lineage has taken at the hold-out window a gate reads, as the
-    gate's caller counted them (`kanso.certify.looks`): which look the subject is — `None` where
-    none of its own is counted — how many the lineage has taken, the subject's included, and who
-    the lineage is. Plain data, so a gate copies it into its evidence without reaching the
-    counter; it judges nothing."""
-
-    look: int | None
-    looks: int
-    lineage: tuple[str, ...]
-
-
-@dataclass(frozen=True)
 class TrialFolds:
     """The trials of a search scored block by block on one grid, as the gate's caller read them
     off the cards the store keeps (`kanso.research.records.trial_folds`).
@@ -212,9 +199,6 @@ class GateContext:
       with the split schedules the window's definitions carry — what a gate that moves the
       run's trades to other sessions needs, and the one thing here besides a re-run that
       reads the window to use;
-    * `looks` is how many looks the subject's lineage has taken at the hold-out window the gate
-      reads, counted by its caller (`kanso.certify.looks`) and copied into the evidence of the
-      gate that reads that window; it judges nothing, and is `None` wherever no caller counted;
     * `forecast` and `research_forecast` are, for a forecast hypothesis alone, the forecaster's
       answers over `window` and over the research window, each with the reference it is scored
       against (`ForecastReading`): what a gate claiming forecasts scores in place of `run` and
@@ -262,7 +246,6 @@ class GateContext:
     rerun: Callable[[Mapping[str, float]], CardRun | ForecastRun] | None = None
     rerun_costs: Callable[[Mapping[str, float]], CardRun] | None = None
     session_prices: Callable[[Sequence[PriceKey]], SessionPrices] | None = None
-    looks: LookCount | None = None
     selection: Callable[[], SelectionNull] | None = None
     forecast: ForecastReading | None = None
     research_forecast: ForecastReading | None = None

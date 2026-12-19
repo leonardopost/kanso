@@ -43,7 +43,7 @@ import numpy as np
 from kanso.classify import features
 from kanso.criteria import calibration
 from kanso.criteria.run import ForecastRun
-from kanso.criteria.skill import error, score
+from kanso.criteria.skill import Scored, error, score
 from kanso.data.catalog import open_catalog
 from kanso.data.closures import Calendar, calendar_of
 from kanso.data.instruments import run_definitions
@@ -157,7 +157,8 @@ def of_run(
     count its reference was struck on; where the installed kanso computes the target, or
     offers its naive members, otherwise than the kanso that struck the reference, so a card
     answered now would be checked against arithmetic it was not scored by; and where the panel
-    built now is not the one the stored reference was struck on."""
+    built now is not the one the stored reference was struck on. The way out of each is another
+    run, which an open run has to be ended for first."""
     key = (run.run_id, run.snapshot_id, inputs(hyp, folds))
     found = _BUILT.get(key)
     if found is not None:
@@ -166,7 +167,7 @@ def of_run(
     if sha is None:
         raise PreconditionError(
             f"the run {run.tag} of {run.hyp_id} recorded no reference to score its cards against",
-            remedy=f"end it with `kanso research end {run.hyp_id}` and begin another",
+            remedy=_another(run),
         )
     reference = references.decode(store.get_blob(sha))
     if reference.folds != folds:
@@ -174,8 +175,8 @@ def of_run(
             f"the run {run.tag} of {run.hyp_id} was begun on {reference.folds} folds, and "
             f"`[research] folds` is {folds} now; its reference is struck on the folds its "
             "cards are scored on",
-            remedy=f"set `[research] folds` back to {reference.folds} in kanso.toml, or end the "
-            f"run with `kanso research end {run.hyp_id}` and begin another",
+            remedy=f"set `[research] folds` back to {reference.folds} in kanso.toml, or "
+            + _another(run, "the run"),
         )
     instruments = run_definitions(ws, hyp.universe, hyp.windows.research.start)
     assert hyp.forecast is not None  # a forecast's construct is classified onto its block alone
@@ -187,7 +188,7 @@ def of_run(
             f"the run {run.tag} of {run.hyp_id} was begun under another kanso's forecast "
             "arithmetic: the target or the naive members the library offers it have moved "
             "since its reference was struck, and a card is scored against the reference alone",
-            remedy=f"end it with `kanso research end {run.hyp_id}` and begin another",
+            remedy=_another(run),
         )
     warmup = hyp.warmup.sessions if hyp.warmup is not None else 0
     panel = panels.build(
@@ -202,8 +203,7 @@ def of_run(
             f"the catalog no longer holds the panel the run {run.tag} of {run.hyp_id} was "
             f"begun on: built now it is {panel.sha[:12]}, and its reference was struck on "
             f"{reference.panel_sha[:12]} by panel builder {reference.builder}",
-            remedy=f"end it with `kanso research end {run.hyp_id}` and begin another on the "
-            "catalog as it stands",
+            remedy=f"{_another(run)} on the catalog as it stands",
         )
     calendar = calendar_of(instruments[hyp.forecast.target.instrument])
     assert calendar is not None  # the run's begin refused a market without one
@@ -211,6 +211,13 @@ def of_run(
     if run.ended_at is None:
         _BUILT[key] = made
     return made
+
+
+def _another(run: RunRecord, named: str = "it") -> str:
+    """How a run that cannot be answered over is left behind: an open one is ended first."""
+    if run.ended_at is None:
+        return f"end {named} with `kanso research end {run.hyp_id}` and begin another"
+    return f"begin another with `kanso research begin {run.hyp_id}`"
 
 
 def variant(ws: Workspace, hyp: Hypothesis) -> Literal["forecast"] | None:
@@ -271,11 +278,13 @@ def measured_under(forecasting: Forecasting, hyp: Hypothesis, folds: int) -> tup
         forecasting.sha,
         forecasting.calendar,
         folds,
-        np.__version__,
-        platform.python_version(),
-        platform.system(),
-        platform.machine(),
+        *runtime(),
     )
+
+
+def runtime() -> tuple[str, str, str, str]:
+    """The numpy, the Python, the system and the machine this process answers and scores on."""
+    return np.__version__, platform.python_version(), platform.system(), platform.machine()
 
 
 def request(
@@ -308,15 +317,17 @@ def answered(run: ForecastRun) -> int:
     return int(np.count_nonzero(np.asarray(run.scored, dtype=bool)))
 
 
-def digest_of(run: ForecastRun, reference: Reference, hyp: Hypothesis) -> ForecastDigest:
-    """What `run`'s answers did (`kanso.schemas.ForecastDigest`): per horizon its skill and
-    error, the bar and the calibration reading; per fold and per year its skill."""
+def read_of(
+    run: ForecastRun, reference: Reference, hyp: Hypothesis
+) -> tuple[Scored, calibration.Calibration]:
+    """`run`'s answers as a report reads them: scored against the reference, and their calibration
+    at the levels a report states it at (`CALIBRATION_LEVELS`), which judge nothing here."""
     scored = score(run, reference)
     origins = np.flatnonzero(reference.scored)
     assert hyp.forecast is not None
     target = resolve(hyp.forecast)
     min_p, max_gap = CALIBRATION_LEVELS
-    read = calibration.reading(
+    return scored, calibration.reading(
         reference.y[origins],
         run.forecasts[origins].astype(np.float64),
         reference.horizons,
@@ -327,6 +338,13 @@ def digest_of(run: ForecastRun, reference: Reference, hyp: Hypothesis) -> Foreca
         min_p,
         max_gap,
     )
+
+
+def digest_of(run: ForecastRun, reference: Reference, hyp: Hypothesis) -> ForecastDigest:
+    """What `run`'s answers did (`kanso.schemas.ForecastDigest`): per horizon its skill and
+    error, the bar and the calibration reading; per fold and per year its skill."""
+    scored, read = read_of(run, reference, hyp)
+    origins = np.flatnonzero(reference.scored)
     horizons = [
         ForecastHorizon(
             h=h,

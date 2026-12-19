@@ -80,11 +80,13 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import NDArray
 
-from kanso.criteria.run import midnight_ns
+from kanso.criteria.run import NS_PER_SECOND, midnight_ns
+from kanso.data.closures import Calendar
 from kanso.errors import PreconditionError, ValidationError
 from kanso.forecast import naive, targets
 from kanso.forecast.losses import admitted
-from kanso.forecast.panel import BUILDER, Panel
+from kanso.forecast.panel import BUILDER, Panel, _closing, _schedule, _sessions
+from kanso.schemas.duration import parse_duration
 from kanso.schemas.forecast import ForecastSpec
 
 Array = NDArray[np.float64]
@@ -255,6 +257,23 @@ def scored_set(
     return found
 
 
+def scorable(calendar: Calendar, spec: ForecastSpec, window: tuple[date, date], folds: int) -> None:
+    """Refuse a window one of whose folds can score no origin however whole the data is, read off
+    the target's calendar alone: the origins `scored_set` finds where every session holds its bars
+    and every outcome is defined, weighed as `fold_weights` weighs them; and one whose last
+    origins are for sessions past the calendar's span, which no panel of it can schedule. So a
+    window of certification is refused before a point of it is read."""
+    days = _sessions(calendar, window, 0)
+    _schedule(calendar, days, max(spec.horizons))
+    lead = parse_duration(spec.decision.before_close, "forecast.decision.before_close")
+    decisions = np.array(
+        [int((_closing(calendar, day) - lead).timestamp()) * NS_PER_SECOND for day in days],
+        dtype=np.int64,
+    )
+    scored = np.arange(len(days)) + max(spec.horizons) < len(days)
+    fold_weights(decisions, scored, window, folds)
+
+
 def fold_weights(decisions: Ints, scored: Mask, window: tuple[date, date], folds: int) -> Array:
     """Each origin's weight: `1 / (folds · n_k)` on a scored origin, `n_k` the scored origins in
     the span of `folds` equal spans of `window` holding its decision instant; zero elsewhere."""
@@ -388,4 +407,13 @@ def _read(payload: Mapping[str, Any]) -> Any:
     return values.astype(values.dtype.newbyteorder("="))
 
 
-__all__ = ["FORMAT", "Reference", "build", "decode", "encode", "fold_weights", "scored_set"]
+__all__ = [
+    "FORMAT",
+    "Reference",
+    "build",
+    "decode",
+    "encode",
+    "fold_weights",
+    "scorable",
+    "scored_set",
+]

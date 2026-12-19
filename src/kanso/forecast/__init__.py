@@ -36,7 +36,7 @@ What runs it is the package's too, apart from the engine:
   origin and writes its answer, exiting 2 on a refused stream and only then;
 * `runner` — the parent side: a card over the research panel alone, refused over any other
   window or a panel that reads past it, and the lock-step stream it runs — which certification
-  alone may run besides, and nothing does yet — that writes row `t` only once answer `t − 1` is
+  alone may run besides — that writes row `t` only once answer `t − 1` is
   read, to a child in an empty room outside the workspace with no catalog, under the engine
   runner's wall-time and memory watch, and hands the answers back as a `ForecastRun` or a crash
   naming its reason.

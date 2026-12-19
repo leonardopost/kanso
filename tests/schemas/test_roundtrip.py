@@ -18,6 +18,7 @@ from kanso.schemas import (
     CriteriaItem,
     Envelope,
     ForecastDigest,
+    ForecastReport,
     Holdout,
     Hypothesis,
     InstrumentsFile,
@@ -129,6 +130,28 @@ def test_plan_round_trips(value: CertificationPlan) -> None:
 @given(gen.certificates())
 def test_certificate_round_trips(value: Certificate) -> None:
     assert parse_yaml(Certificate, dump_yaml(value)) == value
+
+
+@given(gen.forecast_certificates())
+def test_a_forecast_s_certificate_round_trips(value: Certificate) -> None:
+    """Through the YAML its file holds and the JSON its row does: no venue model and no trade, and
+    the report with the members not eligible at a horizon still named beside no loss."""
+    back = parse_yaml(Certificate, dump_yaml(value))
+    assert back == value
+    assert back.venue_model is back.net_per_trade is back.period_stops is None
+    if value.forecast is not None:
+        stored = value.forecast.model_dump(mode="json")
+        assert ForecastReport.model_validate(stored) == back.forecast == value.forecast
+
+
+@given(gen.forecast_reports())
+def test_a_forecast_report_round_trips(value: ForecastReport) -> None:
+    """One entry per lag and then per block, its p the worst of them; horizons in order; and the
+    certified hypothesis first in a family no larger than it declares."""
+    assert parse_yaml(ForecastReport, dump_yaml(value)) == value
+    assert value.test.p == max(entry.p for entry in value.test.entries)
+    assert len(value.test.entries) == len(value.test.lags) + len(value.test.blocks)
+    assert value.family is None or len(value.family.members) <= value.family.size
 
 
 @given(gen.holdouts())

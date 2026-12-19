@@ -577,3 +577,24 @@ def test_the_certify_skill_says_what_a_forecast_stall_records() -> None:
         assert key in payload
         assert f"`stall.{key}`" in text
     assert "never as certified" in text
+
+
+def test_the_skills_say_a_forecast_s_report_is_the_operator_s_and_never_the_next_file_s() -> None:
+    """`cert run` prints what the certification window showed, which no proposer is ever sent. An
+    agent that reads it can still write the next forecaster, so both skills forbid it in words,
+    and the skill names the numbers it reports by the keys the certificate holds them under."""
+    from kanso.schemas import ForecastReport, Holdout, HoldoutTest
+
+    text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
+    assert (
+        "**The `forecast` report and the gates' evidence are for the operator, never for the next "
+        "`strategy.py`**: do not edit, seed or explain a forecaster from them."
+    ) in text
+    assert "leaves the certification window unread" in text
+    assert "that is a look whatever happens next: a crash or a kill after the read counts" in text
+    assert "test" in ForecastReport.model_fields
+    for key in ("p", "level"):
+        assert key in HoldoutTest.model_fields and f"`forecast.test.{key}`" in text
+    assert "bound" in Holdout.model_fields and "`holdout.bound`" in text
+    research = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-research"))
+    assert "Never write a forecaster from what its certificate reports." in research

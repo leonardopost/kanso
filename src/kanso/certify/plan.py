@@ -11,10 +11,11 @@ toolbox with each gate's `meaningful_when`, parameters and ranges, what data the
 workspace holds for the universe, how many trials the search has spent, how many looks
 its lineage has taken at the certification window its subject is read on, and the
 structural invariants. No card metric and no strategy source is assembled here or reachable
-from anything that is, and of the certificates only that count is: `kanso.certify.looks`
+from anything that is, and of the certificates only that count is — with, for a forecast, the
+sum of the levels those looks were judged at, which earlier plans set: `kanso.certify.looks`
 reads which of the lineage's certificates read the window — from the window each one's pin
 declares and whether it was struck on a snapshot that could support a claim — and returns no
-verdict, no evidence and no strategy source, and the plan keeps the number. A plan written
+verdict, no result and no strategy source, and the plan keeps the numbers. A plan written
 against the results it will judge proves nothing, and the only way to guarantee that is to
 never put them in the prompt.
 
@@ -48,7 +49,9 @@ certificate is judged on at `max_p` over the size of the forecast family the hyp
 declares, one where it declares none. The planner is told that level in the invariants, and
 that the gate's p is never under a thousandth, so a `max_p` whose share of the family falls
 under it — which would fail every forecaster — is refused like a missing gate
-(`kanso.criteria.library.plan_complaints`); `max_p` is still the planner's answer.
+(`kanso.criteria.library.plan_complaints`); `max_p` is still the planner's answer. It is told too
+what the lineage's looks at that window bound so far (`PlanInputs.looks_bound`, shown for a
+forecast alone, since no other plan makes the test), and the sum moves nothing but its answer.
 
 **A search is corrected for, whatever the planner thinks.** Once a hypothesis's `n_trials`
 — every card it has — and the `prior_trials` its family declares tried outside kanso
@@ -242,13 +245,15 @@ def plan(
     subject = sha if sha is not None else records.best_of(store, hyp_id)[0]
     read = subject_pin(store, hyp_id, subject, registration.hypothesis_sha)
     window = window_of(store, read, {}) or (own.start, own.end)
+    taken = looks_at(store, hyp_id, window)
     inputs = PlanInputs(
         hypothesis_sha=cast("str", registration.hypothesis_sha),
         construct=construct,
         data_availability=availability(ws, hyp),
         n_trials=trials,
         prior_trials=prior,
-        looks=len(looks_at(store, hyp_id, window).prior),
+        looks=len(taken.prior),
+        looks_bound=taken.bound,
         **_readings(store, hyp),
     )
     accepted: list[Answered] = []
@@ -324,6 +329,7 @@ def _call_inputs(hyp: Hypothesis, inputs: PlanInputs, folds: int, check: Check) 
             "n_trials": inputs.n_trials,
             "prior_trials": inputs.prior_trials,
             "looks": inputs.looks,
+            **({} if hyp.forecast is None else {"looks_bound": inputs.looks_bound}),
             "readings": inputs.readings,
             "readings_bound": inputs.readings_bound,
         },
@@ -521,8 +527,8 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
 def _guards(hyp: Hypothesis) -> str:
     """What the cert gate guarding the hypothesis's objective is there for, in the words the
     planner is shown: a forecast's hold-out test, the level the family it declares divides
-    `max_p` by, and the smallest `max_p` that level leaves passable; or an absolute objective's
-    timing."""
+    `max_p` by, the smallest `max_p` that level leaves passable, and what `looks_bound` sums; or
+    an absolute objective's timing."""
     if hyp.forecast is None:
         return (
             "an absolute objective credits a drift held as if it were timed, and this gate tells "
@@ -541,7 +547,12 @@ def _guards(hyp: Hypothesis) -> str:
         f"worst widened p of a ladder of tests of its loss differentials, at max_p over the size "
         f"of the family the hypothesis declares — {shared} — at every look the lineage takes. "
         f"That p is never under {MIN_ATTAINABLE_P!r}, the smallest its bootstrap reads, so a "
-        f"max_p under {smallest!r} would fail every forecaster and is refused"
+        f"max_p under {smallest!r} would fail every forecaster and is refused. looks_bound is the "
+        "sum, over the looks already taken at that window, of the level each was judged at. The "
+        "chance that a lineage with no skill passed one of them is at most that. A read that left "
+        "no certificate is a look and adds nothing to the sum, since it certified nothing. This "
+        "plan's look adds max_p over the family's size. Nothing applies the sum: a lower max_p at "
+        "a later look is yours to set"
     )
 
 
