@@ -1345,6 +1345,28 @@ def test_the_payload_is_one_json_object(ws: Workspace, store: StateStore) -> Non
     assert payload["path"] == f"hypotheses/{HYP_ID}/hypothesis.yaml"
 
 
+def test_a_hypothesis_the_registry_holds_no_pin_for_is_read_from_its_committed_file(
+    ws: Workspace, store: StateStore
+) -> None:
+    """A clone whose `state.db` never travelled reads a hypothesis from the file committed
+    with the workspace, as it would read the pin."""
+    path = write_hypothesis(ws, DOCUMENT)
+
+    assert hyp.hypothesis_of(ws, store, HYP_ID) == parse_yaml(
+        Hypothesis, path.read_text(encoding="utf-8"), path.name
+    )
+
+
+def test_a_hypothesis_neither_registered_nor_committed_is_refused_with_the_command_to_add_it(
+    ws: Workspace, store: StateStore
+) -> None:
+    with pytest.raises(KansoError, match="neither registered nor present") as refused:
+        hyp.hypothesis_of(ws, store, HYP_ID)
+
+    assert refused.value.code == Exit.PRECONDITION
+    assert refused.value.remedy == f"run `kanso hyp add hypotheses/{HYP_ID}/hypothesis.yaml`"
+
+
 # -- retiring ------------------------------------------------------------------
 
 
