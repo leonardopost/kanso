@@ -59,11 +59,19 @@ passing noise at that level, what skill it could detect, and the table of the fo
 the hypothesis declares. Nothing in it judged: what judged is the certificate's gates. It holds
 one number per fold, horizon, naive member, ladder entry and family member, and none per origin,
 so nothing a forecaster could be fitted to leaves the certification window.
+
+`IssuedForecast` is one forecast of the sessions ahead as it was given and recorded
+(`kanso.forecast.live`): what answered, from which origin, its number at each horizon beside the
+naive's, whether it was certified then and every reason it was not, what was withheld from it and
+what it lacked, and what it was computed on. Its numbers sit under `certified` or under
+`unproven` and the other is `None`, so a reader who asks for a certified number of a forecaster
+that is not certified is handed none. It is never rewritten: a certificate since leaves the label
+a forecast was given under.
 """
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Final, Literal
 
 from pydantic import Field, StringConstraints, model_validator
@@ -598,4 +606,107 @@ class ForecastReport(KansoModel):
         rungs += [("block", block) for block in self.test.blocks]
         if [(entry.kind, entry.length) for entry in self.test.entries] != rungs:
             raise ValueError("test.entries: are not one per lag and then one per block, in order")
+        return self
+
+
+class IssuedHorizon(KansoModel):
+    """One horizon of a forecast given: the session it is of, the `h`-th after the origin on the
+    calendar as it stood when it was given, which is the session a card's horizon `h` counts, with
+    its scheduled open and close; the forecast; and the strongest naive of the card's reference
+    there with its own, `None` where it has none at that origin."""
+
+    h: int = Field(ge=1, le=MAX_HORIZON, strict=True)
+    session: date
+    opens_at: datetime
+    closes_at: datetime
+    value: Finite
+    naive: CatalogueId
+    naive_value: Finite | None = None
+
+
+class IssuedInput(KansoModel):
+    """How old one input was: `published_at`, when its newest point the forecaster could read
+    became public, `None` where it had none; `sessions`, how many sessions before the origin that
+    was; and `scored_on`, the most it was at any scored research origin, `None` where none had
+    read a point of it."""
+
+    name: NonEmpty
+    published_at: datetime | None = None
+    sessions: int | None = Field(default=None, ge=0)
+    scored_on: int | None = Field(default=None, ge=0)
+
+
+class IssuedSeal(KansoModel):
+    """The certification window withheld from the forecaster: the `sessions` in it that stood as
+    sessions without data, and the sessions `since` it, the origin included."""
+
+    start: date
+    end: date
+    sessions: int = Field(ge=1)
+    since: int = Field(ge=1)
+
+
+class IssuedCertificate(KansoModel):
+    """The newest certificate of the bytes when the forecast was given, and no number of it."""
+
+    verdict: Literal["pass", "fail"]
+    created_at: datetime
+    plan_version: int = Field(ge=1)
+    nautilus_version: NonEmpty
+
+
+class IssuedForecast(KansoModel):
+    """One forecast of the sessions ahead, as it was given (module docstring).
+
+    `strategy_sha` is the bytes, `hypothesis_sha` the file their card was run under, which states
+    the target, the functional, the horizons and the loss, and `snapshot_id` the card's, which
+    its seed is struck from. `issued_at` is when it was first given, and `decided_at` the
+    origin's decision instant. `why` holds every reason it is not certified and is empty exactly
+    when it is. `missing` and `cut_short` are the sessions after the research window the target
+    is not held on, or not to the close, the sealed ones left out. `panel_sha` addresses
+    everything the forecaster could be handed.
+    """
+
+    strategy_sha: Sha256
+    hypothesis_sha: Sha256
+    snapshot_id: NonEmpty
+    issued_at: datetime
+    origin: date
+    decided_at: datetime
+    certified: list[IssuedHorizon] | None = None
+    unproven: list[IssuedHorizon] | None = None
+    why: list[NonEmpty] = Field(default_factory=list)
+    certificate: IssuedCertificate | None = None
+    sealed: IssuedSeal | None = None
+    missing: list[date] = Field(default_factory=list)
+    cut_short: list[date] = Field(default_factory=list)
+    inputs: list[IssuedInput] = Field(default_factory=list)
+    panel_sha: Sha256
+    nautilus_version: NonEmpty
+    numpy: NonEmpty
+    python: NonEmpty
+    platform: NonEmpty
+
+    @property
+    def horizons(self) -> list[IssuedHorizon]:
+        """Its horizons, under whichever label they were given."""
+        return self.certified or self.unproven or []
+
+    @model_validator(mode="after")
+    def _labelled(self) -> IssuedForecast:
+        if (self.certified is None) == (self.unproven is None):
+            raise ValueError("certified, unproven: the numbers sit under one of them, not both")
+        steps = [each.h for each in self.horizons]
+        if not steps or any(b <= a for a, b in zip(steps, steps[1:], strict=False)):
+            raise ValueError(f"horizons: {steps} are not one or more, strictly increasing")
+        if self.unproven is not None:
+            if not self.why:
+                raise ValueError("why: a forecast under unproven says what keeps it there")
+            return self
+        if self.why:
+            raise ValueError(f"why: a certified forecast has no reason not to be: {self.why}")
+        if self.sealed is not None:
+            raise ValueError("sealed: nothing is withheld from a certified forecaster")
+        if self.certificate is None or self.certificate.verdict != "pass":
+            raise ValueError("certificate: a certified forecast names the pass it rests on")
         return self

@@ -67,10 +67,11 @@ each time it is asked for, so certificates written before kanso counted looks co
 the one a certificate records (`Certificate.holdout`) is what stood when it was written:
 certification counts under the write lock its row is written under (`kanso.certify.run`).
 
-**The forward window is read by nothing.** The days from a hypothesis's
-`windows.forward.start` on are read by no research or certification run, and this kanso runs
-no stage and no replay, so no command reads them. A `forward_read` event an earlier kanso's
-stage or replay recorded stays in the store, read by nothing.
+**No judge reads the forward window.** The days from a hypothesis's `windows.forward.start` on
+are read by no research or certification run, and this kanso runs no stage and no replay.
+`kanso forecast next` hands the sessions held there to a forecaster as history, and no look is
+counted for them. A `forward_read` event an earlier kanso's stage or replay recorded stays in the
+store, read by nothing.
 
 **A reading of the research window.** The search correction judges the search behind a subject
 at every stall's precheck and on every certificate, each time on the research window and on
