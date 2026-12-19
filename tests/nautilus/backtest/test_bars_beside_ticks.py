@@ -23,7 +23,7 @@ from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.criteria.run import midnight_ns
-from kanso.errors import ValidationError
+from kanso.errors import PreconditionError, ValidationError
 from kanso.nautilus.backtest import (
     Marks,
     _bar_sizes,
@@ -172,6 +172,26 @@ def test_the_bars_reach_the_sleeve_among_the_ticks_at_their_close(
         ("QuoteTick", QUOTES_AT[2]),
         ("Bar", BAR_CLOSES[1]),
     ]
+
+
+def test_a_chunk_that_holds_nothing_is_not_handed_on_and_a_window_of_none_is_refused(
+    request_for, tmp_path: Path
+) -> None:
+    """A chunk with no point in it, with no group or with an empty one, is skipped, so the
+    engine is never handed an empty one; once every chunk has been taken, a window whose chunks
+    held nothing is refused."""
+    request = request_for(hypothesis_=tick_bars())
+    instruments, chunks = window_chunks(request, held(tmp_path))
+    held_chunks = list(chunks)
+    venue = VenueModel.model_validate(dict(request.venue_model))
+
+    handed = list(
+        checked_chunks(request, instruments, [[], *held_chunks, [()]], Marks(request, venue, ()))
+    )
+
+    assert len(handed) == len(held_chunks) and all(handed)
+    with pytest.raises(PreconditionError, match="the catalog holds nothing"):
+        list(checked_chunks(request, instruments, [[], [()]], Marks(request, venue, ())))
 
 
 ON_BARS = b"""

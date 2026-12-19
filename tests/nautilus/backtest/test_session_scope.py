@@ -2,14 +2,14 @@
 
 The runner reads the scope series before the market types and loads a name's bars only on
 the sessions its point carries the flag above zero, with `always` names loaded whatever
-their points say. A node delivers every subscription, so the strategy base drops what the
-runner would not have loaded, and a run over the unfiltered points fills exactly as a run
-over the filtered ones.
+their points say. The strategy base drops a bar, a quote or a print the runner would not have
+loaded, so a run handed the unfiltered points fills exactly as a run over the filtered ones.
 """
 
 from __future__ import annotations
 
 import csv
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 
@@ -22,7 +22,17 @@ from kanso.data.loaders.csv_parquet import CsvParquetLoader
 from kanso.nautilus.backtest import execute, run, run_subprocess, window_data
 from kanso.schemas import Hypothesis
 
-from .conftest import INSTRUMENT, RESEARCH, SECOND_NS, bars, catalog, hypothesis, instrument
+from .conftest import (
+    INSTRUMENT,
+    RESEARCH,
+    SECOND_NS,
+    bars,
+    catalog,
+    hypothesis,
+    instrument,
+    quotes,
+    trades,
+)
 
 OTHER = "OTHER.XNAS"
 FLAGGED = (date(2024, 1, 4), date(2024, 1, 11))
@@ -61,9 +71,31 @@ class Strategy(KansoStrategy):
 '''
 
 
-def scoped(always: tuple[str, ...] = (INSTRUMENT,)) -> Hypothesis:
-    """Both names, the tape required, the first name always in scope unless said otherwise."""
-    base = hypothesis(universe=(INSTRUMENT, OTHER), data_requirements=("bar", "kanso_scope_tape"))
+TICK_TAKER = b'''
+from kanso.nautilus.strategy import KansoConfig, KansoStrategy
+
+
+class Strategy(KansoStrategy):
+    """Buys a share of the second name on every quote and every print of it it is handed."""
+
+    config_cls = KansoConfig
+
+    def on_quote_tick(self, tick) -> None:
+        if str(tick.instrument_id) == "OTHER.XNAS":
+            self.submit_entry(tick.instrument_id, "BUY", qty=1)
+
+    def on_trade_tick(self, tick) -> None:
+        if str(tick.instrument_id) == "OTHER.XNAS":
+            self.submit_entry(tick.instrument_id, "BUY", qty=1)
+'''
+
+
+def scoped(always: tuple[str, ...] = (INSTRUMENT,), ticks: tuple[str, ...] = ()) -> Hypothesis:
+    """Both names, their bars, any `ticks` and the tape required, the first name always in
+    scope unless said otherwise."""
+    base = hypothesis(
+        universe=(INSTRUMENT, OTHER), data_requirements=("bar", *ticks, "kanso_scope_tape")
+    )
     return Hypothesis.model_validate(
         {
             **base.model_dump(by_alias=True),
@@ -157,10 +189,8 @@ def test_a_card_and_an_in_process_run_fill_only_on_the_admitted_sessions(
     assert carded.run.fills == in_process.run.fills
 
 
-def test_the_base_drops_what_a_node_would_deliver_outside_the_scope(
-    request_for, taped: Taped
-) -> None:
-    """The parity half: handed every bar, as a node hands them, the strategy fills the same."""
+def test_the_base_drops_a_bar_outside_the_scope(request_for, taped: Taped) -> None:
+    """Handed every bar, the runner's filter skipped, the strategy fills the same."""
     held, _ = taped
     request = request_for(source=OTHER_TAKER, hypothesis_=scoped())
     unscoped = request_for(
@@ -180,6 +210,24 @@ def test_the_base_drops_what_a_node_would_deliver_outside_the_scope(
 
     assert not result.crashed, result.traceback_tail
     assert [(fill.side, fill.qty) for fill in result.run.fills] == [("BUY", 1.0), ("BUY", 1.0)]
+    assert [day_of(int(fill.ts_ns)) for fill in result.run.fills] == list(FLAGGED)
+
+
+@pytest.mark.parametrize(
+    ("market", "ticks"), [("quote", quotes), ("trade", trades)], ids=["quotes", "prints"]
+)
+def test_the_base_drops_a_quote_or_a_print_outside_the_scope(
+    request_for, taped: Taped, market: str, ticks: Callable[..., list[object]]
+) -> None:
+    """Handed a quote or a print of the second name on every session, the strategy is handed
+    those of the sessions its flag admits and no other."""
+    held, _ = taped
+    request = request_for(source=TICK_TAKER, hypothesis_=scoped(ticks=(market,)))
+    instruments, groups = window_data(request, held)
+
+    result = execute(request, instruments, (*groups, tuple(ticks(RESEARCH, "OTHER"))))
+
+    assert not result.crashed, result.traceback_tail
     assert [day_of(int(fill.ts_ns)) for fill in result.run.fills] == list(FLAGGED)
 
 
