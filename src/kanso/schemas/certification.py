@@ -2,8 +2,8 @@
 
 The plan is what an agent decided would count as proof for one hypothesis: which gates,
 at which stage, with which values, and which gates it deliberately left out. The framework
-holds only the structural invariants — a plan reaches all three stages and names no gate
-twice — because which gates and which thresholds is the planner's decision. Whether each
+holds only the structural invariants — a plan holds at least one cert gate and names no
+gate twice — because which gates and which thresholds is the planner's decision. Whether each
 id exists in the toolbox and each value sits inside its range is checked where the toolbox
 lives.
 
@@ -32,7 +32,6 @@ from kanso.schemas.base import (
     Sha256,
     Versioned,
 )
-from kanso.schemas.duration import parse_duration
 from kanso.schemas.hypothesis import ConstructRef
 from kanso.schemas.run import PeriodStops
 from kanso.schemas.venue import VenueModel
@@ -40,7 +39,9 @@ from kanso.schemas.venue import VenueModel
 PlanStage = Literal["cert", "paper", "live"]
 GateStage = Literal["card", "cert", "paper", "live"]
 Verdict = Literal["pass", "fail"]
-PLAN_STAGES: tuple[PlanStage, ...] = ("cert", "paper", "live")
+PLAN_STAGES: tuple[PlanStage, ...] = ("cert",)
+"""The stages a plan written by this version holds gates at: certification alone. A
+plan pinned before may also hold paper and live gates, which `PlanStage` still reads."""
 
 
 class Span(KansoModel):
@@ -83,12 +84,11 @@ class PlanInputs(KansoModel):
     that subject's next certificate is look `looks + 1`; 0 on a plan made before kanso
     counted them."""
     forward_looks: int = Field(default=0, ge=0)
-    """How many looks the hypothesis's lineage had already taken at its forward window, the
-    days from its registered `windows.forward.start` on, when the plan was made: each composed
-    version of a lineage member a paper or live stage ran over any of those days, once however
-    many windows and passes it had, and each replay that read any of them, save a parity of a
-    version over days a stage showed it (`kanso.certify.looks.forward_looks`); 0 on a plan made
-    before kanso counted them. It judges nothing, and no check of a pinned plan reads it."""
+    """How many looks an earlier kanso counted the hypothesis's lineage as having taken at its
+    forward window — its stages' and its replays' — when the plan was made. 0 on every plan
+    made since plans held cert gates alone, and this kanso counts none: no command reads the
+    forward window. Kept so a plan pinned before reads as it was; it judges nothing, and no
+    check of a pinned plan reads it."""
     readings: int = Field(default=0, ge=0)
     """How many readings the search correction had already made of the hypothesis's search
     when the plan was made — one per count of draws it judged at a stall's precheck or on a
@@ -137,37 +137,13 @@ class CertificationPlan(Versioned):
         """The gates of one stage, in plan order."""
         return [g for g in self.gates if g.stage == stage]
 
-    def paper_window_s(self, horizon: str) -> float | None:
-        """How long this plan requires a version's paper window to be, in seconds.
-
-        The longer of a paper gate's own minimum and its multiple of the hypothesis's
-        horizon, over the paper gates that state one — that is the earliest a paper gate
-        can judge a version, and so the window the plan asks its evidence to be measured
-        over. `None` when no paper gate states either, which is a plan holding the paper
-        stage to no window at all.
-        """
-        floors: list[float] = []
-        for gate in self.stage_gates("paper"):
-            floor = 0.0
-            duration = gate.params.get("min_duration")
-            if isinstance(duration, str):
-                floor = max(floor, parse_duration(duration, "min_duration").total_seconds())
-            multiple = gate.params.get("horizon_mult")
-            if isinstance(multiple, int | float) and not isinstance(multiple, bool):
-                horizon_s = parse_duration(horizon, "horizon").total_seconds()
-                floor = max(floor, float(multiple) * horizon_s)
-            if floor > 0:
-                floors.append(floor)
-        return max(floors) if floors else None
-
     @model_validator(mode="after")
     def _invariants(self) -> CertificationPlan:
         ids = [g.id for g in self.gates]
         if len(set(ids)) != len(ids):
             raise ValueError("gates: names a gate twice")
-        for stage in PLAN_STAGES:
-            if not any(g.stage == stage for g in self.gates):
-                raise ValueError(f"gates: no {stage} gate, and a plan must reach every stage")
+        if not any(g.stage in PLAN_STAGES for g in self.gates):
+            raise ValueError("gates: no cert gate, and a plan holds at least one")
         clash = sorted(set(ids) & {e.id for e in self.excluded})
         if clash:
             raise ValueError(f"excluded: {', '.join(clash)} is both included and excluded")
@@ -254,11 +230,10 @@ class NetPerTrade(KansoModel):
     error. `sessions_with_trades` counts the sessions a closed trade fell on, by the day it
     closed, and `trades` the closed trades. The error and `net_t` are `None` when fewer than
     two sessions closed a trade, where the influences cannot vary, and `net_t` is `None` too
-    when the error is zero. Every number is finite, and so is the value over the error,
-    since a book orders its members by `net_t`.
+    when the error is zero. Every number is finite, and so is the value over the error.
 
-    It is what a book ranks a member by (`kanso.nautilus.book`): read off the certificate,
-    never computed again by running the certification window.
+    It is read off the certificate, never computed again by running the certification
+    window.
     """
 
     net_per_trade_bp: float = Field(allow_inf_nan=False)

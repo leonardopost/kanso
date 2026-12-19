@@ -245,15 +245,11 @@ def test_a_mixin_s_session_shadows_the_base_s_only_listed_before_it() -> None:
         stored(after).on_start()
 
 
-SESSION_MODULE = "kanso.nautilus.session"
-"""The node's session module, which a dotted path names as an attribute and is no sleeve's."""
-
-
 def names_session(node: ast.AST) -> bool:
     """Whether the node names `session` as an attribute, on any receiver and in any context,
     or by the string `getattr`, `setattr`, `attrgetter` and a `__dict__` lookup name it by."""
     if isinstance(node, ast.Attribute):
-        return node.attr == "session" and ast.unparse(node) != SESSION_MODULE
+        return node.attr == "session"
     if isinstance(node, ast.Call):
         return any(isinstance(arg, ast.Constant) and arg.value == "session" for arg in node.args)
     if isinstance(node, ast.Subscript):
@@ -283,7 +279,7 @@ def lines_naming_session(source: str) -> list[int]:
     ],
 )
 def test_the_guard_finds_a_sleeve_s_session_by_any_name_the_harness_holds_it_by(line: str) -> None:
-    """The shared book holds its sleeves as `member`, the runner as `strategy` and `sleeve`,
+    """A harness may hold a sleeve as `member`, the runner holds it as `strategy` and `sleeve`,
     and a read by any of those names, or by a string, is the read the guard below forbids."""
     assert lines_naming_session(
         f"def _read(self, member, pending, strategy, run, sleeve):\n    {line}\n"
@@ -293,8 +289,6 @@ def test_the_guard_finds_a_sleeve_s_session_by_any_name_the_harness_holds_it_by(
 @pytest.mark.parametrize(
     "line",
     [
-        "from kanso.nautilus.session import SHUTDOWN_TOPIC",
-        "kanso.nautilus.session.SHUTDOWN_TOPIC",
         "session_of(ts_ns).segment",
         "self.sessions",
         "{'session': 1}",
@@ -307,7 +301,7 @@ def test_the_guard_passes_what_names_no_sleeve_s_session(line: str) -> None:
 def test_the_harness_reads_the_clock_and_never_a_sleeve_s_session() -> None:
     """Stored bytes run without a scan may bind `session` ahead of the base's and replace it
     with a value of their own, so what the harness itself reads off New York time —
-    `KansoStrategy`, the shared book, the runner, the costs — it reads off the clock at the
+    `KansoStrategy`, the runner, the costs — it reads off the clock at the
     instant, never off a sleeve. No module under `kanso.nautilus`, its subpackages included,
     names `session` as an attribute, by whatever name it holds the receiver, or as a string
     an attribute is reached by."""
@@ -319,7 +313,7 @@ def test_the_harness_reads_the_clock_and_never_a_sleeve_s_session() -> None:
         for line in lines_naming_session(path.read_text(encoding="utf-8"))
     ]
     assert any(path.parent != package for path in modules)
-    assert {"book.py", "backtest.py", "node.py", "strategy.py"} <= {path.name for path in modules}
+    assert {"backtest.py", "strategy.py"} <= {path.name for path in modules}
     assert not found
 
 

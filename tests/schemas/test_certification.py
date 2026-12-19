@@ -34,8 +34,7 @@ PLAN: dict[str, Any] = {
             "params": {"min_fraction": 0.5},
             "rationale": "r",
         },
-        {"id": "paper_forward", "stage": "paper", "params": {}, "rationale": "r"},
-        {"id": "live_drift", "stage": "live", "params": {}, "rationale": "r"},
+        {"id": "bootstrap", "stage": "cert", "params": {"n": 400}, "rationale": "r"},
     ],
     "excluded": [{"id": "capacity_vs_adv", "reason": "no volume"}],
 }
@@ -61,18 +60,25 @@ CERT: dict[str, Any] = {
 }
 
 
-def test_a_plan_reaches_every_stage() -> None:
+def test_a_plan_holds_cert_gates() -> None:
     plan = CertificationPlan.model_validate(PLAN)
-    assert [g.id for g in plan.stage_gates("cert")] == ["embargoed_window"]
+    assert [g.id for g in plan.stage_gates("cert")] == ["embargoed_window", "bootstrap"]
     assert plan.inputs.construct.id == "sleeve"
 
 
-@pytest.mark.parametrize("stage", ["cert", "paper", "live"])
-def test_a_plan_missing_a_stage_is_refused(stage: str) -> None:
-    gates = [g for g in PLAN["gates"] if g["stage"] != stage]
+def test_a_plan_pinned_with_paper_and_live_gates_still_reads() -> None:
+    """A plan pinned before plans held cert gates alone carries its paper and live gates, and
+    reads as written; a plan with no cert gate does not."""
+    staged = [
+        {"id": "paper_forward", "stage": "paper", "params": {}, "rationale": "r"},
+        {"id": "live_drift", "stage": "live", "params": {}, "rationale": "r"},
+    ]
+    plan = CertificationPlan.model_validate({**PLAN, "gates": [*PLAN["gates"], *staged]})
+    assert [g.id for g in plan.stage_gates("paper")] == ["paper_forward"]
+    assert [g.id for g in plan.stage_gates("live")] == ["live_drift"]
     with pytest.raises(ValidationError) as caught:
-        CertificationPlan.model_validate({**PLAN, "gates": gates})
-    assert f"no {stage} gate" in caught.value.message
+        CertificationPlan.model_validate({**PLAN, "gates": staged})
+    assert "no cert gate" in caught.value.message
 
 
 def test_a_plan_names_each_gate_once() -> None:
@@ -82,9 +88,7 @@ def test_a_plan_names_each_gate_once() -> None:
 
 def test_a_gate_is_included_or_excluded_but_not_both() -> None:
     with pytest.raises(ValidationError, match="both included and excluded"):
-        CertificationPlan.model_validate(
-            {**PLAN, "excluded": [{"id": "live_drift", "reason": "x"}]}
-        )
+        CertificationPlan.model_validate({**PLAN, "excluded": [{"id": "bootstrap", "reason": "x"}]})
 
 
 def test_a_rationale_is_bounded() -> None:

@@ -6,8 +6,7 @@ plan instead of an error, and the answer is written to `envelope.yaml`.
 
 The plan is derived, not measured:
 
-    live_colocated   the `live` stage of `portfolio.yaml` carries at least one strategy
-    reserved         2 cores and 8 GB when colocated, else 1 core and 4 GB
+    reserved         1 core and 4 GB
     cores_per_lane   2
     lane_cores       cores_per_lane + cards_per_turn - 1
     mem_per_lane_gb  `[env] mem_per_lane_gb` when declared, else
@@ -53,8 +52,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import yaml
-
 from kanso.env import host
 from kanso.env.wheel import wheel_ok
 from kanso.errors import ValidationError
@@ -82,14 +79,13 @@ declares the field `gt=0`, so the workspace is refused before any plan is derive
 dividing the machine's memory by nothing.
 """
 BASELINE_HEADROOM = 1.5
-RESERVED_COLOCATED = (2, 8.0)
-RESERVED_ALONE = (1, 4.0)
+RESERVED = (1, 4.0)
+"""The cores and memory held back for whatever else runs on the machine."""
 
 
 def plan_for(
     detected: Detected,
     *,
-    live_colocated: bool = False,
     reserved_cores: int | None = None,
     reserved_mem_gb: float | None = None,
     cores_per_lane: int | None = None,
@@ -116,7 +112,7 @@ def plan_for(
     `cores_per_lane` is what a lane running one card at a time costs, and a lane is charged
     one core more for every card its turn runs beside the first (`Plan.lane_cores`).
     """
-    default_cores, default_mem = RESERVED_COLOCATED if live_colocated else RESERVED_ALONE
+    default_cores, default_mem = RESERVED
     cores = max(0, default_cores if reserved_cores is None else reserved_cores)
     memory = max(0.0, default_mem if reserved_mem_gb is None else reserved_mem_gb)
     per_lane_cores = max(1, CORES_PER_LANE if cores_per_lane is None else cores_per_lane)
@@ -131,7 +127,7 @@ def plan_for(
     by_cores = (detected.cores_total - cores) // (per_lane_cores + per_turn - 1)
     by_memory = math.floor((detected.mem_gb - memory) / per_lane_mem)
     return Plan(
-        live_colocated=live_colocated,
+        live_colocated=False,
         reserved_cores=cores,
         reserved_mem_gb=memory,
         cores_per_lane=per_lane_cores,
@@ -153,9 +149,9 @@ def detect(ws: Workspace | None = None) -> Envelope:
     """Detect the host and derive the lane plan. Never raises.
 
     Without a workspace the plan uses its defaults and free space is measured at the
-    current directory; with one it reads the `[env]` overrides from the configuration,
-    the `live` stage from `portfolio.yaml` and the recorded baseline peaks from
-    `state.db`.
+    current directory; with one it reads the `[env]` overrides from the configuration and
+    the recorded baseline peaks from `state.db`. `live_colocated` is always false: this
+    kanso runs no stage beside research, and the field stays so an envelope reads as before.
     """
     facts = host.facts()
     compatible, _detail = wheel_ok()
@@ -179,7 +175,6 @@ def detect(ws: Workspace | None = None) -> Envelope:
         detected=detected,
         plan=plan_for(
             detected,
-            live_colocated=live_colocated(_path(ws, "portfolio.yaml")),
             reserved_cores=reserved_cores,
             reserved_mem_gb=reserved_mem_gb,
             cores_per_lane=cores_per_lane,
@@ -219,27 +214,6 @@ def read(ws: Workspace) -> Envelope | None:
         return load_yaml(Envelope, path)
     except ValidationError as exc:
         raise ValidationError(exc.message, exc.remedy or REMEDY) from None
-
-
-def live_colocated(portfolio: Path | None) -> bool:
-    """Does the `live` stage of `portfolio.yaml` carry at least one strategy?
-
-    A workspace without the file, or with one that says otherwise, is not colocated:
-    the plan then reserves the smaller share for whatever else runs on the machine.
-    """
-    if portfolio is None:
-        return False
-    text = host.read_file(portfolio)
-    if text is None:
-        return False
-    try:
-        document = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return False
-    stages = document.get("stages") if isinstance(document, dict) else None
-    live = stages.get("live") if isinstance(stages, dict) else None
-    strategies = live.get("strategies") if isinstance(live, dict) else None
-    return isinstance(strategies, list) and len(strategies) > 0
 
 
 def max_baseline_peak_mem_gb(db: Path | None) -> float | None:

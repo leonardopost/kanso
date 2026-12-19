@@ -28,7 +28,6 @@ from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.certify import certificate, run
 from kanso.certify.run import certify, show
-from kanso.classify.construct import SLEEVE, module_name
 from kanso.config import CertifyConfig
 from kanso.criteria import library
 from kanso.criteria.digest import session_edge
@@ -129,24 +128,6 @@ SEARCHED: dict[str, Any] = {
 }
 """The gate a plan for the demo's Sharpe carries once the search has two trials."""
 
-TAIL_GATES: list[dict[str, Any]] = [
-    {
-        "id": "paper_forward",
-        "stage": "paper",
-        "params": {"min_duration": "30d", "horizon_mult": 10.0},
-        "rationale": "forward evidence",
-    },
-    {
-        "id": "forward_holdout",
-        "stage": "paper",
-        "params": {"resolve": 1.0, "min_fraction": 0.0},
-        "rationale": "the forward window, once it resolves the certified value",
-    },
-    {"id": "live_drift", "stage": "live", "params": {}, "rationale": "the expectation holds"},
-]
-"""A plan reaches every stage and carries the required paper gate, so every plan here ends
-with these three."""
-
 
 # --- building a workspace that has something to certify -----------------------
 
@@ -166,7 +147,7 @@ def write_plan(ws: Workspace, hyp_id: str = HYP_ID, *, gates: Any = None) -> Cer
                 "data_availability": {"types": ["bar"], "spans": {}},
                 "n_trials": 1,
             },
-            "gates": [*(CERT_GATES if gates is None else gates), *TAIL_GATES],
+            "gates": list(CERT_GATES if gates is None else gates),
             "excluded": [],
         }
     )
@@ -448,7 +429,7 @@ def test_a_certificate_states_its_power_from_the_research_window_it_ran_again(
 def test_a_certificate_records_its_window_s_net_per_trade_from_the_run_it_judged(
     ws: Workspace, store: StateStore
 ) -> None:
-    """The net per trade a book ranks a member by is the certification run's own, struck
+    """The net per trade a certificate records is the certification run's own, struck
     once and read back from the file: the run the gates judged, made again here only to
     show the arithmetic is the session-clustered edge of that very run."""
     classify(ws, store, DOCUMENT, REVERTING)
@@ -1427,8 +1408,8 @@ def test_an_attached_construct_s_certification_runs_its_host_as_the_version_it_i
     ws: Workspace, store: StateStore
 ) -> None:
     """The sleeve under a construct's certification is the host version's certified bytes, so a
-    `Config` there giving `bar_resolution` a default is refused naming the module the host's
-    implementation holds them in, with the host's version remedy."""
+    `Config` there giving `bar_resolution` a default is refused naming the copy of them the
+    host's certificate keeps, with the host's version remedy."""
     compose_host(ws, store, DECLARING_HOST)
     classify(ws, store, FILTER, ALLOWING)
     a_card(ws, store, ALLOWING, hyp_id=str(FILTER["id"]), document=FILTER)
@@ -1438,9 +1419,9 @@ def test_an_attached_construct_s_certification_runs_its_host_as_the_version_it_i
     with pytest.raises(ValidationError) as refused:
         backtest._sleeve(request)
 
-    module = module_name(SLEEVE, HOST, DECLARING_HOST)
-    assert (request.version_source, request.version_hyp) == (f"{module}.py", HOST)
-    assert refused.value.message == f"{module}.py: {REFUSED}"
+    copy = f"certificates/{HOST}/{sha256(DECLARING_HOST).hexdigest()[:7]}.py"
+    assert (request.version_source, request.version_hyp) == (copy, HOST)
+    assert refused.value.message == f"{copy}: {REFUSED}"
     assert refused.value.remedy == version_remedy(HOST)
 
 
@@ -1792,9 +1773,9 @@ def test_both_windows_are_measured_against_their_own_hold_and_a_perturbation_mov
     monkeypatch.setattr(run.backtest, "benchmark", counted)
     made = certify(ws, store, HYP_ID)
 
-    assert derived == [(date(2024, 1, 1), date(2024, 1, 31)), CERTIFICATION, CERTIFICATION], (
+    assert derived == [(date(2024, 1, 1), date(2024, 1, 31)), CERTIFICATION], (
         "one hold per window for the certificate, the research window's first, whatever "
-        "param_plateau moved, and one for the expectation of the version the pass composed"
+        "param_plateau moved; composing the pass runs nothing"
     )
     subject = run._subject(ws, store, HYP_ID, None)
     measured = run._measure(subject)

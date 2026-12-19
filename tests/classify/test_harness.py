@@ -47,7 +47,9 @@ def test_an_attached_construct_runs_a_modifier_on_its_host(construct_id: str) ->
     assert (harness.attached, harness.relative) == (True, True)
     assert harness.consults == ATTACHED[construct_id]
     assert harness.host == HostRef("demo_sleeve", 1, strategy().versions[0].sleeve, ())
-    assert harness.host is not None and harness.host.impl == "strategies/demo_sleeve/impl/1"
+    sha7 = strategy().versions[0].sleeve.strategy_sha[:7]
+    assert harness.host is not None
+    assert harness.host.sleeve_file == f"certificates/demo_sleeve/{sha7}.py"
 
 
 def test_each_decision_field_names_the_hook_that_consults_it() -> None:

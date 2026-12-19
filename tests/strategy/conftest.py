@@ -27,7 +27,6 @@ from kanso.criteria import criteria_version
 from kanso.env.envelope import engine_version
 from kanso.hyp import HYPOTHESIS_FILE, Registration
 from kanso.hyp import show as registration_of
-from kanso.portfolio import files as portfolio_files
 from kanso.schemas import (
     Certificate,
     CertificationPlan,
@@ -117,11 +116,6 @@ class Modifier(KansoModifier):
         return Decision(allow=True)
 '''
 
-BLOCKING = ALLOWING.replace(b"Decision(allow=True)", b"Decision(allow=False)").replace(
-    b"Allows every entry, so the host runs exactly as it would alone.",
-    b"Refuses every entry, so the host never trades.",
-)
-
 CERT_GATES: list[dict[str, Any]] = [
     {
         "id": "embargoed_window",
@@ -156,31 +150,6 @@ CERT_GATES: list[dict[str, Any]] = [
 ]
 """The five cert gates every plan must carry, since all five are structural invariants, and
 the one every plan for the demo's Sharpe carries beside them."""
-
-BOOTSTRAP_GATE: dict[str, Any] = {
-    "id": "bootstrap",
-    "stage": "cert",
-    "params": {"n": 400},
-    "rationale": "how deep the drawdown could have been in another order",
-}
-
-TAIL_GATES: list[dict[str, Any]] = [
-    {
-        "id": "paper_forward",
-        "stage": "paper",
-        "params": {"min_duration": "30d", "horizon_mult": 10.0},
-        "rationale": "forward evidence",
-    },
-    {
-        "id": "forward_holdout",
-        "stage": "paper",
-        "params": {"resolve": 1.0, "min_fraction": 0.0},
-        "rationale": "the forward window, once it resolves the certified value",
-    },
-    {"id": "live_drift", "stage": "live", "params": {}, "rationale": "the expectation holds"},
-]
-"""A plan reaches every stage and carries the required paper gate, so every plan here ends
-with these three."""
 
 FILTER_CONSTRUCT: dict[str, Any] = {
     "id": "filter",
@@ -217,7 +186,7 @@ def write_plan(
                 "data_availability": {"types": ["bar"], "spans": {}},
                 "n_trials": 1,
             },
-            "gates": [*(CERT_GATES if gates is None else gates), *TAIL_GATES],
+            "gates": list(CERT_GATES if gates is None else gates),
             "excluded": [],
         }
     )
@@ -327,16 +296,8 @@ def sleeve(ws: Workspace, store: StateStore) -> Certificate:
     return certified_sleeve(ws, store)
 
 
-PAPER_SHARE = 40_000.0
-"""What the template's paper stage funds a first strategy with: 40% of its 100,000."""
-
-
-def whole_paper_stage(ws: Workspace) -> None:
-    """Let one strategy hold the paper stage's whole 100,000, so a version is struck at the
-    capital its certificate measured at and the certificate's band can be reused."""
-    held = portfolio_files.read(ws)
-    limits = held.limits.model_copy(update={"per_strategy_max_pct": 100.0})
-    portfolio_files.write(ws, held.model_copy(update={"limits": limits}))
+BOOK = 100_000.0
+"""The demo sleeve's book, which a version of it is struck at and its certificate measured at."""
 
 
 def pinned(ws: Workspace, store: StateStore, hyp_id: str = HYP_ID) -> Hypothesis:
@@ -372,13 +333,6 @@ def draft_version(
                 "plan_version": 1,
                 "snapshot_id": "s",
                 "venue_model": resolve_venue_model("XNAS", max_leverage=1.0),
-            },
-            "expectation": {
-                "objective_id": "wf_sharpe_net",
-                "value": 1.0,
-                "ci90": [0.5, 1.5],
-                "mdd_p95": 0.1,
-                "window": {"start": "2024-01-01", "end": "2024-01-31"},
             },
             "state": "composed",
             "created_at": NOW,

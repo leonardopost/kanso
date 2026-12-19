@@ -1,19 +1,16 @@
 """Two sleeves on one account in one name: each reads, classifies and exits its own position.
 
 Under one NETTING account the portfolio's net position in a name is every strategy's added
-up, so a sleeve that read it would exit its stage-mate's shares with its own — two copies
-of one reverting sleeve on one paper stage each ended the window short 500 that way, where
-alone each ends flat. The harness reads the position the cache keeps for the sleeve's own
-strategy id instead (`kanso.nautilus.facts` checks the engine keeps one per instrument and
-strategy). Both sleeves run in one real engine here, as versions on one stage do.
+up, so a sleeve that read it would exit another strategy's shares with its own. The harness
+reads the position the cache keeps for the sleeve's own strategy id instead
+(`kanso.nautilus.facts` checks the engine keeps one per instrument and strategy). Both sleeves
+run in one real engine here.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 
-import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from nautilus_trader.backtest.engine import BacktestEngine
@@ -25,7 +22,6 @@ from nautilus_trader.model.objects import Money, Quantity
 
 from kanso.nautilus import actions
 from kanso.nautilus.hooks import HookContext
-from kanso.nautilus.node import _flatten
 from kanso.nautilus.strategy import EXIT_ORDER, KansoStrategy
 
 from .conftest import DEEP, DEMO, HEDGE, VENUE, equity, flat
@@ -53,8 +49,6 @@ class Twin(KansoStrategy):
     before the exit."""
 
     plan: Plan
-    flatten_at: int | None = None
-    flatten_with: Sequence[KansoStrategy] = ()
 
     def on_start(self) -> None:
         self.bars = 0
@@ -82,8 +76,6 @@ class Twin(KansoStrategy):
             self.submit_entry(DEMO, plan.side, qty=plan.qty)
         if self.bars == plan.rest:
             self.submit_exit(DEMO, price=20.0 if plan.side == "BUY" else 1.0)
-        if self.bars == self.flatten_at:
-            _flatten(self.flatten_with)
         if self.bars == plan.leave:
             self.held_before_exit = self.held(DEMO)
             closing = OrderSide.SELL if self.held_before_exit > 0 else OrderSide.BUY
@@ -112,13 +104,9 @@ def run_two(
     *,
     sizing: bool = False,
     latency_ms: float = 0.0,
-    flatten: tuple[int, tuple[int, int]] | None = None,
 ) -> Ran:
     """Both sleeves on one NETTING venue — kanso's, corporate-action module and all —
-    trading DEMO over a flat, deep tape, in one engine, under `latency_ms` when it is stated.
-
-    With `flatten` = (bar, order), the second sleeve hands both to the node's flatten at that
-    bar, in that order of the two (0 the first, 1 the second), after its own plan's step."""
+    trading DEMO over a flat, deep tape, in one engine, under `latency_ms` when it is stated."""
     costs = {**FREE["costs"], "latency_ms": latency_ms} if latency_ms else FREE["costs"]
     latency = LatencyModel(base_latency_nanos=int(latency_ms * 1_000_000)) if latency_ms else None
     engine = BacktestEngine(config=BacktestEngineConfig(logging=LoggingConfig(bypass_logging=True)))
@@ -146,9 +134,6 @@ def run_two(
             twin.plan = plan
             engine.add_strategy(twin)
             twins.append(twin)
-        if flatten is not None:
-            twins[1].flatten_at = flatten[0]
-            twins[1].flatten_with = [twins[i] for i in flatten[1]]
         engine.run()
         open_at_end = {
             str(position.id): float(position.signed_qty)
@@ -179,7 +164,7 @@ plans = st.builds(
 
 @settings(max_examples=25, deadline=None)
 @given(first=plans, second=plans)
-def test_each_sleeve_exits_its_own_position_and_nothing_of_its_stage_mate_s(
+def test_each_sleeve_exits_its_own_position_and_nothing_of_the_other_s(
     first: Plan, second: Plan
 ) -> None:
     """Whatever the sides, sizes and order of the two trades, each sleeve reads its own
@@ -293,28 +278,4 @@ def test_an_owed_exit_is_paid_against_this_sleeve_s_position_beside_a_larger_opp
         ("SELL", 100.0, 20.0),
         ("SELL", 100.0, None),
     ]
-    assert ran.open_at_end == {}
-
-
-@pytest.mark.parametrize("order", [(0, 1), (1, 0)], ids=["first-first", "second-first"])
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [
-        (Plan("BUY", 10, enter=2, leave=99), Plan("BUY", 500, enter=3, leave=99)),
-        (Plan("SELL", 5, enter=2, leave=99), Plan("BUY", 100, enter=3, leave=99)),
-        (Plan("BUY", 500, enter=2, leave=99), Plan("BUY", 10, enter=3, leave=99)),
-    ],
-    ids=["mate-smaller", "mate-opposite", "mate-larger"],
-)
-@pytest.mark.parametrize("latency_ms", [0.0, 20.0])
-def test_the_node_s_flatten_closes_every_sleeve_s_position_whatever_order_it_is_handed(
-    first: Plan, second: Plan, order: tuple[int, int], latency_ms: float
-) -> None:
-    """The flatten's close is reduce-only, and the venue holds one to the first open
-    position in the name by id, whoever's (`kanso.nautilus.facts`): a flatten that closed
-    in the order the strategies came — the second first — sold only the first's 10 of the
-    second's 500, and only 5 of its 100 beside a first short 5. Closed in the cache's order,
-    both end flat whichever comes first."""
-    ran = run_two(first, second, latency_ms=latency_ms, flatten=(10, order))
-
     assert ran.open_at_end == {}

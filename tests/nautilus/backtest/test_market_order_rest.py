@@ -3,8 +3,8 @@ name takes it off.
 
 On the top-of-book venue a market order is answered where it lands, so kanso never sends its
 cancel (`kanso.nautilus.strategy._never_rests`). On a level-two book one deeper than the book
-fills what the book shows and stays open, partly filled, for the rest. Measured on 2026-10-10
-on both paths, at 0 and 20 ms, on the level-two session the backtest fixtures build: a market
+fills what the book shows and stays open, partly filled, for the rest. Measured on 2026-10-10,
+at 0 and 20 ms, on the level-two session the backtest fixtures build: a market
 buy of 100 against an offer of 50 fills 51 at 0 ms and 52 at 20 ms, and nothing more; a
 cancel of the order itself, alone or in a list, leaves it open, as the venue's own rejection
 of such a cancel did before kanso stopped sending it; the cancel of its name cancels it.
@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 
 from kanso.nautilus.backtest import execute
-from kanso.nautilus.session import run_node
 from tests.nautilus.backtest.conftest import instrument, tick_groups, tick_hypothesis
 
 DEEPER = '''
@@ -81,18 +80,12 @@ def test_a_market_order_s_rest_on_a_level_two_book_is_cancelled_only_with_its_na
     groups = tuple(tick_groups())
 
     engine = execute(request, [instrument()], groups)
-    node = run_node(request, [instrument()], groups)
 
     assert not engine.crashed, engine.traceback_tail
-    research, staged = (json.loads(line) for line in record.read_text().splitlines())
+    (research,) = (json.loads(line) for line in record.read_text().splitlines())
     filled = 51.0 if latency_ms == 0 else 52.0
     stopped = "PARTIALLY_FILLED" if how != "cancel_all_orders" else "CANCELED"
-    assert (
-        research
-        == staged
-        == [
-            ["cancelled", "PARTIALLY_FILLED", filled],
-            ["stopped", stopped, filled],
-        ]
-    )
-    assert engine.intents == node.intents
+    assert research == [
+        ["cancelled", "PARTIALLY_FILLED", filled],
+        ["stopped", stopped, filled],
+    ]

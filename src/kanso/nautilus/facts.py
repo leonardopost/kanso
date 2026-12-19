@@ -24,7 +24,7 @@ The engine defines **no** `config_cls` class attribute on `Strategy` or
 `Actor`. Nothing in the engine pairs a component class with its config class as
 an attribute; the pairing is the constructor's runtime type check, plus the
 dotted paths an `ImportableStrategyConfig` or `ImportableActorConfig` carries
-when a node builds components from configuration. Where kanso exposes
+when an engine builds components from configuration. Where kanso exposes
 `config_cls` it is kanso's own attribute, honoured by kanso's own loader, and
 the engine neither reads nor validates it.
 
@@ -264,37 +264,6 @@ to `request_bars` is invisible to the handler a strategy trades from in every
 state; points a strategy must trade from have to arrive through the ordinary
 stream.
 
-Live and sandbox nodes
-----------------------
-`TradingNode(config=TradingNodeConfig)` is the live code path.
-`TradingNodeConfig` shares the kernel fields with `BacktestEngineConfig` and
-adds `data_clients: dict[str, Any]` and `exec_clients: dict[str, Any]`, keyed by
-client name. `add_data_client_factory(name, factory)` and
-`add_exec_client_factory(name, factory)` register the factories; the builder
-resolves a config key `"name"` or `"name-suffix"` to the factory registered
-under the part before the first hyphen, and logs an error and skips the client
-when none is registered.
-
-A custom live data client is feasible with three pieces and no engine changes:
-a subclass of `LiveMarketDataClient` (constructed with `loop`, `client_id`,
-`venue`, `msgbus`, `cache`, `clock`, `instrument_provider`, `config`), a config
-subclassing `LiveDataClientConfig`, and a factory subclassing
-`LiveDataClientFactory` whose `create(loop, name, config, msgbus, cache, clock)`
-returns the client. The client overrides the `_subscribe_*` and `_request_*`
-coroutines it supports; the base class tracks subscriptions and publishes to the
-message bus.
-
-kanso assembles its own `SimulatedExchange` and `BacktestExecClient` pair for a
-node rather than taking the engine's convenience client. The engine fact that
-assembly rests on is that `LiveExecutionEngine.process` overrides
-`ExecutionEngine.process` in order to queue the event: on an L1 book an order
-larger than the top level is filled there and then, *if it is still open*,
-slipped one increment and filled again, both in the call that matched it. A
-backtest's engine has applied the first fill by the time "still open" is read
-and a live engine has not, so the remainder is never filled, never cancelled and
-never reported — which is why kanso's own venue sends its events to the
-synchronous implementation.
-
 **Closing a position costs more the more positions were closed before it.** On a
 NETTING venue the execution engine snapshots every closed position, and
 `Portfolio.update_position` re-reads the snapshots of *this* instrument on every close
@@ -344,10 +313,9 @@ back.
 
 Three more facts about matching bind the sleeve's sizing and its in-flight
 guard. `Order.is_closed` is false for a fresh order and true once a terminal
-event — filled, cancelled, rejected, denied, expired — has been applied, on
-both paths alike, where the cache's `orders_inflight` and `orders_open` indexes
-answer differently for the same instant (`SUBMITTED` in a backtest,
-`INITIALIZED` in a node, where the live risk engine queues the order). The
+event — filled, cancelled, rejected, denied, expired — has been applied,
+whatever the cache's `orders_inflight` and `orders_open` indexes answer for the
+same instant. The
 exchange matches against the finest bar type it has seen for an instrument: once
 a second grain is loaded, a market order from a minute handler fills at the last
 one-second print and a coarser bar no longer moves the book. And a market order
@@ -429,16 +397,6 @@ is. A fill model that hands the engine a simulated book does change it: a zero-q
 among the fills it answers ends the fill before the check (below), which is how `print_through`
 fills a print beyond a resting limit by the print's own size (`kanso.nautilus.tape`).
 
-The venue shares nothing among takers either: two strategies sending market orders into one
-name at one instant are each filled from the touch as if alone. Measured: under a quote of
-9.99/10.01 showing 100 a side, two strategies each buying 80 at market on it are filled 80
-and 80, both at 10.01. So a book does not leave
-that to the venue. Its ledger hands every taker entry of an instant its share of one budget
-per name and side — the size the latest quote displays — in the book's own order, and cuts
-the entry to it before it is sent (`kanso.nautilus.book`); the venue still charges nothing
-and the runner still charges each fill once. A book's resting orders, and its entries in a
-name no quote has been seen for, are credited by the venue as this section states.
-
 **What a fill model can decide.** The matching engine asks its fill model,
 `get_orderbook_for_fill_simulation`, for the fills of every order it has matched — a market
 order, a limit marketable when it lands, and a resting limit a point reached, marked `MAKER` —
@@ -501,7 +459,7 @@ the print on both sides all the same (above). Measured, the same buy at 9.50 aga
 at 9.49: a seller's print, or one with no aggressor, fills it at 9.50; a buyer's does not, at
 any probability. Once a command lands, though, the research path matches every resting order
 again against the book, where the print stands as both sides, so there a buyer's print
-through a resting buy fills it, and fills all of it; the node's venue does not. A bar's own
+through a resting buy fills it, and fills all of it. A bar's own
 prints carry no such label — the engine walks them as book updates — so this bites only on
 trade data, which is why a trade file that records no side is loaded as `NO_AGGRESSOR` and
 never given one.
@@ -531,31 +489,17 @@ it matches the next point, and the cancel always lands first. Measured, a buy re
 and cancelled a minute before a print at 9.49: filled whole under a 30-second latency,
 cancelled unfilled under none — which is why `submit_exit` counts an order the venue held
 open when its cancel was sent as working exactly when the venue model states a latency. All
-of this is measured on the backtest engine. A cancel sent for an order still on its way to
-the venue does different things on the two code paths. The backtest has already handed such
-an order to the venue (`SUBMITTED`), which takes it and then the cancel; a node may still
-hold it `INITIALIZED`, its submit waiting in the live risk engine's queue while the cancel
-goes straight to the live execution engine's, so the cancel reaches the venue first and is
-lost, and the order rests (read in `live/risk_engine.py` and `execution/manager.pyx`). So
-`KansoStrategy` never sends a cancel for an `INITIALIZED` order: it holds it back until the
-node reports the order `SUBMITTED`, and counts the order as working until the cancel lands;
-the replay tests measure that the two paths then fill alike. The engine's own guard is the
-`reduce_only` flag, and the simulated venue honours it: `close_position` sets it by default,
-a reduce-only order the position has no room left for is rejected rather than opening
-the other side, and its matching engine trims a reduce-only fill to the quantity still open
-— measured, a long of 10 sold at market and closed in the same handler ends flat with the
-close rejected, and one sold 4 and closed ends flat with the close cut to 6 and filled —
-which is what keeps a node's flatten from racing an exit still in flight. `submit_exit` does
-not set it, for two reasons: the shipped broker adapter refuses any order that carries the
-flag, and one strategy class runs on every path; and on any fill the simulated venue resizes
-every resting standalone reduce-only order to the whole position (`backtest/engine.pyx`),
-so a partial exit — 50 of 100 — marked reduce-only would be grown or shrunk behind the
-author's back and fill differently even with no latency. `cancel_all_orders` marks an order
+of this is measured on the backtest engine, which has handed an order to the venue
+(`SUBMITTED`) by the time `submit_order` returns, so a cancel sent for it reaches the venue
+behind it. `submit_exit` never sets `reduce_only`: on any fill the simulated venue resizes
+every resting standalone reduce-only order to the whole position (`backtest/engine.pyx`), so
+a partial exit — 50 of 100 — marked reduce-only would be grown or shrunk behind the author's
+back and fill differently even with no latency. `cancel_all_orders` marks an order
 open at the venue `PENDING_CANCEL` at once, which is what `KansoStrategy.cancel_all_orders`
 mirrors when it notes the orders it cancelled; on the backtest it also sends the cancel for
 one still in flight without marking it, and — read in `trading/strategy.pyx` rather than
-measured — leaves one a node has not yet sent, so kanso hands it the orders only when none
-is still `INITIALIZED`, and cancels them one by one otherwise.
+measured — leaves one the engine has not yet sent, so kanso hands it the orders only when
+none is still `INITIALIZED`, and cancels them one by one otherwise.
 
 Positions
 ---------
@@ -565,75 +509,18 @@ The execution engine names a netting fill's position `{instrument_id}-{strategy_
 keeps one open position per (instrument, strategy), and `Cache.positions_open(instrument_id=…,
 strategy_id=…)` hands back that one or none. `Portfolio.net_position(instrument_id)` is the
 sum of every open position in the instrument across every strategy on the account — a
-`Decimal`, as is each position's `signed_decimal_qty()` it adds up — so on a stage of two
-versions trading one name it is neither version's. Measured: two strategies on one NETTING
+`Decimal`, as is each position's `signed_decimal_qty()` it adds up — so on an account of
+two strategies trading one name it is neither's. Measured: two strategies on one NETTING
 account, one buying 10 and the other 5 of one name, hold two open positions named for
 their strategies, 10 and 5, under a net position of 15; the first selling 10 closes its own
 and leaves the second's 5 open, the net position 5. Both position changes are applied in
 the cache and the portfolio before the fill reaches the strategy (read in
 `ExecutionEngine._handle_order_fill`), so the two readers move at the same instant. So
 `KansoStrategy` reads its own position, the one `held` and `submit_exit` size against, from
-the cache by its own strategy id and never from the portfolio. A broker nets every version's
-orders on the account into one position of its own; the split by strategy is the engine's
-bookkeeping beside it.
-
-**The simulated venue does not hold a reduce-only close to the sender's position.** Under
-NETTING its matching engine reads the position a fill bears on as the first open position in
-the instrument, across every strategy (`OrderMatchingEngine._get_position_id` in
-`backtest/engine.pyx` takes `cache.positions_open(instrument_id=…)[0]`, which the cache sorts
-by id), and caps a reduce-only fill at that position's quantity; the execution engine then
-books the fill to the sender's own position. Measured: beside `Probe-A` long 10, `Probe-B`
-closing its own long 500 with `close_position` sells 10 and stays long 490; beside `Probe-A`
-short 5, its close of a long 100 sells 5 and stays long 95; and each pair closed `Probe-A`
-first ends flat, since each fill is applied before the next close is matched. So the node's
-flatten, which sends `close_position`'s reduce-only order, closes a name's positions in the
-cache's order by id, each by the strategy that holds it (`kanso.nautilus.node._flatten`);
-`submit_exit` never sets the flag.
+the cache by its own strategy id and never from the portfolio.
 
 Dispatch
 --------
-**A topic's handlers at one priority are called in the order they subscribed, not in the
-order their components were registered.** `MessageBus.subscribe` keeps its subscriptions in a
-dict in the order they were made and hands a topic's matches over as `sorted(subs,
-reverse=True)`, and `Subscription.__lt__` compares `priority` alone (`common/component.pyx`),
-so a stable sort leaves handlers of one priority in subscription order; a priority may not be
-below zero, where every strategy's own subscriptions sit. A strategy subscribes its data when
-it starts, and the trader starts strategies in the order they were added, so the two orders
-agree until one subscribes later than its start. Measured: of two strategies on one name,
-the one added first subscribing to prints only on its first quote and the one added second
-subscribing at its start, a print reaches the second first; on a bare bus two handlers at
-priority zero subscribed in turn are called in that order, after one at priority one. And a
-point reaches only its own instrument's subscribers, so points of two names at one instant
-reach them in the stream's order (`sort_data` keeps it, above). Neither order is a rule a
-book can rank its members by, so kanso's book does not let either decide which entry is
-handed room first: every member's entries of an instant are collected and handed room in
-the book's own order once every member has handled the marker that closes the instant
-(`kanso.nautilus.book`).
-
-**An order is heard on the bus before it is routed, and so is a modify.** `Strategy
-.submit_order` publishes the order's `OrderInitialized` on `events.order.<the order's
-strategy id>` before it adds the order to the cache or routes the command to the emulator or
-the risk engine; `submit_order_list` publishes each order's before it routes the list; and
-`modify_order` publishes the `OrderPendingUpdate` it applies to an order not held locally
-before it routes the modify (`_create_modify_order`); `MessageBus.publish_c` calls each
-subscriber in turn and lets an exception out (`trading/strategy.pyx`,
-`common/component.pyx`). So a subscriber to `events.order.*` that raises leaves the order
-unsent and the order at the venue as it was, whichever way the engine's methods were reached:
-called on the engine's class, past a subclass's own override, too. Measured at no latency and
-at 20 ms: a strategy resting a sale of 10 at 10.50 on a market of 9.99/10.01, then sending a
-buy at market by `Strategy.submit_order(self, order)`, a list of two by
-`Strategy.submit_order_list`, a modify of its rest to 20 at 9.00, and a buy in the name of a
-strategy the engine does not run, each refused by such a subscriber and caught, kept its rest
-of 10 at 10.50 unfilled over three more minutes and held no other order; the list was refused
-at its first order. A book refuses that way every order and modify a member hands the
-engine's own methods past kanso's (`kanso.nautilus.book.BookLedger.heard`). A command or a
-fill a strategy sends on the bus itself, to `ExecEngine.execute`, `RiskEngine.execute` or
-`ExecEngine.process`, goes past those methods, an event it applies to an order with
-`Order.apply` sends no command at all, and a subscriber it takes off the bus hears nothing:
-in a book each went out unrefused, and only the integrity scan refuses them, in a researched
-strategy and by the names they are spelt with (`kanso.criteria.integrity`, which names the
-spellings it does not follow).
-
 **Every change to a strategy's orders and positions reaches it as an event before any handler
 of its runs again.** `ExecutionEngine._handle_event` applies an order event to the order, and
 a fill to the position it makes, before it publishes the order event on `events.order.<the
@@ -829,7 +716,7 @@ from __future__ import annotations
 
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import count
 from typing import Any, cast
@@ -1553,8 +1440,8 @@ def _check_an_order_hands_its_strategy_each_event_as_its_last() -> tuple[bool, s
 def _check_cancel_all_orders_takes_what_is_open_and_what_is_in_flight() -> tuple[bool, str]:
     """What `KansoStrategy.cancel_all_orders` mirrors when it notes the orders it cancelled:
     the engine marks an order open at the venue `PENDING_CANCEL` at once. On the backtest it
-    also cancels one still in flight, left as it is; one a node has not yet sent it skips,
-    which is why kanso hands it the orders only when none is still `INITIALIZED`."""
+    also cancels one still in flight, left as it is; one the engine has not yet sent it
+    skips, which is why kanso hands it the orders only when none is still `INITIALIZED`."""
     from nautilus_trader.model.enums import OrderSide, order_status_to_str
     from nautilus_trader.model.objects import Price, Quantity
     from nautilus_trader.trading.strategy import Strategy
@@ -1901,74 +1788,6 @@ def _check_a_fill_is_heard_on_its_topic_before_its_strategy_and_a_flip_keeps_its
     )
 
 
-def _probe_close_after_a_sale(sold: int) -> tuple[bool, str, float, float, float]:
-    """A long of 10; then, in one handler, a sale of `sold` at market and `close_position`.
-    Returns the close's (is_reduce_only, status, quantity, filled) and the net position at
-    the end."""
-    from nautilus_trader.model.enums import OrderSide, order_status_to_str
-    from nautilus_trader.model.objects import Quantity
-    from nautilus_trader.trading.strategy import Strategy
-
-    equity: Any = _sample_equity()
-
-    class Probe(Strategy):  # type: ignore[misc]
-        def __init__(self) -> None:
-            super().__init__()
-            self.seen = 0
-
-        def on_start(self) -> None:
-            self.subscribe_trade_ticks(equity.id)
-
-        def on_trade_tick(self, tick: object) -> None:
-            self.seen += 1
-            if self.seen == 1:
-                self.submit_order(
-                    self.order_factory.market(equity.id, OrderSide.BUY, Quantity.from_int(10))
-                )
-            elif self.seen == 3:
-                self.submit_order(
-                    self.order_factory.market(equity.id, OrderSide.SELL, Quantity.from_int(sold))
-                )
-                (position,) = self.cache.positions_open(strategy_id=self.id)
-                self.close_position(position)
-
-    with _engine() as engine:
-        engine.add_instrument(equity)
-        engine.add_data(_limit_points("trade", 10.0, 10.0, 10.0))
-        engine.add_strategy(Probe())
-        engine.run()
-        close = engine.cache.orders(side=OrderSide.SELL)[-1]
-        return (
-            bool(close.is_reduce_only),
-            order_status_to_str(close.status),
-            float(close.quantity),
-            float(close.filled_qty),
-            float(engine.portfolio.net_position(equity.id)),
-        )
-
-
-def _check_a_close_is_reduce_only_and_the_venue_holds_it_to_the_position() -> tuple[bool, str]:
-    """The node flatten's premise: `close_position` sends a reduce-only order, and the
-    simulated venue refuses it once another sale has already closed the position, and trims
-    it to what is left when another sale has closed part of it."""
-    closed = _probe_close_after_a_sale(10)
-    part = _probe_close_after_a_sale(4)
-    holds = closed == (True, "REJECTED", 10.0, 0.0, 0.0) and part == (
-        True,
-        "FILLED",
-        6.0,
-        6.0,
-        0.0,
-    )
-    return holds, (
-        "a long of 10, then in one handler a sale at market and close_position: (close is "
-        f"reduce-only, its status, quantity, filled, net position) = {closed} after a sale "
-        f"of 10 and {part} after a sale of 4. The close carries reduce_only by default, and "
-        "the venue refuses a reduce-only order the position no longer has room for and "
-        "trims one to the quantity still open, rather than open the other side"
-    )
-
-
 def _probe_two_strategies_in_one_name() -> tuple[object, ...]:
     """Two strategies on one NETTING account: `A` buys 10 and `B` buys 5 on the first print,
     and `A` sells 10 on the second. Returns, read in `A`'s handler before its sale and again
@@ -2050,322 +1869,6 @@ def _check_a_netting_position_is_one_strategy_s_in_one_instrument() -> tuple[boo
         f"net position) = {before} before the sale and {after} after it. A position is named "
         "{instrument}-{strategy}, A's sale closes A's alone, and the net position is the "
         "account's sum"
-    )
-
-
-def _probe_a_reduce_only_close_beside_a_mate() -> tuple[dict[str, float], ...]:
-    """Two strategies on one NETTING account in one name, `Probe-A` sorting first by id.
-
-    On the first print `A` buys 10 and `B` 500; on the second `B` closes its own position
-    with `close_position`; on the third each closes its own, `A` first. On the fourth `A`
-    sells 5 and `B` buys 100; on the fifth `B` closes its own; on the sixth each closes its
-    own, `A` first. Returns the open positions by id with their signed quantities, read at
-    the third, fourth, sixth and seventh prints, before anything is sent there."""
-    from nautilus_trader.config import StrategyConfig
-    from nautilus_trader.model.enums import OrderSide
-    from nautilus_trader.model.objects import Quantity
-    from nautilus_trader.trading.strategy import Strategy
-
-    equity: Any = _sample_equity()
-    seen: list[dict[str, float]] = []
-
-    class Probe(Strategy):  # type: ignore[misc]
-        def __init__(self, tag: str, script: dict[int, tuple[str, int]]) -> None:
-            super().__init__(StrategyConfig(order_id_tag=tag))
-            self.script = script
-            self.ticks = 0
-
-        def on_start(self) -> None:
-            self.subscribe_trade_ticks(equity.id)
-
-        def on_trade_tick(self, tick: object) -> None:
-            self.ticks += 1
-            if self.order_id_tag == "A" and self.ticks in (3, 4, 6, 7):
-                seen.append({str(p.id): float(p.signed_qty) for p in self.cache.positions_open()})
-            step = self.script.get(self.ticks)
-            if step is None:
-                return
-            action, qty = step
-            if action == "close":
-                for position in self.cache.positions_open(strategy_id=self.id):
-                    self.close_position(position)
-                return
-            side = OrderSide.BUY if action == "buy" else OrderSide.SELL
-            self.submit_order(self.order_factory.market(equity.id, side, Quantity.from_int(qty)))
-
-    close = ("close", 0)
-    with _engine() as engine:
-        engine.add_instrument(equity)
-        engine.add_data(_limit_points("trade", *(10.0,) * 6))
-        engine.add_strategy(Probe("A", {1: ("buy", 10), 3: close, 4: ("sell", 5), 6: close}))
-        engine.add_strategy(
-            Probe("B", {1: ("buy", 500), 2: close, 3: close, 4: ("buy", 100), 5: close, 6: close})
-        )
-        engine.run()
-        return tuple(seen)
-
-
-def _check_a_reduce_only_close_is_held_to_the_name_s_first_position() -> tuple[bool, str]:
-    """The node flatten's order: under NETTING the venue trims a reduce-only close to the
-    first open position in the instrument by id, whoever's it is, and closes sent in that
-    order each find their own."""
-    seen = _probe_a_reduce_only_close_beside_a_mate()
-    a, b = "AAPL.XNAS-Probe-A", "AAPL.XNAS-Probe-B"
-    holds = seen == ({a: 10.0, b: 490.0}, {}, {a: -5.0, b: 95.0}, {})
-    return holds, (
-        "Probe-A and Probe-B on one NETTING account in one name: B's close_position of its "
-        "own long 500 beside A's long 10, then both closed A first, then B's close of its "
-        "own long 100 beside A's short 5, then both closed A first, read (open positions by "
-        f"id) = {seen}. The venue holds a reduce-only close to the first open position in "
-        "the instrument sorted by id — the mate's, on either side — and fills the strategy's "
-        "own with what that allows; closed in that order, each close finds its own first"
-    )
-
-
-def _probe_subscription_order() -> tuple[list[str], list[str]]:
-    """Who hears a print first, and in which order a bare bus calls three handlers.
-
-    Two strategies on one name: `A`, added first, subscribes to quotes at its start and to
-    prints only on its first quote; `B`, added second, subscribes to prints at its start. A
-    quote at minute one, a print at minute two. Returns the tags in the order the print
-    reached them, and the order a bus calls handlers subscribed `second` and `third` at
-    priority zero and then `first` at priority one."""
-    from nautilus_trader.common.component import MessageBus, TestClock
-    from nautilus_trader.config import StrategyConfig
-    from nautilus_trader.model.identifiers import TraderId
-    from nautilus_trader.trading.strategy import Strategy
-
-    equity: Any = _sample_equity()
-    heard: list[str] = []
-
-    class Probe(Strategy):  # type: ignore[misc]
-        def __init__(self, tag: str, *, late: bool) -> None:
-            super().__init__(StrategyConfig(order_id_tag=tag))
-            self.late = late
-
-        def on_start(self) -> None:
-            if self.late:
-                self.subscribe_quote_ticks(equity.id)
-            else:
-                self.subscribe_trade_ticks(equity.id)
-
-        def on_quote_tick(self, tick: object) -> None:
-            self.subscribe_trade_ticks(equity.id)
-
-        def on_trade_tick(self, tick: object) -> None:
-            heard.append(self.order_id_tag)
-
-    with _engine() as engine:
-        engine.add_instrument(equity)
-        engine.add_data(_limit_points("quote")[:1])
-        engine.add_data(_limit_points("trade", 10.0)[1:])
-        engine.add_strategy(Probe("A", late=True))
-        engine.add_strategy(Probe("B", late=False))
-        engine.run()
-    bus = MessageBus(trader_id=TraderId("KANSO-001"), clock=TestClock())
-    called: list[str] = []
-    for name, priority in (("second", 0), ("third", 0), ("first", 1)):
-        bus.subscribe(
-            topic="kanso.order", handler=lambda _, n=name: called.append(n), priority=priority
-        )
-    bus.publish(topic="kanso.order", msg="point")
-    return heard, called
-
-
-def _probe_two_takers_on_one_touch() -> list[tuple[str, float, float]]:
-    """Two strategies each buying 80 at market on the first quote, 9.99/10.01 showing 100 a
-    side, on one level-one venue; returns each fill as (tag, quantity, price)."""
-    from nautilus_trader.config import StrategyConfig
-    from nautilus_trader.model.enums import OrderSide
-    from nautilus_trader.model.objects import Quantity
-    from nautilus_trader.trading.strategy import Strategy
-
-    equity: Any = _sample_equity()
-    fills: list[tuple[str, float, float]] = []
-
-    class Probe(Strategy):  # type: ignore[misc]
-        def __init__(self, tag: str) -> None:
-            super().__init__(StrategyConfig(order_id_tag=tag))
-            self.sent = False
-
-        def on_start(self) -> None:
-            self.subscribe_quote_ticks(equity.id)
-
-        def on_quote_tick(self, tick: object) -> None:
-            if not self.sent:
-                self.sent = True
-                self.submit_order(
-                    self.order_factory.market(equity.id, OrderSide.BUY, Quantity.from_int(80))
-                )
-
-        def on_order_filled(self, event: Any) -> None:
-            fills.append((self.order_id_tag, float(event.last_qty), float(event.last_px)))
-
-    with _engine() as engine:
-        engine.add_instrument(equity)
-        engine.add_data(_limit_points("quote", 9.99, 10.01))
-        engine.add_strategy(Probe("A"))
-        engine.add_strategy(Probe("B"))
-        engine.run()
-    return fills
-
-
-def _check_two_takers_are_each_filled_from_the_whole_touch() -> tuple[bool, str]:
-    """Why a book's ledger shares the touch among its takers: the venue does not."""
-    fills = _probe_two_takers_on_one_touch()
-    return fills == [("A", 80.0, 10.01), ("B", 80.0, 10.01)], (
-        f"two strategies each buying 80 at market on a quote of 9.99/10.01 showing 100 a "
-        f"side were filled {fills}: each from the whole touch, the second taking none of what "
-        "the first was filled"
-    )
-
-
-def _check_handlers_at_one_priority_run_in_subscription_order() -> tuple[bool, str]:
-    """Why a book collects an instant's entries before it hands out room: the order the
-    engine serves its strategies in is the order they subscribed."""
-    heard, called = _probe_subscription_order()
-    holds = heard == ["B", "A"] and called == ["first", "second", "third"]
-    return holds, (
-        f"a print reached {heard} where A was added first and subscribed to prints only on "
-        "its first quote and B, added second, subscribed at its start; a bus called "
-        f"{called} for handlers subscribed second and third at priority zero and first at "
-        "priority one. Handlers of one priority run in subscription order, higher first"
-    )
-
-
-def _probe_refused_on_the_bus(
-    latency_ns: int,
-) -> tuple[list[tuple[str, bool]], list[tuple[float, float, str, float]], int]:
-    """A strategy whose own `submit_order` counts its calls and hands the order to the
-    engine's rests a sale of 10 at 10.50 by it on its first quote of 9.99/10.01; on its
-    second, with a subscriber to `events.order.*` above its own handlers raising on every
-    `OrderInitialized` and `OrderPendingUpdate`, it sends by the engine's methods called on
-    the engine's class a buy of 10 at market, a list of two such buys, a modify of its rest to
-    20 at 9.00, and a buy of 10 in the name of a strategy the engine does not run, catching
-    each refusal; three more quotes follow. Returns each refused event's type with whether
-    the cache held its order then, every order the cache holds at the end as (quantity,
-    price, status, filled), and how many calls its own `submit_order` saw."""
-    from nautilus_trader.backtest.models import LatencyModel
-    from nautilus_trader.core.uuid import UUID4
-    from nautilus_trader.model.enums import OrderSide, order_status_to_str
-    from nautilus_trader.model.events import OrderInitialized, OrderPendingUpdate
-    from nautilus_trader.model.identifiers import ClientOrderId, StrategyId
-    from nautilus_trader.model.objects import Price, Quantity
-    from nautilus_trader.model.orders import MarketOrder, OrderList
-    from nautilus_trader.trading.strategy import Strategy
-
-    equity: Any = _sample_equity()
-    refused: list[tuple[str, bool]] = []
-
-    class RefusedError(Exception):
-        """What the subscriber raises."""
-
-    class Probe(Strategy):  # type: ignore[misc]
-        def __init__(self) -> None:
-            super().__init__()
-            self.seen = 0
-            self.rest: Any = None
-            self.refusing = False
-            self.overridden = 0
-
-        def on_start(self) -> None:
-            self.subscribe_quote_ticks(equity.id)
-
-        def submit_order(self, order: Any, *args: Any, **kwargs: Any) -> None:
-            self.overridden += 1
-            Strategy.submit_order(self, order, *args, **kwargs)
-
-        def buy(self) -> Any:
-            return self.order_factory.market(equity.id, OrderSide.BUY, Quantity.from_int(10))
-
-        def on_quote_tick(self, tick: object) -> None:
-            self.seen += 1
-            if self.seen == 1:
-                self.rest = self.order_factory.limit(
-                    equity.id, OrderSide.SELL, Quantity.from_int(10), Price(10.5, 2)
-                )
-                self.submit_order(self.rest)
-            elif self.seen == 2:
-                listed = OrderList(
-                    self.order_factory.generate_order_list_id(), [self.buy(), self.buy()]
-                )
-                stranger = MarketOrder(
-                    trader_id=self.trader_id,
-                    strategy_id=StrategyId("Nobody-001"),
-                    instrument_id=equity.id,
-                    client_order_id=ClientOrderId("O-nobody-1"),
-                    order_side=OrderSide.BUY,
-                    quantity=Quantity.from_int(10),
-                    init_id=UUID4(),
-                    ts_init=0,
-                )
-                sends: tuple[Callable[[], object], ...] = (
-                    lambda: Strategy.submit_order(self, self.buy()),
-                    lambda: Strategy.submit_order_list(self, listed),
-                    lambda: Strategy.modify_order(
-                        self, self.rest, quantity=Quantity.from_int(20), price=Price(9.0, 2)
-                    ),
-                    lambda: Strategy.submit_order(self, stranger),
-                )
-                self.refusing = True
-                for send in sends:
-                    with suppress(RefusedError):
-                        send()
-                self.refusing = False
-
-    with _engine(
-        latency_model=LatencyModel(base_latency_nanos=latency_ns) if latency_ns else None
-    ) as engine:
-        engine.add_instrument(equity)
-        engine.add_data(_limit_points("quote", *(9.99, 10.01) * 4))
-        probe = Probe()
-        engine.add_strategy(probe)
-
-        def hear(event: Any) -> None:
-            if probe.refusing and isinstance(event, OrderInitialized | OrderPendingUpdate):
-                refused.append(
-                    (type(event).__name__, engine.cache.order_exists(event.client_order_id))
-                )
-                raise RefusedError
-
-        engine.kernel.msgbus.subscribe(topic="events.order.*", handler=hear, priority=1)
-        engine.run()
-        held = [
-            (
-                float(order.quantity),
-                float(order.price),
-                order_status_to_str(order.status),
-                float(order.filled_qty),
-            )
-            for order in engine.cache.orders()
-        ]
-        return refused, held, probe.overridden
-
-
-def _check_an_order_and_a_modify_are_heard_on_the_bus_before_they_are_routed() -> tuple[bool, str]:
-    """What a book refuses an order a member sent past kanso by: the bus hears it first."""
-    seen = {latency: _probe_refused_on_the_bus(latency) for latency in (0, 20 * _MS)}
-    refused = [
-        ("OrderInitialized", False),
-        ("OrderInitialized", False),
-        ("OrderPendingUpdate", True),
-        ("OrderInitialized", False),
-    ]
-    holds = all(
-        found == refused
-        and len(held) == 1
-        and held[0][:2] == (10.0, 10.5)
-        and held[0][3] == 0.0
-        and overridden == 1
-        for found, held, overridden in seen.values()
-    )
-    return holds, (
-        f"refused on the bus, at no latency and at 20 ms: {seen}. The strategy's own "
-        "submit_order saw only the rest it was called for, not the orders sent by the "
-        "engine's class. Each event was heard before "
-        "the engine routed what it was about: the buys were never in the cache, the list "
-        "stopped at its first order, and the rest of 10 at 10.50 stayed unfilled at that size "
-        "over three more minutes"
     )
 
 
@@ -3159,7 +2662,7 @@ def _check_a_module_lands_due_commands_before_the_point() -> tuple[bool, str]:
 def _check_a_print_inside_the_quote_leaves_every_order_it_makes_marketable_a_taker() -> tuple[
     bool, str
 ]:
-    """Why the two paths judge a taker alike under `print_through`: whatever a print inside the
+    """Why the engine judges a taker by the quote under `print_through`: whatever a print inside the
     last quote does to the engine's own bid and ask, and whether or not a landing command has
     since made the engine read them again from its book, they are never wider than that quote —
     the bid never under its bid, the ask never over its ask — so every limit the quote makes
@@ -4713,81 +4216,7 @@ def _check_market_data_objects() -> tuple[bool, str]:
     )
 
 
-# --- nodes -------------------------------------------------------------------
-
-
-def _check_trading_node() -> tuple[bool, str]:
-    import inspect
-
-    import msgspec
-    from nautilus_trader.config import TradingNodeConfig
-    from nautilus_trader.live.node import TradingNode
-
-    init = inspect.signature(TradingNode.__init__)
-    types = {f.name: f.type for f in msgspec.structs.fields(TradingNodeConfig)}
-    holds = (
-        "config" in init.parameters
-        and hasattr(TradingNode, "add_data_client_factory")
-        and hasattr(TradingNode, "add_exec_client_factory")
-        and "data_clients" in types
-        and "exec_clients" in types
-    )
-    return holds, (
-        f"TradingNode{init}; data_clients={types.get('data_clients')}, "
-        f"exec_clients={types.get('exec_clients')}; factories registered by name, resolved "
-        "from the "
-        "client key's text before the first hyphen"
-    )
-
-
-def _check_custom_live_data_client() -> tuple[bool, str]:
-    import inspect
-
-    from nautilus_trader.config import LiveDataClientConfig
-    from nautilus_trader.live.data_client import LiveMarketDataClient
-    from nautilus_trader.live.factories import LiveDataClientFactory
-
-    class _Config(LiveDataClientConfig, frozen=True):
-        pass
-
-    class _Client(LiveMarketDataClient):
-        pass
-
-    class _Factory(LiveDataClientFactory):
-        @staticmethod
-        def create(  # type: ignore[override]
-            loop: object,
-            name: str,
-            config: object,
-            msgbus: object,
-            cache: object,
-            clock: object,
-        ) -> object:
-            return _Client
-
-    dispatched = _Factory.create(None, "probe", _Config(), None, None, None)
-    init = inspect.signature(LiveMarketDataClient.__init__)
-    required = {
-        "loop",
-        "client_id",
-        "venue",
-        "msgbus",
-        "cache",
-        "clock",
-        "instrument_provider",
-        "config",
-    }
-    hooks = [
-        name
-        for name in ("_subscribe_bars", "_subscribe_quote_ticks", "_request_bars")
-        if hasattr(LiveMarketDataClient, name)
-    ]
-    holds = required <= set(init.parameters) and len(hooks) == 3 and dispatched is _Client
-    return holds, (
-        f"LiveMarketDataClient{init}; a client subclass, a LiveDataClientConfig subclass and a "
-        f"LiveDataClientFactory subclass ({_Client.__name__}, {_Config.__name__}, "
-        f"{_Factory.__name__}) define and dispatch cleanly; overridable hooks include {hooks}"
-    )
+# --- risk engine -------------------------------------------------------------
 
 
 def _check_risk_engine_config() -> tuple[bool, str]:
@@ -5420,33 +4849,6 @@ def _check_simulation_module_precedes_matching() -> tuple[bool, str]:
     )
 
 
-def _check_live_exec_engine_queues_events() -> tuple[bool, str]:
-    """`LiveExecutionEngine.process` overrides the synchronous implementation.
-
-    The fact kanso's simulated venue rests on. On an L1 book an order larger than the
-    top level is filled there and, if it is *still open*, slipped one increment and
-    filled again — both inside the call that matched it, with "still open" read off the
-    order. A backtest's engine applies the first fill event synchronously, so the order
-    is partially filled by the time that is read; a live engine queues it, so it is not,
-    and the remainder is never filled, cancelled or reported. kanso therefore delivers
-    its own venue's events to the synchronous implementation. An engine release in which
-    these are the same function would make that relay unnecessary — and one in which the
-    synchronous one stopped existing would make it impossible.
-    """
-    from nautilus_trader.execution.engine import ExecutionEngine
-    from nautilus_trader.live.execution_engine import LiveExecutionEngine
-
-    synchronous = getattr(ExecutionEngine, "process", None)
-    queued = getattr(LiveExecutionEngine, "process", None)
-    holds = callable(synchronous) and callable(queued) and synchronous is not queued
-    return holds, (
-        f"ExecutionEngine.process is {type(synchronous).__name__} and "
-        f"LiveExecutionEngine.process is {type(queued).__name__}; the live engine overrides "
-        f"it ({synchronous is not queued}), so an event sent to the base implementation is "
-        "applied to its order before the venue decides what is left of it"
-    )
-
-
 _CHECKS: tuple[tuple[str, Callable[[], tuple[bool, str]]], ...] = (
     (
         "StrategyConfig and ActorConfig are distinct sibling bases under NautilusConfig",
@@ -5568,14 +4970,6 @@ _CHECKS: tuple[tuple[str, Callable[[], tuple[bool, str]]], ...] = (
         _check_market_data_objects,
     ),
     (
-        "TradingNode is configured by TradingNodeConfig and takes client factories by name",
-        _check_trading_node,
-    ),
-    (
-        "a custom live data client needs only a client, a config and a factory subclass",
-        _check_custom_live_data_client,
-    ),
-    (
         "RiskEngineConfig caps notional per order per instrument and nothing wider",
         _check_risk_engine_config,
     ),
@@ -5618,10 +5012,6 @@ _CHECKS: tuple[tuple[str, Callable[[], tuple[bool, str]]], ...] = (
         _check_http_download,
     ),
     (
-        "a live execution engine queues an order event where a backtest's applies it",
-        _check_live_exec_engine_queues_events,
-    ),
-    (
         "a position adjustment changes the quantity and leaves the fills, the commissions "
         "and the opening basis alone",
         _check_position_adjustment,
@@ -5645,7 +5035,7 @@ _CHECKS: tuple[tuple[str, Callable[[], tuple[bool, str]]], ...] = (
         _check_simulation_module_precedes_matching,
     ),
     (
-        "an order is open from INITIALIZED until a terminal event closes it, on both paths",
+        "an order is open from INITIALIZED until a terminal event closes it",
         _check_order_is_closed_after_a_terminal_event,
     ),
     (
@@ -5804,36 +5194,10 @@ _CHECKS: tuple[tuple[str, Callable[[], tuple[bool, str]]], ...] = (
         _check_an_order_hands_its_strategy_each_event_as_its_last,
     ),
     (
-        "close_position sends a reduce-only order, which the simulated venue trims to what "
-        "is left of the position and refuses once the position is already closed",
-        _check_a_close_is_reduce_only_and_the_venue_holds_it_to_the_position,
-    ),
-    (
         "under the NETTING OMS the cache keeps one position per (instrument, strategy), "
         "named {instrument}-{strategy}, and the portfolio's net position is every "
         "strategy's sum",
         _check_a_netting_position_is_one_strategy_s_in_one_instrument,
-    ),
-    (
-        "under the NETTING OMS the simulated venue holds a reduce-only close to the first "
-        "open position in the instrument sorted by id, whichever strategy's it is",
-        _check_a_reduce_only_close_is_held_to_the_name_s_first_position,
-    ),
-    (
-        "a topic's handlers at one priority are called in the order they subscribed, higher "
-        "priorities first, whatever order their strategies were added in",
-        _check_handlers_at_one_priority_run_in_subscription_order,
-    ),
-    (
-        "an order's OrderInitialized, every order's of a list, and a modify's "
-        "OrderPendingUpdate are published on the bus before the engine routes the command, "
-        "so a subscriber that raises sends nothing, at no latency and at 20 ms",
-        _check_an_order_and_a_modify_are_heard_on_the_bus_before_they_are_routed,
-    ),
-    (
-        "two market orders sent into one name at one instant on a level-one venue are each "
-        "filled from the whole touch, neither sharing what the other took",
-        _check_two_takers_are_each_filled_from_the_whole_touch,
     ),
     (
         "cancel_all_orders marks an order open at the venue pending cancel, leaves one in "

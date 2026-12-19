@@ -25,7 +25,6 @@ from kanso.errors import Exit, PreconditionError
 from kanso.ext import KINDS, shipped
 from kanso.nautilus import adapters as brokers
 from kanso.nautilus import facts
-from kanso.nautilus.adapters import exec_clients
 from kanso.skills_sync import packaged_skills
 from kanso.state import SCHEMA_VERSION, StateStore, migrations
 from kanso.workspace import find
@@ -60,8 +59,6 @@ CHECKS = (
     "skills",
     "credentials",
     "adapters",
-    "execution",
-    "order rate",
     "instruments",
     "lanes",
     "extensions",
@@ -465,10 +462,8 @@ def test_an_extension_shadowing_a_registered_id_is_reported(
     """The registries are read for the ids an extension would shadow, never listed by hand."""
     package = workspace / "kanso_ext" / "greedy"
     package.mkdir(parents=True)
-    broker_client = sorted(exec_clients())[0]
     (package / "__init__.py").write_text(
-        "PROVIDES = {'loaders': ['synthetic'], 'adapters': ['massive'], "
-        f"'exec_clients': ['{broker_client}']}}\n",
+        "PROVIDES = {'loaders': ['synthetic'], 'adapters': ['massive']}\n",
         encoding="utf-8",
     )
 
@@ -478,7 +473,6 @@ def test_an_extension_shadowing_a_registered_id_is_reported(
     listed = items(result, "extensions")
     assert "greedy shadows the built-in loaders 'synthetic'" in listed
     assert "greedy shadows the built-in adapters 'massive'" in listed
-    assert f"greedy shadows the built-in exec_clients '{broker_client}'" in listed
 
 
 def test_a_loader_a_packaged_adapter_provides_is_shadowed_in_doctor_as_in_ext_show(
@@ -505,18 +499,16 @@ def test_a_loader_a_packaged_adapter_provides_is_shadowed_in_doctor_as_in_ext_sh
 def test_the_shadow_check_reads_every_kind_a_declaration_may_carry(
     runner: CliRunner, workspace: Path
 ) -> None:
-    """A construct, a data type and the framework's own client shadow as easily as a loader.
+    """A construct and a data type shadow as easily as a loader.
 
     Each of those registries keeps the packaged id, so an extension declaring one is
     registered nowhere — the same silence a shadowed loader would be, and the reason to
-    read every registry rather than the three an adapter happens to touch. `sandbox` is
-    the sharpest of them: it is the execution client every workspace has without a broker.
+    read every registry rather than the two an adapter happens to touch.
     """
     package = workspace / "kanso_ext" / "unseen"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text(
-        "PROVIDES = {'constructs': ['filter'], 'data_types': ['bar'], "
-        "'exec_clients': ['sandbox']}\n",
+        "PROVIDES = {'constructs': ['filter'], 'data_types': ['bar']}\n",
         encoding="utf-8",
     )
 
@@ -526,8 +518,7 @@ def test_the_shadow_check_reads_every_kind_a_declaration_may_carry(
     listed = items(result, "extensions")
     assert "unseen shadows the built-in constructs 'filter'" in listed
     assert "unseen shadows the built-in data_types 'bar'" in listed
-    assert "unseen shadows the built-in exec_clients 'sandbox'" in listed
-    assert "3 shadowed id(s)" in str(checks(result)["extensions"]["detail"])
+    assert "2 shadowed id(s)" in str(checks(result)["extensions"]["detail"])
 
 
 def test_the_declaration_and_the_shadow_check_name_the_same_kinds(workspace: Path) -> None:
@@ -794,27 +785,6 @@ def test_a_configured_adapter_nothing_registers_is_named(
     assert any("acme" in item for item in items(result, "adapters"))
 
 
-def test_an_alpaca_table_its_model_refuses_fails_the_execution_check(
-    runner: CliRunner, workspace: Path
-) -> None:
-    """Every packaged broker's table is read through its own model, not only the newest's."""
-    path = workspace / "kanso.toml"
-    path.write_text(
-        path.read_text(encoding="utf-8") + "\n[adapters.alpaca]\nrequests_per_minute = 0\n",
-        encoding="utf-8",
-    )
-
-    result = at(runner, workspace, "doctor", "--json")
-
-    assert result.exit_code == Exit.PRECONDITION
-    assert status(result, "execution") == "fail"
-    assert "[adapters.alpaca] refused" in str(checks(result)["execution"]["detail"])
-    assert any(
-        item.startswith("broker alpaca:") and "requests_per_minute" in item
-        for item in items(result, "execution")
-    )
-
-
 def test_an_extension_that_loads_is_listed_without_a_warning(
     runner: CliRunner, workspace: Path
 ) -> None:
@@ -928,18 +898,18 @@ def _drop_blob(root: Path, sha: str) -> None:
 
 
 def test_best_warns_and_never_fails_when_the_workspace_strategy_differs_from_best(
-    runner: CliRunner, deployed: Path
+    runner: CliRunner, composed: Path
 ) -> None:
     """Editing `hypotheses/<id>/strategy.py` is how an operator prepares `--from-workspace`,
     so the file kanso owns once `best` exists is graded against the best blob and warns."""
-    path = deployed / "hypotheses" / HYP_ID / "strategy.py"
-    best = _best_sha(deployed)
-    before = at(runner, deployed, "doctor", "--json")
+    path = composed / "hypotheses" / HYP_ID / "strategy.py"
+    best = _best_sha(composed)
+    before = at(runner, composed, "doctor", "--json")
     assert status(before, "best") == "ok"
     assert items(before, "best") == [f"{HYP_ID}: strategy.py is best {best[:7]}"]
 
     path.write_text(path.read_text(encoding="utf-8") + "# edited by hand\n", encoding="utf-8")
-    result = at(runner, deployed, "doctor", "--json")
+    result = at(runner, composed, "doctor", "--json")
 
     assert result.exit_code == Exit.OK
     assert status(result, "best") == "warn"
@@ -949,22 +919,22 @@ def test_best_warns_and_never_fails_when_the_workspace_strategy_differs_from_bes
         result, "best"
     )
 
-    shown = at(runner, deployed, "research", "show", HYP_ID)
+    shown = at(runner, composed, "research", "show", HYP_ID)
     path.write_text(shown.stdout, encoding="utf-8")
-    assert status(at(runner, deployed, "doctor", "--json"), "best") == "ok"
+    assert status(at(runner, composed, "doctor", "--json"), "best") == "ok"
 
 
 def test_a_missing_workspace_strategy_is_the_same_warning(
-    runner: CliRunner, deployed: Path
+    runner: CliRunner, composed: Path
 ) -> None:
-    (deployed / "hypotheses" / HYP_ID / "strategy.py").unlink()
+    (composed / "hypotheses" / HYP_ID / "strategy.py").unlink()
 
-    result = at(runner, deployed, "doctor", "--json")
+    result = at(runner, composed, "doctor", "--json")
 
     assert result.exit_code == Exit.OK
     assert status(result, "best") == "warn"
     assert items(result, "best") == [
-        f"{HYP_ID}: strategy.py is missing · best {_best_sha(deployed)[:7]}"
+        f"{HYP_ID}: strategy.py is missing · best {_best_sha(composed)[:7]}"
     ]
 
 
@@ -987,23 +957,23 @@ def test_base_names_warns_naming_every_strategy_that_binds_a_name_its_base_owns(
 
 
 def test_certificates_fail_only_when_a_subject_s_bytes_are_held_nowhere(
-    runner: CliRunner, deployed: Path
+    runner: CliRunner, composed: Path
 ) -> None:
     """The bytes are held twice, as a blob and as `<sha7>.py` beside the certificate, so
     losing one is nothing; losing both stops every command that reads the subject."""
-    sha = _certified_sha(deployed)
-    beside = deployed / "certificates" / HYP_ID / f"{sha[:7]}.py"
-    before = at(runner, deployed, "doctor", "--json")
+    sha = _certified_sha(composed)
+    beside = composed / "certificates" / HYP_ID / f"{sha[:7]}.py"
+    before = at(runner, composed, "doctor", "--json")
     assert status(before, "certificates") == "ok"
     assert checks(before)["certificates"]["detail"] == (
         "1 certificate(s) · 1 version(s) · 1 subject(s) · every one held"
     )
 
-    _drop_blob(deployed, sha)
-    assert status(at(runner, deployed, "doctor", "--json"), "certificates") == "ok"
+    _drop_blob(composed, sha)
+    assert status(at(runner, composed, "doctor", "--json"), "certificates") == "ok"
 
     beside.unlink()
-    result = at(runner, deployed, "doctor", "--json")
+    result = at(runner, composed, "doctor", "--json")
 
     assert result.exit_code == Exit.PRECONDITION
     assert status(result, "certificates") == "fail"
@@ -1016,19 +986,25 @@ def test_certificates_fail_only_when_a_subject_s_bytes_are_held_nowhere(
         f"certify anew with `kanso cert run {HYP_ID}`"
     )
 
-    shutil.copy(deployed / "hypotheses" / HYP_ID / "strategy.py", beside)
-    assert status(at(runner, deployed, "doctor", "--json"), "certificates") == "ok"
+    shutil.copy(composed / "hypotheses" / HYP_ID / "strategy.py", beside)
+    assert status(at(runner, composed, "doctor", "--json"), "certificates") == "ok"
 
 
 def test_a_source_file_holding_other_bytes_is_no_copy_of_the_subject(
-    runner: CliRunner, deployed: Path
+    runner: CliRunner, composed: Path
 ) -> None:
-    sha = _certified_sha(deployed)
-    _drop_blob(deployed, sha)
-    (deployed / "certificates" / HYP_ID / f"{sha[:7]}.py").write_text("# not it\n")
-    (deployed / "hypotheses" / HYP_ID / "strategy.py").unlink()
+    """The copy an earlier kanso wrote under a version's `impl/` is still a place the bytes
+    are found."""
+    sha = _certified_sha(composed)
+    _drop_blob(composed, sha)
+    earlier = composed / "strategies" / HYP_ID / "impl" / "1"
+    earlier.mkdir(parents=True)
+    best = composed / "hypotheses" / HYP_ID / "strategy.py"
+    shutil.copy(best, earlier / f"kanso_impl_sleeve_{HYP_ID}_{sha[:12]}.py")
+    (composed / "certificates" / HYP_ID / f"{sha[:7]}.py").write_text("# not it\n")
+    best.unlink()
 
-    result = at(runner, deployed, "doctor", "--json")
+    result = at(runner, composed, "doctor", "--json")
 
     assert status(result, "certificates") == "fail"
     [item] = items(result, "certificates")
@@ -1042,14 +1018,14 @@ def test_a_source_file_holding_other_bytes_is_no_copy_of_the_subject(
 
 
 def test_a_version_citing_bytes_held_nowhere_is_named_by_its_construct(
-    runner: CliRunner, deployed: Path
+    runner: CliRunner, composed: Path
 ) -> None:
     """A strategy version cites its sleeve and every attached construct by sha; each is a
     subject of its own, and one held nowhere in the workspace is reported by that name."""
     attached = [
         {"hyp_id": "demo_filter", "strategy_sha": "c" * 64, "construct": "filter", "params": {}}
     ]
-    with sqlite3.connect(deployed / "state.db") as conn:
+    with sqlite3.connect(composed / "state.db") as conn:
         conn.execute(
             "INSERT INTO strategy_versions (strategy_id, version, state, sleeve, attached, config,"
             " pins, expectation, created_at) SELECT strategy_id, 2, 'composed', sleeve, ?, config,"
@@ -1057,7 +1033,7 @@ def test_a_version_citing_bytes_held_nowhere_is_named_by_its_construct(
             (json.dumps(attached),),
         )
 
-    result = at(runner, deployed, "doctor", "--json")
+    result = at(runner, composed, "doctor", "--json")
 
     assert result.exit_code == Exit.PRECONDITION
     assert "1 certificate(s) · 2 version(s) · 2 subject(s)" in str(
@@ -1446,23 +1422,24 @@ def _sha(path: Path) -> str:
 
 
 def test_certified_files_the_record_has_no_memory_of_are_named_as_a_fresh_start(
-    runner: CliRunner, deployed: Path
+    runner: CliRunner, composed: Path
 ) -> None:
     """A clone carries the files and not `state.db`, by design: `doctor` says so once,
     warns rather than fails, and names what did not travel and what re-establishes it."""
-    before = at(runner, deployed, "doctor", "--json")
+    before = at(runner, composed, "doctor", "--json")
     record = next(c for c in payload(before)["checks"] if c["name"] == "record")
     assert record["status"] == "ok"
 
-    (deployed / "state.db").unlink()
+    (composed / "state.db").unlink()
     for suffix in ("-journal", "-wal", "-shm"):
-        (deployed / f"state.db{suffix}").unlink(missing_ok=True)
-    assert at(runner, deployed, "migrate").exit_code == Exit.OK  # a fresh, empty record
+        (composed / f"state.db{suffix}").unlink(missing_ok=True)
+    assert at(runner, composed, "migrate").exit_code == Exit.OK  # a fresh, empty record
 
-    after = at(runner, deployed, "doctor", "--json")
+    after = at(runner, composed, "doctor", "--json")
     record = next(c for c in payload(after)["checks"] if c["name"] == "record")
     assert record["status"] == "warn"
     assert any("certificate(s) on disk" in item for item in record["items"])
     assert any("version(s) on disk" in item for item in record["items"])
     assert "did not travel" in record["remedy"]
-    assert "--as NAME" in record["remedy"], "approvals are re-made by a person, never carried"
+    assert "certificate of record" in record["remedy"]
+    assert not any(word in record["remedy"] for word in ("promote", "approval", "--as NAME"))

@@ -1,7 +1,7 @@
 [project]
 name = "kanso"
 version = "0.20.0"
-description = "Minimal, agent-first quant workbench: hypotheses → infinite autoresearch → certification → strategies → portfolio, on NautilusTrader."
+description = "Minimal, agent-first quant workbench: hypotheses → infinite autoresearch → certification → strategy versions, on NautilusTrader."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"

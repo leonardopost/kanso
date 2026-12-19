@@ -41,7 +41,6 @@ from kanso.criteria.integrity import (
     DENIED_TARGET,
     DENIED_UNDER_DEPTH,
     RATE_MARKS,
-    SEND_MARKS,
     TRADING_RULES,
     check,
     clashes,
@@ -274,7 +273,7 @@ def test_everything_the_runner_hands_the_harness_for_a_book_policy_is_denied() -
     from kanso.nautilus.cross_section import book
 
     sleeve = SimpleNamespace()
-    book(sleeve, BookPolicy(reset="monthly"), 0, 1, cushion=1.0, settled_ns=0)
+    book(sleeve, BookPolicy(reset="monthly"), 0, 1)
 
     assert set(vars(sleeve)) <= DENIED_BOOK
 
@@ -1524,7 +1523,7 @@ def test_a_config_declaring_the_bar_size_kanso_sets_is_refused(declared: str, li
     assert scan(source) == [
         f"line {line}: 'bar_resolution' is a field kanso sets on KansoConfig from the "
         "hypothesis, and a Config may not bind it: a value bound there would stand in for the "
-        "file's on a stage, or, where it hides the field, in what the strategy reads of it; "
+        "file's in a version, or, where it hides the field, in what the strategy reads of it; "
         "rename yours"
     ]
 
@@ -1655,11 +1654,10 @@ def test_the_harness_s_own_sends_are_read_from_the_installed_class() -> None:
     assert sends(KansoModifier) == frozenset()
 
 
-@pytest.mark.parametrize("name", sorted(sends(KansoStrategy) | SEND_MARKS))
+@pytest.mark.parametrize("name", sorted(sends(KansoStrategy)))
 def test_a_sleeve_reaching_the_harness_s_own_send_is_refused_sized_or_not(name: str) -> None:
     """Called by a strategy, a send hands the engine whatever it is given as an order kanso
-    sized, which a book lets through as kanso's own; the mark and the ledger are what the
-    book recognises kanso's order by."""
+    sized."""
     source = f"{SLEEVE_HEAD}    def on_bar(self, bar):\n        x = self.{name}\n"
 
     for sized in (False, True):
@@ -1777,7 +1775,7 @@ def test_the_methods_the_harness_overrides_are_read_from_the_installed_class() -
 )
 def test_a_method_the_harness_overrides_reached_past_it_is_refused(source: str) -> None:
     """Read off anything but the instance or `super()`, `submit_order` can be the engine's
-    own, which records no intent, sizes nothing and, in a book, is past the book's check."""
+    own, which records no intent and sizes nothing."""
     (problem,) = scan(source)
 
     assert re.match(r"line \d+: '\w+' is read off '.+', where it can be the engine's own", problem)
@@ -1798,8 +1796,8 @@ def test_a_method_the_harness_overrides_is_read_off_the_instance_or_super() -> N
 def test_every_name_the_engine_gives_the_bus_is_refused_to_every_strategy() -> None:
     """Read off the engine rather than off the set, so a name it adds is refused the day it
     is added: on the bus a strategy hands the execution engine a command or a fill past its
-    own methods and a book's check, whatever its hypothesis declares. Measured on
-    nautilus_trader 1.231.0: `msgbus` and `_msgbus`, on `Strategy` and `Actor` alike."""
+    own methods, whatever its hypothesis declares. Measured on nautilus_trader 1.231.0:
+    `msgbus` and `_msgbus`, on `Strategy` and `Actor` alike."""
     from nautilus_trader.common.actor import Actor
 
     routes = {name for cls in (Strategy, Actor) for name in dir(cls) if "msgbus" in name}
@@ -1876,7 +1874,7 @@ ROUTE_HEAD = (
         "a submit to the risk engine",
         "a modify on the bus",
         "a submit in another strategy's name",
-        "the book's handler unsubscribed",
+        "an engine handler unsubscribed",
         "a fill of the strategy's own making",
         "an event applied to kanso's own exit",
     ],
@@ -1977,13 +1975,6 @@ UNDENIED_FIELD_NAMES = {
     ),
 }
 
-STAGED_INSPECT = (
-    "from dataclasses import inspect\n"
-    f"def probe(x: {REACH_OS!r}): pass\n"
-    "REACHED = inspect.signature(probe, eval_str=True).parameters['x'].annotation\n"
-)
-"""`inspect.signature` evaluating a string annotation, which a stage keeps as written."""
-
 
 @pytest.mark.parametrize(
     "body",
@@ -2000,14 +1991,18 @@ def test_a_string_run_by_what_the_scan_does_not_follow_reaches_os(body: str) -> 
     assert _module(body.encode(), "sleeve").REACHED is os.listdir
 
 
-def test_inspect_s_signature_evaluates_a_string_annotation_a_stage_keeps_as_written() -> None:
-    """A stage imports a file with its annotations as written, where a card's loader postpones
-    them; `inspect` reached through `dataclasses` evaluates the string there, naming nothing
-    denied, and reaches `os.listdir`."""
-    module = ModuleType("integrity_stage_probe")
-    exec(compile(STAGED_INSPECT, "<stage>", "exec", dont_inherit=True), module.__dict__)
+def test_inspect_s_signature_hands_back_a_string_annotation_and_runs_none() -> None:
+    """`inspect`, reached through `dataclasses`, evaluates an annotation under `eval_str`; the
+    loader postpones a strategy's, so what it evaluates is the quoting and the string comes
+    back, as it was written, run by nothing."""
+    from kanso.nautilus.backtest import _module
 
-    assert module.REACHED is os.listdir
+    source = (
+        "from dataclasses import inspect\n"
+        f"def probe(x: {REACH_OS!r}): pass\n"
+        "REACHED = inspect.signature(probe, eval_str=True).parameters['x'].annotation\n"
+    )
+    assert _module(source.encode(), "sleeve").REACHED == REACH_OS
 
 
 @pytest.mark.xfail(strict=True, reason=UNFOLLOWED)
@@ -2016,13 +2011,11 @@ def test_inspect_s_signature_evaluates_a_string_annotation_a_stage_keeps_as_writ
     [
         *UNDENIED_EVALUATION.values(),
         *UNDENIED_FIELD_NAMES.values(),
-        STAGED_INSPECT,
         f"import typing\nREACHED = typing.List[{REACH_OS!r}].__args__[0].evaluate()\n",
     ],
     ids=[
         *UNDENIED_EVALUATION.keys(),
         *UNDENIED_FIELD_NAMES.keys(),
-        "inspect's signature through dataclasses, on a stage",
         "a forward reference's evaluate on Python 3.14",
     ],
 )
@@ -2141,25 +2134,14 @@ def test_each_route_the_trading_set_closed_reaches_what_it_is_refused_for(
     assert any(refused in problem for problem in problems), problems
 
 
-@pytest.mark.parametrize("read", ["__loader__.get_data(READ)", "__spec__.loader.get_data(READ)"])
-def test_a_stage_s_own_loader_reads_a_file_and_is_refused(read: str, tmp_path: Path) -> None:
-    """A stage imports the file as a module, which holds its own loader and spec as globals:
-    measured imported that way, either reads a file by its path, and the scan refuses both as
-    names."""
-    from importlib.util import module_from_spec, spec_from_file_location
+@pytest.mark.parametrize("name", ["__loader__", "__spec__"])
+def test_a_strategy_s_own_loader_is_none_and_is_refused(name: str) -> None:
+    """The module kanso makes of a strategy is imported by nothing, so it holds neither a loader
+    nor a spec to read a file with, and the scan refuses both names all the same."""
+    from kanso.nautilus.backtest import _module
 
-    target = tmp_path / "read.txt"
-    target.write_text("first\nsecond\n")
-    source = f"READ = {str(target)!r}\nREACHED = {read}\n"
-    staged = tmp_path / "staged_probe.py"
-    staged.write_text(source)
-    spec = spec_from_file_location("staged_probe", staged)
-    assert spec is not None and spec.loader is not None
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    assert module.REACHED == b"first\nsecond\n"
-    name = read.partition(".")[0]
+    source = f"REACHED = {name}\n"
+    assert _module(source.encode(), "sleeve").REACHED is None
     problems = scan(source)
     assert any(f"'{name}' is a denied identifier, used as a name" in p for p in problems), problems
 

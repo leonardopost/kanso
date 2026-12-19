@@ -12,8 +12,8 @@ evidence, not evidence of a fault. The single exception in spirit is `strategy_i
 whose absence of a lane directory means the caller asked the wrong question; it still
 reports a skip rather than a failure, and the runner always supplies one.
 
-`window` is the span `run` covers, so the same gate reads a research window on a card, a
-certification window during certification and a stage window in paper or live.
+`window` is the span `run` covers, so the same gate reads a research window on a card and a
+certification window during certification.
 """
 
 from __future__ import annotations
@@ -241,9 +241,7 @@ class GateContext:
     research_folds: int = 1
     snapshot_id: str = ""
     strategy_sha: str = ""
-    expectation: Mapping[str, object] | None = None
     deployed: Sequence[DeployedBook] = ()
-    session: object | None = None
     research_run: CardRun | None = None
     host_research_run: CardRun | None = None
     benchmark_run: CardRun | None = None

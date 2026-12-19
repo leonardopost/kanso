@@ -25,7 +25,7 @@ from kanso.errors import (
     ValidationError,
 )
 from kanso.hyp import set_status
-from kanso.nautilus import backtest, session
+from kanso.nautilus import backtest
 from kanso.research import loop as research_loop
 from kanso.research import scheduler
 from kanso.state import StateStore
@@ -57,8 +57,6 @@ def test_a_stall_certifies_in_a_child_and_runs_none_of_it_in_the_lane(
 
     for name in ("run", "execute", "execute_chunked", "window_data", "window_chunks"):
         monkeypatch.setattr(backtest, name, refused)
-    for name in ("run_node", "run_node_chunked"):
-        monkeypatch.setattr(session, name, refused)
     watched = backtest.watched
     caps: list[float | None] = []
 

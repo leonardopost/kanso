@@ -25,11 +25,13 @@ mutates is kanso's own, content-addressed in the state store. `tests/workspace/t
 and `tests/cli/test_no_git.py` spy on every process launch and fail the moment one is git.
 
 **The core knows no vendor and no broker.** One package per outside party:
-`data/adapters/<vendor>/` for a pure data vendor, `nautilus/adapters/<broker>/` for a broker,
-which may also carry that party's public-history loaders and reference provider, exposed as
-an `ADAPTER` the data registry discovers. Nothing outside that package names a vendor, an
-endpoint, a vendor field or a vendor symbology. Mapping to engine types and kanso schemas happens at the
-adapter boundary. Provider specifics stay inside `models/` the same way. The isolation
+`data/adapters/<vendor>/` for a pure data vendor, `nautilus/adapters/<broker>/` for a broker.
+A broker's package declares venues and nothing else that trades: the venue model research
+inherits for each venue it serves, and the engine claims that rests on — never an execution
+client, a live feed or an account's credential. It may also carry that party's public-history
+loaders and reference provider, exposed as an `ADAPTER` the data registry discovers. Nothing
+outside that package names a vendor, an endpoint, a vendor field or a vendor symbology.
+Mapping to engine types and kanso schemas happens at the adapter boundary. Provider specifics stay inside `models/` the same way. The isolation
 tests (`tests/data/adapters/`, `tests/nautilus/adapters/`, `tests/models/`) are a source
 scan and an import-graph check, and they read the names from the adapter directories rather
 than from a list, so a new adapter is scanned without anyone remembering to add it.
@@ -39,7 +41,7 @@ The full suite, `kanso doctor` and the demo are green with every vendor and brok
 credential unset, and CI has no credential at all, which is what proves it. The suite is
 offline in its entirety: there is no `live` marker and no credentialed test, because a test
 CI never runs is a promise nobody keeps. Credentialed acceptance is a maintainer-driven CLI
-run against the live vendor or the paper account, recorded in the pull request body
+run against the live vendor or the broker's public API, recorded in the pull request body
 (`docs/maintainers.md` §2).
 
 **Availability, not observation.** Every catalog point's `ts_init` is the instant its
@@ -64,9 +66,9 @@ print or a bar's close inside the quote, or with no quote before it, pays both �
 fill that rested on the book under a venue model that states a maker's schedule, `maker_bps`
 of its notional and `maker_per_share` on each share alone —
 plus, on a sale, the sell-side fees the model states, maker or taker —
-are deducted per fill in `nautilus/backtest.py` and nowhere else. One application means one number: a card, a certification gate, a composition
-expectation and a realised paper objective all read the same arithmetic, and a cost model
-can be re-applied to recorded fills without re-running anything. The per-fill arithmetic
+are deducted per fill in `nautilus/backtest.py` and nowhere else. One application means one
+number: a card and a certification gate read the same arithmetic, and a cost model can be
+re-applied to recorded fills without re-running anything. The per-fill arithmetic
 lives in `nautilus/costs.py`, and the harness calls it to keep its balance equal to the
 equity the runner strikes; the reserve it sizes with is a separate and deliberately larger
 estimate, and it charges nothing itself. The simulated venue charges nothing to keep it that
@@ -100,18 +102,26 @@ package. A proposal that names another file, does not apply, changes nothing, or
 already carded under the same pins is a wrong answer that takes the retry ladder; it never
 becomes a card.
 
-**Real capital moves only on a named, recorded approval.** `promote --live --as NAME` is the
-only path, `--as` has no default and no environment fallback, and the approval is recorded
-against the exact version before anything moves. Paper promotion and demotion are automatic;
-this one is not, and no convenience is worth making it so.
+**kanso deploys nothing.** A composed version is where kanso stops: no command puts a
+version on a stage, promotes it onto real capital or demotes it, and no extension kind adds
+an execution client. Never add a path that moves capital. The approvals and sessions tables an
+earlier kanso wrote stay in the store and keep their rows, and no module reads or writes them
+(`tests/state/test_state_inert.py`); the modules that deployed, monitored, replayed and traded
+are gone, and `tests/test_decommissioned.py` fails the moment a kept file names one.
 
-**One strategy class, one data model, one evaluation path.** Backtest, replay, paper and
-live run the same generated implementation, and a version pins the engine version it was
-certified under. `kanso replay parity` compares the two code paths element by element and
-exists to be run at a tolerance of zero. A forecaster is carded by the forecast runner
-(`forecast/runner.py`) alone, never through the engine, and both runners read the catalog
-through backtest's readers (`market_points`, `_custom_points`) at `ts_init`. No forecaster is
-certified in this version: `kanso cert run` refuses a forecast card before it reads anything.
+**kanso places no order.** The engine runs only as a backtest over a window the catalog
+holds: no trading node, no live feed, no data or execution client and no paper or live
+session. A card and a certificate strike every fill on kanso's own simulated venue.
+`tests/nautilus/test_no_order.py` reads every module of the package and fails the moment one
+imports `nautilus_trader.live` or `nautilus_trader.system`, names a trading node or a live
+client, or derives a class from a data or an execution client.
+
+**One strategy class, one data model, one evaluation path.** A card and a certificate run one
+strategy class on one runner, and a version pins the engine version it was certified under. A
+forecaster is carded by the forecast runner (`forecast/runner.py`) alone, never through the
+engine, and both runners read the catalog through backtest's readers (`market_points`,
+`_custom_points`) at `ts_init`. No forecaster is certified in this version: `kanso cert run`
+refuses a forecast card before it reads anything.
 
 **A run optimises exactly one scalar.** Constraints are gates, never terms in an objective.
 A forecast hypothesis declares one target, and its horizons are averaged with equal weights in
@@ -169,17 +179,13 @@ the planner's own check, again by `cert plan` and `cert run` on a plan already p
 `cert run --sha` of a card scored on one under a plan made for another objective — and `max_p`
 stays the planner's. A cert gate that guards an objective is a plan's to carry and
 never one of a hypothesis's card gates (`required_card_gates` reads the card stage alone).
-A fourth is that a version is judged on the forward window before it is `promotable`: every
-plan carries `forward_holdout`, a required paper gate with both `resolve` and `min_fraction`
-set, which fails until the paper window resolves the certified value and then asks it to stay
-above zero and that fraction of it; the monitor holds a pinned plan to it before it judges a
-paper version, so a plan pinned before it marks nothing. It is a check beside certification
-and beside `paper_forward`, which every plan carries too, with both its parameters set,
-never instead of either. How long the window must be is the planner's `resolve`, and the wait
-it implies — `cert plan`'s `forward` line — is the operator's to accept. Another is that a
-forecast is scored by a loss consistent for the functional its target declares — strictly so
-where the target's law is continuous — the `applies.functional` and `applies.support` clauses
-bound the set and `tests/forecast/test_losses.py` fails when a pair the catalogue admits is not
+A fourth is that a plan holds what certification judges: its gates are cert gates, a planner
+naming or excluding a gate the toolbox no longer holds — a paper or live gate, `parity_replay`
+— is refused, and a plan pinned before that holds them is read as not naming them
+(`pinned_complaints`), never refused or replanned for them. Another is that a forecast is
+scored by a loss consistent for the functional its target declares — strictly so where the
+target's law is continuous — the `applies.functional` and `applies.support` clauses bound the
+set and `tests/forecast/test_losses.py` fails when a pair the catalogue admits is not
 consistent — against the strongest forecaster of the package's same-information naive library
 on the window being read, chosen per horizon after the fact under the objective's own weights,
 which can only favour the naive (`forecast/naive.py`), and never a naive a model or an operator
@@ -199,7 +205,7 @@ admissible.
 
 **Pure Python.** kanso ships no compiled artefact of its own. The only Rust it executes is
 NautilusTrader's, through `nautilus_trader.core.nautilus_pyo3` — adapter network I/O uses
-its `HttpClient` and `WebSocketClient` with `Quota` rate limits.
+its `HttpClient` with `Quota` rate limits.
 
 **Secrets live only in environment variables**, resolved by standard name from the
 workspace `.env` and then the ambient environment, sent in a request header and never in a
@@ -239,7 +245,7 @@ the fixtures.
   NautilusTrader facts it relies on with the engine version. They never point at a document
   outside this repository.
 - `from __future__ import annotations` everywhere. No `print()` outside `cli/`. Raise
-  `kanso.errors.{PreconditionError, ValidationError, ApprovalError}` — each carries the
+  `kanso.errors.{PreconditionError, ValidationError}` — each carries the
   message and, wherever there is one to give, a remedy that is a command the reader can run.
 - A new state table ships as a new file in `src/kanso/state/migrations/`, never as an edit
   to an existing one. The package's schema version follows from the newest migration file;
@@ -304,14 +310,13 @@ happens to run at.
 | `schemas/` | a pydantic model for every file kanso reads or writes |
 | `state/` | the store and its migrations |
 | `data/` | the catalog, manifests, snapshots, loaders, instruments, `adapters/<vendor>/` |
-| `nautilus/` | the strategy base, the runner, the venue, the node, replay, `facts.py`, `adapters/<broker>/` |
+| `nautilus/` | the strategy base, the runner, the venue, `facts.py`, `adapters/<broker>/` |
 | `classify/` | the construct catalogue and the classifier |
 | `criteria/` | objectives and gates, with the declared toolbox in `library/` |
 | `hyp/`, `research/` | registration, the loop, the driver, the daemon, alignment |
 | `screen/` | screens: the measure library, the measurements, the data a screen needs |
 | `forecast/` | the forecast path: targets, losses, the decision panel, the naive library, the lock-step runner and its child |
 | `certify/`, `strategy/` | the planner, certificates, composition and versions |
-| `portfolio/`, `monitor/`, `replay/` | stages, deployment, promotion, surveillance, the two code paths |
 | `models/` | the register, the router, the two wire protocols and the mock |
 | `inbox/` | the escalation kinds and the append-only file |
 | `skills/`, `templates/` | what ships into an operator's workspace |

@@ -69,7 +69,7 @@ from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.criteria.run import CardRun
 from kanso.data.types import CorporateAction
-from kanso.nautilus import cross_section, session
+from kanso.nautilus import cross_section
 from kanso.nautilus.backtest import RunRequest, RunResult, execute
 from kanso.nautilus.hooks import Clip, Hedge
 from kanso.nautilus.strategy import Decision, HookContext, KansoStrategy
@@ -695,28 +695,6 @@ def test_an_order_the_venue_has_yet_to_answer_is_read_at_the_most_it_could_close
     assert rows and all(row.lead >= 0.0 for row in rows)
 
 
-@pytest.mark.parametrize("latency_ms", [10.0, 150_000.0])
-@pytest.mark.parametrize("kind", sorted(IN_FLIGHT))
-def test_a_replay_reads_an_order_the_venue_has_yet_to_answer_as_the_card_does(
-    kind: str, latency_ms: float, tmp_path: Path
-) -> None:
-    """The live code path runs the same two plans, at a latency the venue answers within before
-    the hit and at one it does not: the same intents, fills and equity, element by element."""
-    _, qty, _ = IN_FLIGHT[kind]
-    plan, lead, lagg = _in_flight(kind)
-    made = request(plan, tmp_path / "seen.txt", latency_ms=latency_ms, qty=qty)
-    instruments = [instrument(LEAD), instrument(LAGG)]
-    groups = [series(LEAD, lead), series(LAGG, lagg)]
-
-    researched = execute(made, instruments, groups)
-    replayed = session.run_node(made, instruments, groups).result
-
-    assert sum(fill.qty for fill in researched.run.fills if fill.side == "SELL") == qty
-    assert replayed.intents == researched.intents
-    assert replayed.run.fills == researched.run.fills
-    assert replayed.run.equity == researched.run.equity
-
-
 def _held(run: CardRun) -> list[tuple[str, float, float, int, float]]:
     """LEAD's fills in the order they were struck, each as `(side, quantity, price, instant,
     position after it)`."""
@@ -726,27 +704,6 @@ def _held(run: CardRun) -> list[tuple[str, float, float, int, float]]:
             position += fill.qty if fill.side == "BUY" else -fill.qty
             walked.append((fill.side, fill.qty, fill.px, fill.ts_ns, position))
     return walked
-
-
-def _both_paths(
-    plan: Mapping[tuple[int, str], Sequence[tuple[str, str, str]]],
-    lead: Sequence[Point],
-    lagg: Sequence[Point],
-    tmp_path: Path,
-    latency_ms: float,
-    **options: Any,
-) -> tuple[RunResult, list[Seen]]:
-    """The plan's card, asserted to send, fill and end on what its replay on the live code
-    path does, element by element."""
-    result, seen = card(plan, lead, lagg, tmp_path, latency_ms=latency_ms, **options)
-    made = request(plan, tmp_path / "replayed.txt", latency_ms=latency_ms, **options)
-    replayed = session.run_node(
-        made, [instrument(LEAD), instrument(LAGG)], [series(LEAD, lead), series(LAGG, lagg)]
-    ).result
-    assert replayed.intents == result.intents
-    assert replayed.run.fills == result.run.fills
-    assert replayed.run.equity == result.run.equity
-    return result, seen
 
 
 @pytest.mark.parametrize("regrown", ["04:12", "04:14"])
@@ -763,7 +720,7 @@ def test_a_regrowth_behind_a_shrink_the_venue_has_yet_to_apply_is_dropped_while_
     dropped either way, and the sale of 600 is read beside the order at 400: 1,000 is sold
     and LEAD is never short. Read against the 1,000 the order still held when it was sent,
     the regrowth at 04:12 went, the sale was read beside the 400 the order then held, and
-    1,500 was sold. The replay sends and fills what the card does."""
+    1,500 was sold."""
     minutes = [f"04:{minute:02d}" for minute in range(1, 60)]
     lead: list[Point] = [(ny(MONDAY, s), 10.00) for s in minutes[:6]]
     lead += [(ny(MONDAY, "04:07"), 10.60), (ny(MONDAY, "04:40"), 10.70)]
@@ -777,7 +734,7 @@ def test_a_regrowth_behind_a_shrink_the_venue_has_yet_to_apply_is_dropped_while_
     plan.setdefault((ny(MONDAY, regrown), LAGG_ID), []).append(("resize", LEAD_ID, "900@10.00"))
     plan[(ny(MONDAY, "04:14"), LAGG_ID)].append(("hand", LEAD_ID, "SELL:600"))
 
-    result, seen = _both_paths(plan, lead, lagg, tmp_path, 150_000.0)
+    result, seen = card(plan, lead, lagg, tmp_path, latency_ms=150_000.0)
 
     sold = next(row for row in seen if row.ts == ny(MONDAY, "04:14") and row.name == LAGG_ID)
     assert sold.stopped and sold.dropped == 1
@@ -798,8 +755,7 @@ def test_the_flatten_reads_a_shrink_and_a_regrowth_sent_before_the_hit_at_the_mo
     hit; the flatten, at LEAD's next close, finds the shrink landed and the regrowth still on
     its way, and reads the order at the 900 it was asked, not the 400 it holds: it sells 100,
     the regrowth's 900 fills, and LEAD is never short. Read at 400, the flatten sold 600
-    beside the 900, and the stopped week bought 500 back. The replay sends and fills what the
-    card does."""
+    beside the 900, and the stopped week bought 500 back."""
     minutes = [f"04:{minute:02d}" for minute in range(1, 21)]
     rising = minutes.index(hit)
     lead: list[Point] = [
@@ -814,7 +770,7 @@ def test_the_flatten_reads_a_shrink_and_a_regrowth_sent_before_the_hit_at_the_mo
         (ny(MONDAY, "04:06"), LEAD_ID): [("resize", LEAD_ID, "900@10.00")],
     }
 
-    result, seen = _both_paths(plan, lead, lagg, tmp_path, latency_ms)
+    result, seen = card(plan, lead, lagg, tmp_path, latency_ms=latency_ms)
 
     assert min(row.ts for row in seen if row.stopped) == ny(MONDAY, hit)
     walked = _held(result.run)
@@ -887,7 +843,7 @@ def test_a_contingent_order_is_not_sent_while_stopped(
     of LEAD's 1,000 at market. A stopped week sends no order contingent on another, so the
     list is dropped whole, each order counted; the sale at market goes, the harness flattens
     LAGG, and neither name is ever short. Sent, the child sold LEAD's 1,000 again once LAGG's
-    sale filled. The replay sends and fills what the card does."""
+    sale filled."""
     stamps = ("04:01", "04:02", "04:03", "04:04", "04:05", "04:06")
     closes = (10.00, 10.60, 10.70, 10.80, 10.90, 11.00)
     if latency_ms:
@@ -899,7 +855,7 @@ def test_a_contingent_order_is_not_sent_while_stopped(
         lead=LEAD_ID, lagg=LAGG_ID, bought=ny(MONDAY, "04:01"), stopped=stopped, hand=hand
     )
 
-    result, seen = _both_paths({}, lead, lagg, tmp_path, latency_ms, source=source)
+    result, seen = card({}, lead, lagg, tmp_path, latency_ms=latency_ms, source=source)
 
     hit = next(row for row in seen if row.ts == stopped and row.name == LEAD_ID)
     assert hit.stopped and hit.dropped == 2

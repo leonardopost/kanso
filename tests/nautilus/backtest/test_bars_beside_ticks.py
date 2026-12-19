@@ -15,8 +15,6 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from nautilus_trader.model.data import Bar, BarSpecification, BarType, QuoteTick
@@ -25,12 +23,10 @@ from nautilus_trader.model.identifiers import InstrumentId
 from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.criteria.run import midnight_ns
-from kanso.errors import ValidationError
-from kanso.nautilus import session
+from kanso.errors import PreconditionError, ValidationError
 from kanso.nautilus.backtest import (
     Marks,
     _bar_sizes,
-    _module,
     checked_chunks,
     execute,
     warmup_prefix,
@@ -38,9 +34,7 @@ from kanso.nautilus.backtest import (
     window_data,
 )
 from kanso.nautilus.cross_section import is_marker
-from kanso.nautilus.node import _reconfigured
 from kanso.schemas import Hypothesis, VenueModel, Warmup
-from kanso.strategy import impl
 from tests.own_bar_size import (
     DECLARING,
     REFUSED,
@@ -143,8 +137,8 @@ def test_a_tick_request_reads_its_bars_at_the_size_its_hypothesis_states(
 
 
 def test_each_grain_a_version_records_is_read_at_its_own_bar_size(request_for) -> None:
-    """A version's manifest hands a replay and a stage node the sleeve's own grain, and beside a
-    bar-size sleeve the grain an attached overlay keeps its own clock on: a bar size is read as
+    """A run is handed the sleeve's own grain, and beside a bar-size sleeve the grain an
+    attached overlay keeps its own clock on: a bar size is read as
     itself, and a tick sleeve's grain at its `bar_resolution`. An overlay with a bar clock of its
     own over a tick sleeve that reads bars is refused at `hyp validate`, so no version records
     those two together."""
@@ -157,7 +151,7 @@ def test_each_grain_a_version_records_is_read_at_its_own_bar_size(request_for) -
 def test_the_bars_reach_the_sleeve_among_the_ticks_at_their_close(
     request_for, tmp_path: Path
 ) -> None:
-    """Both paths order every chunk by `ts_init` with a stable sort, the groups in requirement
+    """A run orders every chunk by `ts_init` with a stable sort, the groups in requirement
     order: a bar lands at the instant its minute closed, between the quotes before and after
     it, and ahead of a quote of that very instant."""
     request = request_for(hypothesis_=tick_bars())
@@ -178,6 +172,26 @@ def test_the_bars_reach_the_sleeve_among_the_ticks_at_their_close(
         ("QuoteTick", QUOTES_AT[2]),
         ("Bar", BAR_CLOSES[1]),
     ]
+
+
+def test_a_chunk_that_holds_nothing_is_not_handed_on_and_a_window_of_none_is_refused(
+    request_for, tmp_path: Path
+) -> None:
+    """A chunk with no point in it, with no group or with an empty one, is skipped, so the
+    engine is never handed an empty one; once every chunk has been taken, a window whose chunks
+    held nothing is refused."""
+    request = request_for(hypothesis_=tick_bars())
+    instruments, chunks = window_chunks(request, held(tmp_path))
+    held_chunks = list(chunks)
+    venue = VenueModel.model_validate(dict(request.venue_model))
+
+    handed = list(
+        checked_chunks(request, instruments, [[], *held_chunks, [()]], Marks(request, venue, ()))
+    )
+
+    assert len(handed) == len(held_chunks) and all(handed)
+    with pytest.raises(PreconditionError, match="the catalog holds nothing"):
+        list(checked_chunks(request, instruments, [[], [()]], Marks(request, venue, ())))
 
 
 ON_BARS = b"""
@@ -220,21 +234,6 @@ def test_a_tick_sleeve_is_handed_its_signal_s_bars_at_on_bar(request_for) -> Non
     ]
 
 
-def test_the_node_path_hands_the_sleeve_the_same_bars_at_the_same_instants(request_for) -> None:
-    """Parity at a tolerance of zero: the live code path subscribes, orders and dispatches the
-    signal's bars among the ticks exactly as the research path does."""
-    request = request_for(source=ON_BARS, hypothesis_=tick_bars())
-    instruments = [instrument(), instrument("OTHR")]
-    groups = [tuple(minute_bars(BAR_CLOSES)), tuple(demo_quotes(QUOTES_AT))]
-
-    engine = execute(request, instruments, groups)
-    node = session.run_node(request, instruments, groups).result
-
-    assert not node.crashed, node.reason
-    assert node.intents == engine.intents
-    assert len(engine.intents) == len(BAR_CLOSES)
-
-
 UNHIDDEN = b"class Config(KansoConfig):\n    pass\n"
 """`ON_BARS`'s `Config`, which binds nothing over the field."""
 
@@ -257,55 +256,19 @@ def test_a_config_hiding_bar_resolution_still_has_its_bars_read_at_the_file_s_si
 ) -> None:
     """An attribute of that name set on the `Config` class hides the field from the strategy's
     own reads, and the sleeve subscribes past it at the size kanso set: the signal's 1m bars
-    reach `on_bar` on the research path and the node path alike, where a 5m subscription would
-    hand the sleeve no bar and so no order. `strategy_integrity` refuses the tuple's target,
-    and reads none of the other three."""
+    reach `on_bar`, where a 5m subscription would hand the sleeve no bar and so no order.
+    `strategy_integrity` refuses the tuple's target, and reads none of the other three."""
     request = request_for(source=ON_BARS.replace(UNHIDDEN, config), hypothesis_=tick_bars())
     instruments = [instrument(), instrument("OTHR")]
     groups = [tuple(minute_bars(BAR_CLOSES)), tuple(demo_quotes(QUOTES_AT))]
 
     card = execute(request, instruments, groups)
-    node = session.run_node(request, instruments, groups).result
 
     assert not card.crashed, card.reason
     assert [intent[:3] for intent in card.intents] == [
         (BAR_CLOSES[0], INSTRUMENT, "BUY"),
         (BAR_CLOSES[1], INSTRUMENT, "BUY"),
     ]
-    assert node.intents == card.intents
-
-
-@HIDING
-def test_a_stage_sleeve_of_a_config_hiding_bar_resolution_subscribes_at_the_file_s_size(
-    request_for, config: bytes
-) -> None:
-    """A stage builds the sleeve's config from the version's manifest as `strategy.impl._build`
-    does, then rebuilds it with its deployed capital and identity as `nautilus.node._components`
-    does, and that sleeve subscribes bars at the file's 1m past the same bindings — every name's
-    bars, since a stage's config carries no `data_by_instrument`.
-    The rebuild reads the config's fields as attributes, which the binding hides, so it carries
-    the size from kanso's slot rather than the strategy's 5m."""
-    strategy_cls = _module(ON_BARS.replace(UNHIDDEN, config), "sleeve").Strategy
-    config_cls = strategy_cls.config_cls
-    venue = VenueModel.model_validate(dict(request_for(hypothesis_=tick_bars()).venue_model))
-    version = SimpleNamespace(pins=SimpleNamespace(venue_model=venue), config={})
-    manifest = impl._sleeve_config(tick_bars(), 100_000.0, version)  # type: ignore[arg-type]
-    seen: list[str] = []
-
-    class Recorded(strategy_cls):  # type: ignore[misc, valid-type]
-        def subscribe_bars(self, bar_type: BarType, *args: Any, **kwargs: Any) -> None:
-            seen.append(str(bar_type))
-
-        def subscribe_quote_ticks(self, *args: Any, **kwargs: Any) -> None:
-            pass
-
-    built = config_cls(**impl._typed(config_cls, manifest))
-    deployed = _reconfigured(built, capital=40_000.0, order_id_tag="demo-1", books_funding=True)
-    Recorded(deployed).subscribe_universe()
-
-    assert manifest["bar_resolution"] == "1m"
-    assert deployed.bar_resolution == "5m", "the strategy's own read is the binding's"
-    assert seen == [f"{INSTRUMENT}-1-MINUTE-LAST-EXTERNAL", f"{SIGNAL}-1-MINUTE-LAST-EXTERNAL"]
 
 
 @DECLARING
@@ -313,21 +276,19 @@ def test_a_config_giving_bar_resolution_a_default_of_its_own_is_refused_where_a_
     request_for, config: bytes
 ) -> None:
     """A card passes `bar_resolution` whatever the file states — `None` for this file at `1d`,
-    which states none — and a stage only where the file states one, so the class's own 5m would
-    have its stage subscribe five-minute bars where its card read daily ones. The runner refuses
-    the class where it builds the sleeve, on the research path and the node path alike, however
-    the file made it: in a top-level class body, which `strategy_integrity` refuses too, or by
-    one of the four spellings that gate does not read."""
+    which states none — and a version's manifest only where the file states one, so the class's
+    own 5m would have the version's sleeve subscribe five-minute bars where its card read daily
+    ones. The runner refuses the class where it builds the sleeve, however the file made it: in
+    a top-level class body, which `strategy_integrity` refuses too, or by one of the four
+    spellings that gate does not read."""
     request = request_for(source=ON_BARS.replace(UNHIDDEN, config), hypothesis_=hypothesis())
     groups = [tuple(bars(RESEARCH))]
 
     with pytest.raises(ValidationError) as card:
         execute(request, [instrument()], groups)
-    with pytest.raises(ValidationError) as node:
-        session.run_node(request, [instrument()], groups)
 
-    assert card.value.message == node.value.message == f"strategy.py: {REFUSED}"
-    assert card.value.remedy == node.value.remedy == card_remedy("demo_mr")
+    assert card.value.message == f"strategy.py: {REFUSED}"
+    assert card.value.remedy == card_remedy("demo_mr")
 
 
 def test_a_config_hiding_bar_resolution_after_its_body_is_no_default_and_runs_at_the_file_s_size(
@@ -335,19 +296,17 @@ def test_a_config_hiding_bar_resolution_after_its_body_is_no_default_and_runs_at
 ) -> None:
     """Set on the class once it is made, the attribute hides the field without declaring it, so
     the class's default is still `None` and nothing refuses it: over a file at `1d` stating no
-    `bar_resolution`, its card and its node path trade every daily bar, as the same strategy
-    without it does."""
+    `bar_resolution`, its card trades every daily bar, as the same strategy without it does."""
     plain = request_for(source=ON_BARS, hypothesis_=hypothesis())
     hidden = request_for(source=hidden_after_its_body(ON_BARS), hypothesis_=hypothesis())
     groups = [tuple(bars(RESEARCH))]
 
     expected = execute(plain, [instrument()], groups).intents
     card = execute(hidden, [instrument()], groups)
-    node = session.run_node(hidden, [instrument()], groups).result
 
     assert not card.crashed, card.reason
     assert expected, "the strategy without the attribute trades the daily bars"
-    assert card.intents == node.intents == expected
+    assert card.intents == expected
 
 
 def test_a_config_annotated_with_a_type_only_a_type_checker_imports_is_read_without_resolving_it(
@@ -355,9 +314,9 @@ def test_a_config_annotated_with_a_type_only_a_type_checker_imports_is_read_with
 ) -> None:
     """The class's default is read off its struct, which resolves no annotation, so a field
     annotated with a type imported under `if TYPE_CHECKING:` — a file `strategy_integrity`
-    admits, whose cards main runs — is built as main builds it: over a file at `1d` its card and
-    its node path trade every daily bar, as the same strategy without the field does. Beside a
-    `bar_resolution` default of the class's own it is refused on both paths, naming the class."""
+    admits, whose cards main runs — is built as main builds it: over a file at `1d` its card
+    trades every daily bar, as the same strategy without the field does. Beside a
+    `bar_resolution` default of the class's own it is refused, naming the class."""
     plain = request_for(source=ON_BARS, hypothesis_=hypothesis())
     unresolved = request_for(source=ON_BARS.replace(UNHIDDEN, UNRESOLVED), hypothesis_=hypothesis())
     declaring = request_for(
@@ -367,16 +326,13 @@ def test_a_config_annotated_with_a_type_only_a_type_checker_imports_is_read_with
 
     expected = execute(plain, [instrument()], groups).intents
     card = execute(unresolved, [instrument()], groups)
-    node = session.run_node(unresolved, [instrument()], groups).result
     with pytest.raises(ValidationError) as card_refused:
         execute(declaring, [instrument()], groups)
-    with pytest.raises(ValidationError) as node_refused:
-        session.run_node(declaring, [instrument()], groups)
 
     assert not card.crashed, card.reason
     assert expected, "the strategy without the field trades the daily bars"
-    assert card.intents == node.intents == expected
-    assert card_refused.value.message == node_refused.value.message == f"strategy.py: {REFUSED}"
+    assert card.intents == expected
+    assert card_refused.value.message == f"strategy.py: {REFUSED}"
 
 
 def test_a_tick_sleeve_counts_its_warmup_sessions_on_its_ticks(tmp_path: Path) -> None:

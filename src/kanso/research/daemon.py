@@ -1,9 +1,9 @@
-"""The daemon: one supervisor, one worker per lane, and the monitor beside them.
+"""The daemon: one supervisor and one worker per lane.
 
 `start` detaches a supervisor and returns. The supervisor takes an exclusive lock on a
 file in the workspace, writes its pid beside it, and starts one worker process per lane
-the envelope allows plus the monitor. The lock is what makes "one daemon per workspace" a
-fact rather than a convention: a second `start` finds the lock held and refuses, and a
+the envelope allows. The lock is what makes "one daemon per workspace" a fact rather than a
+convention: a second `start` finds the lock held and refuses, and a
 crashed daemon releases it when the kernel closes its file, so a stale pid file never
 blocks a restart.
 
@@ -18,53 +18,51 @@ its turn.
 **Stopping keeps everything.** `stop` sends one signal. The supervisor passes it on to
 every child at once and exits; a worker kills the card or the certification it is watching,
 begins no further proposal or card, leaves the run open and the lane directory where it is,
-and exits too — whatever it ran before, since every trading node hands the stop signals
-back to the process that built it (`kanso.nautilus.session.signals_kept`). The monitor
-exits once a demotion it is making has finished (`kanso.portfolio.child`). A worker still
+and exits too. A worker still
 busy when the one grace the supervisor gives them all runs out — waiting on a
 model, say — is killed, and that costs the call and nothing else: the run, its blobs and
 its `best` are all in state. Nothing is ended and nothing is cleaned up, so the next
 `start` picks the runs up where they were left — which is why stopping the daemon is a
 cheap act an operator can perform without thinking about what it costs. **A drain costs not
-even the card.** `stop --drain` sends `DRAIN` instead: the supervisor hands it to its lanes
-and stops the monitor, and a lane told to drain begins nothing more and kills nothing, so
-its card in flight runs to its end and is recorded before the lane exits; the supervisor
-goes once every child has.
+even the card.** `stop --drain` sends `DRAIN` instead: the supervisor hands it to its lanes, and a
+lane told to drain begins nothing more and kills nothing, so its card in flight runs to its
+end and is recorded before the lane exits; the supervisor goes once every child has.
 
-**Nothing the daemon starts outlives it.** The lanes and the monitor run in the supervisor's
-process group, and a supervisor that does not answer `stop` is killed with that whole
-group. A card leads a session of its own, so no kill aimed at its lane reaches it; it
-watches its parent instead and ends itself once the lane that started it is gone. A lane
-and the monitor watch their supervisor the same way, on a thread of their own, from the
-supervisor's pid on their command line rather than from whatever parent they find once
-started, and stop as though told to once it is gone however it went: a card in flight is
+**Nothing the daemon starts outlives it.** The lanes run in the supervisor's process group,
+and a supervisor that does not answer `stop` is killed with that whole group. A card leads a
+session of its own, so no kill aimed at its lane reaches it; it watches its parent instead
+and ends itself once the lane that started it is gone. A lane watches its supervisor the
+same way, on a thread of its own, from the supervisor's pid on its command line rather than
+from whatever parent it finds once started, and stops as though told to once it is gone
+however it went: a card in flight is
 killed at that thread's next look, not run to its end. Each holds a lock named for it and
 its pid under `runs/` for as long as it lives, so one still running after its supervisor is
 gone — waiting on a model, say, when the supervisor was killed — is never invisible:
 `status` names it beside the stopped daemon, `start` and `serve` refuse while it runs, and
-`stop` ends it. And each holds a second lock that every card, certification or demotion it
-starts inherits, held until the last of them has exited, which is what `stop` waits on
+`stop` ends it. And each holds a second lock that every card or certification it starts
+inherits, held until the last of them has exited, which is what `stop` waits on
 before it returns: it sees each end rather than guessing how long that takes, and names one
 still running when its patience runs out (`ORPHAN_S`).
 
-**Every child the plan names stays running.** A lane or the monitor can end while nobody
-stopped the daemon — the kernel's OOM killer takes a lane on a large card, a lane crashes —
-so the supervisor looks at its children every `POLL_S`. One found ended is recorded
-(`lane_died`, `monitor_died`: how it ended, how long it had run, how long it waits) and
-started again under the same name. A lane started in a dead one's place resumes the open
-run the dead one left, because a lane's own run is the first thing it claims, and that
-run's next card empties the `.card/` the killed card left. What the dead lane held with no
-run — a baseline in flight, a stall not yet decided — goes back in the queue as the next
-`start` would put it back, only sooner, and the directory that baseline was running in goes
-with it. A child that ran less than `SETTLED_S` waits before it comes back: `RESTART_S`
-after the first such death, twice as long after each one in a row, never more than
-`RESTART_CAP_S`, so a lane that cannot stay up costs a start every five minutes rather than
-a start a second. A child that ends because the daemon is stopping is not started again.
+**Every child the plan names stays running.** A lane can end while nobody stopped the daemon — the
+kernel's OOM killer takes a lane on a large card, a lane crashes — so the supervisor looks at its
+children every `POLL_S`. One found ended is recorded (`lane_died`: how it ended, how long it had
+run, how long it waits) and started again under the same name. A lane started in a dead one's place
+resumes the open run the dead one left, because a lane's own run is the first thing it claims, and
+that run's next card empties the `.card/` the killed card left. What the dead lane held with no run
+— a baseline in flight, a stall not yet decided — goes back in the queue as the next `start` would
+put it back, only sooner, and the directory that baseline was running in goes with it. A child that
+ran less than `SETTLED_S` waits before it comes back: `RESTART_S` after the first such death, twice
+as long after each one in a row, never more than `RESTART_CAP_S`, so a lane that cannot stay up
+costs a start every five minutes rather than a start a second. A child that ends because the daemon
+is stopping is not started again.
 
 On macOS the supervisor runs under `caffeinate -i`, so a research host does not idle-sleep
-mid-run. The monitor is a fourth kind of child beside the lanes: one pass of the paper and
-live gates per `[monitor] interval`, in a process of its own for the same reason a lane is
-in one.
+mid-run. An earlier kanso's daemon also ran a monitor beside its lanes; this one starts none,
+and a monitor still running from such a daemon that is gone is named, refused and ended as an
+orphaned lane is (`MONITOR`). `python -m kanso.research monitor` is refused, so a daemon
+started before an upgrade to this kanso is stopped and started again, or the monitor it
+starts again after a death is refused each time.
 """
 
 from __future__ import annotations
@@ -92,7 +90,7 @@ from kanso.research import driver as research_driver
 from kanso.research import explore, lanes, records, scheduler
 from kanso.research import loop as research_loop
 from kanso.research.loop import TakenError
-from kanso.schemas import RunRecord, parse_duration
+from kanso.schemas import RunRecord
 from kanso.state import Event, StateStore, usable
 from kanso.workspace import LANE_ROOT, Workspace, find
 
@@ -110,7 +108,6 @@ __all__ = [
     "LOG_NAME",
     "LaneRun",
     "MODULE",
-    "MONITOR_DIED",
     "ORPHAN_S",
     "PID_NAME",
     "POLL_S",
@@ -131,7 +128,6 @@ __all__ = [
     "lock_path",
     "log_path",
     "main",
-    "monitor",
     "pid_of",
     "pid_path",
     "request_drain",
@@ -164,14 +160,14 @@ its lock and removed when it exits. A supervisor started by a kanso that cannot 
 none, and to it `SIGUSR1` is an order to exit at once, so a drain is refused without it."""
 
 LOCK_SUFFIX: Final = ".lock"
-"""A lane or the monitor holds `runs/<name>.<pid>.lock` under `flock` for as long as it
+"""A lane holds `runs/<name>.<pid>.lock` under `flock` for as long as it
 lives, so whether it is alive is the kernel's answer rather than a pid's, and its pid is in
 the file's name rather than in what a reader might catch half written. One whose lock nobody
 holds is what a child killed outright left; the next supervisor removes it."""
 
 WORK_SUFFIX: Final = ".work"
-"""A lane or the monitor also holds `runs/<name>.<pid>.work` under `flock`, and hands it down
-to every card, certification or demotion it starts (`backtest.handed_down`), so the lock is
+"""A lane also holds `runs/<name>.<pid>.work` under `flock`, and hands it down
+to every card or certification it starts (`backtest.handed_down`), so the lock is
 held until the child and everything it started have exited. Its own `.lock` says whether the
 lane is alive; this one says whether anything it started still is."""
 
@@ -192,8 +188,8 @@ GRACE_S: Final = 5.0
 supervisor kills whichever are left."""
 
 ORPHAN_S: Final = 10.0
-"""The longest `stop` waits, once no lane or monitor is left, for a card, a certification or
-a demotion whose lane or monitor was killed outright to notice and end itself. It waits on
+"""The longest `stop` waits, once no lane is left, for a card or a certification
+whose lane was killed outright to notice and end itself. It waits on
 the lock each inherited (`WORK_SUFFIX`), so it returns the moment the last has exited: within
 `backtest.PARENT_POLL_S` of its lane going for one that is looking, and once it has imported
 what it runs for one still starting, which looks only then — 0.9 to 2.9 s for a card,
@@ -225,14 +221,15 @@ _TICK: Final = 0.05
 
 SERVE: Final = "serve"
 LANE: Final = "lane"
+"""The two things this module can be run as."""
+
 MONITOR: Final = "monitor"
-"""The three things this module can be run as."""
+"""The child an earlier kanso's daemon ran beside its lanes. This one starts none, but one still
+running from a daemon of that kanso that is gone holds a lock under `runs/` as a lane does, and
+is named for what it is wherever an orphan is named."""
 
 LANE_FAILED: Final = "lane_failed"
 """The event a worker appends when a hypothesis it took could not be researched."""
-
-MONITOR_FAILED: Final = "monitor_failed"
-"""The event a monitoring pass that could not run at all leaves; the loop keeps its cadence."""
 
 LANE_DIED: Final = "lane_died"
 """The event the supervisor appends, under the lane's name, for a lane that ended while the
@@ -240,9 +237,6 @@ daemon was not stopping: its pid, the status it exited with or the signal that t
 long it had run, how long it waits to be started again, the supervisor's pid, the hypothesis
 whose open run it left to the lane started in its place, and what it held with no run and
 put back in the queue."""
-
-MONITOR_DIED: Final = "monitor_died"
-"""The same for the monitor, under `monitor`, without the two fields only a lane has."""
 
 _STOPPING = False
 """Set by the signal handler; every loop in this process reads it between iterations."""
@@ -255,7 +249,7 @@ _DRAINING = False
 this process is running runs to its end."""
 
 _SUPERVISOR: int | None = None
-"""The supervisor a lane or the monitor answers to, once it has taken it on (`_answer_to`).
+"""The supervisor a lane answers to, once it has taken it on (`_answer_to`).
 `None` in the supervisor itself, whose own parent is whatever started it — the `start`
 command, which exits at once — and is nothing to answer to."""
 
@@ -294,7 +288,7 @@ def clear_stop() -> None:
 def stopping() -> bool:
     """Whether this process has been asked to stop.
 
-    In a lane or the monitor, a supervisor that is no longer this process's parent is the
+    In a lane, a supervisor that is no longer this process's parent is the
     same request, taken the moment it is noticed, card interrupt and all: the supervisor
     was killed, crashed or went without it, and a child nobody supervises would go on
     working runs the next `start` hands to a lane of the same name. The loops ask between
@@ -366,7 +360,8 @@ class Restart:
 
 @dataclass(frozen=True)
 class ChildPid:
-    """A lane or the monitor that is alive, by name and pid, as the lock it holds says."""
+    """A lane, or an earlier kanso's monitor (`MONITOR`), that is alive, by name and pid, as
+    the lock it holds says."""
 
     child: str
     pid: int
@@ -389,7 +384,7 @@ class Status:
 
     `children` is read off the children's own locks, not off the supervisor, so a child that
     outlived its supervisor is listed beside a daemon that reads as stopped. `ending` names a
-    lane or the monitor that is gone by the card, certification or demotion of it still
+    lane that is gone by the card or certification of it still
     running, read off the lock that one inherited: it ends itself once it sees its lane gone.
     """
 
@@ -418,9 +413,9 @@ class Status:
 
 @dataclass(frozen=True)
 class Stopped:
-    """What `stop` did: the supervisor it stopped, when one was running; every lane or monitor
+    """What `stop` did: the supervisor it stopped, when one was running; every lane
     it found still running once no supervisor was left, and ended itself; every lane or
-    monitor whose card, certification or demotion was still running when it stopped waiting
+    lane whose card or certification was still running when it stopped waiting
     (`ORPHAN_S`), which ends itself; and whether the supervisor was told to drain."""
 
     pid: int | None
@@ -478,7 +473,7 @@ def work_path(ws: Workspace, child: str, pid: int) -> Path:
 
 
 def living(ws: Workspace) -> tuple[ChildPid, ...]:
-    """Every lane and monitor alive in this workspace, whichever daemon started it.
+    """Every lane alive in this workspace, whichever daemon started it.
 
     Read off the locks the children hold rather than off the supervisor, so a child still
     running after its supervisor is gone is found as surely as one the running daemon
@@ -488,7 +483,7 @@ def living(ws: Workspace) -> tuple[ChildPid, ...]:
 
 
 def ending(ws: Workspace) -> tuple[ChildPid, ...]:
-    """Every lane or monitor that is gone while a card, certification or demotion it started
+    """Every lane that is gone while a card or certification it started
     still runs, read off the lock that one inherited.
 
     The living are read first: a lane exiting cleanly removes its `.work` before its `.lock`,
@@ -522,7 +517,7 @@ def lane_names(ws: Workspace) -> tuple[str, ...]:
 def start(ws: Workspace) -> int:
     """Start the daemon and return its pid.
 
-    Refuses when one is already running, and when a lane or the monitor of one that is gone
+    Refuses when one is already running, and when a lane of one that is gone
     still runs: a lane started now would claim the very run that child is still working,
     in the same lane directory.
     """
@@ -552,7 +547,7 @@ def stop(ws: Workspace, *, drain: bool = False) -> Stopped:
     what those children started to end. Runs and lane directories stay.
 
     With `drain` the supervisor is sent `DRAIN` instead: each lane runs the card it has in
-    flight to its end, records it and begins nothing more, the monitor stops as on a stop,
+    flight to its end, records it and begins nothing more,
     and the supervisor exits once they all have, however long that takes — and this waits
     as long, killing nothing. A drain is refused when no supervisor runs: a lane of a daemon
     that is gone has already stopped as though told to.
@@ -560,9 +555,9 @@ def stop(ws: Workspace, *, drain: bool = False) -> Stopped:
     The supervisor signals its children together and kills what is left after one shared
     grace, so a supervisor still here after `STOP_TIMEOUT_S` has not answered at all, and
     nothing it holds is worth waiting longer for. It is then killed with its process group,
-    which holds every lane and the monitor, so a stop that has to insist still leaves no
+    which holds every lane, so a stop that has to insist still leaves no
     child of the daemon running (`_kill_group`); the stop waits for the kernel to release the
-    locks of the lanes and the monitor it killed that way, so none of them is then taken for
+    locks of the lanes it killed that way, so none of them is then taken for
     a child that outlived its supervisor. A child still running once the supervisor is gone
     — a supervisor that led no group, or one that was gone before the stop — is ended here
     (`_end`), and a stop with no supervisor but such a child is a stop of that child, not a
@@ -572,7 +567,7 @@ def stop(ws: Workspace, *, drain: bool = False) -> Stopped:
     gone and end itself. The stop waits for that on the lock each card inherited
     (`_settle`), which it reads only once every lane it killed has let go of its own: a lane
     read as alive has its card's lock read as its own. So it returns once every card,
-    certification and demotion of the daemon has exited — and, should one not have exited
+    certification of the daemon has exited — and, should one not have exited
     `ORPHAN_S` after the last lane went, names it rather than returning as though it had.
     """
     pid = pid_of(ws)
@@ -635,10 +630,7 @@ def restarts(store: StateStore, supervisor: int | None) -> tuple[Restart, ...]:
     """
     if supervisor is None:
         return ()
-    ended = sorted(
-        (*store.events(kind=LANE_DIED), *store.events(kind=MONITOR_DIED)),
-        key=lambda event: event.event_id,
-    )
+    ended = store.events(kind=LANE_DIED)
     deaths: dict[str, int] = {}
     newest: dict[str, Event] = {}
     for event in ended:
@@ -690,7 +682,7 @@ def serve(ws: Workspace) -> int:
 
     The look is skipped once a stop has been asked for, so a child that ends because the
     daemon is stopping is never recorded as a death and never started again. It refuses, as
-    `start` does, while a lane or the monitor of a daemon that is gone still runs — this is
+    `start` does, while a lane of a daemon that is gone still runs — this is
     what a service unit runs, and what a hand starts, without `start`'s look first — and
     before any child starts, the locks children killed outright left are removed (`_sweep`).
     Told to drain, it waits for every child to exit before it goes (`_drain`).
@@ -699,8 +691,7 @@ def serve(ws: Workspace) -> int:
     lock = _acquire(ws)
     _sweep(ws)
     recover(ws)
-    children = [_Child(LANE, name) for name in lane_names(ws)]
-    children.append(_Child(MONITOR, MONITOR))
+    children = [_Child(name) for name in lane_names(ws)]
     for child in children:
         _start(ws, child, time.monotonic())
     try:
@@ -820,33 +811,6 @@ def worker(ws: Workspace, lane: str, supervisor: int) -> int:
     return 0
 
 
-def monitor(ws: Workspace, supervisor: int) -> int:
-    """The monitoring pass, on `[monitor] interval`.
-
-    One pass per interval, over its own store, for the same reason a lane has one: a
-    SQLite connection belongs to the process that opened it. A pass that raises is
-    recorded and the cadence is kept, because the loop that watches the money is the last
-    thing that should stop when one version of it cannot be judged.
-
-    A workspace with nothing deployed is the ordinary case here: the pass finds no version
-    and the loop simply keeps its cadence until deployment gives it one. Like a lane, the
-    monitor stops once `supervisor`, the supervisor that started it, is gone (`stopping`).
-    """
-    from kanso.monitor import run_once
-
-    interval = parse_duration(ws.config.monitor.interval, "monitor.interval").total_seconds()
-    _listen()
-    with _supervised(ws, MONITOR, supervisor), StateStore(ws.path("state.db")) as store:
-        usable(store, ws.path("state.db"))
-        while not stopping():
-            try:
-                run_once(ws, store)
-            except KansoError as exc:
-                store.event(MONITOR_FAILED, MONITOR, {"error": exc.message})
-            _wait(interval)
-    return 0
-
-
 def claim(ws: Workspace, store: StateStore, lane: str) -> str | None:
     """What this lane works next: its own unfinished run, else the head of the queue whose
     baseline is not waiting on unmoved inputs (`baseline_unmoved`).
@@ -893,9 +857,9 @@ def _run_in(store: StateStore, lane: str) -> str | None:
 
 def main(argv: Sequence[str]) -> int:
     """`python -m kanso.research serve <workspace>`, and the supervisor's own
-    `lane <workspace> <lane> <supervisor>` and `monitor <workspace> <supervisor>`.
+    `lane <workspace> <lane> <supervisor>`.
 
-    A lane and the monitor are told the supervisor's pid rather than reading their parent once
+    A lane is told the supervisor's pid rather than reading their parent once
     started. The interpreter takes about a second to import this module — 1.11 to 1.19 s,
     measured on 2026-10-08 — and a lane whose supervisor died in that second took whatever
     adopted it for its supervisor: started that way at `cfa334e`, one was still running
@@ -909,24 +873,21 @@ def main(argv: Sequence[str]) -> int:
     operator would read a stream of deaths rather than the one sentence that explains them.
     """
     usage = (
-        f"usage: python -m {MODULE} {SERVE} <workspace>"
-        f" | {LANE} <workspace> <lane> <supervisor> | {MONITOR} <workspace> <supervisor>"
+        f"usage: python -m {MODULE} {SERVE} <workspace> | {LANE} <workspace> <lane> <supervisor>"
     )
     if len(argv) < 2:
         raise PreconditionError(usage)
     command, root, *rest = argv
-    if command not in (SERVE, LANE, MONITOR):
-        raise PreconditionError(f"{command!r} is not one of {SERVE}, {LANE}, {MONITOR}")
-    if len(rest) != {SERVE: 0, LANE: 2, MONITOR: 1}[command] or (rest and not rest[-1].isdigit()):
+    if command not in (SERVE, LANE):
+        raise PreconditionError(f"{command!r} is not one of {SERVE}, {LANE}")
+    if len(rest) != {SERVE: 0, LANE: 2}[command] or (rest and not rest[-1].isdigit()):
         raise PreconditionError(usage)
     ws = find(Path(root))
     with StateStore(ws.path("state.db")) as opened:
         usable(opened, ws.path("state.db"))
     if command == SERVE:
         return serve(ws)
-    if command == LANE:
-        return worker(ws, rest[0], int(rest[1]))
-    return monitor(ws, int(rest[0]))
+    return worker(ws, rest[0], int(rest[1]))
 
 
 # --- the small mechanics -----------------------------------------------------
@@ -954,13 +915,12 @@ def _spawn(ws: Workspace, command: str, *rest: str) -> subprocess.Popen[bytes]:
 
 @dataclass
 class _Child:
-    """One child the supervisor keeps running: what it is, its process, and its restarts.
+    """One lane the supervisor keeps running: its name, its process, and its restarts.
 
     `process` is `None` while a child that ended waits to be started again at `due`; `wait`
     is how long it waited before its latest start, which the next young death doubles.
     """
 
-    command: str
     name: str
     process: subprocess.Popen[bytes] | None = None
     started: float = 0.0
@@ -969,10 +929,8 @@ class _Child:
 
 
 def _start(ws: Workspace, child: _Child, now: float) -> None:
-    """Start a child's process: a lane under its own name, or the monitor, each told the
-    supervisor it answers to."""
-    rest = (child.name,) if child.command == LANE else ()
-    child.process = _spawn(ws, child.command, *rest, str(os.getpid()))
+    """Start a lane's process under its own name, told the supervisor it answers to."""
+    child.process = _spawn(ws, LANE, child.name, str(os.getpid()))
     child.started = now
 
 
@@ -1011,9 +969,6 @@ def _bury(ws: Workspace, child: _Child, pid: int, code: int, now: float) -> None
         "daemon": os.getpid(),
     }
     with StateStore(ws.path("state.db")) as store:
-        if child.command == MONITOR:
-            store.event(MONITOR_DIED, MONITOR, detail)
-            return
         run = _run_in(store, child.name)
         put_back = scheduler.recover(store, child.name)
         for hyp_id in put_back:
@@ -1047,18 +1002,17 @@ def _ended_by(code: int) -> dict[str, object]:
 
 
 def _drain(children: Sequence[_Child]) -> None:
-    """Tell every lane to drain and the monitor to stop, and wait for all of them to exit,
-    however long a lane's card in flight takes — unless a stop arrives meanwhile, when
-    `_terminate` stops whatever is left. The monitor is stopped as `stop` stops it, which
-    already lets a demotion it is making finish."""
+    """Tell every lane to drain, and wait for all of them to exit, however long a lane's card
+    in flight takes — unless a stop arrives meanwhile, when `_terminate` stops whatever is
+    left."""
     running = [
-        (child.command, child.process)
+        child.process
         for child in children
         if child.process is not None and child.process.poll() is None
     ]
-    for command, process in running:
-        process.send_signal(DRAIN if command == LANE else signal.SIGTERM)
-    while not _STOPPING and any(process.poll() is None for _, process in running):
+    for process in running:
+        process.send_signal(DRAIN)
+    while not _STOPPING and any(process.poll() is None for process in running):
         time.sleep(_TICK)
 
 
@@ -1115,13 +1069,12 @@ def _acquire(ws: Workspace) -> IO[bytes]:
 def held_off(ws: Workspace) -> Iterator[None]:
     """Hold the daemon's lock for as long as the body runs, without being the daemon.
 
-    For work that must have the state store to itself (`kanso state prune`). The lock is
-    the one the supervisor takes, so a daemon already running refuses the work here, and a
-    `start` made while the work runs finds the lock held and its supervisor exits at once.
-    A lane or the monitor of a daemon that is gone writes the store as surely as one of a
-    daemon running, so one still running refuses the work too; and so does a certification
-    or a demotion one of them started, which writes the store itself until it sees its
-    parent gone (`kanso.certify.child`, `kanso.portfolio.child`), read off the lock it
+    For work that must have the state store to itself (`kanso state prune`). The lock is the one
+    the supervisor takes, so a daemon already running refuses the work here, and a `start` made
+    while the work runs finds the lock held and its supervisor exits at once. A lane of a daemon
+    that is gone writes the store as surely as one of a daemon running, so one still running
+    refuses the work too; and so does a certification one of them started, which writes the
+    store itself until it sees its parent gone (`kanso.certify.child`), read off the lock it
     inherited as `ending` reads it. Nothing is written on the file, so no `status` reads this
     process as a daemon.
     """
@@ -1167,7 +1120,7 @@ def _supervised(ws: Workspace, name: str, supervisor: int) -> Iterator[None]:
     The first lock is `runs/<name>.<pid>.lock`, held under `flock` until the process ends
     however it ends, so `living` finds a child exactly as long as it lives; a card it starts
     does not inherit it, since a child is spawned with its descriptors closed. The second is
-    `runs/<name>.<pid>.work`, which every card, certification or demotion it starts does
+    `runs/<name>.<pid>.work`, which every card or certification it starts does
     inherit (`backtest.handed_down`), so it is held until the last of them has exited too:
     what `stop` waits on (`_settle`). On the way out the `.work` file goes before the
     `.lock`, so a reader that finds the lane alive never reads its work as orphaned
@@ -1246,7 +1199,7 @@ def _sweep(ws: Workspace) -> None:
 
 
 def _refuse_outlived(ws: Workspace, then: str) -> None:
-    """Refuse while a lane or the monitor of a daemon that is gone still runs: a lane started
+    """Refuse while a lane of a daemon that is gone still runs: a lane started
     beside it would claim the very run it is still working, in the same lane directory, and
     it writes the store as any lane does."""
     left = living(ws)
@@ -1268,14 +1221,14 @@ def _released_on_refusal(handle: IO[bytes]) -> Iterator[None]:
 
 
 def _end(ws: Workspace) -> tuple[ChildPid, ...]:
-    """End every lane and monitor still running once the supervisor is gone, and name them.
+    """End every lane still running once the supervisor is gone, and name them.
 
     They are signalled together and share one `GRACE_S`, as the supervisor's own children do
     (`_terminate`): a lane answers at its next safe point, killing a card it is watching. One
-    still holding its lock after that — waiting on a model, say, or a monitor waiting on a
-    demotion — is killed, and a card it was running is left to end itself, which `stop` then
-    waits for (`_settle`). It returns only once each killed one has let go of its lock, since
-    until then `ending` reads it as alive and its card's lock as its own. Measured on
+    still holding its lock after that — waiting on a model, say — is killed, and a card it
+    was running is left to end itself, which `stop` then waits for (`_settle`). It returns
+    only once each killed one has let go of its lock, since until then `ending` reads it as
+    alive and its card's lock as its own. Measured on
     2026-10-08 on the development Mac, with a lane that ignored `SIGTERM` inside a card that
     ended itself half a second after the lane was gone and a grace of 0.2 s: returning
     straight after the kill, `stop` read nothing ending and returned in 0.22 s with the card
@@ -1311,8 +1264,8 @@ def _released(ws: Workspace, these: Sequence[ChildPid]) -> None:
 
 
 def _settle(ws: Workspace) -> tuple[ChildPid, ...]:
-    """Wait up to `ORPHAN_S` for every card, certification and demotion of a lane or monitor
-    that is gone to end itself, and name the lanes and monitors whose work still runs.
+    """Wait up to `ORPHAN_S` for every card and certification of a lane that is gone to end
+    itself, and name the lanes whose work still runs.
 
     Read off the lock each inherited, which the kernel releases as the last of them exits,
     so the wait is as long as they take and no longer.
@@ -1364,15 +1317,15 @@ def _signal(pid: int, number: int) -> None:
 
 
 def _kill_group(ws: Workspace, pid: int) -> tuple[ChildPid, ...]:
-    """Kill a supervisor and every process in the group it leads, and return the lanes and
-    the monitor killed with it.
+    """Kill a supervisor and every process in the group it leads, and return the lanes
+    killed with it.
 
     `start` runs the supervisor in a session of its own, and a service manager starts it
-    as a group leader too, so its group is the daemon: the supervisor, its lanes and its
-    monitor, which it spawns without a group of their own. A supervisor that leads no group
-    shares one with whatever started it, and that group is not the daemon's to kill, so it
-    is killed alone and its lanes stop on their own once it is gone (`worker`). A lane or the
-    monitor of a daemon gone before this one is in that daemon's group, and is not returned.
+    as a group leader too, so its group is the daemon: the supervisor and its lanes, which
+    it spawns without a group of their own. A supervisor that leads no group shares one with
+    whatever started it, and that group is not the daemon's to kill, so it is killed alone
+    and its lanes stop on their own once it is gone (`worker`). A lane of a daemon gone
+    before this one is in that daemon's group, and is not returned.
     """
     group = _group_of(pid)
     if group is None:

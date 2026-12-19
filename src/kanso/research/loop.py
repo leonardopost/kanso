@@ -718,7 +718,7 @@ def _request(
         strategy = setup.host_source
         host = setup.harness.host
         assert host is not None
-        version_source, version_hyp = host.sleeve_file(strategy), host.sleeve.hyp_id
+        version_source, version_hyp = host.sleeve_file, host.sleeve.hyp_id
         params = dict((setup.hyp.construct.params if setup.hyp.construct else None) or {})
         if setup.hyp.sizing is not None:
             params["sizing_budget"] = setup.hyp.sizing.budget

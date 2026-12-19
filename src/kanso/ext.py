@@ -1,7 +1,7 @@
 """Workspace extension discovery.
 
-A workspace may carry packages of its own that provide constructs, loaders, adapters,
-execution clients and custom data types through the same interfaces the shipped ones use.
+A workspace may carry packages of its own that provide constructs, loaders, adapters and
+custom data types through the same interfaces the shipped ones use.
 They live under the directories the configuration lists (`kanso_ext` by default), and they
 are found at startup: every package or single-module file directly under such a directory
 is imported, and what it declares is collected.
@@ -26,7 +26,7 @@ reaches any of them.
 **Every process that touches a hypothesis's data imports the extensions first.** A custom
 data type exists in a process only once the extension that registers it has been imported
 there: until then the catalog read cannot name its class and an unpickler cannot find it.
-So research, certification, composition, a replay and a stage call `imported` before they
+So research, certification and composition call `imported` before they
 load anything, and a card — a child process with no workspace and no path to one — is
 handed what `imported` answered and calls `reimport` before it unpickles its points: each
 extension's directory and module name, so it is imported under the very name the parent
@@ -45,13 +45,14 @@ from pathlib import Path
 from kanso import rerun
 from kanso.workspace import Workspace
 
-KINDS = ("constructs", "loaders", "adapters", "data_types", "exec_clients")
+KINDS = ("constructs", "loaders", "adapters", "data_types")
 """The kinds of thing an extension may declare in `PROVIDES`.
 
-Each is a kind some registry reads from an extension. `exec_clients` is declared like any
-other, and shadowing one that ships is worth reporting for the same reason: a packaged id
-wins, so an extension declaring it would be registered nowhere and its author would have
-no way to find out.
+Each is a kind some registry reads from an extension, and shadowing one that ships is worth
+reporting: a packaged id wins, so an extension declaring it would be registered nowhere and
+its author would have no way to find out. `exec_clients`, which an earlier kanso read, is no
+longer one: this kanso deploys nothing, so an extension declaring it is reported as declaring
+an unusable kind.
 """
 
 REFUSED = ("gates", "objectives", "measures", "quantities", "naive")
@@ -146,10 +147,8 @@ def shipped(ws: Workspace) -> dict[str, frozenset[str]]:
     Every kind is here, because a packaged id wins in every one of those registries: an
     extension declaring one is registered nowhere, and a check that read some of them
     would grade that silence `ok`. `adapters` carries the data adapters a broker's package
-    exposes beside the packaged ones, `loaders` the ones every such adapter provides for
-    `ws` beside the built-in two, and `exec_clients` the framework's own
-    `sandbox` beside each broker's — the client that is not a broker's is shadowed
-    exactly as easily and matters more, since it is the one every workspace has.
+    exposes beside the packaged ones, and `loaders` the ones every such adapter provides for
+    `ws` beside the built-in two.
 
     Read rather than listed, so a registry that grows an id does not have to remember to
     grow this too, and read at the call and not at import: these registries import the
@@ -160,14 +159,12 @@ def shipped(ws: Workspace) -> dict[str, frozenset[str]]:
     from kanso.data.loaders import BUILTIN_LOADERS
     from kanso.data.registry import adapter_loaders, adapters
     from kanso.data.types import BUILTIN_TYPES
-    from kanso.portfolio import clients
 
     return {
         "loaders": frozenset({*BUILTIN_LOADERS, *adapter_loaders(ws)}),
         "adapters": frozenset(adapters()),
         "constructs": frozenset(builtin_constructs()),
         "data_types": frozenset(BUILTIN_TYPES),
-        "exec_clients": frozenset(clients.builtin()),
     }
 
 

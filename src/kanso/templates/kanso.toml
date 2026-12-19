@@ -4,7 +4,7 @@ schema_version = 1
 # kanso never runs git: committing this workspace is yours to do; the rendered .gitignore lists what to leave out.
 
 [extensions]
-paths = ["kanso_ext"]              # workspace packages providing loaders, constructs, custom data types, data adapters, execution clients (docs/extensions.md)
+paths = ["kanso_ext"]              # workspace packages providing loaders, constructs, custom data types and data adapters (docs/extensions.md)
 
 [skills]
 # Where `kanso skills sync` links the packaged skills. Add your tool's path if missing.
@@ -49,9 +49,6 @@ n_fail = 3                # escalate on every n-th consecutive certification fai
 # cores_per_lane = 2
 # mem_per_lane_gb = 2     # replaces the derived figure (1.5x the largest baseline peak any run ever recorded); set it when that peak belongs to a heavier hypothesis than the one now researching
 #                         it is also the resident memory a card of that lane may hold before the parent kills it, never below three times that run's own baseline peak
-
-[monitor]
-interval = "5m"
 
 [webhook]
 # url = "https://<any endpoint accepting a JSON POST>"   # per escalation; env KANSO_WEBHOOK_URL is the fallback

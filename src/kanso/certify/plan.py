@@ -1,7 +1,7 @@
 """The certification plan: one call that decides what would count as proof.
 
 A hypothesis states an idea and research produces a candidate; the plan says what that
-candidate must survive before it may hold capital. It is one model call, it is made once
+candidate must survive before it is certified. It is one model call, it is made once
 per hypothesis, and its answer is pinned — so this module is small and almost all of it
 is about what the call may see and what its answer must satisfy.
 
@@ -18,9 +18,9 @@ verdict, no evidence and no strategy source, and the plan keeps the number. A pl
 against the results it will judge proves nothing, and the only way to guarantee that is to
 never put them in the prompt.
 
-**The answer is checked before it is believed.** A gate that is not in the toolbox, one
-planned at a stage it does not run at, a value outside its declared range, a missing
-required gate, a stage the plan never reaches — each is a complaint, and the complaints go
+**The answer is checked before it is believed.** A gate that is not in the toolbox, a paper
+or live gate, a value outside its declared range, a missing required gate — each is a
+complaint, and the complaints go
 back to the same model through the router's own check hook. That is what puts a
 semantically wrong plan on the same retry ladder as a malformed one instead of raising
 past it. There is no default plan and no fallback: a workspace with no configured model
@@ -31,8 +31,9 @@ declares gates whose implementations arrive with the machinery they need. A cert
 gate in that state is left out of the toolbox the planner is shown and refused if it is
 named anyway, because certification runs its cert gates now and a plan naming one that
 cannot run would pin a proof that can never be produced. It is, for the same reason, not
-required of a plan written by this version. Paper and live gates are run by the stages
-rather than here, so they are offered whether or not their implementations exist yet.
+required of a plan written by this version. A paper or live gate is neither offered nor
+accepted: a plan holds what certification judges. A plan pinned before held them, and is read
+as not naming them (`kanso.criteria.library.pinned_complaints`), never refused for them.
 
 **Timing is told from exposure, whatever the planner thinks.** A hypothesis scored on an
 objective a cert gate is declared `required_for` — `entry_timing` on `wf_contribution_bps` and
@@ -74,16 +75,6 @@ thresholds earlier looks were judged by, nor which of them skipped, and is told 
 count judges nothing, and whether it moves the threshold, at a plan or a replan, is the
 planner's answer like the threshold itself.
 
-**The planner is told how many looks the lineage has taken at the forward window, too.** Each
-composed version of a lineage member a paper or live stage ran over a day of the hypothesis's
-forward window — from the `windows.forward.start` of its registered pin, the window the
-monitor's `forward_holdout` judges — is one look there, and each replay that read one another
-(`kanso.certify.looks.forward_looks`); the plan records the count (`PlanInputs.forward_looks`)
-and the planner is shown it beside `n_trials` and `looks`, with the fact of what it is, in
-every plan, since `forward_holdout` is in every plan. It judges nothing: what the count does to
-`resolve` and `min_fraction` is the planner's answer at a plan or a replan, and a pinned plan
-is not asked again as looks accrue.
-
 **The planner is told how many readings the correction has made of the search, and what they
 bound.** Each stall's precheck and each certificate of the family is a reading of its search,
 one per count of draws (`kanso.certify.looks.readings`); the correction strikes each later one
@@ -111,18 +102,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime, timedelta
-from math import ceil, isfinite, sqrt
-from typing import TYPE_CHECKING, Any, Final, TypeGuard, cast
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING, Any, Final, cast
 
-from kanso.certify.looks import forward_looks as forward_looks_at
 from kanso.certify.looks import looks as looks_at
 from kanso.certify.looks import readings as readings_of
 from kanso.certify.looks import subject_pin, window_of
-from kanso.certify.power import power, window_days, window_params
+from kanso.certify.power import power, window_params
 from kanso.criteria import plan_complaints, plannable, plannable_for, resolved_ranges
-from kanso.criteria.band import SHARPE_FOLD, to_resolve
 from kanso.criteria.calibration import MIN_ATTAINABLE_P
 from kanso.criteria.gates import realised
 from kanso.criteria.library import (
@@ -132,7 +119,6 @@ from kanso.criteria.library import (
     pinned_complaints,
     required_cert_gates,
 )
-from kanso.criteria.objectives import REGISTRY
 from kanso.data.manifest import manifests
 from kanso.errors import PreconditionError, ValidationError
 from kanso.hyp import Registration, show
@@ -149,9 +135,7 @@ from kanso.schemas import (
     Power,
     Span,
     load_yaml,
-    parse_duration,
     parse_yaml,
-    render_duration,
     write_yaml,
 )
 from kanso.schemas.certification import PLAN_STAGES
@@ -164,13 +148,9 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
 
 __all__ = [
     "PLAN_FILE",
-    "Forward",
-    "SAMPLING_FLOOR",
     "availability",
     "certificates_dir",
     "complaints_about",
-    "forward_note",
-    "paper_window_note",
     "plan",
     "plan_file",
     "plannable",
@@ -187,28 +167,6 @@ PLAN_FILE: Final = "plan.yaml"
 
 PLANNED: Final = "planned"
 """The event kind this module appends, under the hypothesis id as subject."""
-
-DAY_S: Final = 86_400.0
-"""Seconds in a day; the windows are dated, so a window is a whole number of these."""
-
-FORWARD_GATE: Final = "forward_holdout"
-"""The paper gate that judges the forward window, whose wait `forward_note` states."""
-
-YEAR_DAYS: Final = 365.0
-"""The forward window `forward_note` states the error after: a calendar year."""
-
-SAMPLING_FLOOR: Final = 0.1
-"""The share of the certification window a paper window is warned for falling under.
-
-Both are estimates of the same objective and their scatter goes as the inverse square root
-of the window. `paper_forward` judges the paper result against a band struck for the paper
-window's own length (`kanso.criteria.band`), so a version behaving exactly as certified lands
-inside it about nine times in ten at any length that strikes one — but at a tenth that band
-is more than three times as wide as the certification value's own, and a version that has
-lost its edge lands inside it too unless the edge was certified that many errors clear of
-zero. The line is drawn on a continuum, so it is drawn generously: it warns about the plans
-that are certainly mis-sized rather than about the borderline ones.
-"""
 
 _INSERT_PLAN: Final = """
 INSERT INTO plans (hyp_id, plan_version, planned_at, planned_by, inputs, gates, excluded)
@@ -291,7 +249,6 @@ def plan(
         n_trials=trials,
         prior_trials=prior,
         looks=len(looks_at(store, hyp_id, window).prior),
-        forward_looks=len(forward_looks_at(store, hyp_id, hyp.windows.forward.start).taken),
         **_readings(store, hyp),
     )
     accepted: list[Answered] = []
@@ -352,7 +309,7 @@ def _call_inputs(hyp: Hypothesis, inputs: PlanInputs, folds: int, check: Check) 
     The hypothesis, its construct, the toolbox and the invariants do not change while one
     hypothesis is planned, so they are the cached prefix; what the workspace holds, how many
     trials the search has spent and how many looks its lineage has taken at its certification
-    window and at its forward window are what a replan sees differently.
+    window are what a replan sees differently.
     """
     return CallInputs(
         subject=hyp.id,
@@ -367,7 +324,6 @@ def _call_inputs(hyp: Hypothesis, inputs: PlanInputs, folds: int, check: Check) 
             "n_trials": inputs.n_trials,
             "prior_trials": inputs.prior_trials,
             "looks": inputs.looks,
-            "forward_looks": inputs.forward_looks,
             "readings": inputs.readings,
             "readings_bound": inputs.readings_bound,
         },
@@ -436,13 +392,11 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
     the criteria version every run records, so the rule says how to read those words over a
     declared grid. What its threshold bounds across the lineage's looks at the certification
     window is stated the same way, over `looks`: a fact for the planner to weigh, since no
-    rule moves the threshold with the count. How many looks the lineage has taken at the
-    forward window is stated beside it, unconditionally since `forward_holdout` is in every
-    plan, as a fact that states no bound: what it does to `resolve` and `min_fraction` is the
-    planner's answer. So is which gates are judged on research data before the certification
-    window is read, and what each plateau's `keep_fraction` is a fraction of: the research
-    score the search selected, or the certification score. A sleeve book is told what is
-    different about judging one (`BOOK`), and is shown only the gates that judge a book.
+    rule moves the threshold with the count. So are which gates are judged on research data
+    before the certification window is read, and what each plateau's `keep_fraction` is a
+    fraction of: the research score the search selected, or the certification score. A sleeve
+    book is told what is different about judging one (`BOOK`), and is shown only the gates
+    that judge a book.
     """
     offered = plannable_for(hyp)
     gate = None if hyp.objective is None else deflation_gate(hyp.objective.id)
@@ -557,9 +511,8 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
             *guarded,
             *correction,
             RESEARCH_GATES,
-            FORWARD_LOOKS,
             *([BOOK] if hyp.members is not None else []),
-            "the plan includes at least one gate at each of the cert, paper and live stages",
+            "every gate is a cert gate, and the plan includes at least one",
             "no gate is named twice, and no gate is both included and excluded",
         ],
     }
@@ -615,8 +568,8 @@ measured on the research suite's saw-tooth on 2026-11-23, a notional moved from 
 BOOK: Final = (
     "this hypothesis is a sleeve_book: a fixed-weight book of its members' research bests, "
     "each run from its own pinned bytes and combined at weights struck from research before "
-    "any certification window was read. The toolbox above holds only the card and cert gates "
-    "that judge a book, and every paper and live gate, which no stage runs on a book yet. Its "
+    "any certification window was read. The toolbox above holds only the gates that judge a "
+    "book. Its "
     "n_trials and prior_trials hold every member's search, and its looks every certificate of "
     "a member at this window; readings and readings_bound are 0 on a book, and the threshold is "
     "not raised across readings. The search correction judges it not as one trial's research t "
@@ -631,25 +584,6 @@ BOOK: Final = (
     "member"
 )
 """The invariant a sleeve book's plan is shown, stating what judging one does differently."""
-
-FORWARD_LOOKS: Final = (
-    "forward_looks is how many looks this hypothesis's lineage — every registered hypothesis "
-    "joined to it by derived_from, either way — has already taken at its forward window, the "
-    "days from its windows.forward.start on: each composed version of a lineage member that a "
-    "paper or live stage has run over any of those days, once however many windows and passes "
-    "it has had, and each kanso replay of a lineage member — a version, a card, or an attached "
-    "construct's card run on a member's version — that read any of them, save a replay parity "
-    "of a version over days a stage already showed it. forward_holdout judges a version on "
-    "paper, at every monitoring pass, by the resolve and min_fraction of the plan its sleeve "
-    "hypothesis has pinned at that pass; a replay judges nothing, but whoever ran it read what "
-    "it showed, and it can have shaped the research that came after. You are shown no look's "
-    "result and no earlier plan's values. Each look at the same forward days is another chance "
-    "for something with no edge to pass forward_holdout on them or to be chosen from them; the "
-    "count moves neither resolve nor min_fraction by itself, and what it should do to them is "
-    "yours to answer inside their ranges, at a plan or a replan"
-)
-"""The invariant stating the forward looks, stated in every plan since `forward_holdout` is."""
-
 
 # -- what the answer must satisfy ---------------------------------------------
 
@@ -736,131 +670,6 @@ def _best_measured(store: StateStore, hyp_id: str) -> tuple[float, float, Hypoth
         Hypothesis, store.get_blob(run.hypothesis_sha).decode("utf-8"), f"{hyp_id} pin"
     )
     return card.metric, card.metric_se, pinned
-
-
-# -- when the forward window first judges -------------------------------------
-
-
-@dataclass(frozen=True)
-class Forward:
-    """When `forward_holdout` first judges at the plan's `resolve`, from research's numbers.
-
-    `periods_to_judge` counts `[research] return_period` periods of the calendar, `None` each
-    with `days_to_judge` for a research estimate at or too near zero to state a wait from
-    (`kanso.criteria.band.to_resolve`), in days or in periods shorter than a day, which count
-    more of them — the gate judges the certified value,
-    so a version certified above zero from such a best is judged all the same;
-    `se_after_one_year` is the forward error after a calendar year of it, in the objective's
-    units.
-    """
-
-    resolve: float
-    period: str
-    days_to_judge: float | None
-    periods_to_judge: int | None
-    se_after_one_year: float
-
-    def payload(self) -> dict[str, object]:
-        """The note as one JSON object."""
-        return asdict(self)
-
-
-def forward_note(ws: Workspace, store: StateStore, pinned: CertificationPlan) -> Forward | None:
-    """How long the forward window runs before `forward_holdout` first judges, and its error
-    after a year, stated from the best card's metric and error as `power_of` states the
-    certification window's.
-
-    The forward error after `D` days is `se × √(R / D)` over a research window of `R` days —
-    periods and trades arrive at research's rate — and the gate first judges once the value
-    stands `resolve` of them clear of zero, at `D = R × (resolve × se / metric)²`. Stated from
-    research, which selection inflated, so the wait it states is usually the shortest:
-    composition's certified value, which the gate reads, is usually smaller, and the wait grows
-    as the square of the ratio — though a certified value above research's, or a narrower
-    certified error, makes the gate judge sooner. Never shorter than the fewest periods the gate
-    judges on — one a fold, a Sharpe's four (`kanso.criteria.gates.forward_holdout`) — whatever
-    research's numbers say. Never shown to the planner, which chose `resolve` blind to it.
-    `None` while the hypothesis has no best card, when its error is zero, or when the plan sets
-    no `resolve` for `forward_holdout`.
-    """
-    measured = _best_measured(store, pinned.hyp_id)
-    resolve = next(
-        (
-            gate.params.get("resolve")
-            for gate in pinned.stage_gates("paper")
-            if gate.id == FORWARD_GATE
-        ),
-        None,
-    )
-    if measured is None or measured[1] <= 0 or not _number(resolve):
-        return None
-    metric, metric_se, hyp = measured
-    windows = hyp.windows
-    research = float(window_days((windows.research.start, windows.research.end)))
-    period = ws.config.research.return_period
-    period_days = parse_duration(period, "return_period").total_seconds() / DAY_S
-    objective = None if hyp.objective is None else REGISTRY.get(hyp.objective.id)
-    sharpe = objective is not None and objective.statistic == "sharpe"
-    fewest = (SHARPE_FOLD if sharpe else 1) * ws.config.research.folds
-    days = to_resolve(metric, metric_se, research, float(resolve))
-    periods = None if days is None else days / period_days
-    if periods is None or not isfinite(periods):
-        days = periods = None
-    return Forward(
-        resolve=float(resolve),
-        period=period,
-        days_to_judge=None if days is None else max(days, fewest * period_days),
-        periods_to_judge=None if periods is None else max(ceil(periods), fewest),
-        se_after_one_year=metric_se * sqrt(research / YEAR_DAYS),
-    )
-
-
-def _number(value: object) -> TypeGuard[float]:
-    """Whether a parameter is a number."""
-    return isinstance(value, int | float) and not isinstance(value, bool)
-
-
-# -- the paper window a plan implies ------------------------------------------
-
-
-def paper_window_note(ws: Workspace, store: StateStore, pinned: CertificationPlan) -> str | None:
-    """Say so when this plan's paper window is too short for its band to refuse anything.
-
-    A paper gate compares the objective realised on the stage against a band struck from
-    what composition measured over the *certification* window, widened for the paper
-    window's own length: the certification value's error and the paper window's, together.
-    The shorter the paper window, the wider the band — `√(1 + certification/paper)` times
-    the certification value's own, more than three at a tenth, and a Sharpe's wider still at
-    a few periods a fold — so a version behaving as certified still passes about nine times
-    in ten, and one that has stopped working passes too unless its certified edge stands
-    that many errors clear of zero.
-
-    It is a note and not a refusal. The plan is the planner's, the windows are the
-    operator's, and a short paper window is a defensible choice — it is only one made in
-    the dark when nobody said what it costs. `None` when the plan asks for no paper window
-    at all, which `paper_forward` reports for itself when it runs.
-    """
-    hyp = _pinned_hypothesis(store, cast("Registration", show(ws, store, pinned.hyp_id)))
-    paper = pinned.paper_window_s(hyp.horizon)
-    certification = _window_s(hyp)
-    if paper is None or paper >= SAMPLING_FLOOR * certification:
-        return None
-    return (
-        f"paper window {_rendered(paper)} against a {_rendered(certification)} certification "
-        f"window · the paper band is about {sqrt(1 + certification / paper):.0f}x as wide as the "
-        "certification value's own, so a version that has lost its edge can land inside it "
-        "· raise min_duration or horizon_mult"
-    )
-
-
-def _window_s(hyp: Hypothesis) -> float:
-    """The certification window in seconds, counting both of the days it closes on."""
-    window = hyp.windows.certification
-    return ((window.end - window.start).days + 1) * DAY_S
-
-
-def _rendered(seconds: float) -> str:
-    """A span of seconds in the duration grammar a workspace file writes them in."""
-    return render_duration(timedelta(seconds=round(seconds)))
 
 
 def _refuse_unusable(pinned: CertificationPlan, hyp: Hypothesis, folds: int, n_trials: int) -> None:

@@ -34,9 +34,7 @@ publishes only `CustomData` among custom types and logs `unrecognized type` for 
 bare `Data` subclass; `_handle_custom_data` publishes the inner `data.data` on the
 custom-data topic, so a strategy's `handle_data` receives `KansoCrossSection` and
 never the wrapper. `subscribe_data` binds that topic before it sends a `Subscribe`
-command; on the replay path that command routes to the replay client, registered as
-the node's default, whose subscribe is a no-op, and the topic is already bound.
-`sort_data` is a stable sort on `ts_init`, so markers
+command. `sort_data` is a stable sort on `ts_init`, so markers
 inserted last at an instant stay last when the engine concatenates homogeneous
 `add_data` runs. The name is `KansoCrossSection` because the serializable-type
 registry is keyed by bare class name across the process. `OrderBookDeltas(instrument_id,
@@ -75,13 +73,11 @@ __all__ = [
     "arm",
     "batched",
     "book",
-    "closed",
     "coincident",
     "is_marker",
     "ordered",
     "target",
     "warm",
-    "without_markers",
     "with_cross_section",
 ]
 
@@ -90,9 +86,7 @@ __all__ = [
 class KansoCrossSection(Data):  # type: ignore[misc]
     """The flush signal for one buffered handler of a coincident grain.
 
-    `n` is `FLUSH` on every marker of a stream `ordered` makes, and `CLOSES` on the last
-    marker of each instant in a book's stream (`closed`), which is where the book hands out
-    the instant's room; a sleeve flushes on either alike.
+    `n` is `FLUSH` on every marker of a stream `ordered` makes.
     """
 
     n: int
@@ -100,9 +94,6 @@ class KansoCrossSection(Data):  # type: ignore[misc]
 
 FLUSH = 1
 """A marker that flushes one buffered handler."""
-
-CLOSES = 0
-"""A marker that flushes one buffered handler and closes its instant (`closed`)."""
 
 
 MARKER_TYPE = DataType(KansoCrossSection)
@@ -136,15 +127,6 @@ def is_marker(point: object) -> bool:
     return type(point) not in _PLAIN and isinstance(_inner(point), KansoCrossSection)
 
 
-def without_markers(points: Sequence[object]) -> tuple[object, ...]:
-    """The catalog points of a stream: everything that is not a flush.
-
-    A session records this, and a stage's `released` count is the length of a prefix
-    of it, because a marker is a feed signal and not a clock tick.
-    """
-    return tuple(point for point in points if not is_marker(point))
-
-
 def arm(strategy: object, points: Sequence[object]) -> None:
     """Hold author handlers until a marker flushes them, when this feed has markers.
 
@@ -164,7 +146,7 @@ def warm(strategy: object, opens_ns: int) -> None:
     is the window's own order, so an in-window point published after midnight is never
     refused for having a reference time before it. Everything else runs: handlers, the
     last-price readers, an overlay's own clock. What is dropped is dropped silently, as a
-    refused filter is, so both code paths record the same intents.
+    refused filter is.
     """
     strategy._trading_from_ns = opens_ns  # type: ignore[attr-defined]
 
@@ -174,38 +156,23 @@ def book(
     policy: BookPolicy,
     anchor_ns: int,
     period_ns: int,
-    cushion: float = 0.0,
-    settled_ns: int | None = None,
-    carried_from_ns: int | None = None,
 ) -> None:
     """Have the harness apply a book policy on the periods the runner's extraction cuts.
 
     Set by the runner exactly as `arm` and `warm` are — private attributes an author cannot
-    read back and no manifest records. The harness needs three things the extraction has
-    and it does not: the instant the return periods are cut from, their length, and where
-    the book stood before this run — what earlier windows set aside in the cushion and the
-    last period end they settled, both zero and none except on a stage restart — and the
-    earliest instant a carry runs from, the anchor unless a restart resumed later.
+    read back and no manifest records. The harness needs two things the extraction has and
+    it does not: the instant the return periods are cut from, and their length. The book
+    opens at the capital with nothing set aside, and a carry runs from that instant.
     """
     strategy._policy = policy  # type: ignore[attr-defined]
     strategy._anchor_ns = anchor_ns  # type: ignore[attr-defined]
     strategy._period_ns = period_ns  # type: ignore[attr-defined]
-    strategy._cushion = cushion  # type: ignore[attr-defined]
-    strategy._settled_ns = settled_ns  # type: ignore[attr-defined]
-    strategy._carried_from_ns = (  # type: ignore[attr-defined]
-        anchor_ns if carried_from_ns is None else carried_from_ns
-    )
 
 
-def target(
-    strategy: object, period_target: object, struck: object = None, seed: object = None
-) -> None:
+def target(strategy: object, period_target: object, struck: object = None) -> None:
     """Have the harness hold the sleeve to its hypothesis's period target, and record each
     fill of a stopped week at the instant the venue's record says its price was struck at
     (`struck`, `kanso.nautilus.struck`); a sleeve handed none reads a fill at its own instant.
-    `seed` is the week a stage restart resumes trading in, as the strategy's newest window on
-    the stage that had a week open left it (`kanso.nautilus.backtest.RunRequest.resumed`),
-    which the harness opens when the run starts, and `None` everywhere else.
 
     Set by the runner exactly as `book` is — private attributes the harness reads, denied to
     a `strategy.py` by `strategy_integrity`, and never a configuration field an author could
@@ -214,7 +181,6 @@ def target(
     """
     strategy._period_target = period_target  # type: ignore[attr-defined]
     strategy._target_struck = struck  # type: ignore[attr-defined]
-    strategy._target_seed = seed  # type: ignore[attr-defined]
 
 
 def dated(strategy: object, rows: Sequence[object], struck: object) -> None:
@@ -230,20 +196,6 @@ def dated(strategy: object, rows: Sequence[object], struck: object) -> None:
     """
     strategy._spread_rows = tuple(rows)  # type: ignore[attr-defined]
     strategy._spread_struck = struck  # type: ignore[attr-defined]
-
-
-def deliver_from(strategy: object, from_ns: int) -> None:
-    """Hand the strategy nothing of a shared feed that precedes `from_ns`.
-
-    A stage feeds one series once to every version subscribed to it, cut at the deepest
-    warmup among them, so the feed can reach further back than what one version's own
-    request delivers. The harness drops every point before this instant before it records
-    or dispatches anything, so a version on a shared feed handles exactly the points a run
-    of it alone would: a cold version beside a warmed one sees nothing of the prefix, and
-    a shallower warmup sees nothing of a deeper one's. Set by the node for every version
-    as `arm` and `warm` are, and never by a run whose feed is the request's own span.
-    """
-    strategy._fed_from_ns = from_ns  # type: ignore[attr-defined]
 
 
 def batched(group: Sequence[object]) -> tuple[object, ...]:
@@ -326,31 +278,6 @@ def with_cross_section(points: Sequence[object], *, coincident: bool = False) ->
         ts = int(cohort[0].ts_init)  # type: ignore[attr-defined]
         for _ in cohort:
             out.append(_marker(ts))
-    return tuple(out)
-
-
-def closed(points: Sequence[object]) -> tuple[object, ...]:
-    """A marked stream with the last marker of each instant made the one that closes it.
-
-    A book hands out the room of an instant once every entry of that instant has been made,
-    and the last marker at a `ts_init` is the last handler any member is held for there: the
-    stream is sorted by `ts_init` and the markers of a cohort follow it, so nothing at the
-    instant is dispatched after it except a book's changes, whose handler is never held. So
-    that marker carries `CLOSES` and every other `FLUSH`; a sleeve flushes on both alike, and
-    only the book reads the difference (`kanso.nautilus.book`). A stream with no marker is
-    returned as it was.
-    """
-    out = list(points)
-    last: int | None = None
-    for index, point in enumerate(out):
-        at = int(point.ts_init)  # type: ignore[attr-defined]
-        if last is not None and at != int(out[last].ts_init):  # type: ignore[attr-defined]
-            out[last] = _marker(int(out[last].ts_init), CLOSES)  # type: ignore[attr-defined]
-            last = None
-        if is_marker(point):
-            last = index
-    if last is not None:
-        out[last] = _marker(int(out[last].ts_init), CLOSES)  # type: ignore[attr-defined]
     return tuple(out)
 
 

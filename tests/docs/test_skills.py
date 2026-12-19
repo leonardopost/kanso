@@ -123,9 +123,10 @@ def test_the_classify_skill_deflates_a_re_pin_over_a_declared_grid_too() -> None
     ) in text
 
 
-def test_the_promote_skill_names_the_one_cost_a_broker_does_not_supply() -> None:
-    text = skill(PACKAGED, "kanso-promote")
-    assert "must be `fixed_bps` on the hypothesis or under `venues.<MIC>.costs`" in text
+def test_the_hypothesis_skill_names_the_one_cost_a_broker_does_not_supply() -> None:
+    text = skill(PACKAGED, "kanso-hypothesis")
+    assert "set `costs: {spread: fixed_bps, fixed_bps: <width>}`" in text
+    assert "`venues.<MIC>.costs.fixed_bps` in `portfolio.yaml`" in text
 
 
 def test_the_release_skill_does_not_ask_for_a_schema_version_bump() -> None:
@@ -493,55 +494,39 @@ def test_the_screen_skill_names_what_the_screen_reads_and_refuses() -> None:
     assert "kanso screen draft" in text and "--certify" in text
 
 
-def test_the_replay_skill_says_a_forward_replay_is_a_look_and_names_its_one_exemption() -> None:
-    """An agent told any window may be replayed spends looks at the forward window it cannot
-    take back; told the exemption, it checks parity on a stage's own days for free."""
-    text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-replay"))
-    assert "Any window may be replayed" not in text
-    assert "so a bare replay is a counted look at the forward window" in text
-    assert "is a counted look at its lineage's forward window" in text
-    assert "the look can never be taken back" in text
-    assert "A replay of a certification window reads the hold-out, and nothing counts it" in text
-    assert "never replay either window to choose or tune anything research does" in text
-    assert "`kanso replay parity --strategy <id>@<version>`" in text
-    assert "less the first day of a window that resumed past the stage's clock" in text
-    assert "less any window that halted" in text
-    assert (
-        "less the days past the last on which the catalog served every series the version reads "
-        "when its window ran" in text
-    )
-    assert "The `forward` line says `no look` when it was" in text
-    assert "report the look beside any number taken from forward days" in text
-
-
-def test_the_research_skill_says_a_forward_replay_is_a_look() -> None:
-    """A research agent that reads forward data back into a seed takes a look at the lineage's
-    forward window, and the look is counted; the skill says it never reads that window to
-    decide a seed."""
+def test_no_skill_replays_and_the_research_skill_keeps_the_forward_window_unread() -> None:
+    """kanso replays nothing, so no packaged skill offers `kanso replay` and the replay skill
+    is gone; the research skill still tells its agent never to read the forward window to
+    decide anything, and says no command runs it."""
+    for path in sorted(PACKAGED.iterdir()):
+        assert "kanso replay" not in (path / "SKILL.md").read_text(encoding="utf-8"), path.name
+    assert not (PACKAGED / "kanso-replay").exists()
     text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-research"))
     assert "Never read the forward window to decide a seed, a filter or a program edit" in text
-    assert "is a counted look at the lineage's forward window" in text
+    assert "No kanso command runs it: it is the only span of days nothing has seen" in text
+    assert "is a counted look at the lineage's forward window" not in text
 
 
-def test_the_promote_skill_reports_a_promotable_version_with_its_forward_look() -> None:
-    """A version is promotable at any look, so the agent reports which look it was, and offers
-    the parity that is no look rather than the replay that is one."""
-    text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-promote"))
-    assert "Its evidence also carries `look`, `looks` and `lineage`, a skip's too" in text
-    assert 'Report a `promotable` version with "look k of n" beside it' in text
-    assert "offer `kanso replay run --strategy <id>@<v>` over the paper period" not in text
-    assert "`kanso replay parity --strategy <id>@<v> --from … --to …`" in text
-    assert "is a counted look at the forward window" in text
+def test_no_skill_deploys_promotes_or_demotes_and_the_flow_ends_at_composition() -> None:
+    """kanso deploys nothing, so no packaged skill offers a command that would, and the
+    workspace's instructions end the flow at a composed version."""
+    for path in sorted(PACKAGED.iterdir()):
+        text = (path / "SKILL.md").read_text(encoding="utf-8")
+        for command in ("kanso promote", "kanso demote", "kanso portfolio"):
+            assert command not in text, (path.name, command)
+    assert not (PACKAGED / "kanso-promote").exists()
+    certify = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
+    assert "kanso deploys nothing: `kanso strat show <id>` reads the version" in certify
+    assert "maintenance floor" not in certify, "composition runs nothing to judge a floor by"
 
 
-def test_the_certify_skill_names_the_forward_looks_and_that_they_move_no_bar() -> None:
-    """The planner is shown the forward looks; the agent reading its plan is told what they
-    count, that they judge nothing and that what they do to the bar is never the agent's."""
+def test_the_certify_skill_says_the_planner_is_shown_no_forward_look() -> None:
+    """A plan holds no gate that judges the forward window, so the agent reading its plan is
+    told `inputs.forward_looks` is 0 and that the planner returns cert gates alone."""
     text = re.sub(r"\s+", " ", skill(PACKAGED, "kanso-certify"))
-    assert "at its forward window (`inputs.forward_looks`)" in text
-    assert "`inputs.forward_looks` counts the looks at the hypothesis's **forward window**" in text
-    assert "a pinned plan is not asked again as looks accrue" in text
-    assert "is the planner's answer at a plan or a replan" in text
+    assert "`inputs.forward_looks` is 0 on every plan made from this version on" in text
+    assert "and returns the cert gates," in text
+    assert "at its forward window (`inputs.forward_looks`)" not in text
 
 
 def test_the_certify_skill_and_cli_page_qualify_the_readings_bound_and_fallback_rules() -> None:

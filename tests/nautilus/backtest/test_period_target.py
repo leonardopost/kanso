@@ -1,42 +1,30 @@
-"""A period target on every path: the card's equity is the balance the target reads, the flatten
-is charged as any fill, and a replay and a stage stop the same week at the same instants.
+"""A period target on a card: the card's equity is the balance the target reads, and the
+flatten is charged as any fill.
 
-The rule lives in the harness (`kanso.nautilus.strategy.KansoStrategy`), which the runner hands
-it to beside the book policy (`kanso.nautilus.backtest.targeted`), so a card, a replay on the
-live code path and a stage node run the same code and stop where each other stops. The flatten
-it sends is an ordinary fill, charged once by the runner in the extraction, and the harness's
-balance — what the target is read on — is that equity at every period end. A filter attached
-to the host leaves the weeks it stops as they were.
+The rule lives in the harness (`kanso.nautilus.strategy.KansoStrategy`), which the runner hands it
+to beside the book policy (`kanso.nautilus.backtest.targeted`). The flatten it sends is an ordinary
+fill, charged once by the runner in the extraction, and the harness's balance — what the target is
+read on — is that equity at every period end. A filter attached to the host leaves the weeks it
+stops as they were.
 """
 
 from __future__ import annotations
 
-import ast
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from kanso.nautilus import node, session
-from kanso.nautilus.backtest import execute
 from kanso.nautilus.costs import fill_cost
 from tests.nautilus.strategy.test_period_target import (
-    LAGG,
     LAGG_ID,
-    LEAD,
     LEAD_ID,
     MONDAY,
-    Seen,
     _two_weeks,
     card,
-    fills,
     ny,
-    request,
-    series,
 )
 
-from .conftest import FILTER_MODIFIER, catalog, instrument
-from .test_dated_stage import _placed, _stage
+from .conftest import FILTER_MODIFIER
 
 BPS = 10_000.0
 COSTS = {"commission_bps": 1.0, "slippage_bps": 2.0, "spread": "fixed_bps", "fixed_bps": 4.0}
@@ -124,89 +112,3 @@ def test_a_filter_attached_to_the_host_stops_the_weeks_its_own_card_does(tmp_pat
     ]
     assert filtered.intents == host.intents
     assert filtered.run.fills == host.run.fills
-
-
-@pytest.mark.parametrize("order", [(LEAD, LAGG), (LAGG, LEAD)])
-@pytest.mark.parametrize("latency_ms", [0.0, 10.0])
-def test_a_replay_stops_and_flattens_where_the_card_does(
-    order: tuple[str, str], latency_ms: float, tmp_path: Path
-) -> None:
-    """The live code path runs the same sleeve under the same rule: the same intents, element
-    by element, and the same fills at the same prices and instants."""
-    lead, lagg, plan = _pair()
-    made = request(plan, tmp_path / "seen.txt", latency_ms=latency_ms, costs=COSTS)
-    names = {LEAD: series(LEAD, lead), LAGG: series(LAGG, lagg)}
-    instruments = [instrument(symbol) for symbol in order]
-    groups = [names[symbol] for symbol in order]
-
-    researched = execute(made, instruments, groups)
-    replayed = session.run_node(made, instruments, groups).result
-
-    assert [side for side, _, _ in fills(researched.run)] == ["BUY", "SELL"]
-    assert replayed.intents == researched.intents
-    assert replayed.run.fills == researched.run.fills
-    assert replayed.run.equity == researched.run.equity
-
-
-def test_a_stage_window_stops_and_flattens_where_the_card_does(tmp_path: Path) -> None:
-    """A stage node over the same day, its venue handed the same series, stops the same week
-    at the same close and flattens at the same prints: its realised fills are the card's."""
-    lead, lagg, plan = _pair()
-    made = request(plan, tmp_path / "card.txt", costs=COSTS)
-    one_day = replace(made, window=(MONDAY, MONDAY))
-    names = {LEAD: series(LEAD, lead), LAGG: series(LAGG, lagg)}
-    researched = execute(one_day, [instrument(LEAD), instrument(LAGG)], [names[LEAD], names[LAGG]])
-    held = catalog(
-        tmp_path / "catalog", [*names[LEAD], *names[LAGG]], [instrument(LEAD), instrument(LAGG)]
-    )
-    staged = replace(one_day, overrides={"record": str(tmp_path / "stage.txt")})
-
-    (realised,) = node.run(_stage(_placed(staged, tmp_path), held, MONDAY)).realised
-
-    assert [(f.instrument_id, f.side, f.px, f.ts_ns) for f in realised.run.fills] == [
-        (f.instrument_id, f.side, f.px, f.ts_ns) for f in researched.run.fills
-    ]
-    assert any(f.side == "SELL" and f.ts_ns == ny(MONDAY, "09:34") for f in realised.run.fills)
-
-
-@pytest.mark.parametrize("ending", ["resting", "owed"])
-@pytest.mark.parametrize("target_bp", [50.0, 1e6])
-def test_a_stage_window_that_ends_in_a_stopped_week_ends_it_flat(
-    ending: str, target_bp: float, tmp_path: Path
-) -> None:
-    """A stage node over one Monday buys LEAD 1,000 at 04:01, and the window's last point is
-    a close that stops the week or the one after it. Under a latency of 10 ms the stopping
-    close is the last, and its handler rests a sale of 500 at 99.00, which the node's flatten
-    cancels with a cancel still in flight when the close is sent; under a rate of two requests
-    a minute, a cancel costing two, two buys rest far below the market, the 09:31 close stops
-    the week, and the flatten due at the 09:32 close, the last, is owed for want of a request.
-    The node's flatten after the window is the stage's, so it closes the 1,000 in both, as it
-    does with the target out of reach: read against what the stopped week leaves to close, the
-    resting sale and the owed exit left it nothing, and the stage ended long."""
-    if ending == "resting":
-        stamps, closes = ("04:01", "04:02", "09:33"), (10.00, 10.00, 10.60)
-        options: dict[str, object] = {"latency_ms": 10.0}
-    else:
-        stamps, closes = ("04:01", "04:02", "09:31", "09:32"), (10.00, 10.00, 10.50, 10.51)
-        options = {"stated": {"orders_per_minute": 2, "requests_per_cancel": 2}}
-    lead = list(zip((ny(MONDAY, s) for s in stamps), closes, strict=True))
-    lagg = [(ts, 11.00) for ts, _ in lead]
-    plan: dict[object, object] = {(ny(MONDAY, "04:01"), LEAD_ID): [("entry", LEAD_ID, "BUY")]}
-    if ending == "resting":
-        plan[(ny(MONDAY, stamps[-1]), LEAD_ID)] = [("limit", LEAD_ID, "SELL:500@99.00")]
-    else:
-        plan[(ny(MONDAY, "04:02"), LAGG_ID)] = [("rest", LEAD_ID, "BUY"), ("rest", LAGG_ID, "BUY")]
-    made = request(plan, tmp_path / "card.txt", target_bp=target_bp, **options)  # type: ignore[arg-type]
-    one_day = replace(made, window=(MONDAY, MONDAY))
-    names = {LEAD: series(LEAD, lead), LAGG: series(LAGG, lagg)}
-    held = catalog(
-        tmp_path / "catalog", [*names[LEAD], *names[LAGG]], [instrument(LEAD), instrument(LAGG)]
-    )
-    staged = replace(one_day, overrides={"record": str(tmp_path / "stage.txt")})
-
-    (realised,) = node.run(_stage(_placed(staged, tmp_path), held, MONDAY)).realised
-
-    last = Seen(*ast.literal_eval((tmp_path / "stage.txt").read_text().splitlines()[-1]))
-    assert last.stopped == (target_bp == 50.0)
-    lead_fills = [(f.side, f.qty) for f in realised.run.fills if f.instrument_id == LEAD_ID]
-    assert lead_fills == [("BUY", 1000.0), ("SELL", 1000.0)]

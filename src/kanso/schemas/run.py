@@ -156,7 +156,7 @@ class Commands(KansoModel):
     """How fast a sleeve sent its orders: what it sent of each kind, and how many it sent in
     the busiest 60 s of the data clock.
 
-    Counted by `kanso.nautilus.rate.Tally` as the sleeve sends them, on both code paths: a
+    Counted by `kanso.nautilus.rate.Tally` as the sleeve sends them: a
     submit per order, a modify per modify the engine sends, a cancel per order cancelled, each
     at the data-clock instant the sleeve sent it. A command is what the sleeve asks of the
     venue: an order the engine's emulator holds is counted when the strategy submits it, and
@@ -222,7 +222,7 @@ class FlattenFill(KansoModel):
 
     Only an order that closes goes in a stopped week (`KansoStrategy.period_stopped`), so
     these are the fills that took the sleeve flat after the hit: the harness's own flatten and
-    any exit the strategy sent beside it, never the node's flatten at a stage window's end.
+    any exit the strategy sent beside it.
     `ts_ns` is the instant it filled and `price` the price it filled at. `price_ts_ns` is the
     instant that price was struck at, as the venue's record keeps it (`kanso.nautilus.struck`),
     which every run of a target loads, dated spread or none: the reference time of the name's
@@ -298,13 +298,8 @@ class PeriodStop(KansoModel):
 
 class OpenPeriod(KansoModel):
     """The week of a `period_target` open at a run's last point: its opening, its anchor and
-    threshold, the P&L it had made there — `balance` less the anchor, read after a stage
-    node's own flatten, or on a window a halt ended, which nothing flattens, where the halt left
-    the sleeve, what it holds never closed and marked at the last price it was handed — and
-    whether the week itself was stopped. What a stage restart inside the week resumes from
-    (`kanso.portfolio.records.target_seed`); on a window that resumed it, the anchor is the
-    window's capital less what the week had made before it, so the P&L is the week's across
-    both."""
+    threshold, the P&L it had made there — `balance` less the anchor — and whether the week
+    itself was stopped."""
 
     opening_ns: Instant
     anchor: Finite
@@ -318,15 +313,10 @@ class PeriodStops(KansoModel):
     and the week open at its last point.
 
     `openings` is the opening of each New York week the run was handed a point in after its
-    warmup, and on a stage restart of the week it resumes trading in, which is open from its
-    first instant whether or not a point of it follows, in order
-    (`kanso.nautilus.clock.week_opening`), so `periods` counts the target's weeks and never the
-    return periods; `stops` is every week it stopped, in order, and
+    warmup, in order (`kanso.nautilus.clock.week_opening`), so `periods` counts the target's
+    weeks and never the return periods; `stops` is every week it stopped, in order, and
     `stopped` how many weeks that is. `last` is `None` for a run handed no point after its
-    warmup that resumed no week. A stage window that resumed a week and was handed no point of
-    its own — its names quiet while a stage-mate's printed — records that week all the same: in
-    `openings`, as `last`, and with the stop it resumed under. A run of a hypothesis that
-    declares no `period_target` records none of this at all.
+    warmup. A run of a hypothesis that declares no `period_target` records none of this at all.
     """
 
     openings: list[Instant] = Field(default_factory=list)

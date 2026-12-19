@@ -281,7 +281,7 @@ __all__ = [
 ]
 
 CERT_STAGE: Final = "cert"
-"""The plan stage certification runs; the other two belong to a deployed stage."""
+"""The plan stage certification runs, and the only one a plan holds."""
 
 CERTIFIABLE: Final = frozenset({"classified", "researching", "candidate", "certified"})
 """The statuses certification starts from: a draft has no construct, and the rest are over."""
@@ -1083,7 +1083,7 @@ def _research_context(
     records a reading before the child has judged, are handed the same, while another
     certification of the family judged at the same time is not seen.
     Nothing the certification window yields is set: no dataset facts, no volume, no cost re-run, no
-    session prices and no replay. `rerun`, where given, runs the subject over the research
+    session prices. `rerun`, where given, runs the subject over the research
     window again with parameters moved.
     """
     objective = cast("ObjectiveRef", hyp.objective).id
@@ -1499,7 +1499,7 @@ def _request(
         strategy, own = subject.host_source, {}
         host = subject.harness.host
         assert host is not None
-        version_source, version_hyp = host.sleeve_file(strategy), host.sleeve.hyp_id
+        version_source, version_hyp = host.sleeve_file, host.sleeve.hyp_id
         attached = (
             subject.host_modifiers
             if host_only
@@ -2214,8 +2214,8 @@ def net_per_trade(run: CardRun) -> NetPerTrade | None:
     """The certification window's mean net per trade, from the run certification made of it.
 
     Struck here, once, from the run every gate judged — never by running the window again —
-    so a book that ranks its members by it (`kanso.nautilus.book`) reads the number the
-    certificate was judged on (`kanso.criteria.digest.session_edge`). `None` for a window
+    so whoever reads it off the certificate reads the number the certificate was judged on
+    (`kanso.criteria.digest.session_edge`). `None` for a window
     that closed no trade.
     """
     edge = session_edge(run)

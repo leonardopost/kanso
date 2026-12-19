@@ -24,7 +24,7 @@ from typing import Final, TypeVar
 from kanso.classify.construct import FORECAST_TEMPLATE, Base, Construct, Harness, HostRef
 from kanso.criteria.integrity import FORECAST_ENTRY
 from kanso.errors import PreconditionError, ValidationError
-from kanso.schemas import Expectation, Hypothesis, Params, Pins, StrategyFile, StrategyVersion
+from kanso.schemas import Hypothesis, Params, Pins, StrategyFile, StrategyVersion
 
 T = TypeVar("T")
 
@@ -65,7 +65,6 @@ class Forecast(Base):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
         raise PreconditionError(f"{hyp_id}: {NEVER_COMPOSED}", remedy=f"kanso cert show {hyp_id}")

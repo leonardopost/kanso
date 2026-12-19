@@ -45,7 +45,7 @@ def test_the_benchmark_keeps_everything_the_subject_pins_but_the_strategy(reques
         grains=("1d",),
         sleeve_budget=5_000.0,
         prefix=(date(2023, 12, 27), date(2023, 12, 31)),
-        version_source="kanso_impl_sleeve_demo_mr_0123456789ab.py",
+        version_source="certificates/demo_mr/0123456.py",
     )
 
     held = benchmark(subject)

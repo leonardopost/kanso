@@ -397,15 +397,11 @@ def test_begin_refuses_a_tick_hypothesis_whose_venue_now_states_no_latency(
     """Registered while the venue stated a route, the hypothesis is held to the model the
     workspace resolves when the run begins: with the route gone, it would land every order on
     the point it was sent from, so nothing is pinned and no lane directory is made."""
-    from kanso.portfolio import files
-    from kanso.schemas import Portfolio
-
-    held = files.read(ws)
-    routed = held.model_dump(mode="json", by_alias=True, exclude_none=True)
-    routed["venues"] = {VENUE: {"costs": {"latency_ms": 5}}}
-    files.write(ws, Portfolio.model_validate(routed))
+    path = ws.path("portfolio.yaml")
+    held = path.read_text(encoding="utf-8")
+    path.write_text(f"{held}\nvenues:\n  {VENUE}:\n    costs: {{latency_ms: 5}}\n", "utf-8")
     hyp_id = classify(ws, store, document(resolution="tick", data_requirements=["quote", "trade"]))
-    files.write(ws, held)
+    path.write_text(held, "utf-8")
 
     with pytest.raises(ValidationError, match=r"^costs\.latency_ms: 0 on XNAS at resolution tick"):
         loop.begin(ws, store, hyp_id)

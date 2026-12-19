@@ -24,8 +24,9 @@ class KansoError(Exception):
     """A failure with an exit code, a message and an optional remedy.
 
     `PRECONDITION` means workspace or engine state forbids the action; `VALIDATION`
-    means operator-authored input is malformed or semantically wrong; `APPROVAL` means
-    a named operator approval is required and absent; `ERROR` is an unexpected fault.
+    means operator-authored input is malformed or semantically wrong; `APPROVAL` is
+    reserved — an earlier kanso's `promote` raised it for a named approval it was not given,
+    and no command of this kanso does; `ERROR` is an unexpected fault.
     """
 
     def __init__(self, message: str, code: Exit = Exit.ERROR, remedy: str | None = None) -> None:

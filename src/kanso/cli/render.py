@@ -12,9 +12,9 @@ because a caller reading `--json` must never get a traceback where an object was
 promised.
 
 `verdict` lives here rather than beside one command because a gate reads the same way
-wherever it is printed — a certificate, a monitoring pass — and two renderers of one thing
-would eventually disagree about it; so does `stopped`, for what a period target did, which a
-measured card, a certificate, a replay session and a monitoring pass all print.
+wherever it is printed and two renderers of one thing would eventually disagree about it;
+so does `stopped`, for what a period target did, which a measured card and a certificate
+both print.
 """
 
 from __future__ import annotations

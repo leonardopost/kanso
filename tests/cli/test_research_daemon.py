@@ -145,7 +145,8 @@ def test_status_lists_every_child_the_running_daemon_started_again(
         with StateStore(ws.path("state.db")) as store:
             lane = {"lane": "l1", **killed, "daemon": running.pid, "run": HYP_ID, "put_back": []}
             store.event(daemon.LANE_DIED, "l1", lane)
-            store.event(daemon.MONITOR_DIED, daemon.MONITOR, {**exited, "daemon": running.pid})
+            again = {"lane": "l2", **exited, "daemon": running.pid, "run": None, "put_back": []}
+            store.event(daemon.LANE_DIED, "l2", again)
         found = payload(at(runner, mocked_ws, "research", "status", "--json"))
         human = at(runner, mocked_ws, "research", "status").stdout
     finally:
@@ -156,7 +157,7 @@ def test_status_lists_every_child_the_running_daemon_started_again(
     assert [
         (entry["child"], entry["deaths"], entry["exit"], entry["signal"])
         for entry in found["restarts"]
-    ] == [("l1", 1, None, "SIGKILL"), ("monitor", 1, 1, None)]
+    ] == [("l1", 1, None, "SIGKILL"), ("l2", 1, 1, None)]
     assert "restarts   2 since the daemon started" in human
     assert "killed by SIGKILL after 412s · started again at once" in human
     assert "exit 1 after 3s · started again after 2s" in human

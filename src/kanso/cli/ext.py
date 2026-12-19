@@ -3,8 +3,8 @@
 An extension is operator code a workspace imports at startup, so both of its failure modes
 are quiet. It can fail to import, and the workspace degrades to the extensions that do
 load. Or it can import cleanly and still declare an id that no registry ends up handing
-out, which looks exactly the same from the outside: the loader, the construct or the
-execution client is simply not there. `doctor` grades the first. This command answers both,
+out, which looks exactly the same from the outside: the loader, the construct or the data
+type is simply not there. `doctor` grades the first. This command answers both,
 per declared id, because "my extension is missing" and "my loader is missing" have one
 symptom and two repairs.
 
@@ -41,7 +41,6 @@ from kanso.cli.render import Report, emit, field, indent
 from kanso.data.loader import loaders
 from kanso.data.registry import adapter_loaders, adapters
 from kanso.data.types import data_types
-from kanso.portfolio import clients
 from kanso.workspace import Workspace
 
 app = typer.Typer(help="The workspace extensions.", no_args_is_help=True)
@@ -64,7 +63,6 @@ WHY: Final[Mapping[str, str]] = {
     "loaders": "the module's LOADERS table yields no loader under that id",
     "adapters": "the module's ADAPTERS table yields no adapter under that id",
     "constructs": "the module's CONSTRUCTS table yields no catalogue item under that id",
-    "exec_clients": "the module's EXEC_CLIENTS table yields no client declaration under that id",
     "data_types": (
         "nothing registered it: a type is registered by calling "
         "kanso.data.types.register_custom_type while the module is being imported"
@@ -72,12 +70,11 @@ WHY: Final[Mapping[str, str]] = {
 }
 """Why an id an imported extension declares is handed out by nothing, per kind."""
 
-SKIPS_UNSOUND: Final = frozenset({"constructs", "exec_clients"})
-"""The two registries that take nothing at all from an extension whose declaration did not
-read, where the other three take what they can. So a `PROVIDES` kind that is unusable — or
-one this version refuses — costs an extension its constructs and its execution clients and
-leaves its loaders alone, and the reason those two are missing is the declaration rather
-than the table they are in."""
+SKIPS_UNSOUND: Final = frozenset({"constructs"})
+"""The registry that takes nothing at all from an extension whose declaration did not read,
+where the other three take what they can. So a `PROVIDES` kind that is unusable — or one this
+version refuses — costs an extension its constructs and leaves its loaders alone, and the
+reason those are missing is the declaration rather than the table they are in."""
 
 UNSOUND: Final = "the declaration above did not read, and this registry skips such an extension"
 
@@ -197,7 +194,6 @@ def _held(
         "loaders": frozenset({*loaders(extensions), *adapter_loaders(ws, extensions)}),
         "adapters": frozenset(adapters(extensions)),
         "constructs": frozenset(constructs.entries),
-        "exec_clients": frozenset(clients.registry(ws)),
         "data_types": frozenset(data_types()),
     }
 

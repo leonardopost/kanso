@@ -1,22 +1,19 @@
-"""What a period target did, recorded on the run, on every path the harness runs on.
+"""What a period target did, recorded on the run.
 
-The harness records each week it trades in, each stop as it makes it — the week's opening,
-anchor and threshold, the hit's instant, part of the session and `balance`, what the stopped
-week dropped unsent, and every fill of an order sent while stopped with the instant and the
-bar its price was struck at — and the week open at the run's last point
-(`KansoStrategy._target_record`). The runner reads it once the run has ended and carries it on
-the run it extracts (`kanso.criteria.run.CardRun.period_stops`): a card, a replay on the live
-code path and a stage window record the same thing for the same points, and a stage window's
-own flatten, which is the stage's, is no stop's. The fixtures are the period target's own
-(`tests/nautilus/strategy/test_period_target.py`): two names of one-minute bars stamped at New
-York wall times in January 2024, the weeks opening on Monday at 04:00, a target of 500 on a
-100,000 capital, and every P&L a difference of prices by hand; the bars here carry a volume of
-their own, so the bar a fill's price was read at is told by its volume.
+The harness records each week it trades in, each stop as it makes it — the week's opening, anchor
+and threshold, the hit's instant, part of the session and `balance`, what the stopped week dropped
+unsent, and every fill of an order sent while stopped with the instant and the bar its price was
+struck at — and the week open at the run's last point (`KansoStrategy._target_record`). The runner
+reads it once the run has ended and carries it on the run it extracts
+(`kanso.criteria.run.CardRun.period_stops`). The fixtures are the period target's own
+(`tests/nautilus/strategy/test_period_target.py`): two names of one-minute bars stamped at New York
+wall times in January 2024, the weeks opening on Monday at 04:00, a target of 500 on a 100,000
+capital, and every P&L a difference of prices by hand; the bars here carry a volume of their own, so
+the bar a fill's price was read at is told by its volume.
 """
 
 from __future__ import annotations
 
-import ast
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date
@@ -30,10 +27,7 @@ from nautilus_trader.model.identifiers import InstrumentId, Symbol, Venue
 from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.criteria.codec import encode_run
-from kanso.nautilus import backtest, node, session
 from kanso.nautilus.backtest import RunResult, execute
-from kanso.nautilus.struck import Struck
-from kanso.schemas import PeriodStops
 from tests.nautilus.strategy.test_period_target import (
     FRIDAY,
     LAGG,
@@ -42,16 +36,14 @@ from tests.nautilus.strategy.test_period_target import (
     LEAD_ID,
     MONDAY,
     NEXT_MONDAY,
-    Seen,
     _two_weeks,
     card,
     ny,
     request,
 )
 
-from .conftest import CAPITAL, VENUE, catalog, instrument
-from .test_dated_stage import _placed, _stage
-from .test_period_target import COSTS, _pair
+from .conftest import VENUE, instrument
+from .test_period_target import _pair
 
 FIRST_MONDAY = date(2024, 1, 1)
 
@@ -367,302 +359,3 @@ def test_a_card_with_no_period_target_records_none_and_stores_none(tmp_path: Pat
 
     assert result.run.period_stops is None
     assert "period_stops" not in encode_run(result.run)
-
-
-@pytest.mark.parametrize("order", [(LEAD, LAGG), (LAGG, LEAD)])
-@pytest.mark.parametrize("latency_ms", [0.0, 10.0])
-def test_a_replay_records_the_stops_the_card_does(
-    order: tuple[str, str], latency_ms: float, tmp_path: Path
-) -> None:
-    """The live code path, handed the same points, records the same record element by
-    element: the weeks, the stop, its flatten's fills and their bars, and the week open at
-    the last point."""
-    lead, lagg, plan = _pair()
-    made = request(plan, tmp_path / "seen.txt", latency_ms=latency_ms, costs=COSTS)
-    instruments = [instrument(symbol) for symbol in order]
-    names = {LEAD: volumed(LEAD, lead), LAGG: volumed(LAGG, lagg)}
-    groups = [names[symbol] for symbol in order]
-
-    researched = execute(made, instruments, groups)
-    replayed = session.run_node(made, instruments, groups).result
-
-    assert researched.run.period_stops is not None
-    assert len(researched.run.period_stops.stops) == 1
-    assert replayed.run.period_stops == researched.run.period_stops
-
-
-def _staged(
-    made: Any, lead: Sequence[Point], lagg: Sequence[Point], tmp_path: Path
-) -> tuple[Any, Any]:
-    """The request over one Monday, and what a stage node over that Monday realised."""
-    one_day = replace(made, window=(MONDAY, MONDAY))
-    names = {LEAD: volumed(LEAD, lead), LAGG: volumed(LAGG, lagg)}
-    held = catalog(
-        tmp_path / "catalog", [*names[LEAD], *names[LAGG]], [instrument(LEAD), instrument(LAGG)]
-    )
-    staged = replace(one_day, overrides={"record": str(tmp_path / "stage.txt")})
-    (realised,) = node.run(_stage(_placed(staged, tmp_path), held, MONDAY)).realised
-    return one_day, realised
-
-
-def test_a_stage_window_records_the_stops_the_card_does(tmp_path: Path) -> None:
-    """A stage node over the same Monday stops and flattens where the card does, and records
-    it so: the same weeks, the same stop and the same week open at its last point."""
-    lead, lagg, plan = _pair()
-    made = request(plan, tmp_path / "card.txt", costs=COSTS)
-
-    one_day, realised = _staged(made, lead, lagg, tmp_path)
-    researched = execute(
-        one_day,
-        [instrument(LEAD), instrument(LAGG)],
-        [volumed(LEAD, lead), volumed(LAGG, lagg)],
-    )
-
-    assert researched.run.period_stops is not None
-    assert len(researched.run.period_stops.stops) == 1
-    assert realised.run.period_stops == researched.run.period_stops
-
-
-@pytest.mark.parametrize("delay_s", [0, 30])
-def test_a_stage_reads_a_resting_exit_filled_while_stopped_at_the_bar_the_venue_filled_it_on(
-    delay_s: int, tmp_path: Path
-) -> None:
-    """Under a fixed spread, LEAD's bars published `delay_s` after their close, the close of
-    10.60 at 09:33 stops the week and the sleeve rests a sale of its thousand at 10.65, which
-    the 09:34 bar trades through. A stage node's venue fills it as it applies that bar, before
-    the sleeve is handed it, and the stage records the fill as the card does: at the instant it
-    filled, the bar's own instant, the part of the session the minute it covers falls in, and
-    that bar's volume. Published late, the fill's instant is the bar's publication and not the
-    instant its price was struck at, so a stage that kept no venue record under a target alone
-    would read it at neither."""
-    delay = delay_s * 10**9
-    lead: list[Point] = [
-        (ny(MONDAY, "04:01"), 10.00),
-        (ny(MONDAY, "04:02"), 10.00),
-        (ny(MONDAY, "09:33"), 10.60),
-        (ny(MONDAY, "09:34"), 10.60, 10.70, 10.55, 10.62),
-        (ny(MONDAY, "09:35"), 10.62),
-    ]
-    plan = {
-        (ny(MONDAY, "04:01"), LEAD_ID): [("entry", LEAD_ID, "BUY")],
-        (ny(MONDAY, "09:33"), LEAD_ID): [("limit", LEAD_ID, "SELL:1000@10.65")],
-    }
-    made = replace(
-        request(plan, tmp_path / "card.txt", universe=(LEAD_ID,)), window=(MONDAY, MONDAY)
-    )
-    bars = volumed(LEAD, lead, delay_s=delay_s)
-    held = catalog(tmp_path / "catalog", list(bars), [instrument(LEAD)])
-    staged = replace(made, overrides={"record": str(tmp_path / "stage.txt")})
-
-    (realised,) = node.run(_stage(_placed(staged, tmp_path), held, MONDAY)).realised
-    researched = execute(made, [instrument(LEAD)], [bars])
-
-    def read(record: PeriodStops | None) -> list[tuple[int, float, int, str, float | None]]:
-        assert record is not None
-        (stop,) = record.stops
-        return [(f.ts_ns, f.price, f.price_ts_ns, f.segment, f.volume) for f in stop.fills]
-
-    expected = (ny(MONDAY, "09:34") + delay, 10.65, ny(MONDAY, "09:34"), "rth")
-    assert read(researched.run.period_stops) == [(*expected, float(volume_of(LEAD, 3)))]
-    assert read(realised.run.period_stops) == read(researched.run.period_stops)
-
-
-@pytest.mark.parametrize("is_dated", [False, True], ids=["fixed", "dated"])
-def test_a_stage_window_s_marks_hold_the_record_its_venue_was_loaded_with(
-    is_dated: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A stage node loads one venue record under a target, dated spread or none, and its
-    harness reads the stopped week's fills off it. The marks the window is extracted with hold
-    that record, and price at it under a dated spread alone: never a record of their own that
-    no venue was handed."""
-    loaded: list[Struck] = []
-
-    def loading(points: bool = True) -> Struck:
-        made = Struck(points=points)
-        loaded.append(made)
-        return made
-
-    extracted: list[tuple[Struck | None, Struck | None]] = []
-    extract = backtest._extract
-
-    def extracting(request: Any, engine: Any, marks: Any, period_stops: Any = None) -> Any:
-        extracted.append((marks.record, marks.pricing))
-        return extract(request, engine, marks, period_stops)
-
-    monkeypatch.setattr(node, "Struck", loading)
-    monkeypatch.setattr(backtest, "_extract", extracting)
-    lead, lagg, plan = _pair()
-    costs = dated(LEAD_ID, LAGG_ID) if is_dated else COSTS
-    made = request(plan, tmp_path / "card.txt", costs=costs)
-
-    _, realised = _staged(made, lead, lagg, tmp_path)
-
-    assert realised.run.period_stops is not None and realised.run.period_stops.stops
-    (struck,) = loaded
-    assert struck.points, "the stopped week's fills are read at the points its venue kept"
-    assert extracted == [(struck, struck if is_dated else None)]
-
-
-@pytest.mark.parametrize("targeted", [True, False])
-def test_an_idle_stage_window_records_an_empty_record(targeted: bool, tmp_path: Path) -> None:
-    """A stage whose clock already stands at the last point the catalog holds has nothing to
-    replay, so it builds no node: a version under a target records an empty record — no week,
-    no stop, none open — and one with no target records none, so an idle window never reads
-    as one of a version with no target."""
-    lead, lagg, plan = _pair()
-    made = request(plan, tmp_path / "card.txt", costs=COSTS)
-    if not targeted:
-        made = replace(made, hyp=made.hyp.model_copy(update={"period_target": None}))
-    names = {LEAD: volumed(LEAD, lead), LAGG: volumed(LAGG, lagg)}
-    points = [*names[LEAD], *names[LAGG]]
-    held = catalog(tmp_path / "catalog", points, [instrument(LEAD), instrument(LAGG)])
-    staged = replace(
-        made, window=(MONDAY, MONDAY), overrides={"record": str(tmp_path / "stage.txt")}
-    )
-    after = max(int(point.ts_init) for point in points)
-
-    ran_idle = node.run(_stage(_placed(staged, tmp_path), held, MONDAY, after=after))
-
-    assert ran_idle.released == 0
-    (realised,) = ran_idle.realised
-    assert realised.run.period_stops == (PeriodStops() if targeted else None)
-
-
-def resumed_seed(opening_ns: int, *, stopped: bool) -> PeriodStops:
-    """What a window before left of the week opening at `opening_ns`: 600 made and stopped by a
-    hit at 04:01 that Monday, or 120 made and open."""
-    stop = {
-        "opening_ns": opening_ns,
-        "anchor": 100_000.0,
-        "threshold": 500.0,
-        "hit_ns": opening_ns + 60 * 10**9,
-        "segment": "pre",
-        "equity": 100_600.0,
-    }
-    return PeriodStops.model_validate(
-        {
-            "openings": [opening_ns],
-            "stops": [stop] if stopped else [],
-            "last": {
-                "opening_ns": opening_ns,
-                "anchor": 100_000.0,
-                "threshold": 500.0,
-                "pnl": 600.0 if stopped else 120.0,
-                "stopped": stopped,
-            },
-        }
-    )
-
-
-@pytest.mark.parametrize("opens", ["Mon 04:00", "Mon 09:30", "Mon 03:00", "Sun 18:00"])
-def test_a_restart_resumes_a_week_by_the_bounds_it_was_struck_with(
-    opens: str, tmp_path: Path
-) -> None:
-    """A week is resumed from its own opening to its own close, never re-read from the rule as
-    it stands. Struck at Monday 04:00 and re-pinned since with another `opens`, the week is
-    resumed by a restart anywhere inside it — though the new reading names a week that opened
-    at another instant, and one that holds the stop all the same — and by none at or past its
-    close at the next Monday's 04:00."""
-    made = request({}, tmp_path / "seen.txt")
-    target = made.hyp.period_target
-    assert target is not None
-    moved = made.hyp.model_copy(
-        update={"period_target": target.model_copy(update={"opens": opens})}
-    )
-    opening_ns, closes_ns = ny(MONDAY, "04:00"), ny(NEXT_MONDAY, "04:00")
-    seed = resumed_seed(opening_ns, stopped=True)
-
-    def resumed(resumes_ns: int) -> PeriodStops | None:
-        return replace(made, hyp=moved, target_seed=seed, resumes_ns=resumes_ns).resumed
-
-    tuesday = ny(date(2024, 1, 9), "16:00")
-    assert [resumed(at) for at in (opening_ns, tuesday, closes_ns - 1)] == [seed] * 3
-    assert resumed(closes_ns) is None
-    assert replace(made, target_seed=seed, resumes_ns=closes_ns - 1).resumed == seed
-
-
-@pytest.mark.parametrize("stopped", [False, True], ids=["open", "stopped"])
-def test_a_resumed_window_handed_no_point_of_its_own_records_the_week_it_resumed(
-    stopped: bool, tmp_path: Path
-) -> None:
-    """A stage restart opens the week it resumes in at the window's first instant, before any
-    point. A version whose name has nothing after the stage's clock, beside a stage-mate whose
-    name still prints, is handed no point while the node runs: its window fills nothing and
-    measures no period, and records the week it resumed all the same — listed, open at its last
-    point with the P&L it was seeded with, and with the stop it resumed under. Alone, with
-    nothing after the clock to replay, the stage builds no node and the same version records
-    the empty record: no harness ran to resume the week."""
-    lead = [(ny(MONDAY, stamp), 10.0) for stamp in ("04:01", "04:02")]
-    lagg = [(ny(MONDAY, stamp), 11.0) for stamp in ("04:01", "04:02", "09:33", "09:34")]
-    held = catalog(
-        tmp_path / "catalog",
-        [*volumed(LEAD, lead), *volumed(LAGG, lagg)],
-        [instrument(LEAD), instrument(LAGG)],
-    )
-    after = max(int(bar.ts_init) for bar in volumed(LEAD, lead))
-    opening_ns = ny(MONDAY, "04:00")
-    seed = resumed_seed(opening_ns, stopped=stopped)
-    assert seed.last is not None
-
-    def placed(name: str, universe: tuple[str, ...]) -> Any:
-        made = request({}, tmp_path / f"{name}.txt", universe=universe)
-        staged = replace(made, overrides={"record": str(tmp_path / f"{name}.txt")})
-        return replace(_placed(staged, tmp_path), strategy_id=name)
-
-    quiet = replace(placed("quiet", (LEAD_ID,)), target_seed=seed)
-    assert quiet.request((MONDAY, MONDAY), None, after + 1).resumed == seed
-
-    ran = node.run(
-        replace(
-            _stage(quiet, held, MONDAY, after=after), placements=(quiet, placed("mate", (LAGG_ID,)))
-        )
-    )
-
-    assert ran.released == 2, "the mate's 09:33 and 09:34 keep the node running"
-    window = ran.realised[0].run
-    assert (window.period_ends_ns, window.fills) == ((), ())
-    record = window.period_stops
-    assert record is not None and record.openings == [opening_ns]
-    assert record.last == seed.last.model_copy(update={"anchor": CAPITAL - seed.last.pnl})
-    assert [stop.hit_ns for stop in record.stops] == [stop.hit_ns for stop in seed.stops]
-
-    lone = _stage(quiet, held, MONDAY, after=max(int(bar.ts_init) for bar in volumed(LAGG, lagg)))
-    ran_idle = node.run(lone)
-
-    assert ran_idle.released == 0
-    assert ran_idle.realised[0].run.period_stops == PeriodStops()
-
-
-def test_a_stage_s_own_flatten_is_no_stop_s_and_the_open_week_is_read_after_it(
-    tmp_path: Path,
-) -> None:
-    """The window's last close stops the week, and its handler rests a sale of 500 at 99.00,
-    which never fills: the node's flatten after the window cancels it and closes the thousand,
-    and that close is the stage's, so the stop records no fill. The week open at the last point
-    is stopped, and its P&L is read after that close: the 600 the thousand rose, less what the
-    entry and the close each paid."""
-    stamps, closes = ("04:01", "04:02", "09:33"), (10.00, 10.00, 10.60)
-    lead = list(zip((ny(MONDAY, s) for s in stamps), closes, strict=True))
-    lagg = [(ts, 11.00) for ts, _ in lead]
-    plan: dict[Any, Any] = {
-        (ny(MONDAY, "04:01"), LEAD_ID): [("entry", LEAD_ID, "BUY")],
-        (ny(MONDAY, "09:33"), LEAD_ID): [("limit", LEAD_ID, "SELL:500@99.00")],
-    }
-    made = request(plan, tmp_path / "card.txt", latency_ms=10.0, costs=COSTS)
-
-    _, realised = _staged(made, lead, lagg, tmp_path)
-
-    last_seen = Seen(*ast.literal_eval((tmp_path / "stage.txt").read_text().splitlines()[-1]))
-    assert last_seen.stopped
-    assert [(f.side, f.qty) for f in realised.run.fills if f.instrument_id == LEAD_ID] == [
-        ("BUY", 1000.0),
-        ("SELL", 1000.0),
-    ]
-    record = realised.run.period_stops
-    assert record is not None
-    (stop,) = record.stops
-    assert (stop.fills, stop.flat_equity, stop.carried) == ([], None, False)
-    assert record.last is not None and record.last.stopped
-    paid = [fill.cost for fill in realised.run.fills]
-    assert len(paid) == 2 and paid[1] > 0
-    assert record.last.pnl == pytest.approx(600.0 - sum(paid))

@@ -23,7 +23,7 @@ from kanso.schemas.base import (
     Sha256,
     Versioned,
 )
-from kanso.schemas.book import WEIGHTINGS, BookComposition, BookLeverage, BookMember, SharedBook
+from kanso.schemas.book import WEIGHTINGS, BookComposition, BookMember
 from kanso.schemas.catalogue import (
     Applies,
     ConstructItem,
@@ -111,7 +111,7 @@ from kanso.schemas.models import (
     Tier,
     check_tier_coverage,
 )
-from kanso.schemas.portfolio import Deployment, Limits, Portfolio, Stage, Stages
+from kanso.schemas.portfolio import Portfolio
 from kanso.schemas.run import (
     DIGEST_COLUMNS,
     FORECAST_COLUMNS,
@@ -140,17 +140,14 @@ from kanso.schemas.strategy import (
     VersionState,
 )
 from kanso.schemas.venue import (
-    SANDBOX,
     Account,
     Costs,
     CostsOverride,
-    ExecutionClientSpec,
     LimitFill,
     Origins,
     VenueDeclaration,
     VenueModel,
     VenueOverride,
-    check_execution_client,
     resolve_venue_model,
     single_currency,
 )
@@ -166,7 +163,6 @@ __all__ = [
     "RESULTS_HEADER",
     "TAGS",
     "ROUTING_DEFAULTS",
-    "SANDBOX",
     "SCHEMA_VERSION",
     "TASK_CLASSES",
     "TIERS",
@@ -191,14 +187,12 @@ __all__ = [
     "DateWindow",
     "Decision",
     "Depth",
-    "Deployment",
     "Detected",
     "Duration",
     "DurationBounds",
     "Envelope",
     "EvaluatedGate",
     "ExcludedGate",
-    "ExecutionClientSpec",
     "Expectation",
     "Family",
     "FlattenFill",
@@ -218,7 +212,6 @@ __all__ = [
     "KansoModel",
     "KansoRootModel",
     "LimitFill",
-    "Limits",
     "Mechanism",
     "ModelSpec",
     "ModelsFile",
@@ -253,7 +246,6 @@ __all__ = [
     "RiskLimits",
     "Book",
     "BookComposition",
-    "BookLeverage",
     "BookMember",
     "Sizing",
     "Benchmark",
@@ -264,11 +256,8 @@ __all__ = [
     "RoutingEntry",
     "RunRecord",
     "Sha256",
-    "SharedBook",
     "SleeveRef",
     "Span",
-    "Stage",
-    "Stages",
     "StrategyFile",
     "Tag",
     "StrategyVersion",
@@ -283,7 +272,6 @@ __all__ = [
     "Versioned",
     "VersionState",
     "Windows",
-    "check_execution_client",
     "check_tier_coverage",
     "dump_yaml",
     "embargo",

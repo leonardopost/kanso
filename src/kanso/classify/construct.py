@@ -26,8 +26,8 @@ Three things a construct owes the rest of the system:
 * `compose` — the strategy version certification produces: a sleeve is version 1 of a new
   strategy, or version n+1 of its own — bare, `attached: []` — when it is certified again;
   an attached construct is its host's version n+1 with itself appended. What the version was
-  certified under and what composition measured are supplied by the caller, which is the
-  only part of a version this module does not decide;
+  certified under is supplied by the caller, which is the only part of a version this module
+  does not decide;
 * `host_run` — the host-alone run a relative objective is differenced against, computed
   once per run and cached by data snapshot and host version, since the same host over the
   same data yields the same run for every card of that run.
@@ -39,7 +39,6 @@ from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cache
-from hashlib import sha256
 from importlib import import_module, resources
 from typing import ClassVar, Final, Protocol, TypeVar, cast
 
@@ -49,7 +48,6 @@ from kanso.schemas import (
     AttachedRef,
     ConstructItem,
     ConstructRef,
-    Expectation,
     Hypothesis,
     Params,
     Pins,
@@ -69,13 +67,7 @@ its own budget under a `sizing` rule, which its config takes (`KansoModifierConf
 which research and certification already hand it the same way."""
 
 SLEEVE: Final = "sleeve"
-"""The construct a sleeve component records, and the slot its file is named for."""
-
-MODULE_PREFIX: Final = "kanso_impl"
-"""Every generated module starts with it, so nothing here can shadow an installed one."""
-
-DIGEST_CHARS: Final = 12
-"""How much of a source's digest goes into its module name."""
+"""The construct a sleeve component records."""
 
 SLEEVE_ENTRY: Final = "Strategy"
 MODIFIER_ENTRY: Final = "Modifier"
@@ -118,7 +110,7 @@ class HostRef:
     """The certified host version a relative construct attaches to.
 
     A host is pinned by version, not by "latest": every card of a run differences against
-    the same host, and the generated implementation the runner loads lives at `impl`.
+    the same host.
     """
 
     strategy_id: str
@@ -127,25 +119,16 @@ class HostRef:
     attached: tuple[AttachedRef, ...] = ()
 
     @property
-    def impl(self) -> str:
-        """The workspace-relative directory holding this version's generated impl."""
-        return f"strategies/{self.strategy_id}/impl/{self.version}"
-
-    def sleeve_file(self, source: bytes) -> str:
-        """The file this version's implementation holds its sleeve's bytes `source` in, which a
-        refusal of those bytes names (`module_name`)."""
-        return f"{module_name(SLEEVE, self.sleeve.hyp_id, source)}.py"
+    def sleeve_file(self) -> str:
+        """The workspace-relative copy of this version's sleeve bytes its certificate keeps
+        (`kanso.certify.certificate.source_file`), which a refusal of those bytes names."""
+        return f"certificates/{self.sleeve.hyp_id}/{self.sleeve.strategy_sha[:7]}.py"
 
     @classmethod
     def of(cls, strategy: StrategyFile, version: int | None = None) -> HostRef:
         """The reference to one version of `strategy` (*default* its latest)."""
         chosen = strategy.latest() if version is None else _version(strategy, version)
         return cls(strategy.id, chosen.version, chosen.sleeve, tuple(chosen.attached))
-
-
-def module_name(slot: str, hyp_id: str, source: bytes) -> str:
-    """The module one certified source is written as: its slot, its origin and its digest."""
-    return f"{MODULE_PREFIX}_{slot}_{hyp_id}_{sha256(source).hexdigest()[:DIGEST_CHARS]}"
 
 
 def _version(strategy: StrategyFile, version: int) -> StrategyVersion:
@@ -250,7 +233,6 @@ class Construct(Protocol):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion: ...
 
@@ -339,7 +321,6 @@ class Sleeve(Base):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
         self.check_params(params)
@@ -355,7 +336,6 @@ class Sleeve(Base):
             sleeve=SleeveRef(hyp_id=hyp_id, strategy_sha=strategy_sha),
             attached=[],
             pins=pins,
-            expectation=expectation,
             state="composed",
             created_at=created_at or datetime.now(UTC),
         )
@@ -425,7 +405,6 @@ class Attached(Base):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
         self.check_params({k: v for k, v in (params or {}).items() if k != SIZING_BUDGET})
@@ -449,7 +428,6 @@ class Attached(Base):
             ],
             config=latest.config,
             pins=pins,
-            expectation=expectation,
             state="composed",
             created_at=created_at or datetime.now(UTC),
         )
@@ -493,7 +471,6 @@ class Seam(Base):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
         raise self.refusal()

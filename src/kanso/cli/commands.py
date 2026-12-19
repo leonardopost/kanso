@@ -17,8 +17,8 @@ agrees, row for row.
 Three codes are open to every command: 0, success; 1, an unexpected fault; and 2, which is
 also how the parser refuses a usage error — an unknown option, a missing argument. 3 is open
 to every command that reads an existing workspace's configuration, since a malformed
-`kanso.toml` is operator input; 4 to the few that move a stage, where an approval can be
-missing.
+`kanso.toml` is operator input; 4 to none, since it is reserved: an earlier kanso's `promote`
+ended with it.
 
 `--json` is every command's own option as well as a global one, so it is listed once, among
 the application's global options, and left out of each command's.
@@ -56,7 +56,10 @@ EXIT_MEANINGS: Final = {
     Exit.ERROR: "an unexpected fault",
     Exit.PRECONDITION: "a precondition failed: workspace or engine state forbids the action",
     Exit.VALIDATION: "validation failed: operator-authored input is malformed or wrong",
-    Exit.APPROVAL: "a named operator approval is required and absent",
+    Exit.APPROVAL: (
+        "reserved: no command in this kanso exits with it — an earlier kanso's `promote` did, "
+        "missing its named approval"
+    ),
 }
 """What each exit code means, in the words of `docs/cli.md`'s table."""
 

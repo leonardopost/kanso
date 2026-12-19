@@ -5,9 +5,9 @@ and `os.kill(pid, 0)` succeeds on a zombie. A test that orphans a process cannot
 the kernel hands it to another parent, which reaps it when it gets round to it — so this
 asks `ps` for the process's state instead, and a zombie is not running.
 
-`holding` stands in for a lane or the monitor whose daemon is gone: a process holding that
-child's two locks, which are all `kanso.research.daemon.living` and `ending` read. `CARDING`
-stands in for a lane busy with a card when it is killed.
+`holding` stands in for a lane, or an earlier kanso's monitor, whose daemon is gone: a process
+holding that child's two locks, which are all `kanso.research.daemon.living` and `ending` read.
+`CARDING` stands in for a lane busy with a card when it is killed.
 """
 
 from __future__ import annotations

@@ -123,7 +123,7 @@ def end_command(ctx: typer.Context, hyp_id: IdArgument, as_json: JsonOption = Fa
 @app.command("start")
 @declares(exits=(0, 1, 2, 3), calls_model=True, writes_workspace=True, reads_store=True)
 def start_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
-    """Start the daemon: one worker per lane the envelope allows, plus the monitor."""
+    """Start the daemon: one worker per lane the envelope allows."""
     emit(as_json or global_json(ctx), lambda: _start(open_workspace(ctx)))
 
 

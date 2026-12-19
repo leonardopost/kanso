@@ -42,6 +42,9 @@ class Colour(StrEnum):
 UNIVERSAL = {Exit.OK, Exit.ERROR, Exit.PRECONDITION}
 """Open to every command: success, a fault, and the parser's own refusal of a usage error."""
 
+OPEN = {*UNIVERSAL, Exit.VALIDATION}
+"""Every code a command may end with: 4 is reserved, and no command declares it."""
+
 
 def documented() -> list[dict[str, object]]:
     """The page's table, in the shape `kanso commands --json` states each command."""
@@ -98,7 +101,7 @@ def test_every_command_takes_json_and_declares_the_universal_codes() -> None:
         codes = entry["exits"]
         assert isinstance(codes, list)
         assert codes == sorted(set(codes)), entry["name"]
-        assert UNIVERSAL <= set(codes) <= set(Exit), entry["name"]
+        assert UNIVERSAL <= set(codes) <= OPEN, entry["name"]
 
 
 def test_the_exit_codes_mean_what_the_page_says() -> None:
@@ -152,7 +155,7 @@ def test_an_entry_states_each_parameter_as_the_parser_holds_it(runner: CliRunner
     plan = commands["cert plan"]
     assert plan["calls_model"] and plan["writes_workspace"] and plan["reads_store"]
     assert plan["help"].startswith("Decide what would count as proof")
-    assert commands["promote"]["exits"] == [0, 1, 2, 3, 4]
+    assert commands["strat retire"]["exits"] == [0, 1, 2, 3]
     used = {
         param["type"]
         for entry in commands.values()

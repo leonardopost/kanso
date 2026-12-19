@@ -10,9 +10,9 @@ run behind it is a lane's, a removal naming a lane is the operator's word agains
 lane, and a run beginning consumes the claim.
 
 This module holds the constants and the read, and nothing else, because two modules need
-them that must not meet: the scheduler, which reaches certification and through it
-replay, and `loop.begin`, which is the card runner and may reach neither
-(`tests/replay/test_run.py` walks the import graph to make sure).
+them that must not meet: the scheduler, which reaches certification, and `loop.begin`,
+which is the card runner and may not (`tests/research/test_reach.py` walks the import graph
+to make sure).
 """
 
 from __future__ import annotations

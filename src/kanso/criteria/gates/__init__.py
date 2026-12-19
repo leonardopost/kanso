@@ -1,4 +1,4 @@
-"""The gate toolbox: the tests a card, a certificate, a paper stage or a live stage runs.
+"""The gate toolbox: the tests a card or a certificate runs.
 
 A gate carries no default and no threshold. Which gates run and with which values is a
 runtime decision — the classifier's for the card stage, the planner's for everything after
@@ -20,10 +20,8 @@ A gate whose test is more than arithmetic on the run in hand lives in a module o
 beside this one, because it needs machinery the rest do not: `param_plateau` re-runs the
 subject once per perturbation and so reads the re-run the certification runner hands it — and
 `research_plateau`, the same test on the research window, reads the research runs instead —
-`entry_timing` prices the run's trades at other sessions and so reads the window's prices the
-runner hands it, and the five paper and live gates — `paper_forward`,
-`forward_holdout`, `live_drift`, `daily_loss_kill` and `fill_quality_drift` — read the stage
-record the monitor assembles, because a run says nothing about the deployment that produced it.
+and `entry_timing` prices the run's trades at other sessions and so reads the window's prices
+the runner hands it.
 
 The gates whose library file says `reads: research` — the four deflation gates,
 `walk_forward_consistency`, `overfit_probability` and `research_plateau` — read only the
@@ -2029,10 +2027,8 @@ class _Bootstrap:
     one of differences. The strategy's trades are each sized off the room at their entry, so
     their P&L is already what the objective reads the strategy on, its returns on its room.
 
-    The band is composition's `ci90`. It is a confidence band of the certification
-    window's statistic, not the band a paper window of another length is judged against:
-    that one is struck from the value's error and the window's periods
-    (`kanso.criteria.band`).
+    The band is composition's `ci90`: a confidence band of the certification window's
+    statistic.
     """
 
     id: ClassVar[str] = "bootstrap"

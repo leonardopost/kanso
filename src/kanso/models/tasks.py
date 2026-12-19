@@ -183,7 +183,7 @@ ANSWER_SCHEMAS: Final[dict[TaskClass, dict[str, object]]] = {
                     "type": "object",
                     "properties": {
                         "id": {"type": "string", "minLength": 1},
-                        "stage": {"type": "string", "enum": ["cert", "paper", "live"]},
+                        "stage": {"type": "string", "enum": ["cert"]},
                         "params": PARAM_PAIRS,
                         "rationale": {"type": "string", "maxLength": 200},
                     },
@@ -471,17 +471,14 @@ INSTRUCTIONS: Final[dict[TaskClass, str]] = {
     ),
     "certify_plan": (
         "You decide what would count as proof for one trading hypothesis.\n\n"
-        "Choose the gates that must pass before this hypothesis may hold capital, from the "
+        "Choose the gates that must pass before this hypothesis is certified, from the "
         "toolbox below, and say why each is in the plan. Every gate you include must exist "
-        "in the toolbox, must be used at a stage the toolbox allows, must have parameters "
+        "in the toolbox, must be used at the stage the toolbox gives it, must have parameters "
         "inside their stated ranges, and must be meaningful for this hypothesis — the "
         "toolbox states when each one is. Include every gate the toolbox marks required. "
-        "The plan must reach all three stages: at least one `cert` gate, at least one "
-        "`paper` gate and at least one `live` gate. Name each gate at most once. A forecast "
-        "hypothesis places no order, and no paper or live stage runs it, as none runs a "
-        "book of sleeves: its paper and live gates are named because the plan reaches every "
-        "stage, and its `cert` gates judge its answers against the strongest naive on the "
-        "certification window.\n\n"
+        "Every gate is a `cert` gate, judged on the certification window. Name each gate at "
+        "most once. A forecast hypothesis places no order: its `cert` gates judge its answers "
+        "against the strongest naive on the certification window.\n\n"
         "Every gate's `params` is a list of `{name, value}` pairs — one entry per "
         "parameter you choose, each name given once, and an empty list where a gate takes "
         "none. A parameter you leave out is a parameter left at its default.\n\n"

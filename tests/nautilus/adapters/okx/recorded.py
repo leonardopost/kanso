@@ -147,28 +147,3 @@ def account_answer(name: str) -> Response:
         status=int(ACCOUNT_PROVENANCE["files"][name]["status"]),
         body=(ACCOUNT / name).read_bytes(),
     )
-
-
-@dataclass
-class Account:
-    """A signed transport serving the account's recorded answers by path, as of one day.
-
-    `answers` replaces the recording for a path — a test serving an answer the exchange was
-    never recorded giving says so where it builds one. Every url and header map sent is
-    kept, so a test reads exactly what would have gone over the wire.
-    """
-
-    day: str = FUTURES_MODE
-    answers: dict[str, Response] = field(default_factory=dict)
-    sent: list[tuple[str, dict[str, str]]] = field(default_factory=list)
-
-    def __call__(self, url: str, headers: Mapping[str, str]) -> Response:
-        self.sent.append((url, dict(headers)))
-        path = url.split("okx.com", 1)[1]
-        if path in self.answers:
-            return self.answers[path]
-        name = {
-            "/api/v5/account/trade-fee?instType=SWAP": f"trade-fee_instType-SWAP_{self.day}.json",
-            "/api/v5/account/config": f"config_{self.day}.json",
-        }[path]
-        return account_answer(name)

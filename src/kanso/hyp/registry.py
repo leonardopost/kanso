@@ -353,9 +353,9 @@ def hypothesis_of(ws: Workspace, store: StateStore, hyp_id: str) -> Hypothesis:
     The pinned bytes are preferred: a version was composed from what the hypothesis said
     when it was certified, and an edit since then belongs to the next version rather than to
     this one. When the registry holds no pin — a clone whose `state.db` never travelled has
-    no registry at all — the committed `hypotheses/<id>/hypothesis.yaml` is read instead, so
-    a version's universe and forward window are recovered from the file that composed it and
-    a committed, certified version replays without re-registering the hypothesis first.
+    no registry at all — the committed `hypotheses/<id>/hypothesis.yaml` is read instead, so a
+    host whose version was committed with the workspace is read without re-registering its
+    hypothesis first.
     """
     held = _row(store, hyp_id)
     sha = None if held is None else _optional(held["hypothesis_sha"])
@@ -364,8 +364,8 @@ def hypothesis_of(ws: Workspace, store: StateStore, hyp_id: str) -> Hypothesis:
     path = hypothesis_file(ws, hyp_id)
     if not path.is_file():
         raise PreconditionError(
-            f"{hyp_id} is neither registered nor present at {path}, so the version's "
-            "universe and forward window cannot be recovered to replay it",
+            f"{hyp_id} is neither registered nor present at {path}, so there is no "
+            "hypothesis to read",
             remedy=f"run `kanso hyp add hypotheses/{hyp_id}/hypothesis.yaml`",
         )
     return load_yaml(Hypothesis, path)

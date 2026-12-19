@@ -21,7 +21,6 @@ from kanso.classify.construct import Base, Construct, Harness, HostRef
 from kanso.errors import PreconditionError
 from kanso.schemas import (
     WEIGHTINGS,
-    Expectation,
     Hypothesis,
     Params,
     Pins,
@@ -64,7 +63,6 @@ class SleeveBook(Base):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
         """Refused: no stage runs a book in this version, so no version is composed."""
