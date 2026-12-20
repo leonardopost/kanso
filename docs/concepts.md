@@ -791,7 +791,11 @@ holds. That session and the one before it have to be held whole: bars of the tar
 session, one of them after the decision instant, the last no further from the close than on any
 session research scored, and at the origin a bar by its decision. Where either is not, it refuses
 rather than give a forecast from an older session, which would pass for today's. A session in
-progress is never an origin, so run `kanso data sync` after the close. It loads nothing itself.
+progress is never an origin, so run `kanso data sync` once the source has published the session,
+which a source can do some hours after the close. A day loaded before the source published it
+whole is not fetched again by `data sync`, which resumes after the last day a dataset covers; it
+is loaded again with `kanso data load --supersedes`, for every series the forecaster reads. It
+loads nothing itself.
 
 It runs the newest certified bytes, else the best, or the card `--sha` names. Certified bytes
 come first because research keeps moving the best after a certificate. One stream runs the
@@ -830,9 +834,12 @@ sessions there have been since the window, and the `sealed` line says what the c
 when its bytes are, as above, and nothing its panel reads takes the word away: a dataset of
 unknown publication or a vendor-adjusted one, which could support no certificate, or an input
 older at the origin than it ever was at an origin research scored, or one research read that has
-published nothing by the origin. An input's age is counted in sessions from the decision that
-could first read its newest point, an instrument's last bar of a session being read by the next
-session's decision; a forecaster is handed values without their stamps, so kanso says it. The
+published nothing by the origin. An input's age is counted in sessions: an instrument's bars are
+none old when the session being decided holds one by its decision, and otherwise as old as the
+sessions since the last session that holds any, so an instrument that printed nothing at the
+origin is a session old however late it printed the session before; a daily bar or a signal is
+as old as the sessions from the decision that could first read its newest point. A forecaster is
+handed values without their stamps, so kanso says it. The
 numbers sit under one key, `certified` or `unproven`, and the other is `null`, so a reader that
 asks for a certified number of an unproven forecast gets none.
 

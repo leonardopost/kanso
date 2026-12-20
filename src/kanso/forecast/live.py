@@ -106,9 +106,11 @@ _ANOTHER: Final = "another objective, another forecast block or other windows"
 """What a card or a certificate was struck under that is not the question the hypothesis asks."""
 
 _RELOAD: Final = (
-    "run `kanso data sync` after the close; a day loaded before it ended is loaded again with "
-    "`kanso data load --loader ID --spec FILE --supersedes DATASET`; a day the market did not "
-    "open that kanso's calendar does not know is corrected by a release"
+    "run `kanso data sync` once the source has published the session; a day loaded before the "
+    "source published it whole, which `data sync` never fetches again because it resumes after the "
+    "last day a dataset covers, is loaded again with `kanso data load --loader ID --spec FILE "
+    "--supersedes DATASET` for every series the forecaster reads; a day the market did not open "
+    "that kanso's calendar does not know is corrected by a release"
 )
 
 
@@ -572,24 +574,36 @@ def _held_whole(panel: Panel, scored: Mask, short: Mask) -> None:
 
 def _inputs(panel: Panel, resolution: str, scored: Mask) -> list[IssuedInput]:
     """How old each input but the target's own bars is at the origin, and the oldest it was at an
-    origin research scored: the sessions between the decision that first could read its newest
-    point and the one that reads it, a forecaster being handed values and no stamps. At a
-    decision an instrument's newest bar is the newest of today's slots to it and of every slot of
-    the sessions before, which a forecaster is handed whole."""
+    origin research scored, in sessions, a forecaster being handed values and no stamps.
+
+    An instrument's bars are as new as they can be when the session being decided holds one by
+    its decision, and are otherwise as old as the sessions since the last session that holds any:
+    at a decision its newest bar is the newest of today's slots to it and of every slot of the
+    sessions before, which a forecaster is handed whole, and a session with none by its decision
+    hands it nothing of that session however late the last one before it printed. A daily bar or
+    a signal is as old as the sessions between the decision that first could read its newest
+    point and the one that reads it, the freshest of either being published before the session
+    it is read in."""
     at = panel.bars[panel.target].decisions
-    read: dict[str, Ints] = {}
+    days = np.arange(len(at))
+    read: dict[str, tuple[Ints, Ints]] = {}
     for name, bars in panel.bars.items():
         if name != panel.target:
             today = np.where(bars.stamps <= at[:, None], bars.stamps, NO_STAMP).max(axis=1)
             whole = np.concatenate([[NO_STAMP], bars.stamps.max(axis=1)[:-1]])
-            read[f"{name} {resolution}"] = np.maximum(np.maximum.accumulate(whole), today)
+            any_bar = (bars.stamps != NO_STAMP).any(axis=1)
+            held = np.maximum.accumulate(np.where(any_bar, days, -1))
+            last = np.where(today != NO_STAMP, days, np.concatenate([[-1], held[:-1]]))
+            stamps = np.maximum(np.maximum.accumulate(whole), today)
+            read[f"{name} {resolution}"] = (stamps, days - last)
     for name, daily in panel.daily.items():
-        read[f"{name} {DAILY}"] = np.concatenate([[NO_STAMP], daily.stamps])[daily.seen]
+        stamps = np.concatenate([[NO_STAMP], daily.stamps])[daily.seen]
+        read[f"{name} {DAILY}"] = (stamps, days - np.searchsorted(at, stamps, side="left"))
     for (type_id, _), signal in panel.signals.items():
-        read.setdefault(type_id, signal.stamps)
+        stamps = signal.stamps
+        read.setdefault(type_id, (stamps, days - np.searchsorted(at, stamps, side="left")))
     found = []
-    for name, stamps in read.items():
-        age = np.arange(len(at)) - np.searchsorted(at, stamps, side="left")
+    for name, (stamps, age) in read.items():
         known, newest = stamps != NO_STAMP, int(stamps[-1])
         held = scored & known
         found.append(

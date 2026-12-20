@@ -414,33 +414,47 @@ def test_what_an_origin_must_hold(before: Any, origin: Any, day: int | None, why
         f"{panel.target} is not held whole on {panel.days[day]}: {why.format(*panel.days)}, and a "
         "forecast from an older session would pass for today's"
     )
-    assert str(caught.value.remedy).startswith("run `kanso data sync` after the close")
+    assert str(caught.value.remedy).startswith(
+        "run `kanso data sync` once the source has published the session"
+    )
 
 
 def test_the_age_of_each_input() -> None:
     """In sessions, beside the oldest it was at a scored origin: a minute bar of today, a daily
-    bar of yesterday's session stamped at midnight and last evening's signal are fresh; the bars
-    of an instrument that printed nothing today and nothing the session before are one old, counted
-    from its last session's close, which a forecaster is handed; a signal that stopped ten
-    sessions ago is ten old; one never printed has no age."""
+    bar of yesterday's session stamped at midnight and last evening's signal are fresh; an
+    instrument holding a bar of today by its decision is fresh though its newest bar handed over
+    is yesterday's last, after yesterday's decision; one that printed nothing today is a session
+    old however late it printed yesterday, and one that printed nothing today or the session
+    before is two; a signal that stopped ten sessions ago is ten old; one never printed has no
+    age."""
     count, scored = 30, np.arange(30) < 15
     bars = slots([[(100.0, 101.0, 99.0, 100.0)] * 6] * count)
     at = bars.decisions
     midnight = (bars.opens // DAY + 1) * DAY
     stopped = np.where(np.arange(count) < 20, at - MINUTE, at[19] - MINUTE)
     begins = np.where(np.arange(count) < 20, NO_STAMP, at - MINUTE)
-    other = Bars(
-        **{
-            **{name: getattr(bars, name) for name in ("opens", "closes", "decisions", "slot")},
-            "ohlcv": np.where((np.arange(count) < 28)[:, None, None], bars.ohlcv, np.nan),
-            "stamps": np.where((np.arange(count) < 28)[:, None], bars.stamps, NO_STAMP),
-            "through": bars.through,
-        }
-    )
+
+    def holding(sessions: int) -> Bars:
+        """The target's bars on its first `sessions` sessions, and none after."""
+        kept = np.arange(count) < sessions
+        return Bars(
+            **{
+                **{name: getattr(bars, name) for name in ("opens", "closes", "decisions", "slot")},
+                "ohlcv": np.where(kept[:, None, None], bars.ohlcv, np.nan),
+                "stamps": np.where(kept[:, None], bars.stamps, NO_STAMP),
+                "through": bars.through,
+            }
+        )
+
     blank = np.zeros(count)
     panel = replace(
         made(bars, 1),
-        bars={made(bars, 1).target: bars, "BBB.XNAS": other},
+        bars={
+            made(bars, 1).target: bars,
+            "BBB.XNAS": holding(28),
+            "CCC.XNAS": holding(count),
+            "DDD.XNAS": holding(29),
+        },
         daily={
             "AAA.XNAS": Daily(
                 np.zeros((count, 5)), midnight, np.searchsorted(midnight, at, side="right")
@@ -459,7 +473,9 @@ def test_the_age_of_each_input() -> None:
 
     ages = {name: (each.sessions, each.scored_on) for name, each in found.items()}
     assert ages == {
-        "BBB.XNAS 5m": (1, 0),
+        "BBB.XNAS 5m": (2, 0),
+        "CCC.XNAS 5m": (0, 0),
+        "DDD.XNAS 5m": (1, 0),
         "AAA.XNAS 1d": (0, 0),
         "evening": (0, 0),
         "stopped": (10, 0),
@@ -470,11 +486,16 @@ def test_the_age_of_each_input() -> None:
     last = int(bars.stamps[27].max())
     assert last > at[27], "the newest bar handed over is the close of the last session it holds"
     assert found["BBB.XNAS 5m"].published_at == datetime.fromtimestamp(last // 10**9, UTC)
+    newest = int(bars.stamps[28].max())
+    assert newest > at[28] and found["DDD.XNAS 5m"].published_at == datetime.fromtimestamp(
+        newest // 10**9, UTC
+    ), "printed after yesterday's decision, and read first by today's, and still a session old"
     assert found["never"].published_at is None
     said = [live._stale(each) for each in found.values()]
     older = "session(s) old, and no scored research origin read one older than 0"
     assert [each for each in said if each] == [
-        f"BBB.XNAS 5m is 1 {older}",
+        f"BBB.XNAS 5m is 2 {older}",
+        f"DDD.XNAS 5m is 1 {older}",
         f"stopped is 10 {older}",
     ]
 
