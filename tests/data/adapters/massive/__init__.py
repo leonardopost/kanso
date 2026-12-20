@@ -26,10 +26,14 @@ of a 5-minute aggregate asked with no limit, trimmed to three rows.
 the same cursor answered with the limit re-sent. `recorded` serves one by its file name.
 
 `fixtures/delayed/` holds what a plan that serves a session only once it has ended answered on
-2026-12-20, through kanso's own transport: the three requests the bars loader made to serve
-SOXL 1m over 2026-12-18..2026-12-19 — the last of them marked `DELAYED` and stopping at
-01:00Z of 2026-12-19 without a word — and one day behind the plan's newest (`OK`), a Saturday
-(`DELAYED`, empty) and a day past it (refused). `delayed_answer` serves one by its file name.
+2026-12-20, through kanso's own transport. The three requests the bars loader made to serve
+SOXL 1m over 2026-12-18..2026-12-19 are all marked `DELAYED`: the recent fortnight, the whole
+of history from 1970, and the walk, which stops at 01:00Z of 2026-12-19 without a word. The
+same walk at five minutes and an hour is marked `DELAYED` too. 2026-12-19 asked alone, the
+Saturday that was then the plan's newest day, is `DELAYED` and empty; 2026-12-17 asked alone,
+a day behind it, is `OK`; 2026-12-20 asked alone, a day past it, is refused (403). A summer day,
+2026-07-15, is `OK`, and a stock's second bars are refused as not entitled. `delayed_answer`
+serves one by its file name.
 """
 
 from __future__ import annotations

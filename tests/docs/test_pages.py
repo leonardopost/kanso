@@ -1877,16 +1877,25 @@ def test_the_pages_say_a_forecast_is_runnable_and_certified_by_hand() -> None:
 
 
 def test_the_delayed_plan_section_states_the_rule_the_massive_loaders_keep() -> None:
-    """The page tells an operator which day an answer marked delayed is served to, what a
-    backfill of a series holding nothing records for the day held back, and what a tick load so
-    marked is refused with; `tests/data/adapters/massive/test_loaders.py` holds the loaders and
-    the commands to it."""
-    delayed = prose(section(page("adapters.md"), "A delayed plan's newest day is served"))
+    """The page tells an operator which bars an answer marked delayed holds back and until
+    when, what a load and a sync do with them, and which answers it writes as served though
+    they may stop inside a day; `tests/data/adapters/massive/test_loaders.py` holds the
+    loaders and the commands to it. It sits under the Massive adapter, which alone keeps it."""
+    massive = section(page("adapters.md"), "The Massive adapter")
+    heading = "\n### A delayed plan's newest day\n"
+    assert heading in massive
+    body = massive[massive.index(heading) + len(heading) :]
+    delayed = prose(body[: body.find("\n### ")])
     assert f"marked `status: {DELAYED}`" in delayed
-    assert "a day is served once the source has served something after it" in delayed
-    assert "records it answered empty as it records any such chunk" in delayed
-    assert f"is refused (exit {int(Exit.PRECONDITION)})" in delayed
-    assert "No day that has not ended is served, delayed or not." in delayed
+    assert "It ends at 20:00 New York time in both seasons" in delayed
+    assert "Only that hour is held, and only while the source refuses the day it falls on." in (
+        delayed
+    )
+    assert f"it is refused (exit {int(Exit.PRECONDITION)}) with the day to wait for" in delayed
+    assert "record no empty answer for it, and ask for it again on the next run" in delayed
+    assert "Measured for a stock's minutes and hours alone." in delayed
+    assert "Where such an answer stops inside a day, that day is recorded served." in delayed
+    assert "The bound is a day, not an instant" in delayed
 
 
 def test_the_provider_is_named_at_the_path_it_imports_from() -> None:

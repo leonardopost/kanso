@@ -43,24 +43,26 @@ actually covered, so the difference between asked and served is visible rather t
 smoothed away.
 
 **A range reaching past a delayed plan's newest day succeeds, silently truncated, marked
-`DELAYED`.** A plan that serves a session only once it has ended answers a range running
-past the newest day it serves with HTTP 200, the status `DELAYED` and rows that stop where
-its service stops, and says nothing of the rest; a range wholly past it is refused, HTTP 403
-(`client.DELAYED`, measured on 2026-12-20). Nothing in the answer names the instant it stops
-at, and a UTC day is not a vendor day — the evening of one session and the overnight hours
-of the next share a UTC day — so where a walk is marked `DELAYED` the UTC day of the newest
-row it served is not kept: a day counts as served once the source has served something
-after it. Days before it are whole, the manifest records what is left, and the day held
-back is a shortfall the next `data sync` asks for again. A bar walk holds back that one day,
-which is a few thousand bars at most; a tick walk cannot, since a day of quotes is millions
-of points written as they stream, so a tick walk marked `DELAYED` that served nothing past
-its last day is refused instead, and its write leaves nothing. That reading of the ticks is
-the aggregates' carried over unmeasured: the plan it was measured on serves no ticks.
+`DELAYED`.** A plan that serves a session only once it has ended answers a range running past
+the newest day it serves with HTTP 200, the status `DELAYED` and rows that stop at the end of
+that day; a range wholly past it, one day asked alone included, is refused, HTTP 403
+(`client.DELAYED`; measured on 2026-12-20 for a stock's bars of a minute, five minutes and an
+hour). A stock's day there is its session, overnight hours first, and it ends at 20:00 New York
+time, when the last after-hours minute closes (`session_day`). So the bars closing in its last
+hour in winter, or at its last minute in summer, close on the next UTC day, and they are the
+only bars a UTC day can hold before the session that day belongs to has been served. Those
+alone are held (`holds_tail`). They are released by anything later in the walk, which shows
+that session was served, or by an answer the source did not mark. Failing both, the day they
+fall on is asked for alone, and they are kept only if the source answers for it. Nothing else
+is held: a daily bar's, an option's, an index's, a second's or a tick's `DELAYED` answer is
+written as served, because only a stock's minutes and hours were measured, and the plan they
+were measured on serves neither seconds nor ticks.
 
-Nothing here keeps a day that has not ended, delayed or not: `load` stops at the last
-settled day, as `discover` does, because `data sync` asks a window reaching today without
-discovering one, and a day in progress loaded as far as it had got would be recorded as
-served and never asked for again.
+`load` asks for nothing after the day `discover` bounds a spec to: the last settled day, moved
+on by the bar's size where a bar closes a day or a week after it opens. That bound is needed
+because `data sync` asks a window reaching today without discovering one. The bound is a day,
+not an instant, so on a plan that serves the present, a daily bar whose session has not ended,
+or a weekly bar inside its week, falls within it.
 
 **A futures contract is asked for exactly as its instrument id spells it, at
 `/futures/v1/aggs`.** The vendor serves futures aggregates there and nowhere else — the
@@ -98,12 +100,14 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Final, NoReturn, cast
+from zoneinfo import ZoneInfo
 
 from pydantic import Field, model_validator
 
 from kanso.data.adapters.massive import CAPABILITIES, MassiveClient
 from kanso.data.adapters.massive.client import Signal
+from kanso.data.adapters.massive.conventions import STOCKS
 from kanso.data.adapters.massive.entitlement import (
     UNITS,
     Endpoint,
@@ -116,7 +120,15 @@ from kanso.data.adapters.massive.entitlement import (
     today_utc,
 )
 from kanso.data.adapters.massive.errors import NON_FATAL, MalformedRequestError, TransportError
-from kanso.data.loader import DatasetRef, arrow_batches, checked, manifest_for, to_ns, utc_day
+from kanso.data.loader import (
+    DatasetRef,
+    NotYetServedError,
+    arrow_batches,
+    checked,
+    manifest_for,
+    to_ns,
+    utc_day,
+)
 from kanso.data.loaders.points import bar_type, instrument_id, make_bar
 from kanso.data.manifest import PUBLICATIONS, Manifest, dataset_id
 from kanso.data.publication import resolve as resolve_rule
@@ -147,8 +159,10 @@ __all__ = [
     "build_bar",
     "built",
     "futures_resolution",
+    "holds_tail",
     "instant",
     "numbers",
+    "session_day",
     "shift",
     "tape_window",
     "ticks",
@@ -199,6 +213,18 @@ the next pre-market, and every such trade was made after the midnight it is repo
 across, because the evening close (20:00 Eastern) falls at or after midnight UTC. A tick
 made before a midnight and published more than eight hours after it would be kept by
 neither chunk; asked a whole day past, the chunk would have kept it, and none was found."""
+
+SESSION_ZONE: Final = ZoneInfo("America/New_York")
+SESSION_ROLL: Final = timedelta(hours=4)
+"""How far before New York midnight a US stock's vendor day ends: at 20:00, when its last
+after-hours minute closes. Measured on 2026-12-20: in December a day's bars run from the
+overnight bar opened at 02:00Z, 21:00 the evening before, to the one opened at 00:59Z, 19:59;
+on 2026-07-15, with no overnight session yet, from 08:00Z to 23:59Z, 04:00 to 19:59. A bar
+opened at or after 20:00 New York time therefore belongs to the next day's session."""
+
+HELD_UNITS: Final = frozenset({"m", "h"})
+"""The bar sizes a delayed plan's truncation was measured at for a stock: minutes and hours.
+A second's was not, because the plan it was measured on refuses them."""
 
 PREFIXES: Final[dict[str, str]] = {
     "stocks": "",
@@ -306,6 +332,21 @@ def shift(resolution: str | None) -> timedelta:
     if resolution is None:
         return timedelta(0)
     return timedelta(days=parse_duration(resolution, "resolution").days)
+
+
+def session_day(opened: int) -> date:
+    """The vendor day a US stock's bar opened in, from its open in nanoseconds: its New York
+    date, moved on to the next at 20:00 (`SESSION_ROLL`)."""
+    moment = datetime.fromtimestamp(opened // 1_000_000_000, tz=SESSION_ZONE)
+    return (moment + SESSION_ROLL).date()
+
+
+def holds_tail(request: Request) -> bool:
+    """Whether a walk for `request` holds the bars that close after the session they belong
+    to: a stock's bars sized in minutes or hours, the only ones a delayed plan's truncation
+    was measured for."""
+    resolution = request.resolution
+    return request.asset_class == STOCKS and resolution is not None and resolution[-1] in HELD_UNITS
 
 
 def vendor_window(window: tuple[date, date], resolution: str | None) -> tuple[date, date]:
@@ -751,12 +792,12 @@ class RequestLoader:
         A bar is asked a window of days widened by its resolution; a tick is asked the tape
         instants `tape_window` names, which reach `TAPE_MARGIN` past the span and no further.
 
-        A walk the source marks `DELAYED` may stop short at the newest day its plan serves
-        and says nothing of where, so the UTC day of its newest row is never counted served:
-        a day is whole once a row after it has arrived. Bars are held back a day for that —
-        each day's bars go out once a later row arrives, and the newest day's only where the
-        walk was not marked. Ticks stream as they arrive, so a marked tick walk whose newest
-        row falls inside the span is refused once it ends, which leaves its write nothing.
+        Where `holds_tail`, the bars that close on a UTC day after the session they belong
+        to are held until something shows the session of that day was served: a later row,
+        an answer the source did not mark `DELAYED`, or the source answering for that day
+        alone (`_serves`). Held for want of all three, they are not written. Where nothing
+        else was served either, the walk raises `NotYetServedError` rather than ending empty,
+        since the source gave rows and not an empty answer.
         """
         client = self._open()
         endpoint = self.kind.endpoint(request)
@@ -768,9 +809,10 @@ class RequestLoader:
         else:
             asked = span
             path, params = endpoint.between(request.ticker, tape_window(span))
-        delayed = False
-        newest: date | None = None
-        held: list[Any] = []
+        holding = holds_tail(request)
+        delayed = written = False
+        tail: list[Any] = []
+        tail_day: date | None = None
         for page in client.pages(path, params):
             if page.signal is not Signal.ROWS and page.signal is not Signal.NO_ROWS:
                 self._explain(client, request, endpoint, asked)
@@ -780,26 +822,43 @@ class RequestLoader:
                 if point is None:
                     continue
                 day = utc_day(point.ts_event)
-                if newest is None or day > newest:
-                    yield from held
-                    held, newest = [], day
+                late = holding and day > session_day(cast(int, instant(row, "t", "ms")))
+                if tail_day is not None and (day > tail_day or not late):
+                    yield from tail
+                    tail, tail_day, written = [], None, True
                 if not span[0] <= day <= span[1]:
                     continue
-                if self.kind.aggregated:
-                    held.append(point)
+                if late:
+                    tail.append(point)
+                    tail_day = day
                 else:
+                    written = True
                     yield point
-        if not delayed:
-            yield from held
-        elif not self.kind.aggregated and newest is not None and span[0] <= newest <= span[1]:
-            raise PreconditionError(
+        if tail_day is None:
+            return
+        if not delayed or self._serves(client, request, endpoint, tail_day):
+            yield from tail
+        elif not written:
+            raise NotYetServedError(
                 f"massive: {self.kind.dataset} for {request.ticker} over {span[0]}..{span[1]}: "
-                f"the source marked its answer delayed and served nothing after {newest}, so "
-                f"its plan may not have served all of {newest} yet; a day of ticks is written "
-                "as it streams and cannot be held back as a day of bars is",
-                remedy=f"once the source serves {newest + timedelta(days=1)}, run the same "
-                "`kanso data load`, `backfill` or `sync` again",
+                f"the source served only bars that close on {tail_day} at the end of the "
+                f"session before it, and has not served the session of {tail_day} yet",
+                remedy=f"run the same command again once the source serves {tail_day}",
             )
+
+    def _serves(
+        self, client: MassiveClient, request: Request, endpoint: Endpoint, day: date
+    ) -> bool:
+        """Whether the source answers for `day` asked alone, which a delayed plan refuses
+        until it has reached that day. Only a refusal is a no: rows and an empty answer are
+        both an answer, and anything else is explained as any refusal mid-walk is."""
+        path, params = endpoint.request(request.ticker, (day, day))
+        answer = next(client.pages(path, params))
+        if answer.signal is Signal.REFUSED:
+            return False
+        if answer.signal is not Signal.ROWS and answer.signal is not Signal.NO_ROWS:
+            self._explain(client, request, endpoint, (day, day))
+        return True
 
     def _explain(
         self,
@@ -807,7 +866,7 @@ class RequestLoader:
         request: Request,
         endpoint: Endpoint,
         window: tuple[date, date],
-    ) -> None:
+    ) -> NoReturn:
         """Say what a mid-walk refusal was, by probing rather than by reading its message."""
         raise_if_blocked(
             probe(

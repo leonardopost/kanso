@@ -138,8 +138,8 @@ nothing nearly always. Only a listing the source **refuses** is `not_entitled`.
 
 ## A range straddling the floor is served truncated, silently
 
-This is one of two behaviours to keep in mind when reading a manifest; the next section is
-the other.
+This is one behaviour to keep in mind when reading a manifest; a delayed plan's newest day,
+under the Massive adapter below, is another.
 
 Ask for 2021 to 2026 on a series whose history begins in 2024 and the source answers **HTTP
 200 with a short series beginning at its floor**, with no warning and no error. A short row
@@ -158,51 +158,6 @@ missing days stay a hole until a backfill asks for them again.
 
 So: if a load returns fewer days than the spec named, read the manifest's span. It is the
 truth about what you hold.
-
-## A delayed plan's newest day is served truncated, silently, too
-
-A plan that serves a session only once it has ended stops at the newest day it serves.
-Asked for a range running past it, the source answers **HTTP 200 with a series that ends
-there, marked `status: DELAYED`**, and says nothing of what it left out; a range lying wholly
-past it is refused, HTTP 403. Measured with the operator's key: on 2026-12-19 at 00:20Z —
-the evening of 2026-12-18 in New York, its session not yet over — SOXL's minutes for
-2026-12-17 came back `DELAYED` and 2026-12-18 was refused, even asked only to its 16:00
-close; on 2026-12-20, 2026-12-14 to 2026-12-21 came back `DELAYED`, ending at the bar opened
-2026-12-19 00:59Z, the last of the session of 2026-12-18, while 2026-12-17 asked alone came
-back `OK` and 2026-12-20 asked alone was refused. The mark belongs to an answer that reaches
-the plan's newest day, not to a plan.
-
-Nothing in such an answer names the instant it stops at, and a UTC day is not the vendor's
-day: the evening of one session and the overnight hours of the next fall on one UTC day. A
-load the source answers `DELAYED` therefore does not count the UTC day of the newest row it
-was served — **a day is served once the source has served something after it** — and the
-manifest ends the day before, with the day held back reported as a shortfall that `data
-sync`, which goes on from the manifest's end, asks for again. Counted by the day each bar
-closes, a load of SOXL's minutes for 2026-12-15 to 2026-12-18 made at that 00:20Z would hold
-2026-12-18 served on the strength of the one hour of the session of 2026-12-17 that falls on
-it, `data show` would list no gap, and no `data sync` would ask for the session of 2026-12-18.
-
-A series that holds nothing yet has no served end for a chunk to lie after, so a `data
-backfill` whose first chunk is only the day held back finds that chunk served nothing, and
-records it answered empty as it records any such chunk (`docs/cli.md`). That record is not
-the source's answer, which had rows. It holds until the series holds the days before it: a
-`data sync` asks from the served end whatever was answered, and writes the day once the
-source has served a later one.
-
-Bars are held back a day for this, a few thousand at most. Ticks cannot be: a day of quotes
-is millions of points, written as they stream. So a tick load the source answers `DELAYED`
-that served nothing after its last day is refused (exit 2), and the day it fed, written whole
-or not at all, keeps nothing; run the same command again once the source serves the next
-day. That reading of the tick endpoints is carried over from the aggregates unmeasured: the
-plan it was measured on serves no trades or quotes.
-
-None of this is publication. `publication: delayed` says how late a point became known;
-`DELAYED` says where an answer stopped, and is read whatever the spec declares.
-
-**No day that has not ended is served, delayed or not.** A load asks for nothing after the
-last settled day — yesterday in UTC, or today for a daily bar, which closes the day after its
-session — exactly as discovery bounds a spec, so `data sync`, which asks a window reaching
-today, never records a day in progress as served and never leaves the rest of it unasked.
 
 ## The Massive adapter
 
@@ -317,6 +272,55 @@ Two things do *not* follow from that, and both are yours to keep straight.
   and are read the same way, because a delayed tier is delayed whichever way the day was
   fetched. Declare them on both halves or on neither; declaring them on one is a series
   with two conventions for when its bars became known.
+
+### A delayed plan's newest day
+
+A plan that serves a session only once it has ended stops at the newest day it serves. Asked
+for a range running past it, the source answers **HTTP 200 with a series that ends there,
+marked `status: DELAYED`**, and says nothing of what it left out. A range wholly past it, one
+day asked alone included, is refused, HTTP 403. The mark belongs to an answer that reaches the
+plan's newest day, not to a plan. Measured with the operator's key: on 2026-12-19 at 00:20Z,
+the evening of 2026-12-18 in New York, SOXL's minutes for 2026-12-17 came back `DELAYED` and
+2026-12-18 was refused, even asked alone. On 2026-12-20, SOXL's minute, five-minute and hourly
+bars over 2026-12-17 to 2026-12-20 came back `DELAYED`, ending with the session of
+2026-12-18, while 2026-12-17 asked alone came back `OK` and 2026-12-20 asked alone was refused.
+
+A stock's day there is its session, overnight hours first. In December it runs from the bar
+opened at 02:00Z, 21:00 New York time the evening before, to the one opened at 00:59Z, 19:59.
+On 2026-07-15, before the overnight session, it ran from 04:00 to 19:59 New York time. It ends
+at 20:00 New York time in both seasons, so the bars closing in a session's last hour in
+winter, or at its last minute in summer, close on the next UTC day. Those are the only bars a
+UTC day can hold before the session it belongs to has been served. A load holds them back
+until something shows that session was served: a later row in the answer, an answer not
+marked `DELAYED`, or the source answering for that day asked alone. Failing all three, they
+are not written: the manifest ends the day before, and the day held back is a shortfall that
+`data sync`, which goes on from the manifest's end, asks for again. Counted by the day each
+bar closes, a load of SOXL's minutes for 2026-12-15 to 2026-12-18 made at that 00:20Z would
+otherwise have held 2026-12-18 served on the strength of the one hour of the session of
+2026-12-17 that falls on it; `data show` would have listed no gap, and no `data sync` would
+have asked for the session of 2026-12-18.
+
+**Only that hour is held, and only while the source refuses the day it falls on.** A day
+whose last bars closed before midnight UTC, such as an early close or a session traded only in
+regular hours, is never held, and the hour after a Friday's session is kept once the source
+answers for the Saturday it falls on. Where a load's only bars are the ones held, it is
+refused (exit 2) with the day to wait for. `data sync` and `data backfill` write nothing for
+such a chunk, record no empty answer for it, and ask for it again on the next run.
+
+**Measured for a stock's minutes and hours alone.** A `DELAYED` answer is written as served,
+as it always was, for a daily or weekly bar, for an option, an index or a future, for a stock's
+seconds, and for trades and quotes: none of their truncations has been measured, and the plan
+measured refuses a stock's seconds, trades and quotes. Where such an answer stops inside a day,
+that day is recorded served.
+
+None of this is publication. `publication: delayed` says how late a point became known;
+`DELAYED` says where an answer stopped, and is read whatever the spec declares.
+
+A load also asks for nothing after the day discovery bounds a spec to: the last settled day,
+moved on by the bar's size where a bar closes a day or a week after it opens. This matters
+because `data sync` asks a window reaching today without discovering one. The bound is a day,
+not an instant: on a plan that serves the present, a daily bar whose session has not ended, or
+a weekly bar inside its week, falls within it.
 
 ### Futures
 
