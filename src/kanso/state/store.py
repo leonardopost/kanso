@@ -1,8 +1,8 @@
 """The workspace state store: one SQLite database, content-addressed blobs, migrations.
 
 `state.db` is the only database kanso keeps and `StateStore` is its only write path. It
-runs in WAL mode so readers never block the writer and the lanes, the scheduler and the
-stage nodes can read while a card is being recorded. Every write is a short
+runs in WAL mode so readers never block the writer and the lanes and the scheduler can read
+while a card is being recorded. Every write is a short
 `BEGIN IMMEDIATE` transaction and a five-second busy timeout absorbs the overlap, which
 is what makes several processes writing at once safe rather than merely likely to work.
 A connection belongs to the process that opened it — SQLite connections do not survive a

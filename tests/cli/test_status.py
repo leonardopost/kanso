@@ -254,51 +254,20 @@ def test_a_hypothesis_says_how_many_looks_its_lineage_has_taken_at_its_window(
     assert unpinned["holdout_looks"] is None
 
 
-def test_a_hypothesis_says_how_many_forward_looks_its_lineage_has_taken(
-    runner: CliRunner, mocked_ws: Path
-) -> None:
-    """A version's stage windows are one look at the hypothesis's own forward window, however
-    many, and a replay of it another; a read wholly before the window opens is none; none at all
-    for a hypothesis whose pinned file the store does not hold, and no line where there are
-    none."""
-    from datetime import date
-
-    from kanso.certify.looks import ForwardRead, record_read
-
-    before = payload(at(runner, mocked_ws, "status", "--json"))["hypotheses"][0]
-    assert "forward look" not in at(runner, mocked_ws, "status").stdout
+def test_a_hypothesis_counts_no_forward_look(runner: CliRunner, mocked_ws: Path) -> None:
+    """No command reads the forward window, so a read an earlier kanso's stage or replay
+    recorded is shown nowhere: the row has no `forward_looks` and the line says none."""
     with StateStore(mocked_ws / "state.db") as store:
-        for of, via, last in (
-            (f"{HYP_ID}@1", "stage", date(2024, 6, 14)),
-            (f"{HYP_ID}@1", "stage", date(2024, 6, 28)),
-            ("session-1", "replay", date(2024, 6, 28)),
-            ("session-2", "replay", date(2024, 5, 31)),
-        ):
-            record_read(
-                store,
-                ForwardRead(
-                    hyp_id=HYP_ID,
-                    via=via,
-                    of=of,
-                    target=of,
-                    where="paper" if via == "stage" else "node",
-                    session=of,
-                    forward_start=date(2024, 6, 3),
-                    first=date(2024, 6, 3),
-                    last=last,
-                ),
-            )
+        store.event(
+            "forward_read",
+            HYP_ID,
+            {"via": "replay", "of": "session-1", "first": "2024-06-03", "last": "2024-06-28"},
+        )
 
     (entry,) = payload(at(runner, mocked_ws, "status", "--json"))["hypotheses"]
 
-    assert (before["forward_looks"], entry["forward_looks"]) == (0, 2)
-    assert "card(s) · 2 forward look(s)" in at(runner, mocked_ws, "status").stdout
-    with StateStore(mocked_ws / "state.db") as store:
-        store.connection.execute(
-            "UPDATE hypotheses SET hypothesis_sha = NULL WHERE hyp_id = ?", (HYP_ID,)
-        )
-    (unpinned,) = payload(at(runner, mocked_ws, "status", "--json"))["hypotheses"]
-    assert unpinned["forward_looks"] is None
+    assert "forward_looks" not in entry
+    assert "forward look" not in at(runner, mocked_ws, "status").stdout
 
 
 def test_a_hypothesis_whose_window_is_written_as_midnight_timestamps_is_listed(
@@ -324,7 +293,7 @@ def test_a_hypothesis_whose_window_is_written_as_midnight_timestamps_is_listed(
 
     assert result.exit_code == Exit.OK, result.stdout
     (entry,) = payload(result)["hypotheses"]
-    assert entry["holdout_looks"] == entry["forward_looks"] == 0
+    assert entry["holdout_looks"] == 0
     assert at(runner, loaded, "status").exit_code == Exit.OK
 
 

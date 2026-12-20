@@ -28,15 +28,22 @@ objective read beside it and the criteria version that scored it
 (`kanso.research.records.Measurement`). The number is one reading of that run, and the run
 is what any other reading needs — a prefix of the window, one week, one fold — so it is kept
 rather than reconstructed by running the bytes again.
+
+A forecast card acts by answering, not by trading: `n_forecasts` is the scored origins it
+answered, its `digest` is a `ForecastDigest` (`kanso.schemas.forecast`), told from a trading
+card's `CardDigest` by `kind` — a digest stored before kinds were kept states none and reads as
+a trading card's, which is what every one of them is — and it carries no venue model, since a
+forecast fills nothing. A card *acted* when it traded or answered a scored origin.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 from math import isclose
-from typing import Annotated, Final, Literal, get_args
+from typing import Annotated, Any, Final, Literal, get_args
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Discriminator, Field, StringConstraints, model_validator
+from pydantic import Tag as Variant
 
 from kanso.schemas.base import (
     CatalogueId,
@@ -47,6 +54,7 @@ from kanso.schemas.base import (
     Sha256,
 )
 from kanso.schemas.duration import Duration
+from kanso.schemas.forecast import ForecastDigest
 from kanso.schemas.venue import VenueModel
 
 CardStatus = Literal["keep", "discard", "crash", "redundant", "runner_up"]
@@ -73,12 +81,24 @@ Tag = Literal[
     "sizing_conviction",
     "parameter_only",
     "refactor",
+    "input_own",
+    "input_partial",
+    "input_cross",
+    "model_linear",
+    "model_nonlinear",
+    "model_combination",
+    "fit_window",
+    "calibration",
+    "horizon_shape",
 ]
 TAGS: Final[tuple[str, ...]] = get_args(Tag)
 """The vocabulary a proposal describes itself in: what the change reads (`signal_*`), how
 long it holds (`horizon_*`), what it withholds on (`filter_*`), what closes it (`exit_*`),
-how it sizes (`sizing_*`), and the two that say a change moved no structure. A card may
-carry several; every card carries at least one."""
+how it sizes (`sizing_*`), and the two that say a change moved no structure. A forecaster's
+change says what it reads (`input_*`: the target's own history, today's partial, another
+instrument or signal), what model it fits (`model_*`), over how long (`fit_window`), whether
+it calibrates on its own earlier answers (`calibration`) and how its answers vary across the
+horizons (`horizon_shape`). A card may carry several; every card carries at least one."""
 
 RunTag = Annotated[str, StringConstraints(pattern=r"^[0-9]{8}-[0-9]+$")]
 """`<yyyymmdd>-<n>`: the nth run started on that date."""
@@ -107,6 +127,11 @@ inserted, so a reader that takes the first nine columns by position reads what i
 read — and when in its periods a card filled after the twelve that came before it, for the
 same reason."""
 
+FORECAST_COLUMNS: Final = ("skill_h", "calibration_p_h")
+"""A forecast card's digest in a `results.tsv` row, after the trading digest's columns, which
+it leaves empty: each horizon's skill and each horizon's calibration `p`, comma separated in
+horizon order. Empty on a trading card's row, and appended for the reason those were."""
+
 RESULTS_COLUMNS: Final = (
     "sha7",
     "metric",
@@ -118,6 +143,7 @@ RESULTS_COLUMNS: Final = (
     "status",
     "desc",
     *DIGEST_COLUMNS,
+    *FORECAST_COLUMNS,
 )
 RESULTS_HEADER: Final = "\t".join(RESULTS_COLUMNS)
 
@@ -130,7 +156,7 @@ class Commands(KansoModel):
     """How fast a sleeve sent its orders: what it sent of each kind, and how many it sent in
     the busiest 60 s of the data clock.
 
-    Counted by `kanso.nautilus.rate.Tally` as the sleeve sends them, on both code paths: a
+    Counted by `kanso.nautilus.rate.Tally` as the sleeve sends them: a
     submit per order, a modify per modify the engine sends, a cancel per order cancelled, each
     at the data-clock instant the sleeve sent it. A command is what the sleeve asks of the
     venue: an order the engine's emulator holds is counted when the strategy submits it, and
@@ -196,7 +222,7 @@ class FlattenFill(KansoModel):
 
     Only an order that closes goes in a stopped week (`KansoStrategy.period_stopped`), so
     these are the fills that took the sleeve flat after the hit: the harness's own flatten and
-    any exit the strategy sent beside it, never the node's flatten at a stage window's end.
+    any exit the strategy sent beside it.
     `ts_ns` is the instant it filled and `price` the price it filled at. `price_ts_ns` is the
     instant that price was struck at, as the venue's record keeps it (`kanso.nautilus.struck`),
     which every run of a target loads, dated spread or none: the reference time of the name's
@@ -272,13 +298,8 @@ class PeriodStop(KansoModel):
 
 class OpenPeriod(KansoModel):
     """The week of a `period_target` open at a run's last point: its opening, its anchor and
-    threshold, the P&L it had made there — `balance` less the anchor, read after a stage
-    node's own flatten, or on a window a halt ended, which nothing flattens, where the halt left
-    the sleeve, what it holds never closed and marked at the last price it was handed — and
-    whether the week itself was stopped. What a stage restart inside the week resumes from
-    (`kanso.portfolio.records.target_seed`); on a window that resumed it, the anchor is the
-    window's capital less what the week had made before it, so the P&L is the week's across
-    both."""
+    threshold, the P&L it had made there — `balance` less the anchor — and whether the week
+    itself was stopped."""
 
     opening_ns: Instant
     anchor: Finite
@@ -292,15 +313,10 @@ class PeriodStops(KansoModel):
     and the week open at its last point.
 
     `openings` is the opening of each New York week the run was handed a point in after its
-    warmup, and on a stage restart of the week it resumes trading in, which is open from its
-    first instant whether or not a point of it follows, in order
-    (`kanso.nautilus.clock.week_opening`), so `periods` counts the target's weeks and never the
-    return periods; `stops` is every week it stopped, in order, and
+    warmup, in order (`kanso.nautilus.clock.week_opening`), so `periods` counts the target's
+    weeks and never the return periods; `stops` is every week it stopped, in order, and
     `stopped` how many weeks that is. `last` is `None` for a run handed no point after its
-    warmup that resumed no week. A stage window that resumed a week and was handed no point of
-    its own — its names quiet while a stage-mate's printed — records that week all the same: in
-    `openings`, as `last`, and with the stop it resumed under. A run of a hypothesis that
-    declares no `period_target` records none of this at all.
+    warmup. A run of a hypothesis that declares no `period_target` records none of this at all.
     """
 
     openings: list[Instant] = Field(default_factory=list)
@@ -372,6 +388,7 @@ class CardDigest(KansoModel):
     before cards kept it. It is not among the `results.tsv` columns.
     """
 
+    kind: Literal["trades"] = "trades"
     sessions: int = Field(ge=0)
     fills: int = Field(ge=0)
     trades_per_session: Positive | None = None
@@ -491,6 +508,20 @@ def _cell(value: float | None) -> str:
     return "" if value is None else f"{value:.4f}"
 
 
+def _kind(value: Any) -> str:
+    """Which digest a stored or built one is: its `kind`, a missing one read as a trading
+    card's, since every digest stored before kinds were kept is one."""
+    found = value.get("kind") if isinstance(value, dict) else getattr(value, "kind", None)
+    return "trades" if found is None else str(found)
+
+
+Digest = Annotated[
+    Annotated[CardDigest, Variant("trades")] | Annotated[ForecastDigest, Variant("forecast")],
+    Discriminator(_kind),
+]
+"""A card's digest: what its trades did, or what its answers did."""
+
+
 class GateResult(KansoModel):
     """One gate's verdict. A gate lacking its context passes and says why it was skipped."""
 
@@ -524,9 +555,9 @@ class RunRecord(KansoModel):
     baseline_wall_s: float = Field(ge=0)
     baseline_peak_mem_gb: float = Field(ge=0)
     budget_sha: Sha256 | None = None
-    """The card `card_budget_s` was struck from: the run's first card that traded — the
-    baseline, when it did. `None` while no card of the run has traded, and the budget is the
-    baseline's."""
+    """The card `card_budget_s` was struck from: the run's first card that acted — traded, or
+    answered a forecast's scored origins — the baseline, when it did. `None` while no card of
+    the run has acted, and the budget is the baseline's."""
     best_sha: Sha256 | None = None
     best_metric: float | None = None
     started_at: datetime
@@ -551,6 +582,9 @@ class Card(KansoModel):
     metric_se: float = Field(ge=0)
     n_trials: int = Field(ge=1)
     n_trades: int = Field(ge=0)
+    n_forecasts: int = Field(default=0, ge=0)
+    """The scored origins a forecast card answered; 0 on a trading card, and on any card
+    recorded before cards counted them."""
     wall_s: float = Field(ge=0)
     peak_mem_gb: float = Field(ge=0)
     status: CardStatus
@@ -559,11 +593,13 @@ class Card(KansoModel):
     tags: list[Tag] = Field(default_factory=list)
     gate_results: list[GateResult] = Field(default_factory=list)
     crash_tail: str | None = None
-    venue_model: VenueModel
+    venue_model: VenueModel | None = None
+    """The venue model the card's fills were charged under; `None` on a forecast card, which
+    fills nothing, and on no card that traded."""
     created_at: datetime
-    digest: CardDigest | None = None
-    """What the card's trades did; `None` for a card that never ran to a result — a crash,
-    one refused before or during its backtest — and for one recorded before cards kept it."""
+    digest: Digest | None = None
+    """What the card's trades or answers did; `None` for a card that never ran to a result — a
+    crash, one refused before or during its run — and for one recorded before cards kept it."""
     measured_sha: Sha256 | None = None
     """The blob holding what the card's metric was computed from — its objective and folds,
     its run, the host and benchmark runs the objective read, and the criteria version that
@@ -578,7 +614,10 @@ class Card(KansoModel):
 
     def row(self) -> str:
         """The `results.tsv` line for this card."""
-        digest = ("",) * len(DIGEST_COLUMNS) if self.digest is None else self.digest.cells()
+        traded = self.digest if isinstance(self.digest, CardDigest) else None
+        answered = self.digest if isinstance(self.digest, ForecastDigest) else None
+        digest = ("",) * len(DIGEST_COLUMNS) if traded is None else traded.cells()
+        forecast = ("",) * len(FORECAST_COLUMNS) if answered is None else answered.cells()
         return "\t".join(
             (
                 self.sha7,
@@ -591,6 +630,7 @@ class Card(KansoModel):
                 self.status,
                 self.desc,
                 *digest,
+                *forecast,
             )
         )
 
@@ -607,4 +647,17 @@ class Card(KansoModel):
                 raise ValueError("measured_sha: a crashed card measured nothing and keeps nothing")
         elif self.crash_tail is not None:
             raise ValueError(f"crash_tail: only a crashed card carries one, not a {self.status}")
+        forecast = self.n_forecasts > 0 or isinstance(self.digest, ForecastDigest)
+        if forecast and (self.venue_model is not None or self.n_trades > 0):
+            raise ValueError(
+                "n_forecasts: a forecast card answers and never trades, so it holds no trade "
+                "and no venue model"
+            )
+        if self.venue_model is None and (self.n_trades > 0 or isinstance(self.digest, CardDigest)):
+            raise ValueError("venue_model: a card that traded was charged under one")
+        if isinstance(self.digest, ForecastDigest) and self.digest.scored != self.n_forecasts:
+            raise ValueError(
+                f"n_forecasts: {self.n_forecasts} is not the {self.digest.scored} scored origins "
+                "its digest answered"
+            )
         return self

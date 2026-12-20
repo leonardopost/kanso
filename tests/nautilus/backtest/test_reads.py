@@ -25,7 +25,7 @@ from kanso.criteria.run import midnight_ns
 from kanso.data.types.funding import Funding
 from kanso.errors import PreconditionError
 from kanso.nautilus import backtest as runner
-from kanso.nautilus.cross_section import coincident, without_markers
+from kanso.nautilus.cross_section import coincident, is_marker
 from kanso.schemas import Hypothesis
 
 from .conftest import (
@@ -339,7 +339,8 @@ def _ordered_bytes(request: runner.RunRequest, store: Path) -> list[bytes]:
     return [
         pickle.dumps(point, protocol=pickle.HIGHEST_PROTOCOL)
         for chunk in chunks
-        for point in without_markers(runner._ordered(chunk))
+        for point in runner._ordered(chunk)
+        if not is_marker(point)
     ]
 
 

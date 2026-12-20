@@ -13,7 +13,6 @@ certify twice arrive as exit 2.
 
 from __future__ import annotations
 
-from math import ceil, sqrt
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +30,6 @@ from .conftest import (
     DRAFT,
     HYP_ID,
     INSTRUMENT,
-    RESEARCH,
     at,
     classify,
     payload,
@@ -114,47 +112,24 @@ def test_the_plan_reads_as_the_gates_the_stages_and_the_reasons(
     assert result.exit_code == Exit.OK
     assert "version 1" in result.stdout
     assert "embargoed_window" in result.stdout and "min_fraction=0.0" in result.stdout
-    assert "live_drift" in result.stdout and "no params" in result.stdout
+    assert "research_plateau" in result.stdout and "perturb_pct=10.0" in result.stdout
     assert "bootstrap" in result.stdout, "an exclusion is part of the plan"
+    assert "\nlooks " not in result.stdout, "only a forecast's looks sum to a chance"
     assert f"kanso cert run {HYP_ID}" in result.stdout
 
 
-def sized(min_duration: str) -> dict[str, Any]:
-    """The fixture's plan with its paper window set, which is the operator's real choice."""
-    gates = [
-        dict(gate, params=pairs({"min_duration": min_duration, "horizon_mult": 20.0}))
-        if gate["id"] == "paper_forward"
-        else gate
-        for gate in mocked.PLAN["gates"]
-    ]
-    return {**mocked.PLAN, "gates": gates}
-
-
-def test_a_paper_window_too_short_for_its_band_to_refuse_anything_is_warned_about(
+def test_a_plan_holds_cert_gates_and_states_no_forward_wait_and_no_paper_window(
     runner: CliRunner, researched: Path
 ) -> None:
-    """The fixture certifies over 61 days and its plan judges paper over five: a warning."""
+    """A plan holds what certification judges, so it names no paper or live gate, and the
+    command states nothing about a paper window or a forward wait."""
     result = at(runner, researched, "cert", "plan", HYP_ID)
     document = payload(at(runner, researched, "cert", "plan", HYP_ID, "--json"))
 
-    assert result.exit_code == Exit.OK
-    assert "warning" in result.stdout
-    assert "paper window 5d against a 61d certification window" in result.stdout
-    (warning,) = document["warnings"]
-    assert "as wide as the certification value's own" in warning
-    assert plan_document(researched)["plan_version"] == 1, "a warning pins the plan all the same"
-
-
-def test_a_paper_window_the_certification_window_can_judge_is_not(
-    runner: CliRunner, researched: Path
-) -> None:
-    mocked.scripted(researched, certify_plan=[sized("5d"), sized("30d")])
-    assert at(runner, researched, "cert", "plan", HYP_ID, "--json").exit_code == Exit.OK
-
-    result = at(runner, researched, "cert", "plan", HYP_ID, "--replan", "--json")
-
-    assert payload(result)["warnings"] == []
-    assert "warning" not in at(runner, researched, "cert", "plan", HYP_ID).stdout
+    assert {gate["stage"] for gate in document["gates"]} == {"cert"}
+    assert "forward" not in document and "warnings" not in document
+    assert "forward " not in result.stdout and "warning" not in result.stdout
+    assert f"gates      {len(mocked.PLAN['gates'])}\n" in result.stdout
 
 
 def test_the_plan_states_what_the_windows_resolve_for_the_best_card(
@@ -185,63 +160,6 @@ def test_a_plan_with_no_best_card_says_there_is_nothing_to_state_power_from(
     assert result.exit_code == Exit.OK
     assert document["power"] is None
     assert "no best card yet" in result.stdout
-
-
-def test_the_plan_states_when_the_forward_window_first_judges(
-    runner: CliRunner, researched: Path
-) -> None:
-    """From the best card's metric and error, at the `resolve` the planner chose: how long the
-    forward window runs before `forward_holdout` judges, and its error after a year. No
-    version is marked `promotable` before that, so it is the wait for live capital, from
-    research's value. This best is so many errors clear that research alone would say under a
-    day; the gate judges on no fewer periods than one in each of four folds, so the line says
-    four."""
-    result = at(runner, researched, "cert", "plan", HYP_ID)
-    document = payload(at(runner, researched, "cert", "plan", HYP_ID, "--json"))
-    with StateStore(researched / "state.db") as store:
-        best = records.cards_of(store, HYP_ID)[-1]
-    days = (RESEARCH[1] - RESEARCH[0]).days + 1
-
-    forward = document["forward"]
-    assert best.metric > 0 and best.metric_se > 0
-    assert (forward["resolve"], forward["period"]) == (1.0, "1d")
-    raw, fewest = days * (best.metric_se / best.metric) ** 2, 4
-    assert raw < fewest
-    assert forward["days_to_judge"] == pytest.approx(max(raw, fewest))
-    assert forward["periods_to_judge"] == max(ceil(raw), fewest)
-    assert forward["se_after_one_year"] == pytest.approx(best.metric_se * sqrt(days / 365))
-    assert "forward    forward_holdout first judges after about" in result.stdout
-    assert "periods of 1d) at resolve 1" in result.stdout
-
-
-def test_a_best_at_or_below_zero_states_no_forward_wait() -> None:
-    """No wait can be stated from research's estimate there, and that is all the line says:
-    the gate judges the certified value, so a version certified above zero from such a best is
-    judged all the same."""
-    from kanso.certify.plan import Forward
-    from kanso.cli.cert import _forward
-
-    unstated = Forward(
-        resolve=1.0,
-        period="1d",
-        days_to_judge=None,
-        periods_to_judge=None,
-        se_after_one_year=2.5,
-    )
-
-    assert _forward(unstated) == (
-        "forward_holdout states no wait at resolve 1: research's estimate is at or too near zero "
-        "to state one from, and the gate judges the certified value · se 2.5 after a year"
-    )
-
-
-def test_a_plan_with_no_best_card_states_no_forward_wait(
-    runner: CliRunner, mocked_ws: Path
-) -> None:
-    result = at(runner, mocked_ws, "cert", "plan", HYP_ID)
-
-    assert payload(at(runner, mocked_ws, "cert", "plan", HYP_ID, "--json"))["forward"] is None
-    assert "forward    nothing to state" in result.stdout
 
 
 def test_reading_a_pinned_plan_costs_nothing(runner: CliRunner, researched: Path) -> None:
@@ -288,8 +206,8 @@ def test_a_plan_naming_a_gate_this_version_cannot_run_is_refused(
         "excluded": [],
     }
     mocked.scripted(researched, certify_plan=[unrunnable, unrunnable])
-    # `parity_replay` needs replay sessions, so this version neither offers it to the
-    # planner nor accepts it from one; the plan is complained about and asked for again.
+    # `parity_replay` has left the toolbox, so this version neither offers it to the planner
+    # nor accepts it from one; the plan is complained about and asked for again.
 
     result = at(runner, researched, "cert", "plan", HYP_ID, "--json")
 
@@ -524,7 +442,7 @@ def test_show_reads_as_the_verdict_and_its_gates(runner: CliRunner, researched: 
 def test_a_certificate_states_its_window_s_net_per_trade(
     runner: CliRunner, researched: Path
 ) -> None:
-    """`run` and `show` print the net per trade a book ranks by, and `--json` carries it."""
+    """`run` and `show` print the certificate's net per trade, and `--json` carries it."""
     made = payload(at(runner, researched, "cert", "run", HYP_ID, "--json"))
 
     net = made["net_per_trade"]
@@ -693,6 +611,7 @@ def test_a_certificate_says_which_look_at_its_window_it_was(
         "window_end": window[1],
         "look": 1,
         "lineage": [HYP_ID],
+        "bound": None,
     }
     assert window[0] <= window[1]
     assert f"hold-out   look 1 of {window[0]}..{window[1]} by {HYP_ID}" in printed.splitlines()
@@ -730,35 +649,32 @@ def test_a_replan_is_told_the_looks_its_lineage_has_taken(
     assert (first["inputs"]["looks"], second["inputs"]["looks"]) == (0, 1)
 
 
-def test_a_plan_carries_the_forward_looks_its_lineage_has_taken(
+def test_a_plan_records_no_forward_look_however_many_its_lineage_has_taken(
     runner: CliRunner, researched: Path
 ) -> None:
-    """`cert plan --json` prints the count the planner was shown; a replan after a replay of
-    the forward window is shown one more."""
-    from datetime import date
-
-    from kanso.certify.looks import ForwardRead, record_read
-
+    """A plan holds no gate that judges the forward window, so its planner is shown no count of
+    looks there: `cert plan --json` prints 0, and a replan after an earlier kanso's replay
+    recorded a read of the forward window prints 0 too."""
     first = payload(at(runner, researched, "cert", "plan", HYP_ID, "--json"))
     with StateStore(researched / "state.db") as store:
-        record_read(
-            store,
-            ForwardRead(
-                hyp_id=HYP_ID,
-                via="replay",
-                of="session-1",
-                target=f"{HYP_ID}@abcdef0",
-                where="node",
-                session="session-1",
-                forward_start=date(2024, 6, 3),
-                first=date(2024, 6, 3),
-                last=date(2024, 6, 28),
-            ),
+        store.event(
+            "forward_read",
+            HYP_ID,
+            {
+                "via": "replay",
+                "of": "session-1",
+                "target": f"{HYP_ID}@abcdef0",
+                "where": "node",
+                "session": "session-1",
+                "forward_start": "2024-06-03",
+                "first": "2024-06-03",
+                "last": "2024-06-28",
+            },
         )
 
     second = payload(at(runner, researched, "cert", "plan", HYP_ID, "--replan", "--json"))
 
-    assert (first["inputs"]["forward_looks"], second["inputs"]["forward_looks"]) == (0, 1)
+    assert (first["inputs"]["forward_looks"], second["inputs"]["forward_looks"]) == (0, 0)
 
 
 def test_status_and_the_planner_count_where_a_carried_best_is_certified(

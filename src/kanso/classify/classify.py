@@ -38,6 +38,12 @@ ladder decides how many attempts that is worth. Nothing half-valid reaches the f
 classification is spliced into the hypothesis, the whole document is validated as a
 workspace file would be, and only then is anything written.
 
+**A forecast is a forecast and nothing else.** A file that states a `forecast` block is
+classified onto a construct evaluated on a forecast's answers, scored by a skill objective its
+functional and its target's support admit, and constrained by card gates that judge a
+forecast; a file that states none is classified onto anything but such a construct, and is
+never constrained by a gate that judges a forecast alone. Each crossing is a complaint.
+
 **The prompt states the idea and never its results.** No card metric, no certificate and
 no strategy source is assembled into it, here or anywhere the inputs come from, because a
 classification conditioned on results is a classification fitted to them.
@@ -54,7 +60,11 @@ strips the classification to make the hypothesis classifiable again.
 
 The stub it does write replaces the hypothesis's `strategy.py` only while that file is
 still one kanso rendered — compared by content address against every stub it could have
-written for this hypothesis — so a classification never overwrites work.
+written for this hypothesis — so a classification never overwrites work. Its `program.md` is
+swapped the same way, for the protocol the hypothesis is researched by — the forecast's for a
+forecast, the trading one for any other — only while it is still the other protocol word for
+word as kanso rendered it, on the day it was rendered, so a hypothesis scaffolded without
+`--forecast` that states a forecast block is not researched under a protocol for orders.
 """
 
 from __future__ import annotations
@@ -68,16 +78,20 @@ from typing import TYPE_CHECKING, Any, Final, cast
 import yaml
 
 from kanso.classify.construct import PORTFOLIO, Catalogue, catalogue
-from kanso.classify.features import CARD_STAGE, MODES, NO_HOST, applicable_ids, features
+from kanso.classify.features import CARD_STAGE, FORECAST, MODES, NO_HOST, applicable_ids, features
 from kanso.criteria import catalogue as toolbox
 from kanso.criteria import check_params, required_card_gates
+from kanso.criteria.library import forecast_refusal
 from kanso.errors import PreconditionError, ValidationError
 from kanso.hyp import (
+    PROGRAM_FILE,
     STRATEGY_FILE,
     Registration,
     hypothesis_dir,
     hypothesis_file,
     pin,
+    program,
+    protocol_of,
     read_source,
     set_status,
     show,
@@ -221,6 +235,7 @@ def classify(
             },
         )
     _render_stub(ws, updated, chosen, computed["certified"])
+    _render_program(ws, updated)
     return Classified(hyp=updated, stated=chosen.stated)
 
 
@@ -350,6 +365,7 @@ def _read(
         *_construct_param_complaints(entry.item.params or {}, construct),
         *_constraint_complaints(constraints, hyp, folds),
         *_book_complaints(hyp, construct, str(data.get("objective") or ""), constraints, book),
+        *_forecast_complaints(hyp, construct, entry.item.evaluates),
     ]
     mode = entry.item.objective_mode
     admitted = applicable_ids(dict(objectives), mode)
@@ -532,6 +548,23 @@ def _book_complaints(
     return complaints
 
 
+def _forecast_complaints(hyp: Hypothesis, construct: ConstructRef, evaluates: str) -> list[str]:
+    """A file that states a forecast block is a construct evaluated on a forecast's answers,
+    and no other file is one."""
+    if hyp.forecast is not None and evaluates != FORECAST:
+        return [
+            f"construct.id: this file states a forecast block, so it is a forecast, whatever "
+            f"else it resembles; a {construct.id} is evaluated on a backtest of its orders, and "
+            "a forecast places none"
+        ]
+    if hyp.forecast is None and evaluates == FORECAST:
+        return [
+            f"construct.id: a {construct.id} is scored on the answers a forecast block "
+            "declares, and this file states none; classify onto a construct that trades"
+        ]
+    return []
+
+
 def _host_complaints(
     needs_host: str, construct: ConstructRef, attachable: Mapping[str, Sequence[str]]
 ) -> list[str]:
@@ -594,6 +627,10 @@ def _constraint_complaints(
             complaints.append(
                 f"constraints.{constraint.id}: runs at the {item.stage} stage, and a "
                 f"hypothesis constrains only the {CARD_STAGE} stage"
+            )
+        elif (why := forecast_refusal(item, hyp)) is not None:
+            complaints.append(
+                f"constraints.{constraint.id}: {why}, so no card of this hypothesis is held to it"
             )
         elif constraint.id in named:
             complaints.append(f"constraints.{constraint.id}: is named twice")
@@ -705,9 +742,10 @@ def _render_stub(
 ) -> bool:
     """Write the construct's stub, unless the file holds something kanso did not write.
 
-    Reports whether it wrote. A construct this version cannot run gets no stub: the two
-    templates kanso ships are a strategy and a modifier, and a construct that is neither
-    would be misdescribed by both. Nor does a sleeve book, which runs no strategy of its own.
+    Reports whether it wrote. A construct this version cannot run gets no stub: the templates
+    kanso ships are a strategy, a modifier and a forecaster, and a construct that is none of
+    them would be misdescribed by each. Nor does a sleeve book, which runs no strategy of its
+    own.
     """
     construct = catalogue(ws).entries[chosen.construct.id]
     if not construct.item.runnable or chosen.construct.id == BOOK:
@@ -722,10 +760,27 @@ def _render_stub(
     return True
 
 
+def _render_program(ws: Workspace, hyp: Hypothesis) -> bool:
+    """Swap `program.md` for the protocol `hyp` is researched by, while it is still kanso's
+    rendering of the other one, dated as it was rendered; reports whether it wrote. A file
+    written or edited since is never touched."""
+    path = hypothesis_dir(ws, hyp.id) / PROGRAM_FILE
+    if not path.is_file():
+        return False
+    found = protocol_of(path.read_text(encoding="utf-8"), hyp.id)
+    forecast = hyp.forecast is not None
+    if found is None or found[0] == forecast:
+        return False
+    write_atomic(path, program(hyp.id, found[1], forecast=forecast).encode("utf-8"))
+    return True
+
+
 def _renderable(ws: Workspace, hyp_id: str, certified: Sequence[Mapping[str, Any]]) -> set[str]:
-    """The content address of every stub kanso could have written for this hypothesis."""
+    """The content address of every stub kanso could have written for this hypothesis: the
+    sleeve's and the forecaster's, which take no host, and each layered construct's on every
+    host it could name."""
     hosts = [str(spec["id"]) for spec in certified] + [PORTFOLIO]
-    addresses = {_address(stub(hyp_id))}
+    addresses = {_address(stub(hyp_id)), _address(stub(hyp_id, FORECAST))}
     for entry in catalogue(ws).entries.values():
         if entry.item.needs_host == NO_HOST or not entry.item.runnable:
             continue

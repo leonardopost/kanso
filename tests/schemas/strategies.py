@@ -5,10 +5,20 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 from math import floor, sqrt
 
+import numpy as np
 from hypothesis import strategies as st
 
-from kanso.criteria.run import Adjustment, CardRun, Fill, FundingPayment, Held, Trade
-from kanso.replay.record import Session
+from kanso.criteria.run import (
+    Adjustment,
+    CardRun,
+    Fill,
+    ForecastRun,
+    FundingPayment,
+    Held,
+    Trade,
+    midnight_ns,
+)
+from kanso.forecast.naive import NAIVE_HISTORY
 from kanso.research.records import Measurement
 from kanso.schemas import (
     TAGS,
@@ -29,7 +39,6 @@ from kanso.schemas import (
     CriteriaItem,
     DataAvailability,
     DateWindow,
-    Deployment,
     Depth,
     Detected,
     Envelope,
@@ -42,7 +51,6 @@ from kanso.schemas import (
     Hypothesis,
     InstrumentEntry,
     InstrumentsFile,
-    Limits,
     ModelsFile,
     ModelSpec,
     NetPerTrade,
@@ -68,8 +76,6 @@ from kanso.schemas import (
     Sizing,
     SleeveRef,
     Span,
-    Stage,
-    Stages,
     StrategyFile,
     StrategyVersion,
     VenueModel,
@@ -85,7 +91,18 @@ from kanso.schemas.forecast import (
     NUMERIC,
     Decision,
     Family,
+    FamilyMember,
+    ForecastDigest,
+    ForecastFamily,
+    ForecastHorizon,
+    ForecastReport,
     ForecastSpec,
+    HoldoutEntry,
+    HoldoutHorizon,
+    HoldoutPower,
+    HoldoutSize,
+    HoldoutTest,
+    HoldoutWorst,
     NaiveItem,
     PanelSpec,
     Quantile,
@@ -445,6 +462,67 @@ def digests(draw: st.DrawFn) -> CardDigest:
 
 
 @st.composite
+def forecast_digests(draw: st.DrawFn, scored: int | None = None) -> ForecastDigest:
+    """A forecast card's digest: its horizons strictly increasing, each with a finite skill,
+    a non-negative error, a positive bar loss and a calibration p, its gap absent or finite
+    and non-negative; folds and years finite, the years in order; scored origins at most
+    every origin."""
+    horizons = sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1, max_size=4)))
+    held = draw(st.integers(0, 5000)) if scored is None else scored
+    years = sorted(draw(st.sets(st.integers(1990, 2030), max_size=4)))
+    return ForecastDigest(
+        loss=draw(st.sampled_from(("qlike", "squared", "poisson", "pinball", "brier", "log"))),
+        origins=held + draw(st.integers(0, 1000)),
+        scored=held,
+        horizons=[
+            ForecastHorizon(
+                h=h,
+                skill=draw(FINITE),
+                skill_se=draw(NON_NEGATIVE),
+                naive=draw(CATALOGUE_IDS),
+                naive_loss=draw(st.floats(1e-9, 1e6, allow_nan=False)),
+                calibration_p=draw(PROBABILITY),
+                calibration_gap=draw(st.none() | NON_NEGATIVE),
+            )
+            for h in horizons
+        ],
+        folds=draw(st.lists(FINITE, min_size=1, max_size=8)),
+        years={str(year): draw(FINITE) for year in years},
+    )
+
+
+@st.composite
+def forecast_cards(draw: st.DrawFn) -> Card:
+    """A forecast's card: no venue model and no trade, its digest's scored origins its
+    `n_forecasts`, and no digest on a crash or a card that answered nothing."""
+    status = draw(st.sampled_from(["keep", "discard", "crash", "redundant"]))
+    answered = 0 if status == "crash" else draw(st.integers(0, 5000))
+    return Card(
+        run_id=draw(IDENTIFIERS),
+        lane=draw(st.from_regex(r"\A[a-z0-9_]{1,16}\Z")),
+        strategy_sha=draw(SHAS),
+        metric=0.0 if status == "crash" else draw(FINITE),
+        metric_se=draw(NON_NEGATIVE),
+        n_trials=draw(st.integers(1, 10000)),
+        n_trades=0,
+        n_forecasts=answered,
+        wall_s=draw(NON_NEGATIVE),
+        peak_mem_gb=draw(NON_NEGATIVE),
+        status=status,
+        desc=draw(
+            st.text(alphabet=st.characters(min_codepoint=32, max_codepoint=126), max_size=120)
+        ),
+        tags=draw(st.lists(st.sampled_from(TAGS), max_size=3, unique=True)),
+        gate_results=draw(st.lists(gate_results(), max_size=3)),
+        crash_tail=draw(SAFE_TEXT) if status == "crash" else None,
+        venue_model=None,
+        created_at=draw(TIMESTAMPS),
+        digest=draw(forecast_digests(scored=answered)) if answered else None,
+        measured_sha=None if status == "crash" else draw(st.none() | SHAS),
+    )
+
+
+@st.composite
 def cards(draw: st.DrawFn) -> Card:
     status = draw(st.sampled_from(["keep", "discard", "crash", "redundant"]))
     return Card(
@@ -648,6 +726,36 @@ def card_runs(draw: st.DrawFn) -> CardRun:
 
 
 @st.composite
+def forecast_runs(draw: st.DrawFn) -> ForecastRun:
+    """A forecaster's answers at every origin of a panel that warms before its window: any
+    float32 at all, NaN and the infinities included, since an unscored origin keeps whatever
+    was answered there."""
+    start = draw(st.dates(min_value=date(2000, 1, 3), max_value=date(2030, 1, 1)))
+    sessions = draw(st.integers(1, 40))
+    warm = draw(st.integers(0, min(10, sessions - 1)))
+    window = (start + timedelta(days=warm), start + timedelta(days=sessions - 1))
+    lead = draw(st.integers(9 * 3600, 20 * 3600)) * 1_000_000_000
+    origins = tuple(midnight_ns(start + timedelta(days=i)) + lead for i in range(sessions))
+    scored = tuple(i >= warm and draw(st.booleans()) for i in range(sessions))
+    horizons = tuple(sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1, max_size=4))))
+    values = draw(
+        st.lists(
+            st.floats(width=32, allow_nan=True, allow_infinity=True),
+            min_size=sessions * len(horizons),
+            max_size=sessions * len(horizons),
+        )
+    )
+    return ForecastRun(
+        window=window,
+        origins_ns=origins,
+        scored=scored,
+        horizons=horizons,
+        forecasts=np.array(values, dtype=np.float32).reshape(sessions, len(horizons)),
+        reference_sha=draw(st.from_regex(r"\A[0-9a-f]{64}\Z")),
+    )
+
+
+@st.composite
 def measurements(draw: st.DrawFn) -> Measurement:
     """What a card was scored from: an objective, its folds, the run, a host and a benchmark
     run each present or not, and the criteria version that scored it."""
@@ -691,6 +799,7 @@ def plans(draw: st.DrawFn) -> CertificationPlan:
             forward_looks=draw(st.integers(0, 50)),
             readings=draw(st.integers(0, 50)),
             readings_bound=draw(st.floats(0.0, 1.0)),
+            looks_bound=draw(st.floats(0.0, 1.0)),
         ),
         gates=[
             PlannedGate(id=gid, stage=stage, params=draw(PARAMS), rationale=draw(SAFE_TEXT))
@@ -756,6 +865,173 @@ def holdouts(draw: st.DrawFn, hyp_id: str | None = None) -> Holdout:
         window_end=draw(st.dates(min_value=start, max_value=date(2030, 12, 31))),
         look=draw(st.integers(1, 200)),
         lineage=lineage or [draw(HYP_IDS)],
+        bound=draw(st.none() | PROBABILITY),
+    )
+
+
+@st.composite
+def holdout_horizons(draw: st.DrawFn, h: int | None = None) -> HoldoutHorizon:
+    """One horizon of a forecast's hold-out: the strongest naive among the members whose losses
+    it holds, one of them not eligible, and a calibration that may have been skipped."""
+    naive = draw(CATALOGUE_IDS)
+    loss = draw(st.floats(1e-9, 1e6, allow_nan=False))
+    others = draw(st.dictionaries(CATALOGUE_IDS, st.none() | FINITE, max_size=3))
+    return HoldoutHorizon(
+        h=draw(st.integers(1, MAX_HORIZON)) if h is None else h,
+        skill=draw(FINITE),
+        skill_se=draw(NON_NEGATIVE),
+        naive=naive,
+        naive_loss=loss,
+        losses={**others, naive: loss},
+        events=draw(st.none() | st.integers(0, 5000)),
+        calibration_p=draw(st.none() | PROBABILITY),
+        calibration_gap=draw(st.none() | NON_NEGATIVE),
+    )
+
+
+@st.composite
+def holdout_tests(draw: st.DrawFn) -> HoldoutTest:
+    """A hold-out test: one entry per lag of its ladder and then one per block, a rung it may
+    hold twice and a lag of nought among them, its p the worst entry's."""
+    lags = draw(st.lists(st.integers(0, 60), min_size=1, max_size=3))
+    blocks = draw(st.lists(st.integers(1, 60), max_size=3))
+    entries = [
+        HoldoutEntry(kind=kind, length=length, factor=draw(NON_NEGATIVE), p=draw(PROBABILITY))
+        for kind, lengths in (("lag", lags), ("block", blocks))
+        for length in lengths
+    ]
+    worst = max(entries, key=lambda entry: entry.p)
+    max_p, size = draw(st.floats(0.001, 0.1)), draw(st.integers(1, 20))
+    return HoldoutTest(
+        p=worst.p,
+        max_p=max_p,
+        family_size=size,
+        level=max_p / size,
+        min_attainable_p=0.001,
+        standard_error=draw(NON_NEGATIVE),
+        lags=lags,
+        blocks=blocks,
+        seed=draw(st.text(alphabet="0123456789abcdef", min_size=16, max_size=16)),
+        worst=HoldoutWorst(kind=worst.kind, length=worst.length),
+        entries=entries,
+    )
+
+
+@st.composite
+def forecast_families(draw: st.DrawFn, hyp_id: str | None = None) -> ForecastFamily:
+    """A forecast family's table, a member that certified nothing in this window holding none of
+    the three numbers its certificate would give it."""
+    others = draw(st.lists(HYP_IDS, max_size=3, unique=True))
+    first = draw(HYP_IDS) if hyp_id is None else hyp_id
+    members = []
+    for name in [first, *(other for other in others if other != first)]:
+        looked = draw(st.integers(0, 5))
+        members.append(
+            FamilyMember(
+                hyp_id=name,
+                sha7=draw(SHAS)[:7] if looked else None,
+                looks=looked,
+                p=draw(PROBABILITY) if looked else None,
+                holm_p=draw(PROBABILITY) if looked else None,
+            )
+        )
+    return ForecastFamily(
+        id=draw(HYP_IDS), size=len(members) + draw(st.integers(0, 4)), members=members
+    )
+
+
+@st.composite
+def forecast_reports(
+    draw: st.DrawFn, window: tuple[date, date] | None = None, hyp_id: str | None = None
+) -> ForecastReport:
+    """What a forecast's certification window showed, over `window` where one is given."""
+    if window is None:
+        start = draw(st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1)))
+        window = start, draw(st.dates(min_value=start, max_value=date(2030, 12, 31)))
+    steps = sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1, max_size=3)))
+    dispersed = draw(st.booleans())
+    return ForecastReport(
+        window_start=window[0],
+        window_end=window[1],
+        loss=draw(st.sampled_from(("qlike", "squared", "poisson", "pinball", "brier", "log"))),
+        tau=draw(st.none() | st.floats(0.01, 0.99)),
+        origins=draw(st.integers(1, 5000)),
+        research_origins=draw(st.integers(1, 5000)),
+        skill=draw(FINITE),
+        skill_se=draw(NON_NEGATIVE),
+        research_skill=draw(FINITE),
+        research_se=draw(NON_NEGATIVE),
+        folds=draw(st.lists(FINITE, min_size=1, max_size=8)),
+        horizons=[draw(holdout_horizons(h)) for h in steps],
+        test=draw(holdout_tests()),
+        size=HoldoutSize(
+            level=draw(PROBABILITY),
+            passed=draw(st.integers(0, 1000)),
+            windows=1000,
+            inside=draw(st.booleans()),
+        ),
+        power=HoldoutPower(
+            standard_error=draw(NON_NEGATIVE),
+            resolves=draw(NON_NEGATIVE),
+            holdout_resolves=draw(NON_NEGATIVE),
+        )
+        if dispersed
+        else None,
+        family=draw(st.none() | forecast_families(hyp_id)),
+        panel_sha=draw(SHAS),
+        reference_sha=draw(SHAS),
+        builder=draw(st.integers(1, 9)),
+        numpy=draw(VERSION_STRINGS),
+        python=draw(VERSION_STRINGS),
+        platform=draw(SAFE_TEXT),
+    )
+
+
+@st.composite
+def forecast_certificates(draw: st.DrawFn) -> Certificate:
+    """A forecast's certificate: charged under no venue model and stating no trade, its report's
+    skill its objective, its window the one its look names, and its test the one its hold-out gate
+    judged; or one that read no window, which holds neither a report nor a look."""
+    hyp_id = draw(HYP_IDS)
+    read = draw(st.booleans())
+    look = draw(holdouts(hyp_id)) if read else None
+    report = (
+        None
+        if look is None
+        else draw(forecast_reports((look.window_start, look.window_end), hyp_id))
+    )
+    judged = report is not None and report.test.p <= report.test.level
+    evidence = {} if report is None else {"p": report.test.p, "level": report.test.level}
+    return Certificate(
+        hyp_id=hyp_id,
+        strategy_sha=draw(SHAS),
+        hypothesis_sha=draw(SHAS),
+        nautilus_version=draw(VERSION_STRINGS),
+        venue_model=None,
+        snapshot_id=draw(IDENTIFIERS),
+        criteria_version=draw(VERSION_STRINGS),
+        plan_version=draw(st.integers(1, 20)),
+        construct=draw(construct_refs()),
+        objective=ObjectiveResult(
+            id=draw(CATALOGUE_IDS),
+            value=draw(FINITE) if report is None else report.skill,
+            se=draw(NON_NEGATIVE) if report is None else report.skill_se,
+        ),
+        gates=[
+            EvaluatedGate(
+                id="holdout_skill",
+                stage="cert",
+                params={"max_p": 0.05},
+                evidence=evidence,
+                **{"pass": judged},
+            )
+        ],
+        n_trials=draw(st.integers(1, 5000)),
+        verdict="pass" if judged else "fail",
+        created_at=draw(TIMESTAMPS),
+        power=draw(st.none() | powers()),
+        holdout=look,
+        forecast=report,
     )
 
 
@@ -827,7 +1103,9 @@ def strategy_versions(draw: st.DrawFn, version: int, state: str) -> StrategyVers
             snapshot_id=draw(IDENTIFIERS),
             venue_model=draw(venue_models()),
         ),
-        expectation=Expectation(
+        expectation=None
+        if draw(st.booleans())
+        else Expectation(
             objective_id=draw(CATALOGUE_IDS),
             value=draw(FINITE),
             ci90=(low, low + draw(NON_NEGATIVE)),
@@ -862,39 +1140,7 @@ def strategy_files(draw: st.DrawFn) -> StrategyFile:
 
 @st.composite
 def portfolios(draw: st.DrawFn) -> Portfolio:
-    limits = Limits(
-        max_gross_pct=draw(POSITIVE),
-        max_net_pct=draw(POSITIVE),
-        per_strategy_max_pct=100.0,
-        daily_loss_pct=draw(st.floats(min_value=0.1, max_value=100)),
-    )
-    capital = draw(st.floats(min_value=1000, max_value=1e6, allow_subnormal=False))
-
-    def stage(names: list[str], exec_id: str) -> Stage:
-        share = capital / (len(names) + 1)
-        return Stage(
-            exec=exec_id,
-            data="replay",
-            speed=draw(NON_NEGATIVE),
-            capital=capital,
-            kill_switch=draw(st.booleans()),
-            strategies=[
-                Deployment(
-                    id=name,
-                    version=draw(st.integers(1, 5)),
-                    capital=share,
-                    joined_at=draw(TIMESTAMPS),
-                )
-                for name in names
-            ],
-        )
-
     return Portfolio(
-        stages=Stages(
-            paper=stage(draw(st.lists(HYP_IDS, max_size=3, unique=True)), "sandbox"),
-            live=stage([], "sandbox"),
-        ),
-        limits=limits,
         venues=draw(
             st.none()
             | st.dictionaries(
@@ -1027,6 +1273,7 @@ def construct_items(draw: st.DrawFn) -> ConstructItem:
         else draw(st.sampled_from(["absolute", "relative"])),
         params=draw(st.none() | FREE_FORM),
         runnable=draw(st.booleans()),
+        evaluates="backtest" if needs_host != "none" else draw(st.sampled_from(EVALUATES)),
         impl=draw(st.from_regex(r"\A[a-z_][a-z0-9_]{1,8}(\.[a-z_][a-z0-9_]{1,8}){1,3}\Z")),
     )
 
@@ -1057,6 +1304,10 @@ def criteria_items(draw: st.DrawFn) -> CriteriaItem:
             required=draw(st.booleans()),
             # Only a cert gate is judged before the certification window is read.
             reads=draw(st.none() | st.just("research")) if stage == "cert" else None,
+            # Only a card or a cert gate judges a forecast.
+            forecasts=draw(st.none() | st.sampled_from(["also", "only"]))
+            if stage in ("card", "cert")
+            else None,
             meaningful_when=draw(SAFE_TEXT),
             params=params,
             ranges=ranges,
@@ -1069,6 +1320,7 @@ def criteria_items(draw: st.DrawFn) -> CriteriaItem:
             objective_mode=draw(st.none() | st.sampled_from(["absolute", "relative"])),
             horizon=draw(st.none() | st.just({"min": "1d"})),
             benchmark=draw(st.none() | st.booleans()),
+            **draw(forecast_applies()),
         ),
         priority=draw(st.integers(0, 100)),
         meaningful_when=draw(st.none() | SAFE_TEXT),
@@ -1079,27 +1331,13 @@ def criteria_items(draw: st.DrawFn) -> CriteriaItem:
 
 
 @st.composite
-def sessions(draw: st.DrawFn) -> Session:
-    """A session record as a replay, a parity comparison or a stage node writes one."""
-    start = draw(st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1)))
-    return Session(
-        session_id=draw(IDENTIFIERS),
-        mode=draw(st.sampled_from(["node", "engine", "paper", "live"])),
-        target=draw(IDENTIFIERS),
-        instruments=draw(st.lists(IDENTIFIERS, max_size=3)),
-        from_=start,
-        to=draw(st.dates(min_value=start, max_value=date(2030, 1, 1))),
-        speed=draw(NON_NEGATIVE),
-        exec_=draw(IDENTIFIERS),
-        released=draw(st.integers(0, 10**9)),
-        stream_sha256=draw(st.none() | SHAS),
-        intents=draw(st.integers(0, 10**9)),
-        commands=draw(st.none() | commands()),
-        period_stops=draw(st.none() | period_stops()),
-        clock_ns=draw(st.none() | st.integers(0, 2**63 - 1)),
-        started_at=draw(TIMESTAMPS),
-        ended_at=draw(st.none() | TIMESTAMPS),
-    )
+def forecast_applies(draw: st.DrawFn) -> dict[str, list[str]]:
+    """An objective's forecast clauses: none, a functional, or a functional and its supports."""
+    if not draw(st.booleans()):
+        return {}
+    functional = draw(st.lists(st.sampled_from(FUNCTIONAL_NAMES), min_size=1, unique=True))
+    support = draw(st.none() | st.lists(st.sampled_from(SUPPORT_NAMES), min_size=1, unique=True))
+    return {"functional": functional} | ({} if support is None else {"support": support})
 
 
 SCREEN_LEGS = st.from_regex(r"\Al[a-z0-9]{0,6}\Z")
@@ -1468,6 +1706,8 @@ def screen_results(draw: st.DrawFn) -> ScreenResult:
 
 INSTRUMENT_IDS = st.from_regex(r"\A[A-Z]{1,5}\.[A-Z]{4}\Z")
 SUPPORT_NAMES = ("real", "positive", "nonnegative", "binary")
+FUNCTIONAL_NAMES = ("mean", "quantile", "probability")
+EVALUATES = ("backtest", "forecast")
 
 
 @st.composite
@@ -1520,6 +1760,44 @@ def forecast_specs(draw: st.DrawFn) -> ForecastSpec:
         decision=Decision(before_close=render_duration(lead)),
         panel=panel,
         family=draw(st.none() | families()),
+    )
+
+
+@st.composite
+def forecast_hypotheses(draw: st.DrawFn, classified: bool | None = None) -> Hypothesis:
+    """A forecast hypothesis of any block the file alone admits — a mean, a quantile or a
+    probability — warmed past the naive library's longest window, beside nothing that trades,
+    reading bars and some of its signals."""
+    spec = draw(forecast_specs())
+    horizon = draw(durations())
+    if classified is None:
+        classified = draw(st.booleans())
+    signals = (
+        draw(st.lists(st.sampled_from(spec.panel.signals), unique=True))
+        if spec.panel.signals
+        else []
+    )
+    return Hypothesis(
+        id=draw(HYP_IDS),
+        title=draw(SAFE_TEXT),
+        thesis=draw(SAFE_TEXT),
+        mechanism="vol",
+        universe=list(dict.fromkeys([spec.target.instrument, *spec.panel.instruments])),
+        horizon=horizon,
+        resolution="1m",
+        data_requirements=["bar", *[name for name in signals if name != "bar"]],
+        windows=draw(windows(horizon)),
+        warmup=Warmup(sessions=NAIVE_HISTORY + max(spec.horizons) + draw(st.integers(0, 100))),
+        forecast=spec,
+        prior_trials=draw(st.none() | prior_trials()),
+        construct=ConstructRef(id="forecast") if classified else None,
+        objective=ObjectiveRef(
+            id="skill_squared",
+            params=ObjectiveParams(min_delta=draw(st.floats(0, 1)), k_se=draw(st.floats(0.5, 3))),
+        )
+        if classified
+        else None,
+        constraints=[ConstraintRef(id="strategy_integrity")] if classified else None,
     )
 
 

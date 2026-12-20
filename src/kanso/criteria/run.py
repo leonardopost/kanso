@@ -2,8 +2,8 @@
 
 A `CardRun` is the single subject every objective and every gate is evaluated on. It is
 extracted by the runner from its own fills rather than read from the engine's analyser,
-so one definition of a return, a trade and an equity curve serves cards, certification
-gates, composition expectations and the realised paper and live objectives alike.
+so one definition of a return, a trade and an equity curve serves cards and certification
+gates alike.
 
 The shapes are deliberately flat and immutable: a `Fill` is one execution with the cost
 the runner applied to it, a `Trade` is a closed position with the fills that made it, a
@@ -24,6 +24,13 @@ depend on how busy it was; a period, a trade and a fill belong to the fold conta
 instant they are stamped at — a period by its end, a trade by its close, a fill by its
 execution. Folds are what the keep rule averages over and what the walk-forward gates
 read, so this arithmetic is the noise floor of the whole loop.
+
+A `ForecastRun` is what a forecast is evaluated on instead: no trade, no fill and no equity,
+but a forecaster's answers at every session of its reference's panel, its scored origins and
+the reference they are scored against, named by its sha. Its periods are its scored origins,
+each ending at its decision instant, and its bounds the window's, so the folds a reality
+check lays it out in (`kanso.criteria.reality.layout`) are the ones its reference weighs it in
+(`kanso.forecast.reference.fold_weights`): a fold holds the origins decided inside it.
 """
 
 from __future__ import annotations
@@ -32,6 +39,10 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
 
 from kanso.errors import ValidationError
 from kanso.schemas import PeriodStops, parse_duration
@@ -265,11 +276,8 @@ class CardRun:
     `period_stops` is what the hypothesis's `period_target` did over the run, as the harness
     that applied it recorded it (`PeriodStops`): every New York week it traded in, each week
     it stopped — the hit, what the stopped week dropped unsent, the flatten's fills — and the
-    week open at its last point. A run handed no point after its warmup records an empty one,
-    unless a stage restart resumed a week in it: a window handed no point of its own while a
-    stage-mate's names printed records that week, open at its last point, with the stop it
-    resumed under. A stage window with nothing to replay records an empty one, a week its
-    restart would resume included, since it runs no harness. `None` for a hypothesis that
+    week open at its last point. A run handed no point after its warmup records an empty one.
+    `None` for a hypothesis that
     declares no target, for a run that crashed and for a card its sizing refused, whose
     harness's record nothing read, and for a run recorded before runs kept it. It is a record
     of the path and is in no return: the stops are already in the fills and the equity, and
@@ -396,4 +404,102 @@ class CardRun:
             else self.period_stops.between(
                 opens, closes, starts=opens <= self.bounds[0], ends=closes >= self.bounds[1]
             ),
+        )
+
+
+@dataclass(frozen=True, eq=False)
+class ForecastRun:
+    """One window of one forecaster: its answers at every origin of its reference's panel.
+
+    `origins_ns` is every session's decision instant, warmup included, in order, and `scored`
+    which of them the window scores — the reference's scored set, copied by the runner —
+    parallel to it; `horizons` the sessions ahead each answer is for; `forecasts` the answers,
+    one row per origin and one column per horizon, float32 as the forecaster wrote them, any
+    value at an origin the window does not score, NaN included, kept and never read; and
+    `reference_sha` the sha of the reference every answer is scored against, which a run is
+    paired with no other one by (`kanso.criteria.skill`).
+
+    The answers are held read-only, and two runs are equal when every field is, the answers
+    byte for byte, so a run read back from its stored form is the run that was stored.
+    """
+
+    window: tuple[date, date]
+    origins_ns: tuple[int, ...]
+    scored: tuple[bool, ...]
+    horizons: tuple[int, ...]
+    forecasts: NDArray[np.float32]
+    reference_sha: str
+
+    def __post_init__(self) -> None:
+        start, end = self.window
+        if end < start:
+            raise ValidationError(f"window: {end} is before {start}")
+        if not self.horizons or any(
+            b <= a for a, b in zip(self.horizons, self.horizons[1:], strict=False)
+        ):
+            raise ValidationError("horizons: are not one or more strictly increasing sessions")
+        if self.forecasts.dtype != np.float32:
+            raise ValidationError(
+                f"forecasts: are {self.forecasts.dtype}, and a forecaster's answers are float32"
+            )
+        shape = (len(self.origins_ns), len(self.horizons))
+        if len(self.scored) != shape[0] or self.forecasts.shape != shape:
+            raise ValidationError(
+                f"forecasts: {len(self.origins_ns)} origins at {len(self.horizons)} horizons "
+                f"hold {len(self.scored)} scored flags and answers shaped "
+                f"{self.forecasts.shape}"
+            )
+        ends = self.origins_ns
+        if any(b <= a for a, b in zip(ends, ends[1:], strict=False)):
+            raise ValidationError("origins_ns: the origins are not strictly increasing")
+        opens, closes = self.bounds
+        if any(not opens <= ts < closes for ts in self.period_ends_ns):
+            raise ValidationError("scored: an origin the window scores is decided outside it")
+        held = np.array(self.forecasts, dtype=np.float32, copy=True)
+        held.setflags(write=False)
+        object.__setattr__(self, "forecasts", held)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ForecastRun):
+            return NotImplemented
+        return self._key() == other._key()
+
+    def __hash__(self) -> int:
+        return hash(self._key())
+
+    def _key(self) -> tuple[Any, ...]:
+        return (
+            self.window,
+            self.origins_ns,
+            self.scored,
+            self.horizons,
+            self.forecasts.tobytes(),
+            self.reference_sha,
+        )
+
+    @property
+    def bounds(self) -> tuple[int, int]:
+        """The window as a half-open instant span `[opens, closes)` in nanoseconds."""
+        return midnight_ns(self.window[0]), midnight_ns(self.window[1] + timedelta(days=1))
+
+    @property
+    def period_ends_ns(self) -> tuple[int, ...]:
+        """The scored origins' decision instants: the periods a reality check lays out."""
+        return tuple(ts for ts, kept in zip(self.origins_ns, self.scored, strict=True) if kept)
+
+    def card(self) -> CardRun:
+        """The empty `CardRun` that stands as a gate context's `run` for this forecast: its
+        window, no period, no trade, a capital of one and no currency or venue model, none of
+        which a forecast's gates, digest or reading reads."""
+        return CardRun(
+            window=self.window,
+            period="1d",
+            period_ends_ns=(),
+            returns=(),
+            equity=(),
+            trades=(),
+            fills=(),
+            capital=1.0,
+            currency="",
+            venue_model={},
         )

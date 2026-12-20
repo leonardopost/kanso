@@ -42,7 +42,29 @@ certificate records each research gate as the child read it, never evaluated aga
 another lane records while the window runs does not move it and every backtest is paid once.
 `kanso cert run` is the operator's own act and is never spared: every research gate is judged,
 the plateau's backtests are not made once another research gate has refused, and the
-certification window is read regardless.
+certification window is read regardless — but a forecast's, below.
+
+**A forecast is certified on one stream, and by hand alone.** A forecaster's card is its stored
+answers, scored against the reference its run struck, so what certification runs again is that
+card: its panel and reference of the research window (`kanso.research.forecasting.of_run`),
+answered afresh by its own bytes under its own seed and compared with the stored answers bit for
+bit. One that answers otherwise, or crashes, is refused, since nothing struck of it would be of
+the card research kept. The research gates are then judged on the stored answers, the plateau's
+moves re-answered over the research window, and once one refuses, the certification window is
+not read: the failing certificate says so under `unread` and is no look. Whatever can refuse the
+certification without a point of that window is asked before it is read — the snapshot covers the
+panel to the window's end, every fold of the window can hold a scored session, the calendar holds
+the sessions its last forecasts are for. Only then is the read recorded (`looks.record_read`), by
+itself and before it is made, so a run that dies from there on — the forecaster raising in the
+window, the process killed — is one look, and one however often it is made again. The window is
+then read once, as the panel from the research window's first warmup session to the certification
+window's last: the forecaster answers every session of it in one stream, as it would have had
+research gone on, so its certification answers follow its research ones with no fresh start, and
+its research answers are compared with the card's again inside that stream. The reference is struck
+on the certification window in memory and its sha alone kept; the gates that judge the window read
+those answers, `param_plateau` by answering the whole stream again for each setting it moves. No
+stage of it is bounded in time or memory, since a bound broken after the read would spend a look
+on nothing. What it showed is the certificate's `forecast` (`kanso.certify.forecast`).
 
 **Both windows are measured the way a card is.** The objective the certificate records,
 and every gate's reading of it, is taken over the workspace's `[research] folds` equal
@@ -87,8 +109,9 @@ certification of such a best, at every stall. Any other fault of a moved run —
 kanso's own refusals, a catalog that could not be read, a process out of memory — says
 nothing of the move, and refuses the certification as an unmoved run's does (`_ran`). A run
 of the certification window that raises, a move of it included, still refuses the
-certification, and leaves no certificate: the look it took at the window is counted by
-nothing (`kanso.certify.looks`), so the looks there count one fewer than were taken.
+certification, and leaves no certificate: the look a trading subject took at the window is
+counted by nothing (`kanso.certify.looks`), so the looks there count one fewer than were taken,
+where a forecast's was recorded before it was taken.
 
 **A gate that moves the trades in time reads the window once more.** `entry_timing` prices
 the subject's trades at other sessions (`kanso.criteria.timing`), at prices the run does not
@@ -111,7 +134,7 @@ before the window was read, so nothing the window shows spares or moves them.
 
 **A search is priced in full, or no certificate is written.** The deflation a plan must carry
 from the search's second draw prices the selection over every card of the hypothesis's family
-that ran and traded, under any objective (`kanso.criteria.gates._searched`), against the null
+that ran and acted, under any objective (`kanso.criteria.gates._searched`), against the null
 the stored series of the cards scored under the subject's own resample, or the expected
 maximum from those cards' spread where they cannot price it: a hypothesis re-pinned to another
 objective carries across the strategy the earlier search selected, and it is that search
@@ -132,12 +155,15 @@ That route is refused too for a subject scored under an objective a cert gate gu
 every parameter set, at any number of cards: its certificate would credit a drift held as
 timing.
 
-**Every certificate is a look at its window, and records which.** The certificates the
-subject's lineage has already made at a certification window intersecting the subject's
+**Every certificate is a look at its window, and records which.** The looks the subject's
+lineage has already taken at a certification window intersecting the subject's
 (`kanso.certify.looks`) are counted when the certificate is written, under the write lock its
 row is written under, so two certifications of one lineage judged at once are two looks in
 the order they were written; the certificate records the window, its look — one more than
-those — and the lineage (`holdout`). The window is the subject's, read off the file its run
+those — and the lineage (`holdout`). Two of one subject under one file, plan and engine judged
+at once are one certification made twice: the repeat is refused again under that lock
+(`certificate.refuse_repeat`), so the one that would be written second leaves the first's file
+and row as they were. The window is the subject's, read off the file its run
 pinned, and a plan certification makes where none is pinned is shown the looks taken there,
 not at the window the hypothesis is registered under now (`plan`'s `sha`), so a card carded
 before a re-pin that moved the window is the look after those its planner was told of. The
@@ -147,7 +173,8 @@ stall's precheck as well, and a correction that skips passes at any look as at t
 correction's own readings of the search are another count, of the research window rather than
 the hold-out, and it prices them itself: each reading is struck at the threshold raised for the
 readings of the same search before it (`kanso.criteria.gates.priced`). One struck on a snapshot
-that cannot support a claim read no window and records none.
+that cannot support a claim read no window and records none, nor does a forecast's that a
+research gate refused.
 
 The verdict moves the hypothesis and never ends it: a pass certifies it, a fail returns it
 to research with the ids of its failing gates recorded where the proposer reads them, and
@@ -155,9 +182,10 @@ every `n_fail`-th consecutive failure escalates. The ids alone, because a certif
 gate measures the certification window and its evidence carries those numbers; the embargo
 does not have an exception for feedback. Ending a line of research is the operator's
 decision and `kanso hyp retire` is the whole of it. A pass also
-composes the version the certificate implies and offers it to the paper stage, because both
-acts follow from the certificate with no decision left in them; a stage that cannot take it
-escalates and the verdict still stands.
+composes the version the certificate implies, because that act follows from the certificate
+with no decision left in it, and stops there; a version that cannot be composed escalates
+`compose_blocked` and the verdict still stands. A sleeve book and a forecast compose nothing, and
+each records that it was certified (`BOOK_CERTIFIED`, `FORECAST_CERTIFIED`).
 
 Engine facts this module relies on (nautilus_trader 1.231.0): a backtest is built and run
 in the process certifying by `kanso.nautilus.backtest`, whose window refusal is what keeps a
@@ -169,16 +197,18 @@ the availability gate measures.
 from __future__ import annotations
 
 import gc
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from functools import partial
 from math import inf
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Final, cast
 
 from kanso import ext
 from kanso.certify import certificate
-from kanso.certify.looks import INADMISSIBLE, read_no_window
+from kanso.certify import forecast as reporting
+from kanso.certify.looks import INADMISSIBLE, UNREAD, Key, read_no_window, record_read
 from kanso.certify.looks import looks as looks_at
 from kanso.certify.looks import readings as readings_of
 from kanso.certify.plan import plan as plan_for
@@ -188,6 +218,7 @@ from kanso.classify.construct import get as construct_for
 from kanso.criteria import (
     CardRun,
     DatasetFacts,
+    ForecastRun,
     GateContext,
     criteria_version,
     gates,
@@ -195,11 +226,14 @@ from kanso.criteria import (
 )
 from kanso.criteria import catalogue as toolbox
 from kanso.criteria.book import PICKS, SelectionNull, combine, selection_null
-from kanso.criteria.context import Gate, MovedRunError, skipped, verdict
+from kanso.criteria.context import ForecastReading, MovedRunError, skipped
 from kanso.criteria.digest import session_edge
 from kanso.criteria.library import (
+    RETIRED,
+    RETIRED_SKIP,
     SEARCH_TRIALS,
     deflation_gate,
+    forecast_objectives,
     plannable_for,
     required_cert_gates,
     required_deflation,
@@ -208,6 +242,9 @@ from kanso.criteria.library import (
 from kanso.criteria.objectives import measures_benchmark
 from kanso.criteria.run import day_of, midnight_ns
 from kanso.criteria.timing import BAR, PRINT, QUOTE, Fold, PriceKey, SessionPrices
+from kanso.data.catalog import open_catalog
+from kanso.data.closures import calendar_of
+from kanso.data.instruments import run_definitions
 from kanso.data.manifest import Manifest, catalog_path, manifests
 from kanso.data.publication import NANOS_PER_SECOND, PUBLICATION_RULES
 from kanso.data.snapshot import Snapshot
@@ -215,12 +252,17 @@ from kanso.data.snapshot import read as read_snapshot
 from kanso.data.types import type_id_of
 from kanso.env.envelope import engine_version
 from kanso.errors import Exit, KansoError, PreconditionError
+from kanso.forecast import baseline, runner
+from kanso.forecast import panel as panels
+from kanso.forecast import reference as references
+from kanso.forecast.panel import BUILDER, Ints
 from kanso.hyp import HYPOTHESIS_FILE, Registration, host_resolution, host_sizing, set_status
 from kanso.hyp import show as registration_of
+from kanso.hyp.registry import hypothesis_of
+from kanso.hyp.validate import warmup_start
 from kanso.inbox import escalate
 from kanso.nautilus import backtest
-from kanso.replay.parity import Parity
-from kanso.replay.parity import parity as replay_parity
+from kanso.research import forecasting as fc
 from kanso.research import records
 from kanso.research.book import BOOK, composition_of, own_draws
 from kanso.research.book import searches as book_searches
@@ -232,6 +274,8 @@ from kanso.schemas import (
     CertificationPlan,
     ConstructRef,
     EvaluatedGate,
+    ForecastReport,
+    ForecastSpec,
     GateResult,
     Hypothesis,
     NetPerTrade,
@@ -247,6 +291,8 @@ from kanso.schemas import (
     load_yaml,
     parse_yaml,
 )
+from kanso.schemas.certification import HOLDOUT_SKILL
+from kanso.screen.pin import covers
 from kanso.workspace import find
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
@@ -258,11 +304,17 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
 __all__ = [
     "CERTIFIABLE",
     "CERT_STAGE",
+    "FORECAST_CERTIFIED",
+    "LEFT_AT_FORECAST_STALL",
     "LEFT_TO_CHILD",
+    "NOTHING_JUDGED",
+    "READ_BY_THEN",
     "RESEARCH_FAILED",
+    "RESEARCH_REFUSED",
     "TIMING_SPARED",
     "UNIMPLEMENTED",
     "WINDOW_FAILED",
+    "ForecastSubject",
     "Measured",
     "Precheck",
     "Subject",
@@ -278,7 +330,7 @@ __all__ = [
 ]
 
 CERT_STAGE: Final = "cert"
-"""The plan stage certification runs; the other two belong to a deployed stage."""
+"""The plan stage certification runs, and the only one a plan holds."""
 
 CERTIFIABLE: Final = frozenset({"classified", "researching", "candidate", "certified"})
 """The statuses certification starts from: a draft has no construct, and the rest are over."""
@@ -290,6 +342,10 @@ BOOK_CERTIFIED: Final = "book_certified"
 """The event a passing sleeve book records in place of a composition: no stage runs a book in
 this version, so it is certified and composes no version, and nothing is offered to paper."""
 
+FORECAST_CERTIFIED: Final = "forecast_certified"
+"""The event a passing forecast records in place of a composition: a forecaster answers and holds
+nothing, so it is certified and composes no version."""
+
 CANDIDATE: Final = "candidate"
 CERTIFIED: Final = "certified"
 RESEARCHING: Final = "researching"
@@ -300,12 +356,12 @@ CERTIFICATE: Final = "certificate"
 CERT_FAILED: Final = "cert_failed"
 """The escalation raised on every `n_fail`-th consecutive certification failure."""
 
+COMPOSE_BLOCKED: Final = "compose_blocked"
+"""The escalation raised when a passing certificate's version cannot be composed."""
+
 UNIMPLEMENTED: Final = (
     "the toolbox declares this gate but nothing implements it yet, so it judged nothing"
 )
-
-PARITY: Final = "parity_replay"
-"""The one cert gate whose evidence is a replay rather than a run of the window."""
 
 WINDOW: Final = "embargoed_window"
 """The required out-of-sample gate: once it has refused a subject, the verdict is a fail."""
@@ -346,11 +402,35 @@ LEFT_TO_CHILD: Final = (
 )
 """Why the lane's precheck records a re-running research gate without judging it."""
 
+LEFT_AT_FORECAST_STALL: Final = (
+    "a forecast's stall re-runs nothing and starts no certification child, so this gate is "
+    "judged only when the forecaster is certified, on the research window before the "
+    "certification window"
+)
+"""Why a forecast's stall records a re-running research gate without judging it: it starts no
+certification child to judge it, and no forecaster is certified at a stall."""
+
+NOTHING_JUDGED: Final = "no research gate the lane read judged the subject"
+"""Why a precheck that refused nothing and could read the subject's card is not `ready`: every
+reading it made skipped, or was left to certification."""
+
 WINDOW_FAILED: Final = (
     "embargoed_window failed and a certificate whose window failed cannot pass, so the "
     "re-run backtests were not made: a plateau or a slower route around a result the embargo "
     "refused is not evidence"
 )
+
+RESEARCH_REFUSED: Final = (
+    "a research gate refused the forecaster, so no certificate of it can pass under this plan: "
+    "the certification window was not read and no look was taken"
+)
+"""Why a forecast's every other gate is skipped once a research gate has refused it."""
+
+READ_BY_THEN: Final = (
+    "; the certification window had been read by then, so this run counts as a look at it"
+)
+"""What a forecast's certification that ends without its certificate adds once its window has
+been read."""
 
 TIMING: Final = "entry_timing"
 """The cert gate that reads the certification window again, to price the subject's trades at
@@ -435,6 +515,39 @@ class Subject:
 
 
 @dataclass(frozen=True)
+class ForecastSubject:
+    """One card of a forecast, read as `Subject` is off the run that produced it: the bytes, the
+    hypothesis file and the snapshot that run pinned, the run itself, and `reading`, the answers
+    the card kept beside the reference they were scored against, which is what certification
+    answers again and compares."""
+
+    hyp: Hypothesis
+    spec: ForecastSpec
+    construct: ConstructRef
+    objective_id: str
+    strategy_sha: str
+    hypothesis_sha: str
+    source: bytes
+    snapshot_id: str
+    run: RunRecord
+    reading: ForecastReading
+
+    venue_model: ClassVar[None] = None
+    """A forecaster places no order, so no model charged its card."""
+
+    @property
+    def certification(self) -> tuple[date, date]:
+        """The embargoed window the plan's gates judge."""
+        window = self.hyp.windows.certification
+        return window.start, window.end
+
+    @property
+    def research(self) -> tuple[date, date]:
+        """The window the forecaster was selected on, answered again before the other is read."""
+        return runner.research(self.hyp)
+
+
+@dataclass(frozen=True)
 class Measured:
     """What one certification ran: both windows, the host or the benchmark beside them,
     and what the evidence gates read off the certification window's points.
@@ -469,6 +582,10 @@ class _Researched:
     benchmark: CardRun | None = None
     members: tuple[_Researched, ...] = ()
     """A sleeve book's members' own research runs, in its members' order; empty otherwise."""
+    forecast: ForecastReading | None = None
+    """A forecast's answers over the research window with the reference they are scored
+    against, `research` then the empty run that stands for the window (`ForecastRun.card`);
+    `None` otherwise."""
 
 
 @dataclass(frozen=True, init=False)
@@ -491,11 +608,17 @@ class Precheck:
     certification runs no window at all: its precheck there judges nothing, carries the
     snapshot's reasons as its evidence, and is `False`. A stall that certifies records the
     child's precheck, so it records `True` unless its certificate failed on such a snapshot.
+
+    `unread` is why the lane judged none of the gates that read the subject card's own
+    measurement — measured under other settings, no measurement kept, a snapshot that cannot
+    support a claim — and `None` where it read it: what a forecast's stall, which starts no
+    child to read it instead, records as `ready` turns on it (`ready`, `unjudged`).
     """
 
     readings: tuple[GateResult, ...]
     measured: bool
     cause: str | None
+    unread: str | None
 
     def __init__(
         self,
@@ -503,10 +626,12 @@ class Precheck:
         *,
         measured: bool,
         reason: str | None = None,
+        unread: str | None = None,
     ) -> None:
         object.__setattr__(self, "readings", tuple(readings))
         object.__setattr__(self, "measured", measured)
         object.__setattr__(self, "cause", reason)
+        object.__setattr__(self, "unread", unread)
 
     @property
     def deciding(self) -> GateResult | None:
@@ -519,6 +644,34 @@ class Precheck:
         """Whether a research gate judged the subject and refused it, so no certificate is
         made."""
         return any(_refused(found) for found in self.readings)
+
+    @property
+    def unjudged(self) -> str | None:
+        """Why the research gates did not judge the subject on what the lane read, or `None`
+        where they did, or one refused it: the subject card's measurement unread (`unread`),
+        no reading made at all (`reason`), or every reading skipped or left to certification
+        (`NOTHING_JUDGED`). A gate that read the card and skipped on its own terms — a
+        correction with one draw to price — judged what certification would judge, and is no
+        cause."""
+        if self.spared:
+            return None
+        if self.unread is not None:
+            return self.unread
+        if not self.readings:
+            return self.cause or NOTHING_JUDGED
+        if all(reading.skipped is not None for reading in self.readings):
+            return NOTHING_JUDGED
+        return None
+
+    @property
+    def ready(self) -> bool | None:
+        """What a forecast's stall records of its best, which no child certifies: `False`
+        where a research gate judged it and refused it (`spared`); `True` where the lane read
+        its card's measurement, some reading judged it and none refused; `None` where they did
+        not judge it, and `unjudged` says why."""
+        if self.spared:
+            return False
+        return None if self.unjudged is not None else True
 
     @property
     def gate(self) -> str | None:
@@ -665,10 +818,15 @@ def certify_at_stall(
 
 
 _Judged = tuple[
-    list[EvaluatedGate], ObjectiveResult, Power | None, NetPerTrade | None, PeriodStops | None
+    list[EvaluatedGate],
+    ObjectiveResult,
+    Power | None,
+    NetPerTrade | None,
+    PeriodStops | None,
+    ForecastReport | None,
 ]
 """What judging a plan produces: the gates, the objective, the power statement, the window's
-net per trade and what its period target did."""
+net per trade, what its period target did and, for a forecast whose window was read, its report."""
 
 
 def _certify(
@@ -678,6 +836,11 @@ def _certify(
     registration = _registration(ws, store, hyp_id)
     _certifiable(registration)
     subject = _subject(ws, store, hyp_id, sha)
+    if at_stall and isinstance(subject, ForecastSubject):
+        raise PreconditionError(
+            f"{hyp_id} is a forecast, and a forecast is certified by hand alone, never at a stall",
+            remedy=f"certify it with `kanso cert run {hyp_id}`",
+        )
     plan = plan_for(ws, store, hyp_id, lane=lane, sha=subject.strategy_sha)
     engine = engine_version()
     n_trials = records.n_trials(store, hyp_id)
@@ -690,7 +853,8 @@ def _certify(
             remedy=f"research it further with `kanso research begin {hyp_id}` until two cards "
             f"are scored under {subject.objective_id}",
         )
-    certificate.refuse_repeat(
+    refuse_repeat = partial(
+        certificate.refuse_repeat,
         ws,
         store,
         hyp_id,
@@ -699,7 +863,9 @@ def _certify(
         n_trials=n_trials,
         plan_version=plan.plan_version,
         nautilus_version=engine,
+        source=subject.source,
     )
+    refuse_repeat()
 
     def spare(readings: Sequence[GateResult]) -> Precheck:
         """The stall's research gates on the research run just made; a candidate if they
@@ -712,15 +878,28 @@ def _certify(
 
     if not at_stall:
         _candidate(store, registration)
-    judged, checked = _judge(ws, store, plan, subject, spare if at_stall else None)
+    key = Key(hyp_id, subject.strategy_sha, subject.hypothesis_sha, plan.plan_version, engine)
+    judged: _Judged | None
+    checked: Precheck | None = None
+    if isinstance(subject, ForecastSubject):
+        judged = _judge_forecast(ws, store, plan, subject, key)
+    else:
+        judged, checked = _judge(ws, store, plan, subject, spare if at_stall else None)
     if judged is None:
         return None, checked
-    evaluated, objective, stated, struck, stops = judged
+    evaluated, objective, stated, struck, stops, report = judged
     read = not read_no_window(gate.evidence for gate in evaluated)
     # The look is counted under the write lock the row is written under, so a certificate of
     # the lineage written while this one was judged — a sibling's lane, a `cert run` by hand —
-    # is counted before it, and the next one to write counts this one.
-    with store.transaction():
+    # is counted before it, and the next one to write counts this one. A forecast's own recorded
+    # read is this look and not one before it, and its family's table is struck here with it. The
+    # repeat is asked again first: the same certification may have been written meanwhile.
+    with _window_read() if report is not None else nullcontext(), store.transaction():
+        refuse_repeat()
+        taken = looks_at(store, hyp_id, subject.certification, own=key)
+        if report is not None:
+            of_family = reporting.family(store, subject.hyp, report, subject.strategy_sha[:7])
+            report = report.model_copy(update={"family": of_family})
         made = Certificate(
             hyp_id=hyp_id,
             strategy_sha=subject.strategy_sha,
@@ -739,11 +918,26 @@ def _certify(
             power=stated,
             net_per_trade=struck,
             period_stops=stops,
-            holdout=looks_at(store, hyp_id, subject.certification).holdout() if read else None,
+            holdout=taken.holdout(None if report is None else report.test.level) if read else None,
+            forecast=report,
         )
         certificate.write(ws, store, made, subject.source)
     _apply(ws, store, made)
     return made, checked
+
+
+@contextmanager
+def _window_read() -> Iterator[None]:
+    """Where a forecast's certification window has been read: whatever ends the certification
+    here without its certificate — a refusal, a fault, an operator's interrupt — says the look was
+    taken (`READ_BY_THEN`), and ends it as it would have."""
+    try:
+        yield
+    except KeyboardInterrupt as exc:
+        raise KeyboardInterrupt(f"interrupted{READ_BY_THEN}") from exc
+    except Exception as exc:
+        said = exc if isinstance(exc, KansoError) else KansoError(f"{type(exc).__name__}: {exc}")
+        raise KansoError(f"{said.message}{READ_BY_THEN}", said.code, said.remedy) from exc
 
 
 def _candidate(store: StateStore, registration: Registration) -> None:
@@ -762,7 +956,7 @@ def unpriced(store: StateStore, hyp_id: str, objective_id: str, n_trials: int) -
     """Why the search behind a card scored under `objective_id` cannot be priced, or `None`.
 
     The search is priced from `SEARCH_TRIALS` trials on, by the deflation gate the toolbox
-    says `deflates` the objective: over every card of the family that ran and traded and the
+    says `deflates` the objective: over every card of the family that ran and acted and the
     settings the family declares tried outside kanso (`records.prior_trials`), with the
     spread of the cards scored in the objective's units. A search of two such draws with
     fewer than two cards in those units has no spread to price it by, and a deflation that
@@ -782,7 +976,7 @@ def unpriced(store: StateStore, hyp_id: str, objective_id: str, n_trials: int) -
         return None
     beside = f", beside {prior} settings its family declares tried outside kanso" if prior else ""
     return (
-        f"{hyp_id} has {searched} cards that ran and traded behind it and {scored} of them "
+        f"{hyp_id} has {searched} cards that ran and acted behind it and {scored} of them "
         f"scored under {objective_id}{beside}, so {gate} cannot read the spread of the search "
         "that selected this card: it prices the search from two cards in its units"
     )
@@ -865,7 +1059,9 @@ def precheck(
     carries none, a reading saying so — and the others follow in the plan's order, stopping at
     the first that refuses;
     `research_plateau` is recorded as left to the child (`LEFT_TO_CHILD`), since it costs
-    backtests of the research window and the lane runs nothing.
+    backtests of the research window and the lane runs nothing — for a forecast, whose stall
+    starts no child, as left to its certification (`LEFT_AT_FORECAST_STALL`). What the lane could
+    not read is the precheck's `unread`.
 
     The same run is what certification makes only where nothing moved since the card was
     measured that the guards cannot see. A run upgraded mid-way to a build that changed a
@@ -902,12 +1098,22 @@ def precheck(
             plan, hyp, f"the newest card of {sha[:7]} kept no measurement to judge it from"
         )
     research = ws.config.research
-    expected = (
-        ("objective", measured.objective.id, hyp.objective.id),
-        ("folds", measured.folds, research.folds),
-        ("return_period", measured.run.period, research.return_period),
-        ("capital", measured.run.capital, hyp.capital or research.capital),
-        ("criteria_version", measured.criteria_version, criteria_version()),
+    reading = measured.forecast
+    expected: tuple[tuple[str, object, object], ...] = (
+        (
+            ("objective", measured.objective.id, hyp.objective.id),
+            ("folds", measured.folds, research.folds),
+            ("panel builder", reading.reference.builder, BUILDER),
+            ("criteria_version", measured.criteria_version, criteria_version()),
+        )
+        if reading is not None
+        else (
+            ("objective", measured.objective.id, hyp.objective.id),
+            ("folds", measured.folds, research.folds),
+            ("return_period", measured.traded.period, research.return_period),
+            ("capital", measured.traded.capital, hyp.capital or research.capital),
+            ("criteria_version", measured.criteria_version, criteria_version()),
+        )
     )
     moved = next(
         (
@@ -924,18 +1130,23 @@ def precheck(
         # Certification fails every gate on this snapshot without judging a research gate,
         # and that failing certificate is how such a snapshot reaches the operator.
         return _unsupported(plan, hyp, snapshot, blocked)
+    researched = (
+        _Researched(reading.run.card(), forecast=reading)
+        if reading is not None
+        else _Researched(measured.traded, measured.host, measured.benchmark)
+    )
     readings = _research_readings(
         store,
         plan,
         hyp,
         run.snapshot_id,
         sha,
-        _Researched(measured.run, measured.host, measured.benchmark),
+        researched,
         measured.folds,
         stop_at_refusal=True,
         unread=moved,
     )
-    return Precheck(readings, measured=False)
+    return Precheck(readings, measured=False, unread=moved)
 
 
 def _research_order(plan: CertificationPlan, hyp: Hypothesis) -> list[PlannedGate]:
@@ -980,6 +1191,7 @@ def _unjudged(plan: CertificationPlan, hyp: Hypothesis, reason: str) -> Precheck
             *(skipped(gate.id, reason) for gate in _research_order(plan, hyp)),
         ],
         measured=False,
+        unread=reason,
     )
 
 
@@ -993,7 +1205,7 @@ def _research_context(
     folds: int,
     *,
     tunable: Mapping[str, float] | None = None,
-    rerun: Callable[[Mapping[str, float]], CardRun] | None = None,
+    rerun: Callable[[Mapping[str, float]], CardRun | ForecastRun] | None = None,
     selection: Callable[[], SelectionNull] | None = None,
 ) -> GateContext:
     """What a research gate is handed, built from the research window's runs alone.
@@ -1010,7 +1222,7 @@ def _research_context(
     records a reading before the child has judged, are handed the same, while another
     certification of the family judged at the same time is not seen.
     Nothing the certification window yields is set: no dataset facts, no volume, no cost re-run, no
-    session prices and no replay. `rerun`, where given, runs the subject over the research
+    session prices. `rerun`, where given, runs the subject over the research
     window again with parameters moved.
     """
     objective = cast("ObjectiveRef", hyp.objective).id
@@ -1045,6 +1257,8 @@ def _research_context(
         tunable=dict(tunable or {}),
         rerun=rerun,
         selection=selection,
+        forecast=researched.forecast,
+        research_forecast=researched.forecast,
     )
 
 
@@ -1058,7 +1272,7 @@ def _research_readings(
     folds: int,
     *,
     tunable: Mapping[str, float] | None = None,
-    rerun: Callable[[Mapping[str, float]], CardRun] | None = None,
+    rerun: Callable[[Mapping[str, float]], CardRun | ForecastRun] | None = None,
     stop_at_refusal: bool,
     unread: str | None = None,
     selection: Callable[[], SelectionNull] | None = None,
@@ -1068,7 +1282,9 @@ def _research_readings(
 
     A plan that carries no search correction is read as saying so first (`_uncorrected`). A
     gate nothing implements is recorded as skipped (`UNIMPLEMENTED`). One that re-runs the
-    subject is recorded as left to the child where no `rerun` is given (`LEFT_TO_CHILD`), and
+    subject is recorded as left to the child where no `rerun` is given (`LEFT_TO_CHILD`) — for
+    a forecast, whose stall starts no child, as left to its certification
+    (`LEFT_AT_FORECAST_STALL`) — and
     as spared once a reading before it has refused the subject (`RESEARCH_FAILED`), so no
     backtest is made for a certificate that cannot pass. With `stop_at_refusal` — at a stall —
     the readings end at the first that judged and refused. `unread`, where given, is why the
@@ -1091,7 +1307,8 @@ def _research_readings(
             readings.append(skipped(gate.id, UNIMPLEMENTED))
             continue
         if gate.id in RERUNNING and rerun is None:
-            readings.append(skipped(gate.id, LEFT_TO_CHILD))
+            left = LEFT_TO_CHILD if hyp.forecast is None else LEFT_AT_FORECAST_STALL
+            readings.append(skipped(gate.id, left))
             continue
         if gate.id in RERUNNING and any(_refused(reading) for reading in readings):
             readings.append(skipped(gate.id, RESEARCH_FAILED))
@@ -1116,7 +1333,10 @@ def _research_readings(
 
 
 def _refuse_uncorrected(
-    plan: CertificationPlan, subject: Subject, n_trials: int, registration: Registration
+    plan: CertificationPlan,
+    subject: Subject | ForecastSubject,
+    n_trials: int,
+    registration: Registration,
 ) -> None:
     """Refuse a subject whose objective's search correction the pinned plan does not carry.
 
@@ -1144,17 +1364,22 @@ def _refuse_uncorrected(
 
 
 def _refuse_unguarded(
-    plan: CertificationPlan, subject: Subject, registration: Registration
+    plan: CertificationPlan, subject: Subject | ForecastSubject, registration: Registration
 ) -> None:
     """Refuse a subject whose objective's guarding cert gates the pinned plan does not carry.
 
     A plan is made for the objective the hypothesis is registered under, and carries every cert
     gate the toolbox declares `required_for` that one — `entry_timing` on a contribution or a
-    Sharpe — with every parameter set. A card scored under another objective — one researched
-    before a re-pin moved it, named by `--sha` — is judged on its own, so a plan made for one
-    the gate does not guard would certify a contribution or a Sharpe whose timing was never
-    told from its exposure.
+    Sharpe, `holdout_skill` on a skill — with every parameter set. A card scored under another
+    objective — one researched before a re-pin moved it, named by `--sha` — is judged on its
+    own, so a plan made for one the gate does not guard would certify a contribution or a Sharpe
+    whose timing was never told from its exposure, or a skill its hold-out test never judged.
     """
+    unguarded = (
+        "a drift it held would be credited as timing"
+        if subject.hyp.forecast is None
+        else "its skill would be certified without its hold-out test"
+    )
     offered = plannable_for(subject.hyp)
     for guard in required_cert_gates(subject.objective_id):
         planned = next((gate for gate in plan.gates if gate.id == guard), None)
@@ -1165,8 +1390,7 @@ def _refuse_unguarded(
         raise PreconditionError(
             f"{subject.strategy_sha[:7]} was scored under {subject.objective_id}, and the plan "
             f"pinned for {subject.hyp.id} carries no {guard} with every parameter set, which "
-            f"every certificate of {subject.objective_id} is judged by, so a drift it held "
-            "would be credited as timing",
+            f"every certificate of {subject.objective_id} is judged by, so {unguarded}",
             remedy=f"certify a card scored under {registration.objective}, as the best is: "
             f"`kanso cert run {subject.hyp.id}`",
         )
@@ -1190,7 +1414,9 @@ def _certifiable(registration: Registration) -> None:
         )
 
 
-def _subject(ws: Workspace, store: StateStore, hyp_id: str, sha: str | None) -> Subject:
+def _subject(
+    ws: Workspace, store: StateStore, hyp_id: str, sha: str | None
+) -> Subject | ForecastSubject:
     """The card to certify, and the run record that says what it was measured against.
 
     The workspace's extensions are imported first: every run certification makes is made
@@ -1206,7 +1432,7 @@ def _subject(ws: Workspace, store: StateStore, hyp_id: str, sha: str | None) -> 
 
 def _subject_of(
     ws: Workspace, store: StateStore, hyp_id: str, chosen: str, card: Card, run: RunRecord
-) -> Subject:
+) -> Subject | ForecastSubject:
     """The subject one card of a hypothesis is, read off the run that produced it."""
     hyp = parse_yaml(
         Hypothesis, store.get_blob(run.hypothesis_sha).decode("utf-8"), HYPOTHESIS_FILE
@@ -1217,8 +1443,11 @@ def _subject_of(
             "to certify it as",
             remedy=f"run `kanso classify {hyp_id}` and research it again",
         )
+    if hyp.forecast is not None:
+        return _forecast_subject(ws, store, hyp, chosen, card, run)
+    assert card.venue_model is not None  # every card that trades was charged under one
     if hyp.construct.id == BOOK:
-        return _book_subject(ws, store, hyp, chosen, card, run)
+        return _book_subject(ws, store, hyp, chosen, card.venue_model, run)
     harness = construct_for(hyp.construct.id, ws).harness(
         hyp, _host(ws, hyp.construct), version=run.host_version
     )
@@ -1255,12 +1484,57 @@ def _subject_of(
     )
 
 
-def _book_subject(
+def _forecast_subject(
     ws: Workspace, store: StateStore, hyp: Hypothesis, chosen: str, card: Card, run: RunRecord
+) -> ForecastSubject:
+    """A forecast's card as a subject: what it answered, from the measurement it kept.
+
+    Refused where the card kept none — it crashed, or was refused before it answered — and where
+    the file its run pinned states another `forecast` block than the hypothesis is registered
+    with: the plan is made and checked for the registered one, and the hold-out test divides its
+    `max_p` by the family size of the pinned one, so a card from before a family was declared
+    would be judged at the family's whole level.
+    """
+    named = f"{hyp.id}@{chosen[:7]}"
+    measurement = records.measurement_of(store, card)
+    reading = None if measurement is None else measurement.forecast
+    if reading is None:
+        raise PreconditionError(
+            f"{named} kept no answers to certify: it crashed, or was refused before it answered",
+            remedy=f"run `kanso research begin {hyp.id}`, then certify a card that answered",
+        )
+    if hypothesis_of(ws, store, hyp.id).forecast != hyp.forecast:
+        raise PreconditionError(
+            f"{named} was carded under another forecast block than {hyp.id} is registered with, "
+            "and the plan is made for the registered one, whose family divides max_p",
+            remedy=f"certify the best with `kanso cert run {hyp.id}`, or card one under the "
+            f"registered block with `kanso research begin {hyp.id}`",
+        )
+    return ForecastSubject(
+        hyp=hyp,
+        spec=cast("ForecastSpec", hyp.forecast),
+        construct=cast("ConstructRef", hyp.construct),
+        objective_id=cast("ObjectiveRef", hyp.objective).id,
+        strategy_sha=chosen,
+        hypothesis_sha=run.hypothesis_sha,
+        source=store.get_blob(chosen),
+        snapshot_id=run.snapshot_id,
+        run=run,
+        reading=reading,
+    )
+
+
+def _book_subject(
+    ws: Workspace,
+    store: StateStore,
+    hyp: Hypothesis,
+    chosen: str,
+    venue_model: VenueModel,
+    run: RunRecord,
 ) -> Subject:
     """A sleeve book's card as a subject: its composition's members, each read off the run
     the composition names exactly as that member's own certification would read it, with the
-    weight the book's rule struck."""
+    weight the book's rule struck, under the venue model its card was charged under."""
     composition = composition_of(store, chosen)
     members: list[tuple[Subject, float]] = []
     for pinned in composition.members:
@@ -1280,6 +1554,7 @@ def _book_subject(
                 remedy=f"card the book again with `kanso book card {hyp.id}`",
             )
         member = _subject_of(ws, store, pinned.hyp_id, pinned.strategy_sha, member_card, member_run)
+        assert isinstance(member, Subject)  # a book's members are sleeves
         members.append((member, pinned.weight))
     return Subject(
         hyp=hyp,
@@ -1297,7 +1572,7 @@ def _book_subject(
             base="",
             template="",
         ),
-        venue_model=card.venue_model,
+        venue_model=venue_model,
         capital=composition.capital,
         folds=ws.config.research.folds,
         period=ws.config.research.return_period,
@@ -1409,7 +1684,7 @@ def _request(
         strategy, own = subject.host_source, {}
         host = subject.harness.host
         assert host is not None
-        version_source, version_hyp = host.sleeve_file(strategy), host.sleeve.hyp_id
+        version_source, version_hyp = host.sleeve_file, host.sleeve.hyp_id
         attached = (
             subject.host_modifiers
             if host_only
@@ -1857,13 +2132,15 @@ def _session_prices(subject: Subject, keys: Sequence[PriceKey]) -> SessionPrices
 
 
 def _dataset_facts(
-    ws: Workspace, snapshot: Snapshot, lags: Mapping[tuple[str, str], float]
+    ws: Workspace, snapshot: Snapshot, observed: Callable[[Manifest], float]
 ) -> tuple[DatasetFacts, ...]:
     """Each pinned dataset with the delay it was published under and the one its class needs.
 
-    The observed delay is the smallest `ts_init - ts_event` seen in the window that was
-    just run, per instrument and type (`_Evidence`); a dataset the window held no point of
-    is recorded as infinitely late, since nothing in it was published too early.
+    The delay `observed` of a dataset is the smallest `ts_init - ts_event` seen in the window
+    that was just run: per instrument and type for a trading subject (`_Evidence`), which reads
+    one size of bar, and per series for a forecast (`_Lags`), whose panel reads two. A dataset the
+    window held no point of is recorded as infinitely late, since nothing in it was published too
+    early.
     """
     held = manifests(ws)
     return tuple(
@@ -1871,7 +2148,7 @@ def _dataset_facts(
             dataset_id=name,
             type=held[name].type,
             publication=held[name].publication,
-            min_lag_s=lags.get((held[name].instrument, held[name].type), inf),
+            min_lag_s=observed(held[name]),
             required_lag_s=_required_lag(held[name]),
         )
         for name in snapshot.datasets
@@ -1920,12 +2197,16 @@ def _facts(
     """Each dataset the subject's runs were pinned to, with the delays its window showed: a
     sleeve book's, every member's snapshot's, each dataset once, at the smallest delay any
     member's window showed it published under (`_merged`)."""
+
+    def observed(dataset: Manifest) -> float:
+        return measured.evidence.lags.get((dataset.instrument, dataset.type), inf)
+
     if not subject.book:
-        return _dataset_facts(ws, snapshot, measured.evidence.lags)
+        return _dataset_facts(ws, snapshot, observed)
     found: dict[str, DatasetFacts] = {}
     for member, _ in subject.members:
         held = read_snapshot(ws, member.snapshot_id)
-        for fact in _dataset_facts(ws, held, measured.evidence.lags):
+        for fact in _dataset_facts(ws, held, observed):
             found.setdefault(fact.dataset_id, fact)
     return tuple(found[name] for name in sorted(found))
 
@@ -1955,73 +2236,6 @@ def _selection(
         return held[0]
 
     return strike
-
-
-def _book_parities(
-    ws: Workspace, store: StateStore, plan: CertificationPlan, subject: Subject
-) -> tuple[tuple[str, Parity | None], ...]:
-    """Each member of a sleeve book replayed on both code paths, where the plan asks."""
-    return tuple((member.hyp.id, _parity(ws, store, plan, member)) for member, _ in subject.members)
-
-
-def _book_parity(
-    gate: Gate, context: GateContext, parities: Sequence[tuple[str, Parity | None]]
-) -> GateResult:
-    """`parity_replay` on a sleeve book: each member judged on its own replay, the book passing
-    when every member that was compared passes, and judging nothing when none was."""
-    readings = {
-        member: gate.evaluate(replace(context, session=found)) for member, found in parities
-    }
-    judged = {member: found for member, found in readings.items() if found.skipped is None}
-    if not judged:
-        member, found = next(iter(readings.items()))
-        said = f"no member's two code paths were compared; {member}: {found.skipped}"
-        return skipped(PARITY, said if len(said) <= SKIP_REASON else said[: SKIP_REASON - 1] + "…")
-    return verdict(
-        PARITY,
-        all(found.passed for found in judged.values()),
-        {
-            "members": {
-                member: found.evidence if found.skipped is None else {"skipped": found.skipped}
-                for member, found in readings.items()
-            }
-        },
-    )
-
-
-# --- the two code paths -------------------------------------------------------
-
-
-def _parity(
-    ws: Workspace, store: StateStore, plan: CertificationPlan, subject: Subject
-) -> Parity | None:
-    """Replay the subject on both code paths over the certification window, if asked to.
-
-    The parity gate compares what the live path and the research path decided, and nothing
-    but a replay can produce that: it is run here, once, only when the plan names the gate,
-    and over the window the plan judges rather than the forward one a bare replay defaults
-    to.
-
-    A replay that cannot be set up at all — a host that was never composed, a window the
-    catalog cannot serve — leaves the gate without its evidence rather than ending the
-    certification. The gate then skips and says so, which is the same honesty every other
-    gate without its context observes, and the certificate records that nothing compared
-    the paths instead of claiming that they agreed.
-    """
-    if not any(gate.id == PARITY for gate in plan.stage_gates(CERT_STAGE)):
-        return None
-    opens, closes = subject.certification
-    try:
-        return replay_parity(
-            ws,
-            store,
-            hyp=subject.hyp.id,
-            sha=subject.strategy_sha,
-            start=opens,
-            end=closes,
-        )
-    except KansoError:
-        return None
 
 
 # --- judging ------------------------------------------------------------------
@@ -2065,6 +2279,7 @@ def _judge(
             None,
             None,
             None,
+            None,
         ), None if spare is None else _unsupported(plan, subject.hyp, snapshot, blocked)
     first = _research(subject)
     parameters = _tunable(subject)
@@ -2100,8 +2315,6 @@ def _judge(
     if checked is not None and checked.spared:
         return None, checked
     measured = _measure(subject, first)
-    compared = None if subject.book else _parity(ws, store, plan, subject)
-    parities = _book_parities(ws, store, plan, subject) if subject.book else ()
     value, se = objective.compute(
         measured.certification,
         subject.folds,
@@ -2138,24 +2351,10 @@ def _judge(
             return _book_prices(subject, keys)
         return _session_prices(subject, keys)
 
-    registry = gates()
-    research = research_gates()
-    taken = {found.id: found for found in readings}
-    # A research gate is recorded as it was read, before the window was: never judged again.
-    verdicts: dict[str, EvaluatedGate] = {
-        gate.id: _evaluated(gate, taken[gate.id]) for gate in planned if gate.id in research
-    }
-    for gate in _perturbation_last([gate for gate in planned if gate.id not in research]):
-        implemented = registry.get(gate.id)
-        if implemented is None:
-            verdicts[gate.id] = _skipped(gate, UNIMPLEMENTED)
-            continue
-        if gate.id in LAST and _window_failed(verdicts):
-            verdicts[gate.id] = _skipped(
-                gate, WINDOW_FAILED if gate.id in RERUNNING else TIMING_SPARED
-            )
-            continue
-        context = GateContext(
+    def context(gate: PlannedGate) -> GateContext:
+        """What a gate of the certification window reads: both windows' runs and what they
+        measured."""
+        return GateContext(
             hyp=subject.hyp,
             construct=subject.harness.construct,
             stage=CERT_STAGE,
@@ -2176,27 +2375,292 @@ def _judge(
             rerun=rerun,
             rerun_costs=rerun_costs,
             session_prices=session_prices,
-            session=compared,
         )
-        if subject.book and gate.id == PARITY:
-            verdicts[gate.id] = _evaluated(gate, _book_parity(implemented, context, parities))
-            continue
-        verdicts[gate.id] = _evaluated(gate, implemented.evaluate(context))
+
     return (
-        [verdicts[gate.id] for gate in planned],
+        _window_verdicts(planned, readings, context),
         ObjectiveResult(id=objective.id, value=value, se=se),
         stated,
         net_per_trade(measured.certification),
         measured.certification.period_stops,
+        None,
     ), checked
+
+
+def _window_verdicts(
+    planned: Sequence[PlannedGate],
+    readings: Sequence[GateResult],
+    context: Callable[[PlannedGate], GateContext],
+) -> list[EvaluatedGate]:
+    """Every gate the plan judges at certification, in the plan's order, once the window is read:
+    each research gate as `readings` took it before the window was, never judged again, and
+    every other evaluated on what `context` hands it — the ones that re-run the subject or read
+    its window again last, and spared once the window gate has refused it."""
+    registry = gates()
+    research = research_gates()
+    taken = {found.id: found for found in readings}
+    verdicts: dict[str, EvaluatedGate] = {
+        gate.id: _evaluated(gate, taken[gate.id]) for gate in planned if gate.id in research
+    }
+    for gate in _perturbation_last([gate for gate in planned if gate.id not in research]):
+        implemented = registry.get(gate.id)
+        if implemented is None:
+            verdicts[gate.id] = _skipped(
+                gate, RETIRED_SKIP if gate.id in RETIRED else UNIMPLEMENTED
+            )
+            continue
+        if gate.id in LAST and _window_failed(verdicts):
+            verdicts[gate.id] = _skipped(
+                gate, WINDOW_FAILED if gate.id in RERUNNING else TIMING_SPARED
+            )
+            continue
+        verdicts[gate.id] = _evaluated(gate, implemented.evaluate(context(gate)))
+    return [verdicts[gate.id] for gate in planned]
+
+
+def _judge_forecast(
+    ws: Workspace,
+    store: StateStore,
+    plan: CertificationPlan,
+    subject: ForecastSubject,
+    key: Key,
+) -> _Judged:
+    """`_judge` for a forecast (module docstring, "A forecast is certified on one stream"): the
+    card answered again and compared, the research gates judged on its stored answers, and only
+    where none refused the read recorded under `key` and the certification window judged.
+
+    The order is what it guards: whatever ends it above `record_read` leaves the window unread
+    and no look, and whatever ends it below, but a kill, says the look was taken
+    (`_window_read`)."""
+    planned = plan.stage_gates(CERT_STAGE)
+    hyp, card = subject.hyp, subject.reading
+    objective = forecast_objectives()[subject.objective_id]
+    nothing = ObjectiveResult(id=objective.id, value=0.0, se=0.0)
+    snapshot = read_snapshot(ws, subject.snapshot_id)
+    blocked = _inadmissible(ws, snapshot)
+    if blocked:
+        gates_failed = [_blocked(gate, snapshot, blocked) for gate in planned]
+        return gates_failed, nothing, None, None, None, None
+    _certifiable_window(ws, subject, snapshot)
+    forecasting = fc.of_run(ws, store, subject.run, hyp, ws.config.research.folds)
+    request = fc.request(
+        hyp, forecasting, subject.source, subject.snapshot_id, budget_s=None, mem_cap_gb=None
+    )
+    _reproduced(subject, runner.card(request), card.reference.days)
+    readings = _research_readings(
+        store,
+        plan,
+        hyp,
+        subject.snapshot_id,
+        subject.strategy_sha,
+        _Researched(card.run.card(), forecast=card),
+        card.reference.folds,
+        tunable=runner.tunable(subject.source),
+        rerun=runner.rerun(request),
+        stop_at_refusal=False,
+    )
+    stated = power(
+        *objective.compute(card.run, card.reference),
+        subject.research,
+        subject.certification,
+        window_params(plan),
+    )
+    refused = [found.id for found in readings if _refused(found)]
+    if refused:
+        return _unread(planned, readings, refused), nothing, stated, None, None, None
+    record_read(store, key)
+    with _window_read():
+        return _judge_holdout(ws, plan, subject, snapshot, readings, stated)
+
+
+def _judge_holdout(
+    ws: Workspace,
+    plan: CertificationPlan,
+    subject: ForecastSubject,
+    snapshot: Snapshot,
+    readings: Sequence[GateResult],
+    stated: Power | None,
+) -> _Judged:
+    """A forecast's certification window read, answered and judged: the one place it is read.
+
+    The panel runs from the research window's first warmup session to the certification window's
+    last and is answered in one stream, whose first answers must be the card's. The gates of the
+    window read its answers against the reference struck on it, beside the card's own, and a
+    setting `param_plateau` moves is answered over the same stream."""
+    hyp, card = subject.hyp, subject.reading
+    first, last = subject.research[0], subject.certification[1]
+    lags = _Lags(midnight_ns(subject.certification[0]))
+    panel = panels.build(
+        open_catalog(ws),
+        subject.spec,
+        (first, last),
+        resolution=hyp.resolution,
+        warmup=hyp.warmup.sessions if hyp.warmup is not None else 0,
+        seen=lags,
+    )
+    reference = references.build(
+        panel,
+        subject.spec,
+        loss=card.reference.loss,
+        folds=card.reference.folds,
+        window=subject.certification,
+    )
+    seed = runner.seed_of(subject.snapshot_id, subject.source)
+
+    def answer(overrides: Mapping[str, runner.Setting]) -> runner.ForecastResult:
+        """The forecaster over the whole stream, with parameters moved."""
+        span = (panel.days[0], last)
+        return runner.stream(panel, reference, subject.source, overrides, span, seed=seed)
+
+    made = answer({})
+    _reproduced(subject, made, reference.days)
+    held = ForecastReading(made.run, reference)
+    facts = _dataset_facts(ws, snapshot, lambda dataset: lags.found.get(dataset.filed_under, inf))
+    tunable = runner.tunable(subject.source)
+    rerun = runner.moved(answer, _another_card(subject))
+
+    def context(gate: PlannedGate) -> GateContext:
+        """What a gate of the certification window reads: both windows' answers."""
+        return GateContext(
+            hyp=hyp,
+            construct=subject.construct.id,
+            stage=CERT_STAGE,
+            params=dict(gate.params),
+            window=subject.certification,
+            run=held.run.card(),
+            research_folds=card.reference.folds,
+            snapshot_id=subject.snapshot_id,
+            strategy_sha=subject.strategy_sha,
+            research_run=card.run.card(),
+            datasets=facts,
+            tunable=tunable,
+            rerun=rerun,
+            forecast=held,
+            research_forecast=card,
+        )
+
+    verdicts = _window_verdicts(plan.stage_gates(CERT_STAGE), readings, context)
+    objective = forecast_objectives()[subject.objective_id]
+    value, se = objective.compute(held.run, held.reference)
+    test = next(gate for gate in verdicts if gate.id == HOLDOUT_SKILL)
+    assert test.skipped is None  # `_refuse_unguarded` refused a plan without its max_p
+    return (
+        verdicts,
+        ObjectiveResult(id=objective.id, value=value, se=se),
+        stated,
+        None,
+        None,
+        reporting.report(hyp, held, card, objective, test),
+    )
+
+
+def _certifiable_window(ws: Workspace, subject: ForecastSubject, snapshot: Snapshot) -> None:
+    """Refuse a forecast whose certification window could never be judged, off the manifests and
+    the calendar alone: the run's snapshot does not cover the panel to the window's end, one of
+    the window's folds can hold no scored session, or the calendar ends before the sessions its
+    last forecasts are for."""
+    hyp, spec = subject.hyp, subject.spec
+    definitions = run_definitions(ws, hyp.universe, subject.research[0])
+    calendar = calendar_of(definitions[spec.target.instrument])
+    assert calendar is not None  # the run's begin refused a market without one
+    warmup = hyp.warmup.sessions if hyp.warmup is not None else 0
+    first, _ = warmup_start(calendar, subject.research[0], warmup)
+    last = subject.certification[1]
+    wanted, daily = baseline.series(ws, hyp)
+    short = [
+        key for key in wanted if not covers(ws, snapshot, [key], (first, last), definitions, daily)
+    ]
+    if short:
+        named = ", ".join(" ".join(part for part in key if part) for key in short)
+        raise PreconditionError(
+            f"the snapshot {snapshot.snapshot_id[:12]} that {subject.strategy_sha[:7]} was carded "
+            f"on does not cover {named} over {first}..{last}, the warmup to the end of the "
+            "certification window",
+            remedy="load the data and run `kanso data snapshot`, then "
+            f"`kanso research begin {hyp.id}` for a card on it",
+        )
+    try:
+        references.scorable(calendar, spec, subject.certification, subject.reading.reference.folds)
+    except PreconditionError as exc:
+        raise PreconditionError(
+            exc.message, remedy=f"{exc.remedy}; then `kanso research begin {hyp.id}`"
+        ) from exc
+
+
+def _another_card(subject: ForecastSubject, that: str = "answers") -> str:
+    """The way out of a card that cannot be certified as it was answered: another one, which the
+    same bytes will not be where the fault is theirs."""
+    return (
+        f"run `kanso research begin {subject.hyp.id}`, then certify a card that {that}; a "
+        "forecaster that fails this way again has to be changed"
+    )
+
+
+def _reproduced(
+    subject: ForecastSubject, result: runner.ForecastResult, days: Sequence[date]
+) -> None:
+    """Refuse a run of the subject's bytes that crashed, or whose answers over the origins its
+    card answered are not the card's, bit for bit."""
+    sha7, hyp_id = subject.strategy_sha[:7], subject.hyp.id
+    if result.crashed:
+        said = (result.traceback_tail or "").strip().splitlines()
+        tail = f": {said[-1]}" if said else ""
+        raise PreconditionError(
+            f"{sha7} of {hyp_id} did not answer again: {result.reason}{tail}",
+            remedy=_another_card(subject),
+        )
+    found = reporting.differs(result.run, subject.reading.run, days)
+    if found is None:
+        return
+    day, h, now, was = found
+    raise PreconditionError(
+        f"{sha7} of {hyp_id} does not reproduce its card: at {day} for {h} session(s) ahead it "
+        f"answered {now!r}, and the card holds {was!r}; numpy, Python or the platform moved "
+        "since, or it reads more than its history",
+        remedy=_another_card(subject, "answers the same twice"),
+    )
+
+
+def _unread(
+    planned: Sequence[PlannedGate], readings: Sequence[GateResult], refused: Sequence[str]
+) -> list[EvaluatedGate]:
+    """The gates of a forecast its research gates `refused`, in the plan's order: each of those
+    as it was read, and every other as judging nothing, with the refusals as why its window was
+    never read. A gate the toolbox retired since the plan was pinned says only that."""
+    taken = {found.id: found for found in readings}
+    return [
+        _evaluated(gate, taken[gate.id])
+        if gate.id in taken
+        else _skipped(gate, RETIRED_SKIP)
+        if gate.id in RETIRED
+        else _skipped(gate, RESEARCH_REFUSED, {UNREAD: list(refused)})
+        for gate in planned
+    ]
+
+
+class _Lags:
+    """The smallest publication delay of each series a forecast's panel read, in seconds, over its
+    points from the certification window's open on: what `_Evidence` folds for a trading
+    subject."""
+
+    def __init__(self, opens_ns: int) -> None:
+        self.opens_ns = opens_ns
+        self.found: dict[panels.FiledUnder, float] = {}
+
+    def __call__(self, series: panels.FiledUnder, stamps: Ints, events: Ints) -> None:
+        """Fold one read of one series: its publication instants and its event ones."""
+        inside = stamps >= self.opens_ns
+        if inside.any():
+            delay = float((stamps[inside] - events[inside]).min()) / NANOS_PER_SECOND
+            self.found[series] = min(self.found.get(series, inf), delay)
 
 
 def net_per_trade(run: CardRun) -> NetPerTrade | None:
     """The certification window's mean net per trade, from the run certification made of it.
 
     Struck here, once, from the run every gate judged — never by running the window again —
-    so a book that ranks its members by it (`kanso.nautilus.book`) reads the number the
-    certificate was judged on (`kanso.criteria.digest.session_edge`). `None` for a window
+    so whoever reads it off the certificate reads the number the certificate was judged on
+    (`kanso.criteria.digest.session_edge`). `None` for a window
     that closed no trade.
     """
     edge = session_edge(run)
@@ -2247,13 +2711,16 @@ def _evaluated(planned: PlannedGate, result: GateResult) -> EvaluatedGate:
     )
 
 
-def _skipped(planned: PlannedGate, reason: str) -> EvaluatedGate:
+def _skipped(
+    planned: PlannedGate, reason: str, evidence: Mapping[str, object] | None = None
+) -> EvaluatedGate:
     """A gate that could not judge, recorded as passing and saying what it lacked."""
     return EvaluatedGate.model_validate(
         {
             "id": planned.id,
             "stage": planned.stage,
             "params": dict(planned.params),
+            "evidence": dict(evidence or {}),
             "pass": True,
             "skipped": reason,
         }
@@ -2301,6 +2768,7 @@ def _unsupported(
             for gate in ids
         ],
         measured=False,
+        unread=reason,
     )
 
 
@@ -2338,11 +2806,10 @@ def _apply(ws: Workspace, store: StateStore, made: Certificate) -> None:
         if made.construct.id == BOOK:
             store.event(BOOK_CERTIFIED, hyp_id, {"sha": made.sha7, "composed": None})
             return
-        # Composition reads certificates; this is the one call back the other way, so the
-        # import is deferred and the cycle exists only while a verdict is being applied.
-        from kanso.portfolio.lifecycle import on_certified
-
-        on_certified(ws, store, made)
+        if made.venue_model is None:
+            store.event(FORECAST_CERTIFIED, hyp_id, {"sha": made.sha7, "composed": None})
+            return
+        _compose(ws, store, made)
         return
     failures = _set_failures(store, hyp_id, _failures(store, hyp_id) + 1)
     set_status(store, hyp_id, RESEARCHING)
@@ -2357,6 +2824,37 @@ def _apply(ws: Workspace, store: StateStore, made: Certificate) -> None:
         f"{failures} consecutive certification failures over {made.n_trials} trials;"
         f" {made.sha7} failed on {failing}",
     )
+
+
+def _compose(ws: Workspace, store: StateStore, made: Certificate) -> None:
+    """Compose the version a passing certificate implies, and stop there.
+
+    The version follows from the certificate with no decision left in it — which construct,
+    which host — and a loop that runs indefinitely cannot stop at every certificate to ask
+    for a command with one possible form, so it is made here. Composing is also what puts an
+    idle hypothesis attached to a sleeve back in the queue, and what gives an attached
+    construct the host it researches against.
+
+    **Composing never fails the certification.** The certificate is written and immutable
+    before this runs, so a refusal — a scope that moved since the run, a host the construct
+    was not measured against, a book below its maintenance floor — is escalated as
+    `compose_blocked` naming the hypothesis and the way out, and the verdict stands.
+    """
+    # Composition reads certificates; this is the one call back the other way, so the
+    # import is deferred and the cycle exists only while a verdict is being applied.
+    from kanso.strategy import compose
+
+    try:
+        compose(ws, store, made.hyp_id)
+    except KansoError as error:
+        escalate(
+            ws,
+            store,
+            COMPOSE_BLOCKED,
+            made.hyp_id,
+            f"a passing certificate of {made.sha7} could not be composed: {error.message}",
+            actions=str(error.remedy or ""),
+        )
 
 
 def _failures(store: StateStore, hyp_id: str) -> int:

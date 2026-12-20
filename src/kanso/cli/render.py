@@ -9,12 +9,13 @@ document and branches on the exit code without scanning for a prefix.
 
 An unexpected exception is rendered the same way, as the generic error with exit 1,
 because a caller reading `--json` must never get a traceback where an object was
-promised.
+promised. An interrupt prints nothing and exits 130, but one that says what had been done by
+then, which is said on standard error.
 
 `verdict` lives here rather than beside one command because a gate reads the same way
-wherever it is printed — a certificate, a monitoring pass — and two renderers of one thing
-would eventually disagree about it; so does `stopped`, for what a period target did, which a
-measured card, a certificate, a replay session and a monitoring pass all print.
+wherever it is printed and two renderers of one thing would eventually disagree about it;
+so does `stopped`, for what a period target did, which a measured card and a certificate
+both print.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from math import isfinite
 
 import click
 import typer
@@ -49,6 +51,10 @@ def emit(as_json: bool, work: Callable[[], Report]) -> None:
     except KansoError as error:
         _render_error(error, as_json)
         raise typer.Exit(int(error.code)) from None
+    except KeyboardInterrupt as interrupt:
+        if interrupt.args:
+            click.echo(str(interrupt), err=True)
+        raise
     except Exception as error:
         _render_error(KansoError(f"{type(error).__name__}: {error}"), as_json)
         raise typer.Exit(int(Exit.ERROR)) from None
@@ -69,6 +75,22 @@ def field(label: str, value: object) -> str:
 def indent(text: str, width: int = LABEL) -> str:
     """A continuation line, aligned under the value column."""
     return f"{'':<{width}}{text}"
+
+
+def finite(value: object) -> object:
+    """`value` with every number JSON cannot hold made `null`.
+
+    JSON has no infinity, and `json.dumps` writes one as `Infinity`, which a strict parser
+    refuses. A catalogue states an unbounded end of a range as `.inf`, so a listing states it
+    as no bound at all, the way the planner's prompt does (`kanso.criteria.resolved_ranges`).
+    """
+    if isinstance(value, float) and not isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: finite(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [finite(item) for item in value]
+    return value
 
 
 def verdict(gate: GateResult | EvaluatedGate, mark: int, name: int) -> str:

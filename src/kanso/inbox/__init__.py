@@ -1,8 +1,10 @@
 """Escalations: the few things kanso interrupts an operator for, and where they land.
 
 An autonomous loop that asked for guidance would not be autonomous, so kanso asks for
-almost nothing: six kinds of event, each one a decision the operator alone can make or a
-fact they alone can act on. Everything else is decided by a rule and recorded.
+almost nothing: four kinds of event, each one a decision the operator alone can make or a
+fact they alone can act on, and three more — `promotable`, `demoted` and `deploy_blocked` —
+that only an earlier kanso's stages wrote and that still read. Everything else is decided by
+a rule and recorded.
 
 Each escalation is three writes that say the same thing three ways, in this order. A row
 in the state store, so `status` can count what is unread without reading a file. A line
@@ -19,10 +21,10 @@ notes in it, and what makes it safe to tail.
 
 Every kind carries the commands it offers, because the first reader of these lines is an
 agent that has to decide what to do next, and one shape of line is cheaper to read than
-six. A caller with something more specific to offer passes its own actions instead.
+seven. A caller with something more specific to offer passes its own actions instead.
 
-Acknowledging an entry marks it read and is never an approval: nothing in this module
-moves capital, and the one act that does is a named CLI approval elsewhere.
+Acknowledging an entry marks it read and is never an approval: nothing in kanso moves
+capital.
 
 `escalate` is the single point every kind passes through, which is the seam the rest of
 this feature needs: the optional escalation webhook is a JSON POST of `payload()` to the
@@ -77,15 +79,19 @@ ACTIONS: Final[Mapping[str, tuple[str, ...]]] = {
     ),
     "promotable": (
         "kanso strat show {subject}",
-        "kanso promote {subject} --live --as <your name>",
+        "kanso strat retire {subject}",
     ),
     "demoted": (
         "kanso strat show {subject}",
-        "kanso portfolio show",
+        "kanso strat retire {subject}",
     ),
     "deploy_blocked": (
-        "kanso portfolio show",
+        "kanso strat show {subject}",
         "kanso doctor",
+    ),
+    "compose_blocked": (
+        "kanso cert show {subject}",
+        "kanso strat compose {subject}",
     ),
     "explored": (
         "kanso hyp validate hypotheses/{subject}/hypothesis.yaml",
@@ -93,13 +99,14 @@ ACTIONS: Final[Mapping[str, tuple[str, ...]]] = {
     ),
 }
 """What each kind offers, as commands over its subject — a hypothesis id for the two
-research kinds, a strategy version for the three portfolio ones, and for `explored` the id
-of a hypothesis kanso wrote and did not register.
+research kinds and for `compose_blocked`, a strategy version for the three an earlier kanso's
+stages wrote, and for `explored` the id of a hypothesis kanso wrote and did not register. A
+version one of those three names is one this kanso can only show or retire, since it deploys
+nothing.
 
 Replanning is deliberately absent from `cert_failed`: a plan rewritten because its gates
 failed is no longer a blind one, and the ways out of a failed hypothesis are more
-research or retirement. `promote` keeps its `--as`, since a promotion without a name is
-refused and an agent reading this line should see that before it runs one.
+research or retirement.
 
 `explored` offers validation and registration and nothing past them: the directory is a
 draft nothing reads until `hyp add` pins it, and whether an idea a model wrote deserves a
@@ -107,9 +114,10 @@ lane is the operator's call, so queueing it is not offered.
 """
 
 KINDS: Final = tuple(ACTIONS)
-"""The whole of what kanso escalates: drift, repeated certification failure, a version
-ready for real capital, a demotion that already happened, a deployment that cannot start,
-and a new hypothesis written for a lane that stopped learning."""
+"""The whole of what kanso escalates: drift, repeated certification failure, a passing
+certificate that cannot be composed, and a new hypothesis written for a lane that stopped
+learning — and, read but no longer written, a version an earlier kanso marked ready for real
+capital, a demotion and a deployment that could not start."""
 
 INBOX: Final = ("escalations", "inbox.md")
 """The append-only file, relative to the workspace root."""
@@ -174,7 +182,7 @@ def escalate(
 
     The summary is folded to one line and truncated rather than refused: an escalation is
     a message to a person, and losing it because a caller was verbose would be the worse
-    failure. A kind outside the six, or an entry naming nothing or saying nothing, is a
+    failure. A kind outside the seven, or an entry naming nothing or saying nothing, is a
     caller's bug and is refused loudly instead of landing as an unreadable line.
 
     Actions default to what the kind offers over this subject; a caller passing its own
@@ -234,8 +242,8 @@ def ack(store: StateStore, escalation_id: str) -> Escalation:
     """Mark one entry read. Never an approval, and idempotent.
 
     This writes one timestamp on one row. It moves no capital, changes no status and
-    stands for no decision: an operator who has read that a version is promotable still
-    promotes it by name, and one who has read that a hypothesis failed still retires it.
+    stands for no decision: an operator who has read that a hypothesis failed still retires
+    it by name.
     """
     row = store.connection.execute(
         "SELECT * FROM escalations WHERE escalation_id = ?", (escalation_id,)

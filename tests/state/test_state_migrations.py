@@ -674,6 +674,53 @@ def test_a_certificate_recorded_before_looks_were_counted_reads_back_with_no_hol
         assert found.look == 2, "a hypothesis whose pin is unknown cannot show it looked elsewhere"
 
 
+def test_a_card_recorded_before_forecasts_were_counted_answered_none_and_traded_as_it_did(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0020 adds `cards.n_forecasts` over cards that exist: each answered no forecast, so a
+    card that traded still acted and one that traded nothing still did not."""
+    from kanso.research import records
+    from kanso.schemas import resolve_venue_model
+
+    venue = json.dumps(resolve_venue_model("XNAS", max_leverage=1.0).model_dump(mode="json"))
+    older = migrations()[:19]
+    monkeypatch.setattr(store_module, "migrations", lambda: older)
+    with StateStore(db_path) as store:
+        assert store.migrate() == [m.name for m in older]
+        conn = store.connection
+        conn.execute(
+            "INSERT INTO hypotheses (hyp_id, status, created_at, updated_at)"
+            " VALUES ('old', 'researching', 't', 't')"
+        )
+        for sha in ("a" * 64, "b" * 64):
+            conn.execute(
+                "INSERT INTO blobs (sha, data, size, created_at) VALUES (?, X'00', 1, 't')", (sha,)
+            )
+        conn.execute(
+            "INSERT INTO runs (run_id, hyp_id, tag, lane, dir, base_sha, hypothesis_sha,"
+            " program_sha, snapshot_id, criteria_version, card_budget_s, baseline_wall_s,"
+            " baseline_peak_mem_gb, started_at) VALUES ('r', 'old', '20260101-1', 'op', 'd',"
+            " ?, ?, ?, 's', '0.20.0', 60, 1, 1, '2026-01-01T00:00:00+00:00')",
+            ("a" * 64, "a" * 64, "a" * 64),
+        )
+        for seq, sha, trades in ((1, "a" * 64, 3), (2, "b" * 64, 0)):
+            conn.execute(
+                "INSERT INTO cards (run_id, hyp_id, seq, lane, strategy_sha, status, metric,"
+                " n_trials, n_trades, wall_s, venue_model, description, created_at) VALUES"
+                " ('r', 'old', ?, 'op', ?, 'discard', 0.0, 1, ?, 1.0, ?, 'old',"
+                " '2026-01-01T00:00:00+00:00')",
+                (seq, sha, trades, venue),
+            )
+        conn.commit()
+    monkeypatch.undo()
+    with StateStore(db_path) as store:
+        assert store.migrate() == [m.name for m in migrations()[19:]]
+        cards = records.cards_of(store, "old")
+        assert [(c.n_trades, c.n_forecasts) for c in cards] == [(3, 0), (0, 0)]
+        assert all(c.venue_model is not None for c in cards)
+        assert records.candidates(store, "old") == 1, "only the card that traded acted"
+
+
 # --- a database this package cannot correctly write, in either direction ------
 
 
@@ -729,3 +776,41 @@ def test_the_daemon_entry_point_refuses_before_it_takes_the_lock(
 
     with pytest.raises(PreconditionError, match="written by a later kanso"):
         main(["serve", str(root)])
+
+
+def test_a_certificate_recorded_before_forecasts_were_certified_reads_back_with_no_report(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0021 adds `certificates.forecast` over certificates that exist: one written before holds
+    NULL and reads back as the trading certificate it is, its look stating no bound."""
+    from kanso.certify import certificate
+    from kanso.schemas import resolve_venue_model
+
+    venue = json.dumps(resolve_venue_model("XNAS", max_leverage=1.0).model_dump(mode="json"))
+    gates = json.dumps([{"id": "embargoed_window", "stage": "cert", "pass": True}])
+    look = {"window_start": "2024-01-01", "window_end": "2024-12-31", "look": 1}
+    older = migrations()[:20]
+    monkeypatch.setattr(store_module, "migrations", lambda: older)
+    with StateStore(db_path) as store:
+        assert store.migrate() == [m.name for m in older]
+        conn = store.connection
+        conn.execute(
+            "INSERT INTO hypotheses (hyp_id, status, created_at, updated_at)"
+            " VALUES ('demo_mr', 'certified', 't', 't')"
+        )
+        conn.execute(
+            "INSERT INTO certificates (hyp_id, hypothesis_sha, strategy_sha, plan_version,"
+            " nautilus_version, venue_model, snapshot_id, criteria_version, construct, objective,"
+            " gates, n_trials, verdict, path, created_at, holdout) VALUES ('demo_mr', '', ?, 1,"
+            " '1.231.0', ?, 's1', '0.20.0', '{\"id\": \"sleeve\"}',"
+            ' \'{"id": "wf_sharpe_net", "value": 1.0, "se": 0.5}\', ?, 4, \'pass\', \'p\','
+            " '2026-01-01T00:00:00+00:00', ?)",
+            ("a" * 64, venue, gates, json.dumps({**look, "lineage": ["demo_mr"]})),
+        )
+        conn.commit()
+    monkeypatch.undo()
+    with StateStore(db_path) as store:
+        assert store.migrate() == [m.name for m in migrations()[20:]]
+        (held,) = certificate.of(store, "demo_mr")
+        assert held.forecast is None and held.venue_model is not None
+        assert held.holdout is not None and held.holdout.bound is None

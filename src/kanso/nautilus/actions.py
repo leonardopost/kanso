@@ -7,8 +7,7 @@ one call before the ex-date's first point is matched.
 
 **It is not in the strategy, and the reason is measured.** A sleeve handles a data event
 only after the exchange has already matched against it: `BacktestEngine._run` sends every
-point through `exchange.process_*` before `data_engine.process` publishes it, and a node
-subscribes its simulated venue at `sandbox.MARKET_FIRST`, above a strategy's. So a sleeve
+point through `exchange.process_*` before `data_engine.process` publishes it. So a sleeve
 that cancels its resting orders on the ex-date is a bar too late. Measured on this window
 before this module existed: a sleeve holding 1,005 shares at ten dollars with a take-profit
 resting at fifty, taken through a one-for-ten reverse split that restates the price to a
@@ -18,12 +17,9 @@ most ordinary exit there is, and a run optimises exactly that number.
 
 **Where it does belong is the venue.** A split is something the market does, not something
 a strategy decides, and cancelling standing orders across a corporate action is what a
-broker does rather than what its client does. So both of kanso's simulated venues load this
-module — the research path's through `BacktestEngine.add_venue(modules=...)`, the node
-path's through `kanso.nautilus.sandbox`, each as a part of the one module a venue loads
-(`modules`) — and a deployment against a real broker loads none, because there the broker
-has already done it. One mechanism, one instant, and
-`kanso replay parity` compares the two paths at a tolerance of zero across a split.
+broker does rather than what its client does. So kanso's simulated venue loads this module
+through `BacktestEngine.add_venue(modules=...)`, as a part of the one module a venue loads
+(`modules`): one mechanism, at one instant.
 
 **The account is left as the engine computed it.** A split moves no money, but the engine's
 own P&L does move across one, and nothing in strategy or module code can stop it:
@@ -51,11 +47,11 @@ Engine facts this module relies on (nautilus_trader 1.231.0):
 * `OrderMatchingEngine.get_open_orders()` is the orders resting on the instrument's book, and
   `cancel_order(order)` cancels one the engine has accepted and reports it in the same call,
   past the venue's command queue and its latency model; the report reaches the order before
-  the call returns on both paths. So the cancel is applied on either path, at any latency,
+  the call returns. So the cancel is applied at any latency,
   before the point that raised it reaches the matching engine, and nothing else in flight
   lands with it.
 * `SimulatedExchange.instruments` is the venue's own instrument map, populated by
-  `add_instrument` before any point moves the market on both paths.
+  `add_instrument` before any point moves the market.
 * `MessageBus.publish(topic, msg)` calls every handler subscribed to `topic` before it
   returns, so a sleeve subscribed to `TOPIC` has taken in a split — restated what it holds
   and booked the payment in lieu — before the point that applied the split reaches it.
@@ -195,7 +191,7 @@ class CorporateActions(SimulationModule):  # type: ignore[misc]
     def _refresh(self) -> None:
         """Re-read the venue's schedules when its instrument map has changed, and only then.
 
-        Both paths add every instrument before the first point moves the market, so this
+        A run adds every instrument before the first point moves the market, so this
         reads once in practice; it is guarded by the count rather than by a flag so that an
         instrument arriving mid-run brings its schedule with it instead of being skipped.
         """
@@ -328,9 +324,8 @@ class CorporateActions(SimulationModule):  # type: ignore[misc]
         restated book matched the old-count orders, and the drain that landed it at no latency
         landed everything else due by the point with it — before the split restated the book
         and before a print could end the quote a taker in flight would fill on, and only when
-        the split name held an order the sleeve's own cache counted as open, which on a node
-        includes one whose cancel is still in flight. The book the venue keeps is the same on
-        both paths, and an order still in flight is on neither."""
+        the split name held an order the sleeve's own cache counted as open. An order still in
+        flight is not on the venue's book, and is not cancelled here."""
         engine = self.exchange.get_matching_engine(instrument_id)
         for order in list(engine.get_open_orders()):
             engine.cancel_order(order)

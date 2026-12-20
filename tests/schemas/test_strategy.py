@@ -51,8 +51,6 @@ def build(*versions: dict[str, Any]) -> StrategyFile:
 def test_a_single_version() -> None:
     strategy = build(version(1, "paper"))
     assert strategy.latest().version == 1
-    assert strategy.deployed("paper") is not None
-    assert strategy.deployed("live") is None
 
 
 def test_versions_are_numbered_in_order() -> None:
@@ -100,7 +98,15 @@ def test_an_expectation_composed_before_its_dispersion_was_recorded_still_reads(
     """`se`, `periods` and `capital` are absent from a file an earlier kanso wrote."""
     held = build(version(1, "paper")).latest().expectation
 
+    assert held is not None
     assert (held.se, held.periods, held.capital) == (None, None, None)
+
+
+def test_a_version_this_kanso_composed_carries_no_expectation() -> None:
+    """Composition measures nothing, so a version is read without one."""
+    plain = {key: value for key, value in version(1, "composed").items() if key != "expectation"}
+
+    assert build(plain).latest().expectation is None
 
 
 def test_an_expectation_s_dispersion_and_capital_are_bounded() -> None:

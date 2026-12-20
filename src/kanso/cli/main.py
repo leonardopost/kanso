@@ -7,8 +7,9 @@ whole output into one object: the result on success, the error envelope on failu
 the exit code unchanged either way.
 
 Exit codes are the contract with the operator agent: 0 success, 1 error, 2 precondition
-failed, 3 validation failed, 4 approval missing. A command raises the kanso error that
-carries its code and this layer renders it; `doctor` is the one command whose success
+failed, 3 validation failed, 4 reserved (no command of this kanso exits with it). A command
+raises the kanso error that carries its code and this layer renders it; `doctor` is the one
+command whose success
 still carries a code, since a workspace that fails a check exits 2 with the diagnosis on
 standard output rather than an error envelope.
 """
@@ -26,20 +27,22 @@ from kanso.cli import align as align_commands
 from kanso.cli import book as book_commands
 from kanso.cli import cert as cert_commands
 from kanso.cli import classify as classify_commands
+from kanso.cli import commands as command_list
+from kanso.cli import construct as construct_commands
+from kanso.cli import criteria as criteria_commands
 from kanso.cli import data as data_commands
 from kanso.cli import doctor as diagnosis
 from kanso.cli import ext as ext_commands
+from kanso.cli import forecast as forecast_commands
 from kanso.cli import hyp as hyp_commands
 from kanso.cli import inbox as inbox_commands
 from kanso.cli import models as models_commands
-from kanso.cli import monitor as monitor_commands
-from kanso.cli import portfolio as portfolio_commands
-from kanso.cli import replay as replay_commands
 from kanso.cli import research as research_commands
 from kanso.cli import screen as screen_commands
 from kanso.cli import state as state_commands
 from kanso.cli import status as status_commands
 from kanso.cli import strat as strat_commands
+from kanso.cli.commands import declares
 from kanso.cli.context import STATE_DB, JsonOption, global_json, open_workspace, workspace_option
 from kanso.cli.render import Report, emit, field, indent
 from kanso.env import envelope as envelope_module
@@ -71,23 +74,21 @@ app.add_typer(screen_commands.app, name="screen")
 app.add_typer(hyp_commands.app, name="hyp")
 app.add_typer(research_commands.app, name="research")
 app.add_typer(book_commands.app, name="book")
+app.add_typer(forecast_commands.app, name="forecast")
 app.add_typer(models_commands.app, name="models")
 app.add_typer(align_commands.app, name="align")
 app.add_typer(cert_commands.app, name="cert")
 app.add_typer(inbox_commands.app, name="inbox")
 app.add_typer(strat_commands.app, name="strat")
-app.add_typer(portfolio_commands.app, name="portfolio")
-app.add_typer(replay_commands.app, name="replay")
-app.add_typer(monitor_commands.app, name="monitor")
 app.add_typer(ext_commands.app, name="ext")
 app.add_typer(state_commands.app, name="state")
+app.add_typer(criteria_commands.app, name="criteria")
+app.add_typer(construct_commands.app, name="construct")
 
 # Four commands are registered rather than declared here: their bodies live beside the
 # other command modules, and the application is where the command line is assembled.
 app.command("classify")(classify_commands.classify_command)
 app.command("status")(status_commands.status_command)
-app.command("promote")(portfolio_commands.promote_command)
-app.command("demote")(portfolio_commands.demote_command)
 
 
 @app.callback(invoke_without_command=True)
@@ -108,6 +109,7 @@ def main(
 
 
 @app.command()
+@declares(exits=(0, 1, 2), calls_model=False, writes_workspace=True, reads_store=True)
 def init(
     ctx: typer.Context,
     directory: Annotated[
@@ -121,6 +123,7 @@ def init(
 
 
 @app.command()
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def doctor(
     ctx: typer.Context,
     report: Annotated[
@@ -139,19 +142,33 @@ def doctor(
     emit(as_json or global_json(ctx), lambda: _doctor(open_workspace(ctx), report, check_adapters))
 
 
+@app.command("commands")
+@declares(exits=(0, 1, 2), calls_model=False, writes_workspace=False, reads_store=False)
+def commands_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
+    """List every command: its arguments and options, exit codes and what it can touch.
+
+    Read off this application as it parses, so a command is listed the moment it exists. It
+    opens no workspace, so no certification-window evidence can reach it.
+    """
+    emit(as_json or global_json(ctx), lambda: command_list.listing(typer.main.get_command(app)))
+
+
 @app.command()
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def migrate(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """Apply the pending state migrations."""
     emit(as_json or global_json(ctx), lambda: _migrate(open_workspace(ctx)))
 
 
 @skills_app.command("sync")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=False)
 def skills_sync_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """Link the packaged skills into every configured target."""
     emit(as_json or global_json(ctx), lambda: _skills_sync(open_workspace(ctx)))
 
 
 @env_app.command("detect")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=False)
 def env_detect(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """Detect the host, derive the lane plan and write `envelope.yaml`."""
     emit(as_json or global_json(ctx), lambda: _env_detect(open_workspace(ctx)))

@@ -4,7 +4,7 @@ The file is the operator's statement of a falsifiable idea plus the classificati
 agent writes back into it. Status, pins and the hypothesis's best card live in the state
 store, never here, so the file's bytes are stable enough to be content-addressed.
 
-Five families of rule are enforced here, all of them local to the file:
+Six families of rule are enforced here, all of them local to the file:
 
 * the windows are ordered, do not overlap, and the certification window opens no earlier
   than the embargo after research closes — `max(5 x horizon, 1d)`, rounded up to whole
@@ -17,7 +17,14 @@ Five families of rule are enforced here, all of them local to the file:
 * a classified hypothesis carries `strategy_integrity` among its constraints;
 * `depth` views a book the hypothesis holds, and nothing else feeds `on_quote_tick`;
 * a `period_target` is read in New York, opens at a wall time that exists once on every
-  date of the windows, and stands beside no monthly reset, no benchmark and no book.
+  date of the windows, and stands beside no monthly reset, no benchmark and no book;
+* a `forecast` stands beside nothing that trades: no sizing, costs, capital, book, members,
+  period target, depth, benchmark, session scope, risk limits, bar resolution or per-instrument
+  data, and no data requirement but `bar` and the custom types of its panel's signals. Its
+  warmup reaches the naive library's longest window before the deepest horizon, and a
+  hypothesis without one states its risk limits. A quantile or a probability is admitted: the
+  objectives that score one carry `forecast_calibration`, which classification and validation
+  hold them to, as the toolbox declares it.
 
 Whether a universe id resolves to an instrument, whether a construct exists in the
 catalogue and whether an objective applies are checked where those catalogues live.
@@ -33,6 +40,7 @@ from typing import Final, Literal
 
 from pydantic import Field, model_validator
 
+from kanso.errors import PreconditionError
 from kanso.schemas.base import (
     CatalogueId,
     HypId,
@@ -44,6 +52,7 @@ from kanso.schemas.base import (
     Versioned,
 )
 from kanso.schemas.duration import Duration, Resolution, is_duration, parse_duration
+from kanso.schemas.forecast import ForecastSpec
 from kanso.schemas.venue import (
     CostsOverride,
     DatedSpread,
@@ -68,6 +77,8 @@ EMBARGO_HORIZONS = 5
 INTEGRITY_GATE = "strategy_integrity"
 MIN_MEMBERS: Final = 2
 """The fewest sleeves a book holds: one would be the sleeve itself, measured again."""
+FORECAST_DATA: Final = "bar"
+"""The one market type a forecast's panel reads; beside it, only its signals' custom types."""
 
 
 def embargo(horizon: str) -> timedelta:
@@ -94,7 +105,7 @@ class DateWindow(KansoModel):
 
 
 class OpenWindow(KansoModel):
-    """A span with no end: paper and live replay run from here to whatever exists."""
+    """A span with no end: the forward window, the days no run reads."""
 
     start: date
 
@@ -170,10 +181,9 @@ class Warmup(KansoModel):
     (`kanso.nautilus.backtest.warmup_prefix`). The runner resolves the last `sessions` of
     them before the window, delivers them to the strategy exactly as the window's own points
     are delivered, and drops every order until the first point of the window arrives: the
-    indicators warm, nothing fills, and the measured run begins at the open with no cold
-    start. Every path — a card, a certificate, a replay, a stage node — warms on the same
-    rule. Scope, like `sizing`: a run warmed on one prefix is not compared with a card run
-    cold.
+    indicators warm, nothing fills, and the measured run begins at the open with no cold start.
+    A card and a certificate warm on the same rule. Scope, like `sizing`: a run warmed on one
+    prefix is not compared with a card run cold.
     """
 
     sessions: int = Field(gt=0)
@@ -408,11 +418,10 @@ class SessionScope(KansoModel):
     field of it. An instrument's bars, quotes and trades of a session are delivered only when
     its point of that session carries the flag above zero, and an instrument named in
     `always` is delivered every session whatever its point says. So a pool of a thousand
-    names can be researched with only the few in play each session in memory, chosen by a
-    rule written down before the session opened. The runner loads nothing outside the scope,
-    and the strategy base drops any point outside it that a node delivers, so a card, a
-    certificate, a replay and a stage see the same market. Scope, like `warmup`: changing it
-    clears `best`.
+    names can be researched with only the few in play each session in memory, chosen by a rule
+    written down before the session opened. The runner loads nothing outside the scope, and the
+    strategy base drops any point outside it whatever it is handed. Scope, like `warmup`:
+    changing it clears `best`.
     """
 
     series: CatalogueId
@@ -421,6 +430,22 @@ class SessionScope(KansoModel):
 
 
 MARKET_TYPES: Final = ("bar", "quote", "trade", "book")
+
+_NOT_A_FORECAST: Final = (
+    "sizing",
+    "costs",
+    "capital",
+    "book",
+    "members",
+    "period_target",
+    "depth",
+    "benchmark",
+    "session_scope",
+    "risk_limits",
+    "bar_resolution",
+    "data_by_instrument",
+)
+"""The fields a forecast refuses beside it: each is about orders, a book or a backtest's data."""
 
 MAX_PRIOR_TRIALS: Final = 1_000_000_000
 """The most settings a declared offline grid may state. The margin a search is priced by is
@@ -481,13 +506,20 @@ class Hypothesis(Versioned):
     costs: CostsOverride | None = None
     capital: float | None = Field(default=None, gt=0)
     sizing: Sizing | None = None
-    risk_limits: RiskLimits
+    risk_limits: RiskLimits | None = None
+    """What the harness holds a trading strategy to. Required of every hypothesis that trades,
+    and refused beside a `forecast`, which places no order; read through `limits()`."""
     windows: Windows
     warmup: Warmup | None = None
     benchmark: Benchmark | None = None
     book: Book | None = None
     period_target: PeriodTarget | None = None
     depth: Depth | None = None
+    forecast: ForecastSpec | None = None
+    """What a forecast hypothesis forecasts (`kanso.schemas.forecast`): a hypothesis that states
+    it is a forecast and nothing else — carded on its answers' skill over the strongest naive,
+    never on a backtest — and one that does not is no forecast. Operator-owned like `benchmark`:
+    kanso never writes it, and scope: changing it clears `best`."""
     derived_from: list[HypId] = Field(default_factory=list)
     """The hypotheses whose research chose this one — the parent an `explore` draft was
     written from, or the searched sibling an operator drafted a variation of. A trial is a
@@ -548,6 +580,18 @@ class Hypothesis(Versioned):
         """The gap this hypothesis's horizon requires between research and certification."""
         return embargo(self.horizon)
 
+    def limits(self) -> RiskLimits:
+        """The risk limits a trading hypothesis states. A forecast places no order and states
+        none, so a path that asks one for them — a venue model, a sizing check, a harness, a
+        drawdown gate — is one that should never have taken it, and the refusal says so with
+        no remedy: nothing the operator writes makes a forecast trade."""
+        if self.risk_limits is None:
+            raise PreconditionError(
+                f"hypothesis {self.id!r} states a forecast, which places no order and states no "
+                "risk limits, so nothing that sizes, charges or runs a trading strategy takes it"
+            )
+        return self.risk_limits
+
     @model_validator(mode="after")
     def _validate(self) -> Hypothesis:
         if len(set(self.universe)) != len(self.universe):
@@ -560,6 +604,7 @@ class Hypothesis(Versioned):
             raise ValueError("derived_from: repeats an id")
         if self.id in self.derived_from:
             raise ValueError(f"derived_from: {self.id!r} cannot derive from itself")
+        self._check_forecast()
         self._check_members()
         self.windows.check_embargo(self.horizon)
         self._check_resolution()
@@ -571,6 +616,54 @@ class Hypothesis(Versioned):
         self._check_depth()
         self._check_constraints()
         return self
+
+    def _check_forecast(self) -> None:
+        """A forecast stands beside nothing that trades, and warms long enough to be scored.
+
+        None of the refused fields can mean anything to a forecaster, which places no order,
+        and none may reach its score. Its panel reads bars and its signals, so a data
+        requirement of another kind would ask the snapshot for data nothing reads. Every naive
+        it is scored against is defined at every scored origin only once the panel holds the
+        library's longest window before the deepest horizon (`kanso.forecast.naive`), so the
+        warmup reaches that far. A hypothesis that trades states its risk limits.
+        """
+        spec = self.forecast
+        if spec is None:
+            if self.risk_limits is None:
+                raise RemedyError(
+                    "risk_limits: required of a hypothesis that trades",
+                    remedy="state risk_limits with max_position_pct, max_drawdown_pct and "
+                    "max_leverage",
+                )
+            return
+        stated = [name for name in _NOT_A_FORECAST if getattr(self, name) not in (None, {})]
+        if stated:
+            names = ", ".join(stated)
+            raise RemedyError(
+                f"forecast: declared beside {names}, which a forecaster cannot use: it places "
+                "no order, and nothing but its answers reaches its score",
+                remedy=f"drop {names} from the file",
+            )
+        allowed = {FORECAST_DATA, *spec.panel.signals}
+        unread = [kind for kind in self.data_requirements if kind not in allowed]
+        if unread:
+            names = ", ".join(unread)
+            raise RemedyError(
+                f"data_requirements: {names} is not read by a forecast, whose panel reads "
+                "bars and the custom types of its signals",
+                remedy=f"drop {names} from data_requirements",
+            )
+        from kanso.forecast.naive import NAIVE_HISTORY
+
+        needed = NAIVE_HISTORY + max(spec.horizons)
+        if self.warmup is None or self.warmup.sessions < needed:
+            warmed = "none" if self.warmup is None else self.warmup.sessions
+            raise RemedyError(
+                f"warmup: {warmed} session(s), and a forecast at horizons to {max(spec.horizons)} "
+                f"needs {needed}: the naive library's longest window, {NAIVE_HISTORY} sessions, "
+                "before the deepest horizon, so every naive is defined at every scored origin",
+                remedy=f"set warmup.sessions to {needed} or more",
+            )
 
     def _check_members(self) -> None:
         """A book's members are two or more sleeves, each named once, never the book."""
@@ -662,11 +755,11 @@ class Hypothesis(Versioned):
         """
         if self.book is None or self.book.maintenance_pct is None:
             return
-        at_entry = PERCENT / self.risk_limits.max_leverage
+        at_entry = PERCENT / self.limits().max_leverage
         if at_entry < self.book.maintenance_pct:
             raise ValueError(
                 f"book.maintenance_pct: {self.book.maintenance_pct:g}% is above the "
-                f"{at_entry:g}% a book levered to max_leverage {self.risk_limits.max_leverage:g} "
+                f"{at_entry:g}% a book levered to max_leverage {self.limits().max_leverage:g} "
                 "holds at entry, so the first entry the limits admit would breach it"
             )
 
@@ -674,7 +767,7 @@ class Hypothesis(Versioned):
         """Depth is a view of a book the hypothesis holds, and the only source of its quotes.
 
         Level one reaches `on_quote_tick`, so a quote series beside it would be a second
-        source of the same handler that neither the author nor a replay could tell apart.
+        source of the same handler that the author could not tell apart.
         """
         if self.depth is None:
             return

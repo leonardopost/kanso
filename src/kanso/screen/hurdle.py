@@ -70,6 +70,7 @@ from kanso.schemas.venue import (
 )
 from kanso.screen import grid
 from kanso.screen.sessions import Series
+from kanso.venues import venue_overrides
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.schemas import Hypothesis
@@ -234,7 +235,6 @@ def hurdles(
 ) -> Hurdles:
     """The venue model of every leg the screen's responses trade, refused where unpriceable."""
     from kanso.hyp.validate import default_limit_fill
-    from kanso.portfolio.files import venue_overrides  # `kanso.portfolio` imports kanso.hyp
 
     legs = traded(screen)
     venue_of = {leg: str(definitions[screen.legs[leg].instrument].id.venue) for leg in legs}

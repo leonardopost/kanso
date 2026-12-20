@@ -69,8 +69,6 @@ BINDINGS = {
     "a Bar carries low and high, and every market point carries ts_init",
     "an order whose cancel was sent is not closed until the cancel lands, and under a "
     "latency the market can fill it first",
-    "close_position sends a reduce-only order, which the simulated venue trims to what "
-    "is left of the position and refuses once the position is already closed",
     "cancel_all_orders marks an order open at the venue pending cancel, leaves one in "
     "flight as it is, and cancels both",
     "nautilus_pyo3.HttpClient holds a request that names a key to its default quota, and "
@@ -135,15 +133,6 @@ BINDINGS = {
     "under the NETTING OMS the cache keeps one position per (instrument, strategy), "
     "named {instrument}-{strategy}, and the portfolio's net position is every "
     "strategy's sum",
-    "under the NETTING OMS the simulated venue holds a reduce-only close to the first "
-    "open position in the instrument sorted by id, whichever strategy's it is",
-    "a topic's handlers at one priority are called in the order they subscribed, higher "
-    "priorities first, whatever order their strategies were added in",
-    "two market orders sent into one name at one instant on a level-one venue are each "
-    "filled from the whole touch, neither sharing what the other took",
-    "an order's OrderInitialized, every order's of a list, and a modify's "
-    "OrderPendingUpdate are published on the bus before the engine routes the command, "
-    "so a subscriber that raises sends nothing, at no latency and at 20 ms",
     "every change to a strategy's orders and positions in the cache is handed to it as "
     "an event before any handler of its runs again, but the pending cancel "
     "cancel_all_orders marks, which moves no quantity, at no latency and at 20 ms",
@@ -316,60 +305,6 @@ def test_a_netting_position_is_one_strategy_s_and_the_net_position_the_account_s
     assert after == ({"AAPL.XNAS-Probe-B": 5.0}, (0.0, 5.0), 5.0), (
         "A's sale closed A's position alone"
     )
-
-
-def test_a_reduce_only_close_is_held_to_the_first_position_in_the_name_by_id() -> None:
-    """What the node's flatten order rests on: the later-sorted strategy's close beside a
-    mate is cut to the mate's quantity, on either side, and closes sent in id order each
-    close their own."""
-    a, b = "AAPL.XNAS-Probe-A", "AAPL.XNAS-Probe-B"
-
-    assert facts._probe_a_reduce_only_close_beside_a_mate() == (
-        {a: 10.0, b: 490.0},
-        {},
-        {a: -5.0, b: 95.0},
-        {},
-    )
-
-
-def test_handlers_at_one_priority_are_called_in_the_order_they_subscribed() -> None:
-    """What the book's allotment refuses to rest on: the strategy added first, subscribing
-    to prints late, hears a print after the one added second, and a bus calls a higher
-    priority first and then one priority's handlers in subscription order."""
-    heard, called = facts._probe_subscription_order()
-
-    assert heard == ["B", "A"], "subscription order, not the order the strategies were added"
-    assert called == ["first", "second", "third"]
-
-
-def test_two_takers_on_one_touch_are_each_filled_from_all_of_it() -> None:
-    """What the book's shared touch budget is for: the venue fills each market order from
-    the whole touch, so two buys of 80 under an ask of 100 both fill at the ask."""
-    assert facts._probe_two_takers_on_one_touch() == [("A", 80.0, 10.01), ("B", 80.0, 10.01)]
-
-
-@pytest.mark.parametrize("latency_ns", [0, 20_000_000])
-def test_an_order_and_a_modify_are_refused_on_the_bus_before_they_are_routed(
-    latency_ns: int,
-) -> None:
-    """What a book refuses an order a member sent past kanso by: a subscriber to every
-    strategy's order events that raises stops the engine's own `submit_order`, called on its
-    class past the probe's override, which never sees it, `submit_order_list` at its first
-    order, `modify_order`,
-    and an order in the name of a strategy the engine does not run, before any is routed; the
-    rest of 10 at 10.50 the probe placed first is the only order the cache ever holds, and no
-    later quote fills it."""
-    refused, held, overridden = facts._probe_refused_on_the_bus(latency_ns)
-
-    assert refused == [
-        ("OrderInitialized", False),
-        ("OrderInitialized", False),
-        ("OrderPendingUpdate", True),
-        ("OrderInitialized", False),
-    ]
-    ((quantity, price, _, filled),) = held
-    assert (quantity, price, filled) == (10.0, 10.5, 0.0)
-    assert overridden == 1, "the rest, sent by the probe's own submit_order; none of the rest"
 
 
 @pytest.mark.parametrize("latency_ns", [0, 20_000_000])

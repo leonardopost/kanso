@@ -20,12 +20,11 @@ def test_a_sleeve_without_a_policy_cuts_no_periods() -> None:
     assert sleeve._period_index is None
 
 
-def test_a_point_before_the_anchor_or_inside_a_restart_s_prefix_turns_nothing() -> None:
-    """A stage restart anchors its periods at the midnight of the day its clock stands in and
-    re-feeds the sessions at or before the clock: those points are after the anchor and
-    before the open, and the runner measures none of them."""
+def test_a_point_before_the_anchor_or_inside_the_warmup_turns_nothing() -> None:
+    """A point before the anchor, or after it and before the window opens, is one the runner
+    measures none of, so it turns no period."""
     sleeve = KansoStrategy()
-    book(sleeve, BookPolicy(reset="monthly"), anchor_ns=100, period_ns=10, settled_ns=50)
+    book(sleeve, BookPolicy(reset="monthly"), anchor_ns=100, period_ns=10)
     warm(sleeve, 125)
 
     sleeve._turn(90)
@@ -36,4 +35,4 @@ def test_a_point_before_the_anchor_or_inside_a_restart_s_prefix_turns_nothing() 
     sleeve._turn(126)
     sleeve._turn(129)
 
-    assert (sleeve._period_index, sleeve._period_last_ns, sleeve._settled_ns) == (2, 129, 50)
+    assert (sleeve._period_index, sleeve._period_last_ns, sleeve._settled_ns) == (2, 129, None)

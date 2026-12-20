@@ -47,6 +47,7 @@ from datetime import date
 from math import cos, floor, fsum, pi, sin, sqrt, tan
 
 import numpy as np
+from numpy.typing import NDArray
 
 from kanso.criteria.run import BPS, CardRun, Held, day_of
 
@@ -130,7 +131,7 @@ def _t_central(theta: float, df: int) -> float:
     return 2 / pi * (theta + sine * total)
 
 
-def long_run_factor(values: Sequence[float]) -> float:
+def long_run_factor(values: Sequence[float], lags: Sequence[int] = ()) -> float:
     """How much wider serial correlation makes the error of this series' mean; at least one.
 
     The Newey–West ratio of the long-run variance to the variance: one plus twice the
@@ -147,6 +148,14 @@ def long_run_factor(values: Sequence[float]) -> float:
     period to the next does not have its error divided by the root of a count of periods
     that were not independent. Below three points there is nothing to estimate and the
     factor is one.
+
+    Given `lags`, a ladder of lags, the factor is the largest of the factors at each of them —
+    each held to at most `n − 1`, as the customary lag is — and the customary lag is not among
+    them unless it is listed: a series whose dependence outlasts the customary lag, a loss
+    differential of forecasts whose horizons overlap and whose errors persist, is read at the
+    worst of the lags its caller names, since a Bartlett window recovers only part of a long-run
+    variance at any one lag and an error read short passes noise. With none, the customary lag
+    alone.
     """
     n = len(values)
     if n < 3:
@@ -155,23 +164,30 @@ def long_run_factor(values: Sequence[float]) -> float:
     base = float(deviations @ deviations)
     if base == 0.0:
         return 1.0
-    lags = min(n - 1, floor(4 * (n / 100) ** (2 / 9)))
+    ladder = lags or (floor(4 * (n / 100) ** (2 / 9)),)
+    return max(1.0, *(_bartlett(deviations, base, min(n - 1, lag)) for lag in ladder))
+
+
+def _bartlett(deviations: NDArray[np.float64], base: float, lags: int) -> float:
+    """`1 + 2 Σ (1 − l/(L+1)) γ_l / γ_0` of a series' `deviations` at the lag `L` = `lags`."""
     weighted = fsum(
         (1 - lag / (lags + 1)) * float(deviations[lag:] @ deviations[:-lag])
         for lag in range(1, lags + 1)
     )
-    return max(1.0, 1 + 2 * weighted / base)
+    return 1 + 2 * weighted / base
 
 
-def variances_of_means(series: Sequence[float], counts: Sequence[int]) -> list[float]:
+def variances_of_means(
+    series: Sequence[float], counts: Sequence[int], lags: Sequence[int] = ()
+) -> list[float]:
     """The sampling variance of each fold's mean, for a series `counts` cuts into folds.
 
     The dispersion is the whole window's — every fold's points are draws of one series, and a
     fold of three sessions has no dispersion of its own worth the name — widened by
-    `long_run_factor`, over each fold's own count. A fold that holds nothing scores the
-    constant zero, which varies by nothing.
+    `long_run_factor` at `lags` (its customary lag where none are given), over each fold's own
+    count. A fold that holds nothing scores the constant zero, which varies by nothing.
     """
-    spread = variance(series) * long_run_factor(series)
+    spread = variance(series) * long_run_factor(series, lags)
     return [spread / n if n else 0.0 for n in counts]
 
 

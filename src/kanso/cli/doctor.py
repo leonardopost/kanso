@@ -62,26 +62,14 @@ from kanso.env import envelope as envelope_module
 from kanso.env import host
 from kanso.errors import KansoError, ValidationError
 from kanso.hyp import HYPOTHESES, HYPOTHESIS_FILE, PROGRAM_FILE, STRATEGY_FILE, hypothesis_dir
-from kanso.nautilus import adapters as brokers
 from kanso.nautilus import facts
-from kanso.portfolio import (
-    Declared,
-    exec_client_declarations,
-    portfolio_file,
-    read_portfolio,
-    stage_of,
-    stage_refusals,
-    venue_overrides,
-)
 from kanso.research.daemon import active_runs
 from kanso.schemas import Hypothesis, InstrumentEntry, InstrumentsFile, parse_yaml
 from kanso.schemas.models import ModelsFile
-from kanso.schemas.portfolio import STAGES
 from kanso.schemas.run import RunRecord
 from kanso.schemas.yamlio import load_yaml
 from kanso.state import StateStore, migrations
 from kanso.strategy import IMPL, STRATEGIES
-from kanso.strategy.files import read as read_strategy
 from kanso.strategy.files import strategies as composed_strategies
 from kanso.workspace import LANE_ROOT, Workspace, gitignore_entries, in_git_repo
 
@@ -134,8 +122,6 @@ def run(ws: Workspace, check_adapters: bool = False) -> list[Check]:
             ("skills", lambda: _skills(ws)),
             ("credentials", lambda: _credentials(ws)),
             ("adapters", lambda: _adapters(ws, check_adapters)),
-            ("execution", lambda: _execution(ws)),
-            ("order rate", lambda: _order_rate(ws)),
             ("instruments", lambda: _instruments(ws, unread)),
             ("lanes", lambda: _lanes(ws, unread)),
             ("extensions", lambda: _extensions(ws)),
@@ -493,13 +479,6 @@ def _adapters(ws: Workspace, check_adapters: bool) -> Check:
     dataset the plan excludes is reported and not graded down: it is a fact about a
     subscription, not a fault in this workspace. A credential that does not authenticate
     is a failure, because every later command through that adapter will stop on it.
-
-    Each broker is asked, too, what its account says of the terms its declaration states,
-    and is handed the operator's `venues` entries to compare with: a broker reads its account
-    only when its credentials resolve, and reports its declaration either way. An account
-    that pays more than the workspace charges — every card costed below what it pays — or
-    that cannot trade what the broker declares fails; one the broker could not read for a
-    reason the workspace can fix warns.
     """
     known = registry.adapters(ext.discover(ws.root, ws.config.extensions_paths))
     configured = {name: adapter for name, adapter in known.items() if adapter.configured(ws)}
@@ -515,47 +494,27 @@ def _adapters(ws: Workspace, check_adapters: bool) -> Check:
             remedy=None if not configured else "run `kanso doctor --check-adapters` to probe them",
         )
     surveys = [adapter.survey(ws) for _, adapter in sorted(configured.items())]
-    overrides = venue_overrides(ws)
-    accounts = [
-        found
-        for _, broker in sorted(brokers.packaged().items())
-        if (found := broker.check_account(ws, overrides)) is not None
-    ]
     items += [line for survey in surveys for line in _survey_items(survey)]
-    items += [line for account in accounts for line in account.items]
-    spent = sum(survey.requests for survey in surveys) + sum(one.requests for one in accounts)
+    spent = sum(survey.requests for survey in surveys)
     reach = [item for survey in surveys for item in survey.reach]
     refused = [survey.adapter for survey in surveys if not survey.reachable]
-    flagged = [account for account in accounts if account.status != "ok"]
     if refused:
         reached = f"{', '.join(refused)} did not authenticate"
     elif surveys:
         reached = f"{sum(1 for item in reach if item.ok)}/{len(reach)} datasets included"
     else:
         reached = "--check-adapters had no configured adapter to reach"
-    said = " · ".join(
-        [
-            reached,
-            *(account.detail for account in flagged),
-            f"{spent} request(s)" if spent else "made no network call",
-        ]
-    )
-    remedies = [
-        *(
-            ["check the credential named above; every command through that adapter stops"]
-            if refused
-            else []
-        ),
-        *(account.remedy for account in flagged if account.remedy),
-    ]
-    statuses = {account.status for account in flagged} | ({"fail"} if refused else set())
-    status: Status = "fail" if "fail" in statuses else "warn" if statuses else "ok"
+    said = f"{reached} · {f'{spent} request(s)' if spent else 'made no network call'}"
     return Check(
         "adapters",
-        status,
+        "fail" if refused else "ok",
         f"{detail}; {said}",
         items=tuple(items),
-        remedy="; ".join(remedies) or None,
+        remedy=(
+            "check the credential named above; every command through that adapter stops"
+            if refused
+            else None
+        ),
     )
 
 
@@ -578,166 +537,6 @@ def _unprovided(ws: Workspace, known: Mapping[str, registry.Adapter]) -> tuple[s
     return tuple(
         f"{name}: configured in kanso.toml, and nothing registered here provides it"
         for name in registry.unprovided(ws, known)
-    )
-
-
-def _execution(ws: Workspace) -> Check:
-    """Which execution clients exist, which are configured, and what each stage would do.
-
-    Registration and configuration are separate facts here too: a broker's clients are
-    discovered from the adapter directory whether or not a credential is set, and a
-    workspace with none set is the ordinary fresh one. What is graded is the stage
-    configuration, and it is graded by calling the refusals `deploy` itself makes rather
-    than by restating them — a stage naming a client nothing provides, pairing a
-    wall-clock client with replayed data or any speed but one, putting real capital
-    anywhere but the live stage, or naming a client this version's node cannot run.
-
-    Each packaged broker's `[adapters.<id>]` table is read through that broker's own model,
-    whether or not the table is there, so a key it does not know or a value outside what it
-    accepts fails here rather than when a client is first opened.
-
-    No value is read: a client is reported by the variables its account needs and where
-    each of them resolves from.
-    """
-    found = exec_client_declarations(ws)
-    tables = [_broker_table(ws, broker) for _, broker in sorted(brokers.packaged().items())]
-    items = [line for line, _ in tables]
-    items += [_client_item(one) for one in found]
-    configured = [one for one in found if one.credentials and one.configured]
-    problems = stage_refusals(ws)
-    items += [f"{stage}: {problem or 'ok'}" for stage, problem in sorted(problems.items())]
-    refused = sorted(stage for stage, problem in problems.items() if problem is not None)
-    detail = (
-        f"{len(found)} client(s) · {len(configured)} broker account(s) configured · "
-        f"{len(STAGES) - len(refused)}/{len(STAGES)} stages deployable"
-    )
-    invalid = [broker for line, broker in tables if broker is not None]
-    if invalid:
-        return Check(
-            "execution",
-            "fail",
-            f"{detail}; {', '.join(f'[adapters.{one}]' for one in invalid)} refused",
-            items=tuple(items),
-            remedy="fix the table in kanso.toml; docs/adapters.md lists the keys each accepts",
-        )
-    if refused:
-        return Check(
-            "execution",
-            "fail",
-            f"{detail}; {', '.join(refused)} would be refused",
-            items=tuple(items),
-            remedy="fix the stage in portfolio.yaml; `kanso portfolio clients` lists what "
-            "may be named",
-        )
-    return Check("execution", "ok", detail, items=tuple(items))
-
-
-ORDER_RATE_CHECKED = (
-    "each stage's broker quota ([adapters.<id>] requests_per_minute) against the sum of the "
-    "costs.orders_per_minute its versions were certified under: the requests their orders may "
-    "spend, a cancel at its requests_per_cancel, and not what the client spends on polling or "
-    "a feed"
-)
-"""What the `order rate` check compares, said whether or not it could compare it."""
-
-
-def _order_rate(ws: Workspace) -> Check:
-    """Whether each stage's account throttle leaves its sleeves the rate their cards ran at.
-
-    A sleeve holds the requests its orders spend — a submit and a modify one each, a cancel
-    the venue model's `requests_per_cancel` — to the `costs.orders_per_minute` of the venue
-    model its version was certified under, on the data clock (`kanso.nautilus.rate`), and a
-    broker's client holds every request it sends the account to a quota of its own. Where the
-    quota is below what the stage's sleeves may spend between them, the client waits on an
-    order the card sent at once, so the stage trades a strategy no card measured: that warns,
-    naming the stage, the quota and the sum. The sum is knowable only when every version on
-    the stage states a rate, and is compared only for a broker whose quota kanso reads; a
-    stage short of either is listed saying so, and graded `ok`. The quota spends on more than
-    orders — the engine's polling of orders and positions and a broker's feed share it — so
-    passing says only that the sleeves' own figures fit. Nothing is read but
-    `portfolio.yaml`, the strategy files and each broker's table.
-    """
-    if not portfolio_file(ws).is_file():
-        return Check(
-            "order rate",
-            "ok",
-            f"no portfolio.yaml, so no stage to check; checks {ORDER_RATE_CHECKED}",
-        )
-    portfolio = read_portfolio(ws)
-    items: list[str] = []
-    short: list[str] = []
-    for name in STAGES:
-        stage = stage_of(portfolio, name)
-        broker = brokers.broker_of(stage.exec)
-        quota = None if broker is None else broker.requests_per_minute(ws)
-        if broker is None or quota is None:
-            items.append(f"{name}: {stage.exec} holds its requests to no quota kanso reads")
-            continue
-        table = f"[adapters.{broker.id}] requests_per_minute {quota}"
-        if not stage.strategies:
-            items.append(f"{name}: {table} · no version deployed")
-            continue
-        rates = [_certified_rate(ws, held.id, held.version) for held in stage.strategies]
-        unstated = [
-            f"{held.id}@{held.version}"
-            for held, rate in zip(stage.strategies, rates, strict=True)
-            if rate is None
-        ]
-        if unstated:
-            items.append(
-                f"{name}: {table} · {', '.join(unstated)} state(s) no orders_per_minute, so "
-                "what the sleeves may send between them is unbounded and not compared"
-            )
-            continue
-        total = sum(rate for rate in rates if rate is not None)
-        items.append(f"{name}: {table} against {total} a minute between {len(rates)} version(s)")
-        if quota < total:
-            short.append(f"{name} ({quota} < {total})")
-    if short:
-        return Check(
-            "order rate",
-            "warn",
-            f"{', '.join(short)}: the broker's quota is below what the stage's sleeves may "
-            "send, so it would hold back commands their cards sent",
-            items=tuple(items),
-            remedy="raise requests_per_minute in the broker's [adapters.<id>] table to the "
-            "plan's ceiling, or state a smaller costs.orders_per_minute for the versions "
-            "that share the stage and certify them under it",
-        )
-    return Check("order rate", "ok", f"checks {ORDER_RATE_CHECKED}", items=tuple(items))
-
-
-def _certified_rate(ws: Workspace, strategy_id: str, version: int) -> int | None:
-    """The `orders_per_minute` a deployed version was certified under, or `None` when it
-    states none or this workspace holds no such version."""
-    file = read_strategy(ws, strategy_id)
-    if file is None or not 0 < version <= len(file.versions):
-        return None
-    return file.versions[version - 1].pins.venue_model.costs.orders_per_minute
-
-
-def _broker_table(ws: Workspace, broker: brokers.BrokerAdapter) -> tuple[str, str | None]:
-    """One broker as a line — its table read by its own model, its accounts — and its id
-    again when that model refused the table."""
-    table = f"[adapters.{broker.id}]"
-    accounts = sum(1 for spec in broker.exec_clients if broker.configured(ws, spec.id))
-    state = f"{accounts}/{len(broker.exec_clients)} account(s) configured"
-    if not accounts:
-        state = f"not configured ({state})"
-    try:
-        broker.config(ws)
-    except KansoError as refusal:
-        return f"broker {broker.id}: {state} · {table} refused: {refusal.message}", broker.id
-    read = "valid" if broker.id in ws.config.adapters else "absent, read as its defaults"
-    return f"broker {broker.id}: {state} · {table} {read}", None
-
-
-def _client_item(one: Declared) -> str:
-    """One execution client as a line: what it trades, where, and which names resolve."""
-    origins = ", ".join(f"{name}={one.origins.get(name) or 'unset'}" for name in one.credentials)
-    return (
-        f"{one.id}: {one.capital} · clock {one.clock} · {one.source} · "
-        f"stages {', '.join(one.stages)} · {origins or 'no credential'}"
     )
 
 
@@ -779,7 +578,7 @@ def _engine_facts() -> Check:
 
     A claim `facts.DESIGN_CONSTRAINTS` names is a constraint kanso is built around, not
     a defect, and is listed by design. Any other claim that does not hold is a binding a
-    card, a certificate or a deployment depends on, so it fails with its evidence — a
+    card or a certificate depends on, so it fails with its evidence — a
     check that raised reports the exception — rather than reading as one more design
     constraint under `ok`. Short of that, the grade follows the engine version: facts
     verified against another version may no longer describe this one.
@@ -960,7 +759,7 @@ def _certificates(ws: Workspace, unread: Unread | None) -> Check:
     """Every certified subject against the bytes that must still be held for it.
 
     A certificate and a strategy version each name their subject by `strategy_sha`, and
-    those bytes are what `research show`, composition and a replay read. They are held
+    those bytes are what `research show` and composition read. They are held
     twice: as a blob in state and as `<sha7>.py` beside the certificate, so a subject is
     lost only when both are gone — or the file beside the certificate holds other bytes.
     That is a failure, because every command that reads the subject stops on it; the
@@ -1004,13 +803,11 @@ def _record(ws: Workspace, unread: Unread | None) -> Check:
     """Certified work on disk the record has no memory of.
 
     A repository carries the files — hypotheses, certificates, composed versions — and not
-    `state.db`, which is gitignored by design. So a clone holds certified work the record
-    has never seen: no history, no `best`, no trial count, no approvals, no version or
-    session index. That is a fresh workspace that inherits certified files, and this check
-    says so once, rather than leaving a reader to discover it one refusal at a time. A
-    warning and never a failure: everything on disk is usable, and what did not travel is
-    re-established by the commands named — approvals deliberately not among them, since real
-    capital always needs a person to say so again, on the machine that will trade.
+    `state.db`, which is gitignored by design. So a clone holds certified work the record has never
+    seen: no history, no `best`, no trial count, no version index. That is a fresh workspace that
+    inherits certified files, and this check says so once, rather than leaving a reader to discover
+    it one refusal at a time. A warning and never a failure: everything on disk is usable, and what
+    did not travel is re-established by the commands named.
     """
     if unread is not None:
         return unread.check("record")
@@ -1054,11 +851,10 @@ def _record(ws: Workspace, unread: Unread | None) -> Check:
         items=tuple(items),
         remedy=(
             "this workspace inherits the certified files and nothing else: history, best, "
-            "trial counts, approvals and the version index did not travel. "
+            "trial counts and the version index did not travel. "
             "`kanso hyp add hypotheses/<id>/hypothesis.yaml` re-registers a hypothesis from "
             "its committed best-so-far; a certificate on disk stays the certificate of record "
-            "and a repeat is refused; a promotion to real capital is asked again with "
-            "`kanso promote <strategy> --live --as NAME`, by a person, here"
+            "and a repeat is refused"
         ),
     )
 
@@ -1091,9 +887,9 @@ def _certified_subjects(
 def _copy_of(ws: Workspace, hyp_id: str, sha: str) -> str | None:
     """A file in the workspace still holding these bytes, relative to the root, or `None`.
 
-    The best-so-far file and the verbatim copies under `impl/` are where the same bytes
-    are written on purpose, so they are the places to look before telling an operator
-    the subject is gone.
+    The best-so-far file and the verbatim copies an earlier kanso wrote under a version's
+    `impl/` are where the same bytes were written on purpose, so they are the places to look
+    before telling an operator the subject is gone.
     """
     candidates = [
         hypothesis_dir(ws, hyp_id) / STRATEGY_FILE,

@@ -10,7 +10,7 @@ from nautilus_trader.model.data import Bar, QuoteTick, TradeTick
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.objects import Quantity
 
-from kanso.nautilus.cross_section import deliver_from, warm
+from kanso.nautilus.cross_section import warm
 from kanso.nautilus.hooks import OVERLAY, Clip
 from kanso.nautilus.strategy import (
     Decision,
@@ -31,7 +31,6 @@ from .conftest import (
     flat,
     quote,
     saw_tooth,
-    trade,
 )
 from .test_clips import HEDGE_CLIP, clipper
 from .test_modifiers import Attached, attached, host
@@ -253,32 +252,8 @@ class Listening(KansoStrategy):
         self.seen.append(("data", int(data.ts_init)))  # type: ignore[attr-defined]
 
 
-def test_a_strategy_on_a_shared_feed_handles_nothing_before_its_own_delivery(backtest) -> None:
-    """A stage feeds one series once, cut at the deepest warmup on it; a version handles
-    only the span its own request delivers, so its state is what a run alone would build."""
-    points = [
-        *saw_tooth(DEMO),
-        *(quote(DEMO, i) for i in range(20)),
-        *(trade(DEMO, i) for i in range(20)),
-    ]
-    strategy = Listening(config(data_requirements=("bar", "quote", "trade")))
-    deliver_from(strategy, opens_ns())
-
-    run = backtest(strategy, data=points)
-
-    seen = run.strategy.seen
-    assert min(ts for _, ts in seen) == opens_ns()
-    assert [kind for kind, _ in seen].count("bar") == len(saw_tooth(DEMO)) - OPEN_INDEX
-    assert [kind for kind, _ in seen].count("quote") == 20 - OPEN_INDEX
-    assert [kind for kind, _ in seen].count("trade") == 20 - OPEN_INDEX
-    assert [ts for kind, ts in seen if kind == "data"] == [int(quote(DEMO, 30).ts_init)], (
-        "a point raised by the author's own handler is gated the same way"
-    )
-    assert int(run.strategy.last_bar(DEMO).ts_init) == int(saw_tooth(DEMO)[-1].ts_init)
-
-
 def test_a_strategy_fed_its_own_span_handles_all_of_it(backtest) -> None:
-    """Nothing set: today's behaviour, byte for byte, on the runs whose feed is their own."""
+    """A run fed its own span handles every point of it."""
     run = backtest(Listening(config()))
 
     assert [ts for kind, ts in run.strategy.seen if kind == "bar"] == [

@@ -31,7 +31,6 @@ from kanso.certify.run import certify, show
 from kanso.config import CertifyConfig
 from kanso.criteria import library
 from kanso.criteria.digest import session_edge
-from kanso.criteria.gates.parity_replay import NO_PARITY
 from kanso.criteria.objectives import wf_contribution_bps, wf_sharpe_net, wf_sharpe_vs_hold
 from kanso.criteria.run import BPS, day_of, midnight_ns
 from kanso.data import snapshot as snapshots
@@ -40,7 +39,6 @@ from kanso.errors import PreconditionError, ValidationError
 from kanso.hyp import set_status
 from kanso.inbox import inbox_file, unread
 from kanso.nautilus import backtest
-from kanso.replay.record import list_sessions as sessions
 from kanso.research import driver, records
 from kanso.schemas import (
     Card,
@@ -54,7 +52,6 @@ from kanso.schemas import (
     write_yaml,
 )
 from kanso.state import StateStore
-from kanso.strategy import impl
 from kanso.workspace import Workspace
 from tests.criteria.builders import build_run
 from tests.own_bar_size import REFUSED, version_remedy
@@ -97,12 +94,6 @@ REQUIRED_GATES: list[dict[str, Any]] = [
         "rationale": "availability is the load-bearing invariant",
     },
     {
-        "id": "parity_replay",
-        "stage": "cert",
-        "params": {"ts_ns": 0},
-        "rationale": "required; the deployed code path must be the researched one",
-    },
-    {
         "id": "walk_forward_consistency",
         "stage": "cert",
         "params": {"min_positive_folds": 1},
@@ -115,7 +106,7 @@ REQUIRED_GATES: list[dict[str, Any]] = [
         "rationale": "required; the research score survives a move of every parameter",
     },
 ]
-"""The five cert gates every plan must carry, since all five are structural invariants: the
+"""The four cert gates every plan must carry, since all four are structural invariants: the
 research plateau at values every subject here clears that clears the research window at all."""
 
 TIMING_GATE: dict[str, Any] = {
@@ -137,24 +128,6 @@ SEARCHED: dict[str, Any] = {
 }
 """The gate a plan for the demo's Sharpe carries once the search has two trials."""
 
-TAIL_GATES: list[dict[str, Any]] = [
-    {
-        "id": "paper_forward",
-        "stage": "paper",
-        "params": {"min_duration": "30d", "horizon_mult": 10.0},
-        "rationale": "forward evidence",
-    },
-    {
-        "id": "forward_holdout",
-        "stage": "paper",
-        "params": {"resolve": 1.0, "min_fraction": 0.0},
-        "rationale": "the forward window, once it resolves the certified value",
-    },
-    {"id": "live_drift", "stage": "live", "params": {}, "rationale": "the expectation holds"},
-]
-"""A plan reaches every stage and carries the required paper gate, so every plan here ends
-with these three."""
-
 
 # --- building a workspace that has something to certify -----------------------
 
@@ -174,7 +147,7 @@ def write_plan(ws: Workspace, hyp_id: str = HYP_ID, *, gates: Any = None) -> Cer
                 "data_availability": {"types": ["bar"], "spans": {}},
                 "n_trials": 1,
             },
-            "gates": [*(CERT_GATES if gates is None else gates), *TAIL_GATES],
+            "gates": list(CERT_GATES if gates is None else gates),
             "excluded": [],
         }
     )
@@ -456,7 +429,7 @@ def test_a_certificate_states_its_power_from_the_research_window_it_ran_again(
 def test_a_certificate_records_its_window_s_net_per_trade_from_the_run_it_judged(
     ws: Workspace, store: StateStore
 ) -> None:
-    """The net per trade a book ranks a member by is the certification run's own, struck
+    """The net per trade a certificate records is the certification run's own, struck
     once and read back from the file: the run the gates judged, made again here only to
     show the arithmetic is the session-clustered edge of that very run."""
     classify(ws, store, DOCUMENT, REVERTING)
@@ -753,6 +726,34 @@ def test_a_certificate_that_names_no_pin_refuses_a_repeat_under_any_pin(
     assert legacy.name in refused.value.message
 
 
+def test_the_second_of_two_certifications_made_at_once_is_refused_as_a_repeat(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each finds nothing to repeat when it starts, so the repeat is asked again under the lock
+    the certificate is written under: the file the first wrote stands, and the store says what
+    it says."""
+    classify(ws, store, DOCUMENT, REVERTING)
+    a_card(ws, store, REVERTING)
+    write_plan(ws)
+    judge = run._judge
+    first: list[Certificate] = []
+
+    def overtaken(*args: Any) -> Any:
+        monkeypatch.setattr(run, "_judge", judge)
+        first.append(certify(ws, store, HYP_ID))
+        return judge(*args)
+
+    monkeypatch.setattr(run, "_judge", overtaken)
+
+    with pytest.raises(PreconditionError, match="immutable") as refused:
+        certify(ws, store, HYP_ID)
+
+    assert run.READ_BY_THEN not in refused.value.message, "a trading read is recorded as no look"
+    [made] = first
+    assert load_yaml(Certificate, certificate.certificate_file(ws, made)) == made
+    assert certificate.of(store, HYP_ID) == [made]
+
+
 def test_certified_bytes_are_never_written_over_another_subject_bytes(
     ws: Workspace, store: StateStore
 ) -> None:
@@ -1022,8 +1023,9 @@ def test_a_sha_that_names_no_card_of_this_hypothesis_is_refused(
     a_card(ws, store, REVERTING)
     write_plan(ws)
 
-    with pytest.raises(ValidationError, match=message):
+    with pytest.raises(ValidationError, match=message) as refused:
         certify(ws, store, HYP_ID, sha=sha)
+    assert refused.value.remedy == f"cut -f1 hypotheses/{HYP_ID}/results.tsv"
 
 
 def test_an_ambiguous_prefix_is_refused_rather_than_resolved(
@@ -1151,49 +1153,26 @@ def test_a_gate_with_no_implementation_is_skipped_rather_than_failed(
     assert made.verdict == "pass"
 
 
-def test_a_plan_that_does_not_name_the_parity_gate_replays_nothing(
-    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+def test_a_pinned_plan_naming_a_retired_gate_certifies_with_it_skipped(
+    ws: Workspace, store: StateStore
 ) -> None:
-    """Two replays are what the gate costs, and a plan that did not ask does not pay it.
-
-    The gate is a structural invariant, so the only plan that omits it is one written while
-    this version could not run it. That is what is withheld here.
-    """
-    offered = {name: item for name, item in library.plannable().items() if name != "parity_replay"}
-    monkeypatch.setattr(library, "plannable", lambda: offered)
+    """A plan pinned before `parity_replay` left the toolbox still names it. It is not
+    refused and not replanned: the rest of the plan is held to the toolbox, and the gate is
+    recorded as having judged nothing, which passes."""
     classify(ws, store, DOCUMENT, REVERTING)
     a_card(ws, store, REVERTING)
-    write_plan(ws, gates=[gate for gate in CERT_GATES if gate["id"] != "parity_replay"])
-
-    made = certify(ws, store, HYP_ID)
-
-    assert [gate.id for gate in made.gates] == [
-        "embargoed_window",
-        "publication_lag",
-        "walk_forward_consistency",
-        "research_plateau",
-        "entry_timing",
-    ]
-    assert sessions(ws) == [], "nothing replayed, so no session was written"
-
-
-def test_a_replay_that_cannot_be_set_up_leaves_the_gate_without_its_evidence(
-    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A certificate says nothing compared the paths rather than that they agreed."""
-    classify(ws, store, DOCUMENT, REVERTING)
-    a_card(ws, store, REVERTING)
-    write_plan(ws)
-
-    def refusing(*_: Any, **__: Any) -> Any:
-        raise PreconditionError("the catalog serves nothing for this universe")
-
-    monkeypatch.setattr(run, "replay_parity", refusing)
+    retired = {
+        "id": "parity_replay",
+        "stage": "cert",
+        "params": {"ts_ns": 0},
+        "rationale": "required; the deployed code path must be the researched one",
+    }
+    write_plan(ws, gates=[*CERT_GATES, retired])
 
     made = certify(ws, store, HYP_ID)
 
     (parity,) = [gate for gate in made.gates if gate.id == "parity_replay"]
-    assert parity.skipped == NO_PARITY
+    assert parity.skipped == library.RETIRED_SKIP
     assert parity.passed, "a gate that judged nothing does not fail a certificate"
     assert made.verdict == "pass"
 
@@ -1245,7 +1224,7 @@ def test_a_declared_grid_is_among_the_draws_a_certificate_deflates_by_and_not_it
     ws: Workspace, store: StateStore
 ) -> None:
     """The grid's settings widen how many draws the maximum is taken over, beside the cards
-    that ran and traded; the spread is still the scored cards', and the certificate is still
+    that ran and acted; the spread is still the scored cards', and the certificate is still
     stamped with kanso's own cards, which its filename carries."""
     classify(ws, store, {**DOCUMENT, "prior_trials": a_grid(ws, 27)}, REVERTING)
     a_card(ws, store, FLAT, seq=1, metric=0.5, best=False)
@@ -1275,7 +1254,7 @@ def test_a_declared_grid_does_not_price_a_search_whose_spread_no_two_cards_read(
         certify(ws, store, HYP_ID)
 
     assert refused.value.message == (
-        "demo_mr has 1 cards that ran and traded behind it and 1 of them scored under "
+        "demo_mr has 1 cards that ran and acted behind it and 1 of them scored under "
         "wf_sharpe_net, beside 27 settings its family declares tried outside kanso, so "
         "deflated_sharpe cannot read the spread of the search that selected this card: it "
         "prices the search from two cards in its units"
@@ -1353,7 +1332,7 @@ def test_the_carried_strategy_is_not_certified_before_two_cards_score_it(
         certify(ws, store, HYP_ID)
 
     assert refused.value.message == (
-        "demo_mr has 4 cards that ran and traded behind it and 1 of them scored under "
+        "demo_mr has 4 cards that ran and acted behind it and 1 of them scored under "
         "wf_contribution_bps, so deflated_contribution cannot read the spread of the search "
         "that selected this card: it prices the search from two cards in its units"
     )
@@ -1457,8 +1436,8 @@ def test_an_attached_construct_s_certification_runs_its_host_as_the_version_it_i
     ws: Workspace, store: StateStore
 ) -> None:
     """The sleeve under a construct's certification is the host version's certified bytes, so a
-    `Config` there giving `bar_resolution` a default is refused naming the module the host's
-    implementation holds them in, with the host's version remedy."""
+    `Config` there giving `bar_resolution` a default is refused naming the copy of them the
+    host's certificate keeps, with the host's version remedy."""
     compose_host(ws, store, DECLARING_HOST)
     classify(ws, store, FILTER, ALLOWING)
     a_card(ws, store, ALLOWING, hyp_id=str(FILTER["id"]), document=FILTER)
@@ -1468,9 +1447,9 @@ def test_an_attached_construct_s_certification_runs_its_host_as_the_version_it_i
     with pytest.raises(ValidationError) as refused:
         backtest._sleeve(request)
 
-    module = impl.module_name(impl.SLEEVE, HOST, DECLARING_HOST)
-    assert (request.version_source, request.version_hyp) == (f"{module}.py", HOST)
-    assert refused.value.message == f"{module}.py: {REFUSED}"
+    copy = f"certificates/{HOST}/{sha256(DECLARING_HOST).hexdigest()[:7]}.py"
+    assert (request.version_source, request.version_hyp) == (copy, HOST)
+    assert refused.value.message == f"{copy}: {REFUSED}"
     assert refused.value.remedy == version_remedy(HOST)
 
 
@@ -1822,9 +1801,9 @@ def test_both_windows_are_measured_against_their_own_hold_and_a_perturbation_mov
     monkeypatch.setattr(run.backtest, "benchmark", counted)
     made = certify(ws, store, HYP_ID)
 
-    assert derived == [(date(2024, 1, 1), date(2024, 1, 31)), CERTIFICATION, CERTIFICATION], (
+    assert derived == [(date(2024, 1, 1), date(2024, 1, 31)), CERTIFICATION], (
         "one hold per window for the certificate, the research window's first, whatever "
-        "param_plateau moved, and one for the expectation of the version the pass composed"
+        "param_plateau moved; composing the pass runs nothing"
     )
     subject = run._subject(ws, store, HYP_ID, None)
     measured = run._measure(subject)

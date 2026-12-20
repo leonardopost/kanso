@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import pytest
 
 from kanso.classify import catalogue, constructs, get
@@ -21,6 +24,7 @@ TAXONOMY = {
     "execution": ("sleeve", "relative", False),
     "allocation": ("portfolio", "relative", False),
     "sleeve_book": ("none", "absolute", True),
+    "forecast": ("none", "absolute", True),
 }
 
 
@@ -41,6 +45,18 @@ def test_the_implementation_declares_what_the_item_declares() -> None:
         needs_host, mode, runnable = TAXONOMY[construct_id]
         assert (construct.needs_host, construct.objective_mode) == (needs_host, mode)
         assert construct.runnable is runnable
+
+
+def test_importing_a_shipped_implementation_leaves_constructs_the_function() -> None:
+    """The package of shipped implementations is named as `constructs` is: importing one of its
+    modules first, in a fresh interpreter, leaves `kanso.classify.constructs` the function."""
+    script = (
+        "import kanso.classify.constructs.forecast\n"
+        "import kanso.classify\n"
+        "from kanso.classify import constructs\n"
+        "assert callable(constructs) and callable(kanso.classify.constructs)\n"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_only_the_filter_and_the_book_declare_parameters() -> None:
@@ -139,6 +155,41 @@ def test_two_extensions_claiming_one_id_is_an_error(ws: Workspace) -> None:
     found = catalogue(ws)
     assert found.entries["hedge_ratio"].source == "cx_one"
     assert found.errors == ("cx_two: the construct 'hedge_ratio' is already provided by 'cx_one'",)
+
+
+def test_an_extension_construct_that_evaluates_forecasts_is_refused_where_declared(
+    ws: Workspace,
+) -> None:
+    """A forecast is scored by the package's own quantities, naives and skill objectives, so
+    an extension may provide no construct that evaluates one; the rest of the catalogue
+    stands, and the error names the extension and the construct."""
+    body = (
+        "PROVIDES = {'constructs': ['house_forecast']}\n"
+        + "CONSTRUCTS = ["
+        + repr(
+            item(
+                "house_forecast",
+                "kanso.classify.constructs.forecast",
+                needs_host="none",
+                objective_mode="absolute",
+                evaluates="forecast",
+                runnable=False,
+            )
+        )
+        + "]\n"
+    )
+    extension(ws, "cx_forecast", body)
+
+    found = catalogue(ws)
+
+    assert set(found.entries) == set(TAXONOMY)
+    assert found.errors == (
+        "cx_forecast: the construct 'house_forecast' evaluates forecasts, which only the "
+        "package's own constructs do: a forecast is scored on the package's quantity catalogue, "
+        "naive library and skill objectives, so a construct that evaluates one is written in "
+        "the package (docs/extensions.md)",
+    )
+    assert found.forecasts == frozenset({"house_forecast"})
 
 
 def test_an_extension_declaring_no_constructs_is_ignored(ws: Workspace) -> None:

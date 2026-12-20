@@ -4,7 +4,9 @@
 `validate` says whether the file is admissible and what running it would measure — the legs,
 the signals, the window it reads, the cells of every measure, which is the family each
 measure's correction is over, and the data it needs — and changes nothing. `run` gets the
-data, pins, measures and records (`kanso.screen.run`); `show` reads results back.
+data, pins, measures and records (`kanso.screen.run`); `show` reads results back. `measures`
+lists the measure library — what a screen may measure and the ranges each admits — and reads
+nothing of a workspace.
 
 A low result is evidence, not a failure: `run` exits 0 whatever it measured.
 
@@ -20,8 +22,9 @@ from typing import Annotated, Any
 import typer
 
 from kanso import screen
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
-from kanso.cli.render import Report, emit, field, indent
+from kanso.cli.render import Report, emit, field, finite, indent
 from kanso.errors import ValidationError
 from kanso.schemas.screen import (
     CatchUp,
@@ -32,7 +35,7 @@ from kanso.schemas.screen import (
     LeadLag,
     ScreenResult,
 )
-from kanso.screen import draft, hurdle, records, run
+from kanso.screen import draft, hurdle, library, records, run
 from kanso.workspace import Workspace
 
 app = typer.Typer(
@@ -45,6 +48,7 @@ PathArgument = Annotated[Path, typer.Argument(metavar="PATH", help="A `screen.ya
 
 
 @app.command("new")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=False)
 def new_command(
     ctx: typer.Context,
     screen_id: IdArgument,
@@ -59,18 +63,21 @@ def new_command(
 
 
 @app.command("validate")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def validate_command(ctx: typer.Context, path: PathArgument, as_json: JsonOption = False) -> None:
     """Say whether the file is admissible and what it would measure; change nothing."""
     emit(as_json or global_json(ctx), lambda: _validate(open_workspace(ctx), path))
 
 
 @app.command("run")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def run_command(ctx: typer.Context, path: PathArgument, as_json: JsonOption = False) -> None:
     """Get the data, pin, measure and record; the same pins return the stored result."""
     emit(as_json or global_json(ctx), lambda: _run(open_workspace(ctx), path))
 
 
 @app.command("show")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def show_command(
     ctx: typer.Context,
     screen_id: Annotated[
@@ -86,6 +93,7 @@ def show_command(
 
 
 @app.command("draft")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def draft_command(
     ctx: typer.Context,
     screen_id: IdArgument,
@@ -104,7 +112,32 @@ def draft_command(
     )
 
 
+@app.command("measures")
+@declares(exits=(0, 1, 2), calls_model=False, writes_workspace=False, reads_store=False)
+def measures_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
+    """List every measure a screen may take and the ranges each admits.
+
+    It reads the package's measure library and nothing else, so no certification-window
+    evidence can reach it: a measure is a declaration, not a result.
+    """
+    emit(as_json or global_json(ctx), _measures)
+
+
 # -- command bodies ---------------------------------------------------------------
+
+
+def _measures() -> Report:
+    items = library.catalogue()
+    data: dict[str, object] = {
+        "screen_version": library.screen_version(),
+        "measures": [finite(item.model_dump(mode="json")) for item in items.values()],
+    }
+    lines = [field("library", library.screen_version())]
+    for item in items.values():
+        lines.append(field(item.id, item.meaningful_when))
+        ranges = " · ".join(f"{key} [{low}, {high}]" for key, (low, high) in item.ranges.items())
+        lines.append(indent(ranges))
+    return Report(data=data, lines=tuple(lines))
 
 
 def _new(ws: Workspace, screen_id: str, hyp_id: str | None) -> Report:

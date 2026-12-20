@@ -4,7 +4,7 @@ schema_version = 1
 # kanso never runs git: committing this workspace is yours to do; the rendered .gitignore lists what to leave out.
 
 [extensions]
-paths = ["kanso_ext"]              # workspace packages providing loaders, constructs, custom data types, data adapters, execution clients (docs/extensions.md)
+paths = ["kanso_ext"]              # workspace packages providing loaders, constructs, custom data types and data adapters (docs/extensions.md)
 
 [skills]
 # Where `kanso skills sync` links the packaged skills. Add your tool's path if missing.
@@ -29,7 +29,7 @@ park_after_stalls = 0     # stalls on the same best, however re-seeded or explor
 explore_mechanisms = []   # mechanisms an explored draft may state besides its parent's own (mean_reversion|momentum|microstructure|stat_arb|event|carry|vol|other); [] = the parent's only
 folds = 4                 # contiguous folds the metric is a mean of; metric_se is read off the per-period series
 max_lines_per_keep = 40   # complexity rule: a keep growing strategy.py by more lines must clear twice the keep rule's k_se
-baseline_budget_s = 1800  # wall-clock cap for the baseline card; card_budget_s = max(60, 3 × the wall of the run's first card that traded), the baseline's until one has
+baseline_budget_s = 1800  # wall-clock cap for the baseline card; card_budget_s = max(60, 3 × the wall of the run's first card that acted — traded, or answered a forecast), the baseline's until one has
 cards_per_turn = 1        # proposals evaluated at once in one run; 1 is one card a turn. Above 1 the lane's memory is divided across that many children, each on that many times card_budget_s; a width whose share falls under 3 × the baseline peak is refused. At most 8
 
 [screen]
@@ -49,9 +49,6 @@ n_fail = 3                # escalate on every n-th consecutive certification fai
 # cores_per_lane = 2
 # mem_per_lane_gb = 2     # replaces the derived figure (1.5x the largest baseline peak any run ever recorded); set it when that peak belongs to a heavier hypothesis than the one now researching
 #                         it is also the resident memory a card of that lane may hold before the parent kills it, never below three times that run's own baseline peak
-
-[monitor]
-interval = "5m"
 
 [webhook]
 # url = "https://<any endpoint accepting a JSON POST>"   # per escalation; env KANSO_WEBHOOK_URL is the fallback

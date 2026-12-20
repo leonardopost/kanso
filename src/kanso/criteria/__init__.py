@@ -6,7 +6,7 @@ fold-wise so that every metric arrives with its standard error, and a card's dif
 from the run's best with the error the keep rule must clear. A **gate** is a test with a
 verdict and its evidence, carrying no default and no threshold: which gates run, and with
 which values inside the declared ranges, is decided at runtime — by the classifier for the
-card stage, by the planner for certification, paper and live.
+card stage, by the planner for certification.
 
 Both are declared as YAML in `library/`, and that catalogue is what the agents read. The
 framework's own opinions are only the structural invariants: the objective set is total,
@@ -41,6 +41,7 @@ from kanso.criteria.library import (
     check_folds,
     check_params,
     criteria_version,
+    forecast_objectives,
     gates,
     objectives,
     pending_required,
@@ -52,7 +53,7 @@ from kanso.criteria.library import (
     resolved_ranges,
     validate_plan,
 )
-from kanso.criteria.objectives import SHARPE_FAMILY, Objective
+from kanso.criteria.objectives import SHARPE_FAMILY, ForecastObjective, Objective
 from kanso.criteria.quantities import (
     drawdown_pct,
     edge_bps,
@@ -60,7 +61,7 @@ from kanso.criteria.quantities import (
     sharpe,
     standard_error,
 )
-from kanso.criteria.run import Adjustment, CardRun, Fill, FundingPayment, Held, Trade
+from kanso.criteria.run import Adjustment, CardRun, Fill, ForecastRun, FundingPayment, Held, Trade
 
 __all__ = [
     "plan_complaints",
@@ -78,6 +79,8 @@ __all__ = [
     "DatasetFacts",
     "DeployedBook",
     "Fill",
+    "ForecastObjective",
+    "ForecastRun",
     "FundingPayment",
     "Held",
     "Gate",
@@ -91,6 +94,7 @@ __all__ = [
     "criteria_version",
     "drawdown_pct",
     "edge_bps",
+    "forecast_objectives",
     "gates",
     "objectives",
     "periods_per_year",

@@ -16,12 +16,14 @@ trading less once every trade loses, and the gate that refuses that is part of w
 objective means, not a choice about this hypothesis. A cert gate whose `required_for` names
 it is carried by every certification plan for such a hypothesis, in the same way
 (`required_cert_gates`): an absolute objective credits a drift held as if it were timed, and
-`entry_timing` is what tells the two apart.
+`entry_timing` is what tells the two apart; a forecast's skill is certified only where the
+window it is judged on reads it, and `holdout_skill` is what tests it there.
 
 A cert gate whose file says `reads: research` claims that what it judges is the research
 window's runs, the card measurements the store keeps and the trial counts, never the
-certification window (`research_gates`): the three deflation gates, `walk_forward_consistency`,
-`overfit_probability` and `research_plateau`. Certification judges those first, on research
+certification window (`research_gates`): the four deflation gates — `deflated_skill`, a
+forecast's, among them — `walk_forward_consistency`, `overfit_probability` and
+`research_plateau`. Certification judges those first, on research
 data, and a stall whose best one of them refuses reads no certification window
 (`kanso.certify.run`). The claim is the file's, and `tests/criteria/test_library.py` holds
 every such gate to it by judging each on a context whose certification slots hold an unrelated
@@ -32,15 +34,22 @@ A range bound may be written against the run's own scale rather than in absolute
 Resolving those expressions is what makes a plan checkable: `min_positive_folds` is
 between one and the fold count this workspace actually uses, whatever that is.
 
-Plan validation enforces the structural invariants and nothing else. Every gate exists,
-runs at the stage the toolbox says it runs at, and carries values inside its ranges; every
-gate the toolbox marks required is present and none of them is excluded; the plan reaches
-all three stages; every cert gate `required_for` the hypothesis's objective is present, with
-every parameter it declares set, and not excluded; and once the hypothesis's `n_trials` —
-every card it has, the count a certificate is stamped with — and the `prior_trials` its
-family declares tried outside kanso together reach `SEARCH_TRIALS`, the plan includes the
-gate that
-`deflates` its objective, with its threshold set — a result selected from a search is
+Which gates judge which hypotheses is declared there too. A forecast hypothesis is judged by
+the card and cert gates whose file says `forecasts: also` or `forecasts: only`, and a hypothesis
+that trades by every card and cert gate but the `only` ones (`forecast_refusal`): a forecast
+places no order, so a gate that reads trades, fills, holdings or costs has nothing of it to
+read, and a gate written for a forecast's answers has nothing of a trading run to read.
+
+Plan validation enforces the structural invariants and nothing else. Every gate exists, is
+a cert gate, and carries values inside its ranges — a plan holds what certification judges,
+and a gate a plan pinned before names that the toolbox has since retired is read as not named
+(`RETIRED`); every gate the toolbox marks
+required is present and none of them is excluded; every cert gate `required_for` the
+hypothesis's objective is present, with every parameter it declares set, and not excluded;
+and once the hypothesis's `n_trials` — every card it has, the count a certificate is stamped
+with — and the `prior_trials` its family declares tried outside kanso together reach
+`SEARCH_TRIALS`, the plan includes the gate that `deflates` its objective, with its threshold
+set — a result selected from a search is
 priced for the search, and that is a structural fact about selection, not a judgement
 about this hypothesis. Which of the remaining gates to include, and with which values —
 that gate's threshold among them — is the planner's decision and is not second-guessed
@@ -59,9 +68,16 @@ from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from kanso import __version__
+from kanso.criteria.calibration import MIN_ATTAINABLE_P
 from kanso.criteria.context import Gate
 from kanso.criteria.gates import PENDING
-from kanso.criteria.objectives import Objective, applicable, history_days, resolution_seconds
+from kanso.criteria.objectives import (
+    ForecastObjective,
+    Objective,
+    applicable,
+    history_days,
+    resolution_seconds,
+)
 from kanso.errors import ValidationError
 from kanso.schemas import (
     CertificationPlan,
@@ -74,17 +90,43 @@ from kanso.schemas import (
     parse_duration,
     parse_yaml,
 )
-from kanso.schemas.certification import PLAN_STAGES
+from kanso.schemas.certification import HOLDOUT_SKILL, PLAN_STAGES
 from kanso.schemas.screen import hours_minutes
 
 NO_IMPLEMENTATION: Final = "this version of kanso has no implementation for it"
 """Why a declared-but-unbuilt gate is refused, in the words the planner is retried with."""
+
+RETIRED: Final = frozenset(
+    {
+        "parity_replay",
+        "paper_forward",
+        "forward_holdout",
+        "live_drift",
+        "daily_loss_kill",
+        "fill_quality_drift",
+    }
+)
+"""Gate ids an earlier kanso shipped and this one does not: `parity_replay`, and the five paper
+and live gates a monitor judged a deployed version by. A plan pinned before one left still
+names it, and is read as if it named nothing there: `validate_plan` holds the rest of the plan
+to the toolbox and certification records the gate skipped (`RETIRED_SKIP`), so an operator is
+never made to replan for it. The planner is offered none of them, and a plan it answers naming
+one is refused as naming a gate the toolbox does not hold."""
+
+RETIRED_SKIP: Final = (
+    "this gate was retired from the toolbox after the plan was pinned, so it judged nothing"
+)
+"""Why a pinned plan's retired gate is recorded as skipped on a certificate."""
 
 COST_SCENARIO: Final = "cost_scenario"
 """The gate that re-prices a run's recorded fills under a schedule its parameters state."""
 
 LIBRARY: Final = Path(__file__).resolve().parent / "library"
 """One YAML file per toolbox item, named by its id."""
+
+FORECAST_LIBRARY: Final = Path(__file__).resolve().parent.parent / "forecast" / "library"
+"""The forecast vocabulary — the quantities a target is read as and the naive library a skill
+is struck against — which judges a forecast as the toolbox does, so a run records it too."""
 
 SEARCH_TRIALS: Final = 2
 """From how many draws a plan must correct for the search — `n_trials`, the cards, and the
@@ -121,6 +163,9 @@ def criteria_version() -> str:
     for path in sorted(LIBRARY.glob("*.yaml")):
         digest.update(path.name.encode("utf-8"))
         digest.update(path.read_bytes())
+    for path in sorted(FORECAST_LIBRARY.glob("**/*.yaml")):
+        digest.update(path.relative_to(FORECAST_LIBRARY).as_posix().encode("utf-8"))
+        digest.update(path.read_bytes())
     return f"{__version__}+{digest.hexdigest()[:12]}"
 
 
@@ -139,7 +184,22 @@ def _resolve(item: CriteriaItem) -> Any:
 
 @cache
 def _objectives() -> Mapping[str, Objective]:
-    return {item.id: _resolve(item) for item in _catalogue().values() if item.kind == "objective"}
+    return {item.id: _resolve(item) for item in _catalogue().values() if _scores(item) == "trades"}
+
+
+@cache
+def _forecast_objectives() -> Mapping[str, ForecastObjective]:
+    return {
+        item.id: _resolve(item) for item in _catalogue().values() if _scores(item) == "forecasts"
+    }
+
+
+def _scores(item: CriteriaItem) -> str | None:
+    """What an objective scores — a forecast, where its predicate states a functional, and a
+    trading run where it states none — or `None` for a gate."""
+    if item.kind != "objective":
+        return None
+    return "trades" if item.applies is None or item.applies.functional is None else "forecasts"
 
 
 @cache
@@ -152,41 +212,58 @@ def _gates() -> Mapping[str, Gate]:
 
 
 def plannable() -> dict[str, CriteriaItem]:
-    """Every gate a plan written by this version may name, by id.
+    """Every gate a plan written by this version may name, by id: the cert gates it can run.
 
     A cert-stage gate the library declares but this version cannot run is absent: the
     plan's cert gates are run by certification itself, so planning one with no
-    implementation would pin a proof that can never be produced. Paper and live gates are
-    run by the stages rather than by certification, so they are offered whether or not
-    their implementations exist yet.
+    implementation would pin a proof that can never be produced. A card gate is absent too:
+    a plan holds what certification judges, and nothing else.
     """
     runnable = _gates()
     return {
         item.id: item
         for item in _catalogue().values()
-        if item.kind == "gate"
-        and item.stage in PLAN_STAGES
-        and (item.stage != "cert" or item.id in runnable)
+        if item.kind == "gate" and item.stage in PLAN_STAGES and item.id in runnable
     }
 
 
 def plannable_for(hyp: Hypothesis) -> dict[str, CriteriaItem]:
-    """`plannable`, narrowed for a sleeve book to the card and cert gates whose library file
-    declares that they judge one (`books`), beside every paper and live gate: a stage runs
-    those, and no stage runs a book in this version, so they are planned and pinned as for any
-    hypothesis. Every gate `plannable` offers, for any other hypothesis."""
-    offered = plannable()
+    """`plannable`, narrowed to the gates that judge this hypothesis: for a forecast the cert
+    gates whose library file claims forecasts, for a hypothesis that trades every cert gate
+    but those claiming forecasts alone (`forecast_refusal`), and for a sleeve book only those
+    whose file declares that they judge one (`books`)."""
+    offered = {
+        gate_id: item
+        for gate_id, item in plannable().items()
+        if forecast_refusal(item, hyp) is None
+    }
     if hyp.members is None:
         return offered
-    return {
-        gate_id: item
-        for gate_id, item in offered.items()
-        if item.stage in ("paper", "live") or bool(item.books)
-    }
+    return {gate_id: item for gate_id, item in offered.items() if bool(item.books)}
 
+
+JUDGES_A_CARD: Final = "it judges a card, not a certificate"
+"""Why a plan names no card gate, in the words the planner is retried with."""
 
 NOT_A_BOOK: Final = "its library file does not declare that it judges a sleeve book"
 """Why a gate a book's plan names is refused, in the words the planner is retried with."""
+
+NOT_A_FORECAST: Final = "its library file does not declare that it judges a forecast"
+ONLY_FORECASTS: Final = "its library file declares that it judges a forecast alone"
+"""Why a card or cert gate does not judge a hypothesis, in the words a retry is given."""
+
+
+def forecast_refusal(item: CriteriaItem, hyp: Hypothesis) -> str | None:
+    """Why a card or cert gate does not judge this hypothesis, as its `forecasts` declares —
+    a forecast is judged only by a gate claiming forecasts, and a hypothesis that trades by no
+    gate claiming them alone — or `None` where it does."""
+    if item.kind != "gate":
+        return None
+    if hyp.forecast is not None and item.forecasts is None:
+        return NOT_A_FORECAST
+    if hyp.forecast is None and item.forecasts == "only":
+        return ONLY_FORECASTS
+    return None
 
 
 def pending_required() -> frozenset[str]:
@@ -261,8 +338,13 @@ def required_deflation(hyp: Hypothesis, n_trials: int) -> str | None:
 
 
 def objectives() -> dict[str, Objective]:
-    """The implemented objectives, by id."""
+    """The implemented objectives a trading run is scored on, by id."""
     return dict(_objectives())
+
+
+def forecast_objectives() -> dict[str, ForecastObjective]:
+    """The implemented objectives a forecast is scored on, by id (`kanso.criteria.skill`)."""
+    return dict(_forecast_objectives())
 
 
 def gates() -> dict[str, Gate]:
@@ -379,8 +461,8 @@ states no width above zero, and left off what is said of a plan already pinned
 def as_pinned(problem: str) -> str:
     """A complaint of `check_params` or `plan_complaints` as said of a plan already pinned,
     without telling its reader a value is theirs: the values are the planner's, and the way
-    out is a replan. What the monitor's outcome and `cert plan`'s, `cert run`'s and
-    `validate_plan`'s refusal of a pinned plan say. A complaint ends with one of the three at
+    out is a replan. What `cert plan`'s, `cert run`'s and `validate_plan`'s refusal of a
+    pinned plan say. A complaint ends with one of the three at
     most."""
     for owned in (_YOURS, _YOURS_ONE, _YOURS_WIDTH):
         problem = problem.removesuffix(owned)
@@ -496,7 +578,7 @@ def plan_complaints(
     and with every parameter it declares set — because the result a certificate judges is
     then the best of a search, nothing else in a plan prices one, and a deflation gate with
     no threshold skips, which passes. The threshold's value stays the planner's. The gate
-    itself takes its expected maximum over every card that ran and traded and every setting
+    itself takes its expected maximum over every card that ran and acted and every setting
     the family declares, and its spread from the narrower set of `trial_metrics`;
     certification refuses a subject behind two such draws — one card behind a declared grid
     among them — with fewer than two of these (`kanso.certify.run.unpriced`), since that
@@ -511,6 +593,11 @@ def plan_complaints(
     scenario's parameters are numbers and cannot carry a table, and one that leaves the width
     out, or states it at zero, charges no spread, so it would re-price every fill of a run that
     paid its table's at none.
+
+    A `holdout_skill` judges at its `max_p` over the size of the forecast family the hypothesis
+    declares, and its p is never under `MIN_ATTAINABLE_P`, so one whose level falls under that
+    would fail every forecaster, as if none had skill, and spend a look at the hold-out doing it
+    (`_unpassable`).
 
     A gate this version has no implementation for is not part of the toolbox a plan may
     draw on. It is neither offered to the planner, nor accepted from one, nor required of
@@ -529,7 +616,7 @@ def plan_complaints(
             complaints.append(f"gates.{gate.id}: is not a gate in the toolbox")
             continue
         if gate.id not in offered:
-            why = NOT_A_BOOK if gate.id in runnable else NO_IMPLEMENTATION
+            why = _unoffered(item, hyp, runnable)
             complaints.append(f"gates.{gate.id}: {why}, so a plan cannot name it")
             continue
         if item.stage != gate.stage:
@@ -543,11 +630,8 @@ def plan_complaints(
         complaints.extend(
             f"gates.{gate.id}.{problem}" for problem in check_params(item, gate.params, hyp, folds)
         )
-    complaints.extend(
-        f"gates: no {stage} gate, and a plan reaches every stage"
-        for stage in PLAN_STAGES
-        if not any(gate.stage == stage for gate in included)
-    )
+    if not any(gate.stage in PLAN_STAGES for gate in included):
+        complaints.append("gates: no cert gate, and a plan holds at least one")
     complaints.extend(
         f"gates: {item.id} is a structural invariant and every plan includes it"
         for item in offered.values()
@@ -586,7 +670,7 @@ def plan_complaints(
         if item is None or item.kind != "gate":
             complaints.append(f"excluded.{left.id}: is not a gate in the toolbox")
         elif left.id not in offered:
-            why = NOT_A_BOOK if left.id in runnable else NO_IMPLEMENTATION
+            why = _unoffered(item, hyp, runnable)
             complaints.append(f"excluded.{left.id}: {why}, so a plan neither names nor excludes it")
         elif item.required:
             complaints.append(f"excluded.{left.id}: is required and cannot be left out")
@@ -604,34 +688,73 @@ def plan_complaints(
             for gate in included
             if gate.id == COST_SCENARIO and not _positive(gate.params.get("fixed_bps"))
         )
+    complaints.extend(_unpassable(included, hyp, folds))
     return complaints
 
 
-def stage_shortfall(stage: str, included: Sequence[Any], hyp: Hypothesis, folds: int) -> list[str]:
-    """How a plan's gates fall short of the ones the toolbox requires at one stage: each such
-    gate it lacks, and each it names without every parameter it declares or outside a range.
+def _unpassable(included: Sequence[Any], hyp: Hypothesis, folds: int) -> list[str]:
+    """A `holdout_skill` named at a `max_p` inside its range whose share of the forecast family
+    the hypothesis declares — the level the gate judges at, struck by the gate's own arithmetic
+    — falls under the smallest p its test reads, with the smallest `max_p` the family admits, or
+    the fact that the range holds none. The numbers are written as they round-trip, so the
+    smallest `max_p` named is one the gate can pass to the last bit."""
+    if hyp.forecast is None:
+        return []
+    family = hyp.forecast.family
+    size = 1 if family is None else family.size
+    low, high = (
+        resolve_bound(bound, hyp, folds) for bound in _catalogue()[HOLDOUT_SKILL].ranges["max_p"]
+    )
+    declared = (
+        "declares no forecast family"
+        if family is None
+        else f"declares the forecast family {family.id} of {size}"
+    )
+    smallest = size * MIN_ATTAINABLE_P
+    way = (
+        f"; a max_p of {smallest!r} or more can pass{_YOURS_ONE}"
+        if smallest <= high
+        else f", and no max_p in [{low:g}, {high:g}] can pass: a family of {size} asks more of "
+        "one hold-out than its test resolves"
+    )
+    complaints: list[str] = []
+    for gate in included:
+        max_p = gate.params.get("max_p")
+        if gate.id != HOLDOUT_SKILL or not _positive(max_p) or not low <= max_p <= high:
+            continue
+        level = max_p / size
+        if level < MIN_ATTAINABLE_P:
+            complaints.append(
+                f"gates.{HOLDOUT_SKILL}.max_p: is {max_p!r}, and {hyp.id} {declared}, so the "
+                f"gate judges at {level!r}, under {MIN_ATTAINABLE_P!r}, the smallest p its test "
+                f"reads, and would fail every forecaster{way}"
+            )
+    return complaints
 
-    The part of `plan_complaints` a stage holds a pinned plan to. The monitor reads a plan
-    nothing has checked against this toolbox since it was pinned, and judges a deployed
-    version by its own stage's gates alone, so a complaint about another stage — a search
-    correction the lineage has since outgrown — is not one that should stop it. What it says
-    is read by whoever reads the monitor's outcome, so it leaves out what `check_params` tells
-    the planner about whose values they are.
+
+def _unoffered(item: CriteriaItem, hyp: Hypothesis, runnable: Mapping[str, CriteriaItem]) -> str:
+    """Why a gate of the toolbox is not one this hypothesis's plan may name."""
+    if item.stage not in PLAN_STAGES:
+        return JUDGES_A_CARD
+    if item.id not in runnable:
+        return NO_IMPLEMENTATION
+    return forecast_refusal(item, hyp) or NOT_A_BOOK
+
+
+def pinned_complaints(
+    plan: CertificationPlan, hyp: Hypothesis, folds: int, n_trials: int
+) -> list[str]:
+    """`plan_complaints` of a plan already pinned, behind a search of `n_trials` draws.
+
+    A gate the toolbox has retired since the plan was pinned (`RETIRED`) — the paper and live
+    gates a plan pinned before plans held cert gates alone names or excludes among them — is
+    read as neither included nor excluded, so a plan is never refused, nor its operator made
+    to replan, for a gate it may no longer hold: the rest of it is held to the toolbox as any
+    plan is.
     """
-    named = {gate.id: gate for gate in included if gate.stage == stage}
-    shortfall: list[str] = []
-    for item in plannable().values():
-        if item.stage != stage or not item.required:
-            continue
-        gate = named.get(item.id)
-        if gate is None:
-            shortfall.append(f"lacks {item.id}")
-            continue
-        shortfall.extend(
-            f"names {item.id}, but {as_pinned(problem)}"
-            for problem in check_params(item, gate.params, hyp, folds)
-        )
-    return shortfall
+    named = [gate for gate in plan.gates if gate.id not in RETIRED]
+    left = [gate for gate in plan.excluded if gate.id not in RETIRED]
+    return plan_complaints(named, left, hyp, folds, n_trials)
 
 
 def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, folds: int) -> None:
@@ -641,9 +764,11 @@ def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, 
     had to agree would eventually not. The search it is checked against is the one the plan
     records it was made behind, `inputs.n_trials` and `inputs.prior_trials` together. Its
     reader did not choose the plan's values, so it is not told they are theirs (`as_pinned`).
+    A gate the toolbox has retired is read as neither included nor excluded
+    (`pinned_complaints`).
     """
     model = plan if isinstance(plan, CertificationPlan) else CertificationPlan.model_validate(plan)
     searched = model.inputs.n_trials + model.inputs.prior_trials
-    problems = plan_complaints(model.gates, model.excluded, hyp, folds, searched)
+    problems = pinned_complaints(model, hyp, folds, searched)
     if problems:
         raise ValidationError("; ".join(as_pinned(problem) for problem in problems))

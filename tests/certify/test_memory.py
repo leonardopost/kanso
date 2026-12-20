@@ -2,8 +2,8 @@
 
 A certification makes many engine runs in the process certifying — both windows, a host or a
 hold beside each, one per parameter `research_plateau` moves over the research window and one
-per parameter `param_plateau` moves over the certification window, and the composition a pass
-implies.
+per parameter `param_plateau` moves over the certification window. Composing a pass runs
+nothing.
 Measured on 2026-10-14 on a synthetic month of one name's quotes (kanso 0.15.1.dev5,
 nautilus_trader 1.231.0), before the windows streamed: the traced Python heap held 216 bytes
 for every point of the certification window from the first run to the last, and peaked at
@@ -288,9 +288,6 @@ def test_a_certification_s_peak_grows_with_neither_its_runs_nor_its_window(
     write_plan(ws, HYP_ID, gates=[*REQUIRED_GATES, PLATEAU])
     monkeypatch.setattr(backtest, "READ_POINTS", READ_POINTS)
     monkeypatch.setattr(backtest, "CHUNK_POINTS", CHUNK_POINTS)
-    # The replay streams its window in the same chunks and is held to them by its own
-    # suite; a node replay of these windows would cost this one more than it tells.
-    monkeypatch.setattr(run, "_parity", lambda *_: None)
     ran = runs_of(monkeypatch)
     gc.collect()
     tracemalloc.start()
@@ -302,15 +299,15 @@ def test_a_certification_s_peak_grows_with_neither_its_runs_nor_its_window(
     for name in ("research_plateau", "param_plateau"):
         (plateau,) = [gate for gate in made.gates if gate.id == name]
         assert plateau.skipped is None and plateau.evidence["n_backtests"] == 2 * FIELDS, name
-    assert made.verdict == "pass", "a pass composes, which is one more run of the window"
-    assert len(ran) == 3 + 4 * FIELDS
+    assert made.verdict == "pass", "a pass composes, which runs nothing"
+    assert len(ran) == 2 + 4 * FIELDS
     # The research window is run first, and moved for the research plateau before the
     # certification window is read; the certification window is then run, and moved.
     research, reran = ran[0], ran[1 : 1 + 2 * FIELDS]
-    subject, moved, composed = ran[1 + 2 * FIELDS], ran[2 + 2 * FIELDS : -1], ran[-1]
+    subject, moved = ran[1 + 2 * FIELDS], ran[2 + 2 * FIELDS :]
     assert research.window == RESEARCH and not research.overrides
     assert all(each.window == RESEARCH and each.overrides for each in reran)
-    assert subject.window == composed.window == CERTIFICATION and not subject.overrides
+    assert subject.window == CERTIFICATION and not subject.overrides
     assert len(moved) == 2 * FIELDS and all(each.overrides for each in moved)
     peaks = [each.peak for each in moved]
     assert research.peak - max(peaks) < held / 5, (

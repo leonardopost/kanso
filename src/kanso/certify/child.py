@@ -2,8 +2,8 @@
 
 A lane is a long-lived process, and a certification is the heaviest thing it is ever asked
 to do: both windows run in the process certifying, a perturbation gate runs the
-certification window again for every parameter it moves, and `parity_replay` replays the
-subject on a trading node. Run in the lane itself, none of that was given back. Measured on an
+certification window again for every parameter it moves. Run in the lane itself, none of that
+was given back. Measured on an
 operator's workspace on 2026-10-01 (kanso 0.13.1.dev3, macOS arm64, 16 GB, six lanes at
 `[env] mem_per_lane_gb` 2.5): once five lanes had certified, two idle ones held 2.9 GB and
 4.1 GB (peaks 6.3 GB and 9.1 GB) and one certifying held 7.5 GB, beside cards capped at
@@ -37,8 +37,8 @@ judges nothing and says why. It writes the certificate and every event itself, a
 the certificate, or that none was made, beside that precheck — or the refusal — to the lane,
 which raises a refusal as the same kind of error with the same remedy. The certificate it
 reports carries the certification window's net per trade, struck from the run its gates
-judged (`kanso.certify.run.net_per_trade`) — the number a book ranks its members by, which
-nothing ever recomputes by running the window again. A fault that is not a refusal comes
+judged (`kanso.certify.run.net_per_trade`), which nothing ever recomputes by running the
+window again. A fault that is not a refusal comes
 back as one naming what raised, so a lane records it and goes on rather than dying of it.
 No wall time is imposed: how many engine runs a certification makes follows from its plan —
 the gates, and the parameters a perturbation moves, `research_plateau`'s among them, which

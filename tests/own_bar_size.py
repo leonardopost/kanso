@@ -1,11 +1,11 @@
 """`Config` classes that give `bar_resolution` a default of their own, spelt the ways a file can.
 
 kanso sets `bar_resolution` from the hypothesis — on a card always, `None` where the file states
-none, and on a stage from the version's manifest, which carries it only where the file states
-one — so a class's own default would stand on a stage and not on its card, and the runner
-refuses one wherever it builds the class: in a card's child, where a version's manifest is
-written and where a node loads one. `strategy_integrity` reads the first spelling, a top-level
-class body; each of the other four makes the same class by a spelling its scan does not follow.
+none, and in a version's manifest only where the file states one — so a class's own default would
+stand in the version and not on its card, and the runner refuses one wherever it builds the class:
+in a card's child, and where a version's manifest is written and loaded. `strategy_integrity` reads
+the first spelling, a top-level class body; each of the other four makes the same class by a
+spelling its scan does not follow.
 Each block defines `Config` at module level, in place of a test source's own; so do the two whose
 annotation resolves nowhere at run time, one giving the field a default of its own.
 """
@@ -58,9 +58,9 @@ UNRESOLVED_DECLARING: Final = UNRESOLVED + b'    bar_resolution: str | None = "5
 
 REFUSED: Final = (
     "Config gives bar_resolution a default of '5m', where KansoConfig gives None; kanso sets the "
-    "field from the hypothesis — on a card always, None where the file states none, and on a "
-    "stage from the version's manifest, which carries it only where the file states one — so a "
-    "stage's sleeve would not be configured as its card's was"
+    "field from the hypothesis — on a card always, None where the file states none, and in a "
+    "version's manifest only where the file states one — so a version's sleeve would not be "
+    "configured as its card's was"
 )
 """What each spelling is refused with, after the name of the file it was read from."""
 

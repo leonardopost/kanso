@@ -2,8 +2,8 @@
 
 A run is a request and its extraction. The request names the hypothesis, the bytes of the
 sleeve, the window, the snapshot those bytes are judged on, the resolved venue model and
-the capital; the extraction is the single measured object every objective, every gate and
-every expectation is computed from. Between the two sits an engine built in process: the
+the capital; the extraction is the single measured object every objective and every gate is
+computed from. Between the two sits an engine built in process: the
 venues of the universe, the resolved instruments, the window's data, the sleeve and any
 attached modifiers.
 
@@ -25,10 +25,10 @@ every other charge zero: a market buy filled at 10.01 and a market sell at 9.99,
 10 bp on top, so a flat round trip whose cost was one spread was booked at two. The rule was
 read per name until 0.20, which charged a name fed bars beside its quotes the half-spread on
 the fills its quotes made, and a taker that landed on a print at the near side none. One
-application means one number: a card, a certification gate, a composition expectation and a
-realised paper objective all read the same arithmetic, and a cost model can be re-applied to
-recorded fills without re-running anything, because each fill records whether it was a
-maker's, whether it was struck at the touch, the instrument's increment and the order's
+application means one number: a card and a certification gate read the same arithmetic, and a cost
+model can be re-applied to recorded fills without re-running anything, because each fill records
+whether it was a maker's, whether it was struck at the touch, the instrument's increment and the
+order's
 limit. A perpetual's funding is booked
 here too, once, at each settlement, on what was held then (`_equity`) — never by the venue —
 and the runner configures the sleeve to book the same amount into the balance it sizes from
@@ -100,8 +100,7 @@ on the book until the market reached it, `TAKER` for an order marketable when it
 with `use_random_ids` left off the exchange generates deterministic trade ids; the risk
 engine denies the hundred-and-first order submitted inside one second of its clock unless
 `RiskEngineConfig.max_order_submit_rate` says otherwise, and modifies the same way, and a
-denied order is closed — so the research path runs at the same rate as the node paths, one
-no replay reaches, or the two would size the next entry from different rooms.
+denied order is closed — so the runner sets a rate no backtest reaches (`SUBMIT_RATE`).
 
 A level-two venue refuses to run a name it holds market data and no book data for, and it
 learns which names those are from `add_data`: a validated call counts the name of its first
@@ -139,7 +138,7 @@ from math import fsum
 from operator import attrgetter
 from pathlib import Path
 from types import ModuleType
-from typing import IO, Any, Final
+from typing import IO, Any, Final, Protocol
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -190,6 +189,8 @@ from kanso.schemas import (
     parse_duration,
 )
 from kanso.schemas.venue import first_new_york_day
+from kanso.supervise import ORPHANED, PARENT_POLL_S, end_with
+from kanso.supervise import module_of as _module
 
 __all__ = [
     "ALLOWED_ENV",
@@ -202,6 +203,8 @@ __all__ = [
     "EXCEPTION",
     "INTERRUPTED",
     "MEMORY",
+    "ORPHANED",
+    "PARENT_POLL_S",
     "RunRequest",
     "RunResult",
     "authored",
@@ -215,8 +218,6 @@ __all__ = [
     "execute",
     "handed_down",
     "main",
-    "plain",
-    "read_plain",
     "run",
     "run_subprocess",
     "run_subprocesses",
@@ -231,10 +232,9 @@ __all__ = [
 ]
 
 SUBMIT_RATE: Final = "1000000/00:00:01"
-"""An order rate no replay or backtest reaches, so no throttle binds on either path. The
-engine's risk engine throttles on its own clock, a test clock on one path and the wall on the
-other; the rate an account takes is held by the sleeve itself, on the data clock, where both
-paths read the same instants (`costs.orders_per_minute`, `kanso.nautilus.rate`)."""
+"""An order rate no backtest reaches, so no throttle of the engine's binds. The engine's risk
+engine throttles on its own clock; the rate an account takes is held by the sleeve itself, on
+the data clock (`costs.orders_per_minute`, `kanso.nautilus.rate`)."""
 
 DEFAULT_PERIOD: Final = "1d"
 """The return period a request that names none is measured over."""
@@ -339,9 +339,6 @@ FEED_BYTES: Final = 64 * 1024
 END: Final = {"end": True}
 """The record a card's stream ends with; a stream that stops before it is not a window."""
 
-PARENT_POLL_S: Final = 0.5
-"""How often a card asks whether the process that started it is still its parent."""
-
 COLLECTOR: Final = (20_000, 20, 20)
 """The cyclic collector's thresholds in a card child, from the default (700, 10, 10).
 
@@ -352,11 +349,6 @@ cards of three sessions of eight names' quotes and prints run side by side, the 
 took 5.8 % of the child's samples, and these thresholds took 6 % and 8 % off its CPU time
 with the same result and no more memory. The thresholds change when garbage is found, never
 what the card computes."""
-
-ORPHANED: Final = 3
-"""The status a card exits with when it ended itself because the lane that started it was
-gone; nothing reads it, since whatever would have read it is what went."""
-
 
 _DRAIN = threading.Event()
 """Set when the process supervising a card has been told to drain: every child it is
@@ -479,40 +471,14 @@ class RunRequest:
     strategy is fed before it may trade, resolved by the parent (`warmup_prefix`) and put
     here explicitly, so a card child re-checks the span it was handed rather than one it
     computes. `bounds` stays the measured window; `delivered` is what the engine is fed.
-    The upper bound is the same in both. A prefix ends before the window opens, or on the
-    day it opens: a stage restart's window opens on the day its clock stands in, and the
-    sessions at or before the clock end on that day once it is one (`warmup_prefix`).
+    The upper bound is the same in both. A prefix ends before the window opens.
 
-    `cushion` and `settled_ns` are where a book policy stood before this window opened:
-    what a monthly reset had moved out of the book, and the last period end it settled.
-    Zero and `None` for a card, a certificate and a first deploy; on a stage restart what
-    the last window of the same version closed at, so a restore in the new window draws on
-    what earlier windows set aside and a month that turned across the restart resets at
-    the first end after it. `resumes_ns` is the instant a stage restart trades from — the
-    one after its clock — and `None` wherever trading begins at the window's open. The
-    first carry runs from the later of that instant and the settled end, never across the
-    gap between them: every stage window ends flat, so nothing was held while the version
-    was not running, however long ago it last settled. The book itself opens at `capital`
-    either way.
-
-    `target_seed` is where a `period_target` stood when the newest window of the same strategy
-    on the same stage that had a week open closed, whichever of its versions ran it: that
-    window's record narrowed to the week open at its last point and the week's stop when it had
-    one, stated at this window's capital (`kanso.portfolio.records.target_seed`). A newer window
-    that had no week open — an idle stage's, or a version's with no target — is passed over, so
-    the seed is the week that window left. `None` for a card, a certificate, a replay and a
-    strategy with no window on the stage that had a week open. The harness resumes it only
-    when this window resumes trading inside that week (`resumed`).
-
-    `version_source` is the file a composed version's implementation holds the sleeve's bytes
-    in (`kanso.strategy.impl`), set by a replay of a version and by the measurement of a
-    version's expectation (`kanso.strategy.composition`), so that a `Config` giving
-    `bar_resolution` a default of its own is refused there naming that file, with the remedy of
-    a version, whose certified bytes no edit of `strategy.py` changes; None elsewhere. A card,
-    a certification and a replay of an attached construct set it too, to the file its host's
-    version holds the sleeve in, since the sleeve they run is the host's certified bytes, and
-    `version_hyp` to the host's hypothesis, whose file holds the class, so that the remedy
-    names it rather than the construct's own; None names `hyp`.
+    `version_source` is set by a card and a certification of an attached construct to the copy of
+    its host's sleeve the host's certificate keeps, since the sleeve they run is the host's
+    certified bytes, so that a `Config` giving `bar_resolution` a default of its own is refused
+    there naming that file, with the remedy of a version, whose certified bytes no edit of
+    `strategy.py` changes; None elsewhere. `version_hyp` is the host's hypothesis, whose file holds
+    the class, so that the remedy names it rather than the construct's own; None names `hyp`.
     """
 
     hyp: Hypothesis
@@ -529,17 +495,13 @@ class RunRequest:
     grains: tuple[str, ...] = ()
     sleeve_budget: float = 0.0
     prefix: tuple[date, date] | None = None
-    cushion: float = 0.0
-    settled_ns: int | None = None
-    resumes_ns: int | None = None
-    target_seed: PeriodStops | None = None
     version_source: str | None = None
     version_hyp: str | None = None
 
     def __post_init__(self) -> None:
         if self.prefix is not None:
             first, last = self.prefix
-            if first > last or last > self.window[0]:
+            if first > last or last >= self.window[0]:
                 raise ValidationError(
                     f"prefix: {first}..{last} is not a span of sessions before the window "
                     f"opening {self.window[0]}"
@@ -572,39 +534,6 @@ class RunRequest:
     def bounds(self) -> tuple[int, int]:
         """The window as a half-open instant span `[opens, closes)` in nanoseconds."""
         return midnight_ns(self.window[0]), midnight_ns(self.window[1]) + NS_PER_DAY
-
-    @property
-    def resumed(self) -> PeriodStops | None:
-        """The week of `target_seed` this window resumes trading in: the seed when the instant a
-        stage restart trades from (`resumes_ns`, the one after the stage's clock) falls in the
-        week it leaves open, and `None` when the restart is past that week or there is no seed.
-
-        The week is the one the seed's window struck, from its own opening to its own close
-        (`kanso.nautilus.clock.week_closing`), and never re-read from the rule as it stands: a
-        re-pin of the hypothesis between windows that moves `period_target.opens` leaves a week
-        struck under the old reading to close where that reading closes it, as one that moves
-        `target_bp` or `of` leaves it its threshold, so a stopped week stays stopped until it
-        closes whatever the rule now names a week. The harness opens that week before the
-        author's `on_start` (`kanso.nautilus.strategy.KansoStrategy._target_resume`), so the
-        week is in force from the run's first instant and not from its first point: an order the
-        sleeve sends before that point is held to it, and a stopped week stays stopped until the
-        next opens, though the window's first point falls after the week has closed. One that
-        had made part of its target is held to what is left of it.
-        """
-        seed, target = self.target_seed, self.hyp.period_target
-        if seed is None or seed.last is None or target is None or self.resumes_ns is None:
-            return None
-        from kanso.nautilus.clock import week_closing
-
-        opens = seed.last.opening_ns
-        return seed if opens <= self.resumes_ns < week_closing(opens) else None
-
-    @property
-    def carried_from_ns(self) -> int:
-        """The earliest instant a book policy's carry is charged from: the window's open,
-        or the instant a stage restart trades from when it is later."""
-        opens = self.bounds[0]
-        return opens if self.resumes_ns is None else max(opens, self.resumes_ns)
 
     @property
     def period_ns(self) -> int:
@@ -677,9 +606,8 @@ class RunResult:
 def stage_of(hyp: Hypothesis, window: tuple[date, date]) -> str:
     """Which of the hypothesis's windows this is, or a refusal.
 
-    Only two windows are ever backtested. The forward window is what the deployed book
-    lives in and is never replayed as a card, and a window the hypothesis does not
-    declare is not a window of this hypothesis at all.
+    Only two windows are ever backtested. The forward window is never backtested as a card,
+    and a window the hypothesis does not declare is not a window of this hypothesis at all.
     """
     windows = hyp.windows
     if window == (windows.research.start, windows.research.end):
@@ -738,10 +666,7 @@ def _bar_grains(request: RunRequest) -> tuple[str, ...]:
 def _bar_sizes(request: RunRequest) -> tuple[str, ...]:
     """The bar sizes this request reads `bar` at, the sleeve's first: each grain that is one,
     and in place of a grain that is not — a sleeve clocked on quotes, prints or a book — the
-    `bar_resolution` its hypothesis states. A stage node and a replay are handed the grains a
-    version's manifest records, the sleeve's resolution among them, and read through here
-    with the hypothesis they deploy, so every path reads bars at the sizes a card read them
-    at."""
+    `bar_resolution` its hypothesis states."""
     stated = request.hyp.bar_resolution
     return tuple(
         dict.fromkeys(
@@ -788,8 +713,6 @@ def warmup_prefix(
     window: tuple[date, date],
     catalog_path: Path,
     grains: Sequence[str] = (),
-    *,
-    until_ns: int | None = None,
 ) -> tuple[date, date] | None:
     """The sessions this hypothesis warms on before `window`, resolved from the catalog.
 
@@ -809,16 +732,6 @@ def warmup_prefix(
     has no catalog, and re-checks the span it was handed — that every point it is fed lies
     from the prefix's first midnight to the window's close — rather than one it computes, so
     nothing it checks counts a session. The window's own bounds are not touched.
-
-    `until_ns` is a stage restart's clock: the sessions are then the last N at or before
-    that instant rather than before the window's open, because a restarted node resumes
-    at the instant after its clock, inside a window that opens on the clock's day, and
-    what it warms on is what it replayed before. They are counted the same way, so the
-    clock's own session is one of them once a point of it is at or before the clock: a
-    clock on the bar a US equity's evening ends on, stamped past 00:00 UTC on the next
-    date, ends the prefix on that evening's day on every night of the week — the next date's
-    own session has not begun — and one on a Friday's daily bar, stamped on Saturday, ends
-    it on that Saturday.
     """
     if hyp.warmup is None:
         return None
@@ -826,8 +739,7 @@ def warmup_prefix(
     catalog = _catalog(catalog_path)
     held = _held(catalog, hyp)
     grain = (tuple(grains) or (hyp.resolution,))[0]
-    end = midnight_ns(window[0]) - 1 if until_ns is None else until_ns
-    edge = f"before {window[0]}" if until_ns is None else f"at or before {day_of(end)} ({end})"
+    end = midnight_ns(window[0]) - 1
     days: list[date] = []
     lookback = wanted
     start = end
@@ -838,7 +750,7 @@ def warmup_prefix(
         if len(days) >= wanted:
             return days[-wanted], days[-1]
     raise PreconditionError(
-        f"warmup: {hyp.id} asks for {wanted} session(s) {edge} and the catalog holds "
+        f"warmup: {hyp.id} asks for {wanted} session(s) before {window[0]} and the catalog holds "
         f"{len(days)} in the {lookback} calendar days before it",
         remedy=f"load {', '.join(hyp.universe)} at {grain} back to at least {day_of(start)} "
         "with `kanso data load`, then `kanso data snapshot`; or lower warmup.sessions",
@@ -981,15 +893,14 @@ def _primary_days(
     covers, as `kanso.nautilus.clock.session_of` reads it, on the clock of the zone the
     calendar `kanso.data.closures` holds for the name's definition is kept in; a day that
     calendar marks closed holds no session, whatever is dated to it (`_sessions_of`). A US
-    equity's session runs 04:00 to 20:00 New York, inside its own UTC date but for that end,
-    and a bar is stamped at its close, so the bar of 20:00 EDT and the bars of 19:00 to
-    20:00 EST are stamped on the next UTC date. They are their own evening's, and add no
-    session to the date they are stamped in: not to a Saturday or a holiday, and not to a
-    weekday whose own session holds nothing at or before `end`, as when a stage restart's
-    clock stands on such a bar. A market with no calendar on file is dated on the UTC clock
-    the same way, so every UTC day it printed on is a session, weekends included, and a bar
-    stamped at 00:00 UTC is the day's before. Outside the span a calendar is on file for (US
-    equities: 2003-09-10 to 2027-09-06) its closures answer open, as they do for coverage,
+    equity's session runs 04:00 to 20:00 New York, inside its own UTC date but for that end, and
+    a bar is stamped at its close, so the bar of 20:00 EDT and the bars of 19:00 to 20:00 EST
+    are stamped on the next UTC date. They are their own evening's, and add no session to the
+    date they are stamped in: not to a Saturday or a holiday, and not to a weekday whose own
+    session holds nothing at or before `end`. A market with no calendar on file is dated on the
+    UTC clock the same way, so every UTC day it printed on is a session, weekends included, and
+    a bar stamped at 00:00 UTC is the day's before. Outside the span a calendar is on file for
+    (US equities: 2003-09-10 to 2027-09-06) its closures answer open, as they do for coverage,
     and its zone still dates every point.
 
     A bar of a day or longer is the only point of what it covers and is stamped at its
@@ -1229,49 +1140,6 @@ def termed(
             print_.ts_init,  # type: ignore[attr-defined]
         )
     return tuple(out)
-
-
-def read_plain(requests: Sequence[RunRequest], catalog_path: Path) -> frozenset[str]:
-    """The names whose prints a venue `requests` share is fed plain: each that one of them asks
-    for `trade` and reads without terms (`_with_terms`, over its own span). A shared venue is
-    fed one series of a name's prints, so it reads their terms only where every request that
-    reads the name's prints reads them with terms; where one does not, each reads every print
-    of the name as lit (`plain`)."""
-    bare: set[str] = set()
-    for request in requests:
-        read = _with_terms(request, catalog_path)
-        bare.update(
-            name
-            for name in request.hyp.universe
-            if "trade" in request.hyp.required_of(name) and name not in read
-        )
-    return frozenset(bare)
-
-
-def plain(
-    groups: Sequence[Sequence[object]], names: frozenset[str]
-) -> tuple[tuple[object, ...], ...]:
-    """`groups` with each `Unlit` print of `names` handed on as the plain print it was."""
-
-    def lit(point: Any) -> object:
-        if type(point) is not Unlit:
-            return point
-        return TradeTick(
-            point.instrument_id,
-            point.price,
-            point.size,
-            point.aggressor_side,
-            point.trade_id,
-            point.ts_event,
-            point.ts_init,
-        )
-
-    return tuple(
-        tuple(map(lit, group))
-        if group and isinstance(group[0], TradeTick) and str(group[0].instrument_id) in names
-        else tuple(group)
-        for group in groups
-    )
 
 
 def _columns(
@@ -1571,21 +1439,6 @@ def authored(fault: BaseException) -> bool:
     return False
 
 
-def _module(source: bytes, kind: str) -> ModuleType:
-    """The bytes of a strategy file as a module, named after the digest of those bytes, and
-    compiled under `<kind>` (`AUTHOR_FILES`).
-
-    Naming by digest means the same file loaded twice is one entry rather than one per
-    run, and two different files never collide however they are spelled.
-    """
-    name = f"kanso_{kind}_{hashlib.sha256(source).hexdigest()[:12]}"
-    module = ModuleType(name)
-    module.__file__ = f"<{kind}>"
-    sys.modules[name] = module
-    exec(compile(source, module.__file__, "exec"), module.__dict__)
-    return module
-
-
 def _entry(module: ModuleType, entrypoint: str, base: Any, what: str) -> Any:
     """The one class a strategy file must define, checked before anything is built."""
     found = getattr(module, entrypoint, None)
@@ -1602,9 +1455,8 @@ def _sleeve(request: RunRequest) -> tuple[Any, Any]:
 
     `bar_resolution` is passed whatever the file states, `None` where it states none, and a
     configuration class that gives the field a default of its own is refused before anything
-    is built (`kanso.nautilus.strategy.refuse_own_bar_resolution`): a stage builds the sleeve
-    from a version's manifest, which carries the field only where the file states one, so
-    that default would stand there and not here. The refusal names the request's
+    is built (`kanso.nautilus.strategy.refuse_own_bar_resolution`): the file is the one
+    statement of the size. The refusal names the request's
     `version_source`, with a version's remedy for `version_hyp` — a construct's host — or the
     request's hypothesis, where it carries one, and `strategy.py`, with a card's, where it does
     not.
@@ -1642,9 +1494,9 @@ def _sleeve(request: RunRequest) -> tuple[Any, Any]:
             else (scope.series, scope.flag, tuple(scope.always)),
             capital=request.capital,
             sizing_budget=request.sleeve_budget,
-            max_position_pct=hyp.risk_limits.max_position_pct,
-            max_drawdown_pct=hyp.risk_limits.max_drawdown_pct,
-            max_leverage=hyp.risk_limits.max_leverage,
+            max_position_pct=hyp.limits().max_position_pct,
+            max_drawdown_pct=hyp.limits().max_drawdown_pct,
+            max_leverage=hyp.limits().max_leverage,
             venue_model=undated(request.venue_model),
             # The venue a run fills against is simulated and settles no funding, so the
             # sleeve's balance books it as this extraction does.
@@ -1708,7 +1560,7 @@ def _modifier(
 
 def engine_for() -> Any:
     """The backtest engine every run is built in: no logging, no analysis, an order rate no
-    replay or backtest reaches (`SUBMIT_RATE`), and a portfolio analyzer that records no
+    backtest reaches (`SUBMIT_RATE`), and a portfolio analyzer that records no
     closed position.
 
     The engine's portfolio hands every position it closes to its analyzer's `record_trade`,
@@ -1775,8 +1627,7 @@ def add_venue(engine: Any, venue: Any, struck: Struck | None = None) -> None:
         trade_execution=venue.trade_execution,
         queue_position=venue.queue_position,
         # Whether a resting limit the market only touched fills: the venue model's
-        # `limit_fill`, built from the configuration the node's venue is built from — kanso's
-        # own fill model under the print rules (`kanso.nautilus.tape`).
+        # `limit_fill` — kanso's own fill model under the print rules (`kanso.nautilus.tape`).
         fill_model=get_fill_model(venue),
         # How long the venue takes to see an order: the venue model's `latency_ms`, none when
         # it states none.
@@ -1809,8 +1660,6 @@ def execute_chunked(
     request: RunRequest,
     instruments: Sequence[object],
     chunks: Iterable[Sequence[Sequence[object]]],
-    *,
-    sink: Callable[[Sequence[object]], None] | None = None,
 ) -> RunResult:
     """Run the strategy over the window one chunk at a time, and extract the run once.
 
@@ -1833,9 +1682,7 @@ def execute_chunked(
     that started on a chunk with none subscribes the markers when a chunk that has them
     comes (`KansoStrategy._bind_markers`).
 
-    The chunks are checked and ordered as `checked_chunks` does it for both code paths, and
-    `sink`, when given, is handed each chunk's ordered stream before it runs — what a replay
-    records as released, a chunk at a time, rather than the window held whole beside it.
+    The chunks are checked and ordered by `checked_chunks`.
 
     Engine facts this relies on (nautilus_trader 1.231.0): `run(streaming=True)` pauses
     after the data it holds is exhausted without finalising; `clear_data` drops the stream
@@ -1875,8 +1722,6 @@ def execute_chunked(
             strategy._hold_until_cross_section = marked or any(is_marker(p) for p in points)
             if ran and strategy._hold_until_cross_section:
                 strategy._bind_markers()
-            if sink is not None:
-                sink(points)
             _load_stream(engine, points, book=book)
             del points
             engine.run(start=opens, end=closes - 1, streaming=True)
@@ -1916,17 +1761,13 @@ def checked_chunks(
 ) -> Iterator[tuple[object, ...]]:
     """Each chunk of a window as the engine delivers it, refused as the whole window would be.
 
-    The one discipline both code paths run a window's chunks under — `execute_chunked` on
-    the research path, `session.run_node_chunked` on the live one — so a chunk one path
-    refuses, orders or marks is refused, ordered and marked the same on the other. Each
-    chunk's groups are checked for a split no definition schedules, ordered and marked by
-    the hypothesis's rule (`kanso.nautilus.cross_section.coincident`), and folded into
-    `marks`, which refuses a point outside the window; under a hypothesis that holds the
-    book, every UTC day before the chunk's first instant is held to a change of each name's
-    book (`_refuse_unbooked`). A chunk that holds nothing is not handed on. Once the last
-    chunk has been taken, a window that held nothing is refused (`Marks.check`) and so is a
-    last day without its book. A consumer that stops early — a node that halted — is not
-    asked about the days it never reached.
+    The discipline `execute_chunked` runs a window's chunks under. Each chunk's groups are
+    checked for a split no definition schedules, ordered and marked by the hypothesis's rule
+    (`kanso.nautilus.cross_section.coincident`), and folded into `marks`, which refuses a point
+    outside the window; under a hypothesis that holds the book, every UTC day before the chunk's
+    first instant is held to a change of each name's book (`_refuse_unbooked`). A chunk that
+    holds nothing is not handed on. Once the last chunk has been taken, a window that held
+    nothing is refused (`Marks.check`) and so is a last day without its book.
     """
     from kanso.nautilus.cross_section import coincident
 
@@ -2014,12 +1855,11 @@ def _refuse_unbooked(
 def targeted(strategy: object, request: RunRequest, struck: Struck | None = None) -> None:
     """Hand a sleeve the period target its hypothesis declares, when it declares one, with the
     venue's record of the instant each fill's price was struck at (`struck`,
-    `kanso.nautilus.struck`), which the run's venue keeps wherever a target is declared, and
-    the week a stage restart resumes in (`RunRequest.resumed`), where it resumes in one.
+    `kanso.nautilus.struck`), which the run's venue keeps wherever a target is declared.
 
-    Every path that runs a sleeve calls this beside `booked`, with the request its run is
-    extracted from, so a card, a certificate, a replay and a stage hold one sleeve to one
-    rule, applied by the harness (`kanso.nautilus.strategy.KansoStrategy.period_stopped`), and
+    Every run of a sleeve calls this beside `booked`, with the request its run is extracted
+    from, so a card and a certificate hold one sleeve to one rule,
+    applied by the harness (`kanso.nautilus.strategy.KansoStrategy.period_stopped`), and
     record each fill of a stopped week at the instant the venue struck its price at, which no
     stream a sleeve is handed can say: in nautilus_trader 1.231.0 the venue fills a resting
     order while it applies a point, before the strategy is handed that point.
@@ -2027,7 +1867,7 @@ def targeted(strategy: object, request: RunRequest, struck: Struck | None = None
     from kanso.nautilus.cross_section import target
 
     if request.hyp.period_target is not None:
-        target(strategy, request.hyp.period_target, struck, request.resumed)
+        target(strategy, request.hyp.period_target, struck)
 
 
 def booked(strategy: object, request: RunRequest, struck: Struck | None = None) -> None:
@@ -2059,9 +1899,6 @@ def booked(strategy: object, request: RunRequest, struck: Struck | None = None) 
         policy,
         request.bounds[0],
         request.period_ns,
-        cushion=request.cushion,
-        settled_ns=request.settled_ns,
-        carried_from_ns=request.carried_from_ns,
     )
 
 
@@ -2166,8 +2003,7 @@ class Marks:
     which is the venue's to say and is read off it (`pricing`, `kanso.nautilus.struck`): the
     venue keeps each name's last point as it applies it and each fill's when it is made, and
     `priced` reads that, so nothing here depends on the order a chunk's points or its groups
-    arrive in. A run that builds its marks after its venue has run — a stage's, from each
-    version's own view — hands them the record its venue kept.
+    arrive in.
 
     **A period is read in the shares held at its end.** The catalog's prices are as they were
     published, each in the share count of the instant it was printed at, and a split the
@@ -2184,13 +2020,9 @@ class Marks:
     clock (`applied`) is, for each split, the earliest `ts_init` of a point of the name's
     venue printed at or after its instant, and a split is in force at an end when that is at
     or before the end — the instant the runner booked the count it holds there, which is the
-    same instant by construction. The clock is the feed's, not a view's: a card and a replay
-    fold the whole feed their venue was handed, and a stage version and a book member, whose
-    marks fold their own points only, are handed the feed the shared venue was handed
-    (`clocked`), where a stage-mate's print may be the one that applied the split, and which
-    replaces whatever the view's own points read — a halted stage's view holds points the
-    venue was never handed. A
-    one-for-five held through its ex-date, with its week's low printed the day before at
+    same instant by construction. The clock is the feed's: a run folds the whole feed its venue
+    was handed. A one-for-five held through its ex-date, with its week's low printed the day
+    before at
     10.19 and the shares held at the week's end bought at 53.51, was valued at 10.19 a share;
     read in the new shares the low is 50.95. Without a split, nothing is restated and a
     period is what it folded. Engine facts this relies on (nautilus_trader 1.231.0): the
@@ -2259,8 +2091,7 @@ class Marks:
         on the bus and its venue keeps no point (`Struck.points`), since the order is all such
         a run reads of it."""
         self.pricing: Struck | None = self.record if self.dated else None
-        """The same record under a dated spread, which the table is read at: the run's own,
-        or one a stage hands over."""
+        """The same record under a dated spread, which the table is read at."""
 
     def take(self, points: Iterable[object]) -> None:
         """Fold a chunk of points, its funding settlements first (see the class).
@@ -2468,44 +2299,6 @@ class Marks:
         while index and applied[index - 1] > ts:
             index -= 1
             applied[index] = ts
-
-    def clocked(self, points: Iterable[object]) -> None:
-        """Read the venue's clock off `points`, the feed the venue was handed, where these
-        marks fold one view of it — a stage version's own points, or a book member's — and
-        once that view is folded.
-
-        The shared venue applies a split at whichever point of its own venue first carries
-        the market past it, a stage-mate's or another member's among them, and books it into
-        the position the view holds; a view's own points need not hold that point, and read
-        alone they left the view's prices in the old count beside the new count it held —
-        measured on a book, a member holding 100 restated shares at the pre-split 10 struck
-        90,994.98 where the book and the member run alone struck 99,994.98. Each point the
-        venue applies moves the clock as `fold` moves it, and nothing else is folded: the
-        view's own periods, marks and ranges are its own.
-
-        The clock is the feed's alone: what folding the view moved it to is set aside first.
-        A view can hold points the venue was never handed — a stage version is marked over
-        its whole view after a halt, and the node releases nothing past it — and such a point
-        applied nothing; kept, a stage-mate's bar past a split, unreleased, put the split in
-        force at every later end while the venue held the old count, and the old shares were
-        marked at the restated price. A book's feed holds every member's points, so there the
-        clock is the one the view and the feed read together. It is set aside in place, so the
-        clock `reach` holds for each name is still the one read."""
-        if not self.applied:
-            return
-        for _, applied in self.applied.values():
-            applied[:] = [_NEVER] * len(applied)
-        for point in points:
-            kind = type(point)
-            if kind is QuoteTick or kind is TradeTick or kind is Unlit:
-                key = point.instrument_id.value  # type: ignore[attr-defined]
-            elif kind is Bar:
-                key = point.bar_type.instrument_id.value  # type: ignore[attr-defined]
-            elif isinstance(point, _APPLIED):
-                key = _instrument_of(point) or ""
-            else:
-                continue
-            self.reach(key, int(point.ts_init), int(point.ts_event))  # type: ignore[attr-defined]
 
     def settle(self, ts: int, key: str, rate: float) -> None:
         """Record one funding settlement: `rate` on what `key` holds at `ts`."""
@@ -2739,10 +2532,8 @@ def checked(
     through the corporate action and report it as return, so it is refused with the entry
     the operator has to write.
 
-    Every path that extracts a run makes these refusals — `execute` and
-    `session.run_node_chunked` chunk by chunk (`checked_chunks`), `node._realised` here over
-    its whole window — because a refusal one path makes and another does not is a
-    divergence waiting to happen. `run_subprocess`
+    A run makes these refusals over its whole window here, or chunk by chunk
+    (`checked_chunks`). `run_subprocess`
     makes the split half of it once more in the parent, before the child exists, so a card
     refuses with a message an operator can read instead of crashing with one only the run
     records. The split check runs over the whole delivered span: a split inside the warmup
@@ -3348,19 +3139,18 @@ def _equity(
     (`kanso.nautilus.costs.funding_payment`): the realised rate on the signed quantity held
     then, marked at the instrument's last print at or before the instant — of several at
     that instant, the greatest, as a period's mark is chosen — and times its multiplier,
-    taken out of cash. What is held at the instant is every fill stamped before it, and no
-    fill stamped at it — deliberately not the `<=` rule that books a period's fills up to
-    and including its end. The realised rate is public at the settlement: the sleeve is
-    handed it there, and the engine stamps the fill of an order sent in answer at that same
-    instant, so under `<=` a position opened because the rate was known would collect it
-    and one closed because of it would escape it. Which point of an instant an order
-    answered is recorded nowhere either path can read — a stage node stamps an order by its
-    live clock, not by the data — so no fill of the instant is held, a resting order placed
-    earlier that fills there included: what a settlement sees was decided before its rate
-    was public. A split adjustment at the instant is booked after the settlement for the
-    same reason. The payment is inside the return and the equity of the period holding the
-    instant, and each one is recorded (`CardRun.funding`) with what was held; a settlement
-    at which nothing was held pays and records nothing. A settlement in the warmup prefix is
+    taken out of cash. What is held at the instant is every fill stamped before it, and no fill
+    stamped at it — deliberately not the `<=` rule that books a period's fills up to and
+    including its end. The realised rate is public at the settlement: the sleeve is handed it
+    there, and the engine stamps the fill of an order sent in answer at that same instant, so
+    under `<=` a position opened because the rate was known would collect it and one closed
+    because of it would escape it. Which point of an instant an order answered is recorded
+    nowhere the run can read, so no fill of the instant is held, a resting order placed earlier
+    that fills there included: what a settlement sees was decided before its rate was public. A
+    split adjustment at the instant is booked after the settlement for the same reason. The
+    payment is inside the return and the equity of the period holding the instant, and each one
+    is recorded (`CardRun.funding`) with what was held; a settlement at which nothing was held
+    pays and records nothing. A settlement in the warmup prefix is
     not booked, since nothing is held before the open.
 
     A stream may begin before the window with the warmup prefix. No period ends inside it
@@ -3373,8 +3163,7 @@ def _equity(
     **The book policy is applied here, once, at each end** (`kanso.nautilus.costs`), in
     this order. The carry first: the yearly rate on what the marked book holds above its
     equity, over the span since the previous end — or since the window's open for the
-    first, or since the instant a stage restart resumed when that is later — taken out of
-    cash, so it is in the period's return. Then the maintenance
+    first — taken out of cash, so it is in the period's return. Then the maintenance
     ratio, on the cash the carry left and the end's holdings valued at the period's
     adverse extreme — a long at the lowest low, a short at the highest high, printed at or
     after the open since the previous end, whether or not the position was held at that
@@ -3402,16 +3191,15 @@ def _equity(
     marked_at: dict[str, float] = {key: price for key, (_, price) in marks.prefix.marks.items()}
     held: dict[str, float] = {}
     cash = request.capital
-    cushion = request.cushion
+    cushion = 0.0
     equity: list[float] = []
     returns: list[float] = []
     cushions: list[float] = []
     carries: list[float] = []
     worsts: list[float | None] = []
     open_at: list[Held] = []
-    previous_end = request.settled_ns
+    previous_end: int | None = None
     previous_equity = request.capital
-    carried_from = request.carried_from_ns
     fill = 0
     split = 0
     settled = 0
@@ -3455,7 +3243,7 @@ def _equity(
                 fsum(abs(worth) for worth in marked),
                 value,
                 policy.financing_rate_bps,
-                end - (carried_from if previous_end is None else max(previous_end, carried_from)),
+                end - (opens if previous_end is None else previous_end),
             )
             cash -= charged
             value -= charged
@@ -3619,7 +3407,18 @@ def run_subprocesses(
     return [replace(result, firsts_ns=noted) for result in results]
 
 
-def _research_only(request: RunRequest) -> None:
+class Windowed(Protocol):
+    """What the embargo reads of a request: the hypothesis and the window asked for — of a
+    card's `RunRequest`, and of a forecaster's (`kanso.forecast.runner.ForecastRequest`)."""
+
+    @property
+    def hyp(self) -> Hypothesis: ...
+
+    @property
+    def window(self) -> tuple[date, date]: ...
+
+
+def _research_only(request: Windowed) -> None:
     """Refuse a card over any window but the research window: the embargo."""
     stage = stage_of(request.hyp, request.window)
     if stage != RESEARCH:
@@ -3890,7 +3689,7 @@ def window_chunks(
     and of a day otherwise, a read holding one step or, for a feed marked however its
     instants fall, as many as hold at most `READ_POINTS` points (`_chunked`). A caller that
     runs one chunk before it asks
-    for the next — `execute_chunked`, `session.run_node_chunked` — holds one read and one
+    for the next — `execute_chunked` — holds one read and one
     chunk of the window and never the whole of it.
 
     The refusals a whole window can be refused for without reading its points are made
@@ -4233,23 +4032,23 @@ def watched(
     env: Mapping[str, str] | None,
     budget_s: float | None,
     mem_cap_gb: float | None,
-    stoppable: bool = True,
     feed: Iterator[bytes] | None = None,
+    exited: Callable[[int], None] | None = None,
 ) -> tuple[str | None, float, float]:
     """Start a child in a session of its own, watch it as a card is watched, and say how
     it ended: the breach that killed it (`None` when it exited by itself), the peak resident
     memory it reached in gibibytes, and its wall time.
 
-    Whatever it writes to a stream goes to `errors`. `env` is the environment it starts
-    with, the parent's own when `None`. The watch is `_watch`'s: the wall-time and
-    resident-memory bounds, this process's stop unless the child is not `stoppable`, and
-    the `wanted` checks it is inside; a process told to drain starts none (`DrainedError`).
-    A card is one child watched this way, a stall's certification another
-    (`kanso.certify.child`), and a monitor's demotion a third that a stop leaves to finish
-    (`kanso.portfolio.child`). `feed`, when given, is written to the child's standard input
-    between the watch's polls (`_Feed`), and anything it raises kills the child first; a
-    child given none reads nothing. The child inherits the descriptors this process hands
-    down (`handed_down`) and no other.
+    Whatever it writes to a stream goes to `errors`. `env` is the environment it starts with, the
+    parent's own when `None`. The watch is `_watch`'s: the wall-time and resident-memory bounds,
+    this process's stop, and the `wanted` checks it is inside; a process told to drain starts none
+    (`DrainedError`). A card is one child watched this way, a stall's certification another
+    (`kanso.certify.child`). `feed`, when given, is written to the child's standard input between
+    the watch's polls (`_Feed`), and anything it raises kills the child first; a child given none
+    reads nothing. The child inherits the descriptors this process hands down (`handed_down`) and
+    no other. `exited`, when given, is told the child's exit status once the watch has reaped it,
+    as `Popen.returncode` reads it — negative for the signal that ended it — for a caller whose
+    child says how it ended by its code (`kanso.forecast.runner`).
     """
     _refuse_if_drained()
     started = time.monotonic()
@@ -4267,10 +4066,12 @@ def watched(
         pipe = child.stdin
         fed = None if pipe is None or feed is None else _Feed(pipe, feed)
         try:
-            breach, peak_gb = _watch(child, budget_s, mem_cap_gb, stoppable, feed=fed)
+            breach, peak_gb = _watch(child, budget_s, mem_cap_gb, feed=fed)
         finally:
             if fed is not None:
                 fed.close()
+    if exited is not None:
+        exited(child.returncode)
     return breach, peak_gb, time.monotonic() - started
 
 
@@ -4380,12 +4181,11 @@ def _watch(
     child: Any,
     budget_s: float | None,
     mem_cap_gb: float | None,
-    stoppable: bool = True,
     *,
     feed: _Feed | None = None,
 ) -> tuple[str | None, float]:
     """Wait for the child, killing its process group when it overruns either bound, when
-    this process has been told to stop and the child is `stoppable`, or when a `wanted`
+    this process has been told to stop, or when a `wanted`
     check refuses — which is raised once the child is reaped. With a `feed`, the time
     between polls is spent writing the child its stream, and a refusal the stream raises is
     raised the same way."""
@@ -4398,7 +4198,7 @@ def _watch(
             child.returncode = os.waitstatus_to_exitcode(status)
             return breach, usage.ru_maxrss * _MAXRSS_BYTES / GIB
         now = time.monotonic()
-        if stoppable and _INTERRUPT.is_set():
+        if _INTERRUPT.is_set():
             breach = INTERRUPTED
         elif budget_s is not None and now - started > budget_s:
             breach = BUDGET
@@ -4433,25 +4233,6 @@ def _kill(pid: int) -> None:
     """Kill the child's whole process group; it leads one of its own."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(pid, signal.SIGKILL)
-
-
-def end_with(parent: int) -> None:
-    """In a card, or a stall's certification: end the process the moment `parent` is no
-    longer the one it answers to.
-
-    A card leads its own session so that its watcher can kill it without killing the lane,
-    which also means the lane cannot take it down by dying: a lane killed outright — by the
-    daemon after its grace, by `research stop`'s last resort, by the kernel — leaves the
-    card running, unbudgeted, with its result going nowhere. The kernel hands an orphan to
-    another parent, so the card asks every `PARENT_POLL_S` whose child it is, and exits the
-    moment the answer is not the lane that started it — including at once, when the lane
-    was gone before the card began. It exits without cleaning up, because nothing is left
-    to read what it would have written. A certification child is watched by its lane the
-    same way and ends itself the same way (`kanso.certify.child`).
-    """
-    while os.getppid() == parent:
-        time.sleep(PARENT_POLL_S)
-    os._exit(ORPHANED)
 
 
 def _resident_gb(pid: int) -> float:

@@ -134,7 +134,7 @@ def test_the_json_option_is_the_same_before_or_after_the_command(
 
 
 def test_every_kind_keeps_a_gap_before_its_subject(runner: CliRunner, mocked_ws: Path) -> None:
-    """The kind column is padded past the longest kind, so `deploy_blocked` reads as two words."""
+    """The kind column is padded past the longest kind, so `compose_blocked` reads as two words."""
     import re
 
     from kanso import inbox

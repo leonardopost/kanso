@@ -155,10 +155,11 @@ def test_refresh_is_refused_while_a_run_is_active(runner: CliRunner, registered:
     assert at(runner, registered, "data", "instruments", "resolve", "--json").exit_code == Exit.OK
 
 
-def test_refresh_is_refused_while_a_deployed_version_depends_on_the_snapshot(
+def test_a_version_an_earlier_kanso_deployed_blocks_no_refresh(
     runner: CliRunner, loaded: Path
 ) -> None:
-    """A deployed version's snapshot pins these definitions, and a refresh would move them."""
+    """This kanso runs no stage, so a version left on one, pinned to the snapshot whose
+    definitions a refresh would move, refuses nothing."""
     from kanso.state import StateStore
 
     snapshot = payload(at(runner, loaded, "data", "snapshot", "--json"))
@@ -170,26 +171,6 @@ def test_refresh_is_refused_while_a_deployed_version_depends_on_the_snapshot(
             "INSERT INTO strategy_versions (strategy_id, version, state, stage, pins, created_at)"
             " VALUES ('demo', 1, 'paper', 'paper', ?, '2024-01-01')",
             (json.dumps({"snapshot_id": snapshot["snapshot_id"]}),),
-        )
-
-    result = at(runner, loaded, "data", "instruments", "resolve", "--refresh", "--json")
-
-    assert result.exit_code == Exit.PRECONDITION
-    assert "deployed to paper" in payload(result)["error"]
-
-
-def test_a_deployed_version_pinned_to_nothing_blocks_no_refresh(
-    runner: CliRunner, loaded: Path
-) -> None:
-    from kanso.state import StateStore
-
-    with StateStore(loaded / "state.db") as store:
-        store.connection.execute(
-            "INSERT INTO strategies (strategy_id, created_at) VALUES ('demo', '2024-01-01')"
-        )
-        store.connection.execute(
-            "INSERT INTO strategy_versions (strategy_id, version, state, stage, pins, created_at)"
-            " VALUES ('demo', 1, 'paper', 'paper', '{}', '2024-01-01')"
         )
 
     result = at(runner, loaded, "data", "instruments", "resolve", "--refresh", "--json")

@@ -2,7 +2,7 @@
 
 Every credential kanso needs has a standard variable name, `KANSO_<SUBJECT>_<PURPOSE>`,
 where the subject is the id under which its consumer is configured — a model provider, a
-data or execution client, a loader — and the purpose is `API_KEY` unless the consumer
+data adapter, a loader — and the purpose is `API_KEY` unless the consumer
 declares another. A consumer may name a different variable, which replaces the standard
 name rather than adding to it.
 

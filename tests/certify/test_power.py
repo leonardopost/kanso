@@ -10,11 +10,12 @@ from __future__ import annotations
 from datetime import date
 from statistics import NormalDist
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from kanso.certify.power import RESOLVES, power, window_days, window_params
+from kanso.certify.power import RESOLVES, holdout_power, power, window_days, window_params
 from kanso.errors import ValidationError
 from kanso.schemas import CertificationPlan, Power
 
@@ -125,3 +126,33 @@ def test_a_window_four_times_as_long_halves_the_edge_it_resolves(
     assert far.resolves == pytest.approx(near.resolves / 2)
     assert near.pass_at_zero is not None and near.pass_at_research is not None
     assert near.pass_at_zero <= near.pass_at_research or research < 0
+
+
+@pytest.mark.parametrize(("level", "errors"), [(0.05, 1.6449 + 0.8416), (0.01, 2.3263 + 0.8416)])
+def test_a_forecast_s_hold_out_resolves_by_its_origins_and_at_the_level_it_judged(
+    level: float, errors: float
+) -> None:
+    """Research's 400 origins weighing alike and a hold-out of 100 do the same: a quarter of the
+    origins, twice the error. What a five-per-cent test resolves is 2.486 of those; what the
+    hold-out test does, the normal's quantile at its own level and at four times in five."""
+    stated = holdout_power(0.03, np.full(400, 1 / 400), np.full(100, 1 / 100), level)
+
+    assert stated is not None
+    assert stated.standard_error == pytest.approx(0.06)
+    assert stated.resolves == pytest.approx(RESOLVES * 0.06)
+    assert stated.holdout_resolves == pytest.approx(errors * 0.06, abs=1e-5)
+
+
+def test_origins_that_weigh_unevenly_resolve_less_and_an_unscored_one_weighs_nought() -> None:
+    """Two folds of one and three scored origins: their weights square to 1/4 + 3/36, a third,
+    where four alike square to a quarter. A session off the scored set adds nothing."""
+    alike = np.full(4, 1 / 4)
+    uneven = np.array([1 / 2, 0.0, 1 / 6, 1 / 6, 1 / 6, 0.0])
+    stated = holdout_power(0.03, alike, uneven, 0.05)
+    assert stated is not None
+    assert stated.standard_error == pytest.approx(0.03 * (4 / 3) ** 0.5)
+
+
+def test_a_research_error_of_zero_states_no_hold_out_power() -> None:
+    weights = np.full(10, 0.1)
+    assert holdout_power(0.0, weights, weights, 0.05) is None

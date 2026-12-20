@@ -12,8 +12,8 @@ evidence, not evidence of a fault. The single exception in spirit is `strategy_i
 whose absence of a lane directory means the caller asked the wrong question; it still
 reports a skip rather than a failure, and the runner always supplies one.
 
-`window` is the span `run` covers, so the same gate reads a research window on a card, a
-certification window during certification and a stage window in paper or live.
+`window` is the span `run` covers, so the same gate reads a research window on a card and a
+certification window during certification.
 """
 
 from __future__ import annotations
@@ -29,13 +29,14 @@ import numpy as np
 from numpy.typing import NDArray
 
 from kanso.criteria.reality import Layout
-from kanso.criteria.run import CardRun
+from kanso.criteria.run import CardRun, ForecastRun
 from kanso.errors import PreconditionError
 from kanso.schemas import GateResult, Hypothesis, ParamValue
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.criteria.book import SelectionNull
     from kanso.criteria.timing import PriceKey, SessionPrices
+    from kanso.forecast.reference import Reference
 
 
 @dataclass(frozen=True)
@@ -65,19 +66,6 @@ class DatasetFacts:
 
 
 @dataclass(frozen=True)
-class LookCount:
-    """How many looks a subject's lineage has taken at the hold-out window a gate reads, as the
-    gate's caller counted them (`kanso.certify.looks`): which look the subject is — `None` where
-    none of its own is counted — how many the lineage has taken, the subject's included, and who
-    the lineage is. Plain data, so a gate copies it into its evidence without reaching the
-    counter; it judges nothing."""
-
-    look: int | None
-    looks: int
-    lineage: tuple[str, ...]
-
-
-@dataclass(frozen=True)
 class TrialFolds:
     """The trials of a search scored block by block on one grid, as the gate's caller read them
     off the cards the store keeps (`kanso.research.records.trial_folds`).
@@ -96,6 +84,16 @@ class TrialFolds:
     subject: int
     excluded: Mapping[str, int]
     periods: int
+
+
+@dataclass(frozen=True)
+class ForecastReading:
+    """A forecast over one window as a gate reads it: the forecaster's answers and the reference
+    they are scored against (`kanso.criteria.skill`), which the hypothesis's skill objective
+    scores. Plain data, so a gate reads it without reaching the store or the catalog."""
+
+    run: ForecastRun
+    reference: Reference
 
 
 @dataclass(frozen=True, order=True)
@@ -201,9 +199,12 @@ class GateContext:
       with the split schedules the window's definitions carry — what a gate that moves the
       run's trades to other sessions needs, and the one thing here besides a re-run that
       reads the window to use;
-    * `looks` is how many looks the subject's lineage has taken at the hold-out window the gate
-      reads, counted by its caller (`kanso.certify.looks`) and copied into the evidence of the
-      gate that reads that window; it judges nothing, and is `None` wherever no caller counted;
+    * `forecast` and `research_forecast` are, for a forecast hypothesis alone, the forecaster's
+      answers over `window` and over the research window, each with the reference it is scored
+      against (`ForecastReading`): what a gate claiming forecasts scores in place of `run` and
+      `research_run`. For a forecast, `run` is the empty run that stands for its window
+      (`ForecastRun.card`), which no gate claiming forecasts reads, and `rerun` returns the
+      forecaster's moved answers;
     * `selection` is, for a sleeve book alone, the joint selection null its search is priced by
       (`kanso.criteria.book.selection_null`), struck by its caller from the measurements every
       member's lineage kept, once and only when a deflation gate asks: a book is no draw of its
@@ -224,9 +225,7 @@ class GateContext:
     research_folds: int = 1
     snapshot_id: str = ""
     strategy_sha: str = ""
-    expectation: Mapping[str, object] | None = None
     deployed: Sequence[DeployedBook] = ()
-    session: object | None = None
     research_run: CardRun | None = None
     host_research_run: CardRun | None = None
     benchmark_run: CardRun | None = None
@@ -244,11 +243,12 @@ class GateContext:
         default_factory=lambda: MappingProxyType({})
     )
     tunable: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({}))
-    rerun: Callable[[Mapping[str, float]], CardRun] | None = None
+    rerun: Callable[[Mapping[str, float]], CardRun | ForecastRun] | None = None
     rerun_costs: Callable[[Mapping[str, float]], CardRun] | None = None
     session_prices: Callable[[Sequence[PriceKey]], SessionPrices] | None = None
-    looks: LookCount | None = None
     selection: Callable[[], SelectionNull] | None = None
+    forecast: ForecastReading | None = None
+    research_forecast: ForecastReading | None = None
 
 
 class MovedRunError(PreconditionError):

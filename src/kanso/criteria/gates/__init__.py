@@ -1,4 +1,4 @@
-"""The gate toolbox: the tests a card, a certificate, a paper stage or a live stage runs.
+"""The gate toolbox: the tests a card or a certificate runs.
 
 A gate carries no default and no threshold. Which gates run and with which values is a
 runtime decision — the classifier's for the card stage, the planner's for everything after
@@ -20,13 +20,10 @@ A gate whose test is more than arithmetic on the run in hand lives in a module o
 beside this one, because it needs machinery the rest do not: `param_plateau` re-runs the
 subject once per perturbation and so reads the re-run the certification runner hands it — and
 `research_plateau`, the same test on the research window, reads the research runs instead —
-`entry_timing` prices the run's trades at other sessions and so reads the window's prices the
-runner hands it, `parity_replay` compares two code paths' order intents, which is a replay's
-record rather than a run's, and the five paper and live gates — `paper_forward`,
-`forward_holdout`, `live_drift`, `daily_loss_kill` and `fill_quality_drift` — read the stage
-record the monitor assembles, because a run says nothing about the deployment that produced it.
+and `entry_timing` prices the run's trades at other sessions and so reads the window's prices
+the runner hands it.
 
-The gates whose library file says `reads: research` — the three deflation gates,
+The gates whose library file says `reads: research` — the four deflation gates,
 `walk_forward_consistency`, `overfit_probability` and `research_plateau` — read only the
 research slots of their context, the trials and the card measurements, so certification judges
 them before it reads the certification window and a stall whose best one of them refuses is
@@ -34,6 +31,13 @@ spared (`kanso.certify.run`). `overfit_probability` lives in a module of its own
 trials' stored measurements block by block through the reader the runner hands it.
 `positive_folds` is `walk_forward_consistency`'s count on the card's own run: a card gate that
 costs no engine run.
+
+A forecast is judged by the gates whose library file claims forecasts, and each of those reads
+its objective through `_objective_values`: a skill objective over the forecaster's answers and
+the reference they are scored against (`forecast`, `research_forecast`), a trading objective
+over the window's run. `deflated_skill`, the fourth deflation gate, judges a forecast alone and
+lives in `forecast`, since it draws its reality check at a ladder of blocks
+(`_resampled(block=)`) where the others draw one.
 
 Nothing is declared here and left unimplemented: every gate in the library resolves.
 """
@@ -88,6 +92,7 @@ from kanso.criteria.reality import (
     seed_of,
 )
 from kanso.criteria.run import BPS, NS_PER_DAY, NS_PER_SECOND, CardRun, Fill, Held, Trade, day_of
+from kanso.criteria.skill import REGISTRY as SKILLS
 from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.schemas import GateResult, parse_duration
 from kanso.schemas.screen import hours_minutes
@@ -105,11 +110,55 @@ BLOCK: Final = 1000
 
 NO_OBJECTIVE = "the hypothesis carries no objective to measure"
 NO_RESEARCH_RUN = "no research-window run was supplied to compare against"
+NO_FORECAST = "no forecast over the window was supplied to score"
+
+RUN: Final = "run"
+RESEARCH: Final = "research"
+"""The two windows a gate reads its objective over: the context's own, and the research one."""
 
 
 def _objective(ctx: GateContext) -> Objective | None:
     ref = ctx.hyp.objective
     return None if ref is None else REGISTRY.get(ref.id)
+
+
+@dataclass(frozen=True)
+class Values:
+    """The hypothesis's objective read over one window: its id, its value on each fold, in
+    window order, and its value."""
+
+    objective: str
+    folds: tuple[float, ...]
+    value: float
+
+
+def _objective_values(ctx: GateContext, window: str) -> Values | str:
+    """The hypothesis's objective over `window` — `RUN`, the context's own, or `RESEARCH` — or
+    why it could not be read: a trading objective (`objectives.REGISTRY`) over that window's run
+    with its host's and benchmark's beside it, and a skill objective (`skill.REGISTRY`) over the
+    forecaster's answers there with the reference they are scored against. What every gate that
+    claims forecasts reads its objective through."""
+    ref = ctx.hyp.objective
+    forecast = None if ref is None else SKILLS.get(ref.id)
+    if forecast is not None:
+        reading = ctx.forecast if window == RUN else ctx.research_forecast
+        if reading is None:
+            return NO_FORECAST if window == RUN else NO_RESEARCH_RUN
+        value, _ = forecast.compute(reading.run, reading.reference)
+        return Values(forecast.id, forecast.fold_values(reading.run, reading.reference), value)
+    objective = _objective(ctx)
+    if objective is None:
+        return NO_OBJECTIVE
+    run, host, benchmark = (
+        (ctx.run, ctx.host_run, ctx.benchmark_run)
+        if window == RUN
+        else (ctx.research_run, ctx.host_research_run, ctx.benchmark_research_run)
+    )
+    if run is None:
+        return NO_RESEARCH_RUN
+    folds = objective.fold_values(run, ctx.research_folds, host, benchmark)
+    value = objective.compute(run, ctx.research_folds, host, benchmark)[0]
+    return Values(objective.id, folds, value)
 
 
 def _metric(
@@ -622,7 +671,7 @@ class _MaxDrawdown:
     id: ClassVar[str] = "max_drawdown"
 
     def evaluate(self, ctx: GateContext) -> GateResult:
-        limit = ctx.hyp.risk_limits.max_drawdown_pct
+        limit = ctx.hyp.limits().max_drawdown_pct
         observed = drawdown_pct(ctx.run)
         return verdict(
             self.id,
@@ -654,7 +703,7 @@ class _IntradayDrawdown:
     id: ClassVar[str] = "intraday_drawdown"
 
     def evaluate(self, ctx: GateContext) -> GateResult:
-        limit = ctx.hyp.risk_limits.max_drawdown_pct
+        limit = ctx.hyp.limits().max_drawdown_pct
         observed, trough_at = fill_path_drawdown_pct(ctx.run)
         return verdict(
             self.id,
@@ -725,20 +774,18 @@ class _EmbargoedWindow:
         fraction = number(ctx, "min_fraction")
         if fraction is None:
             return skipped(self.id, "no minimum fraction was chosen, so no floor was required")
-        objective = _objective(ctx)
-        if objective is None:
-            return skipped(self.id, NO_OBJECTIVE)
-        if ctx.research_run is None:
-            return skipped(self.id, NO_RESEARCH_RUN)
-        certified = _metric(objective, ctx.run, ctx, ctx.host_run, ctx.benchmark_run)
-        researched = _metric(
-            objective, ctx.research_run, ctx, ctx.host_research_run, ctx.benchmark_research_run
-        )
+        certification = _objective_values(ctx, RUN)
+        if isinstance(certification, str):
+            return skipped(self.id, certification)
+        research = _objective_values(ctx, RESEARCH)
+        if isinstance(research, str):
+            return skipped(self.id, research)
+        certified, researched = certification.value, research.value
         return verdict(
             self.id,
             certified > 0 and certified >= fraction * researched,
             {
-                "objective": objective.id,
+                "objective": certification.objective,
                 "certification": certified,
                 "research": researched,
                 "min_fraction": fraction,
@@ -746,31 +793,23 @@ class _EmbargoedWindow:
         )
 
 
-def _positive_folds(
-    gate: str,
-    ctx: GateContext,
-    run: CardRun | None,
-    host: CardRun | None,
-    benchmark: CardRun | None,
-) -> GateResult:
-    """In how many of `run`'s folds the objective was positive, held to `min_positive_folds`:
-    the one count `walk_forward_consistency` takes of the research slots at certification and
-    `positive_folds` of the card's own run, with the same evidence."""
+def _positive_folds(gate: str, ctx: GateContext, window: str) -> GateResult:
+    """In how many of `window`'s folds the objective was positive, held to
+    `min_positive_folds`: the one count `walk_forward_consistency` takes of the research slots
+    at certification and `positive_folds` of the card's own run, with the same evidence."""
     required = count(ctx, "min_positive_folds")
     if required is None:
         return skipped(gate, "no fold count was chosen, so no consistency was required")
-    objective = _objective(ctx)
-    if objective is None:
-        return skipped(gate, NO_OBJECTIVE)
-    if run is None:
-        return skipped(gate, NO_RESEARCH_RUN)
-    folds = objective.fold_values(run, ctx.research_folds, host, benchmark)
+    read = _objective_values(ctx, window)
+    if isinstance(read, str):
+        return skipped(gate, read)
+    folds = read.folds
     positive = sum(1 for value in folds if value > 0)
     return verdict(
         gate,
         positive >= required,
         {
-            "objective": objective.id,
+            "objective": read.objective,
             "folds": list(folds),
             "positive_folds": positive,
             "min_positive_folds": required,
@@ -803,9 +842,7 @@ class _WalkForwardConsistency:
     id: ClassVar[str] = "walk_forward_consistency"
 
     def evaluate(self, ctx: GateContext) -> GateResult:
-        return _positive_folds(
-            self.id, ctx, ctx.research_run, ctx.host_research_run, ctx.benchmark_research_run
-        )
+        return _positive_folds(self.id, ctx, RESEARCH)
 
 
 class _PositiveFolds:
@@ -821,7 +858,7 @@ class _PositiveFolds:
     id: ClassVar[str] = "positive_folds"
 
     def evaluate(self, ctx: GateContext) -> GateResult:
-        return _positive_folds(self.id, ctx, ctx.run, ctx.host_run, ctx.benchmark_run)
+        return _positive_folds(self.id, ctx, RUN)
 
 
 class _DeflatedSharpe:
@@ -839,7 +876,7 @@ class _DeflatedSharpe:
     rather than candidates the selection could have chosen, the third a number in other
     units — and includes one refused as redundant, which is a candidate the selection ranked
     and declined. The count is the larger of that set's and `trials`, every card that ran
-    and traded under any objective and every setting the family declares tried outside
+    and acted under any objective and every setting the family declares tried outside
     kanso (`_searched`). The
     estimate's own error is the objective's, the one its card carried: Mertens' variance of a
     Sharpe for skewed and fat-tailed returns, fold by fold, widened for serial correlation,
@@ -979,12 +1016,17 @@ def _reading(read: Priced) -> dict[str, object]:
 
 
 def _resampled(
-    ctx: GateContext, metrics: Sequence[float], observed: float, level: float
+    ctx: GateContext,
+    metrics: Sequence[float],
+    observed: float,
+    level: float,
+    block: int | None = None,
 ) -> tuple[Checked, dict[str, object]] | str:
     """The reality check of a subject whose t is `observed` over the trials' stored series
     (`kanso.criteria.reality`), with the evidence it records beside the probability, or why it
     could not be drawn: no reader, no grid the subject's card kept, or too few rows to price the
-    draws they do not hold.
+    draws they do not hold. Its resamples' blocks are of mean length `block`, or the cube root
+    of the periods (`block_length`) where none is named, and its draws are seeded by the block.
 
     Every draw of the search the rows do not stand for is priced as one more draw of their
     null: the count a deflation prices the search by (`_searched`) less the family's cards whose
@@ -1017,7 +1059,7 @@ def _resampled(
             f"the {len(series.keys)} stored rows, fewer than {UNSTORED_ROWS}, are too few to "
             f"price {unstored} unstored draws"
         )
-    block = block_length(periods)
+    block = block_length(periods) if block is None else block
     seed = seed_of(series.keys, series.statistic, RESAMPLES, block)
     checked = reality_check(
         series.statistic,
@@ -1028,6 +1070,7 @@ def _resampled(
         unstored,
         level,
         seed,
+        block=block,
     )
     if checked.effective < EFFECTIVE:
         return (
@@ -1298,7 +1341,7 @@ class _DeflatedContribution:
     per-period net returns in basis points of the capital over the research window, of the
     paired per-period differences against the host's for the marginal form, widened for
     serial correlation — and its t is held to the search's null maximum over as many draws as
-    the selection took the maximum over (`_searched`, every card that ran and traded under
+    the selection took the maximum over (`_searched`, every card that ran and acted under
     any objective and every setting a declared grid adds): the reality check of the trials'
     stored series where they can price the search (`_resampled`), and otherwise the expected
     maximum from the distribution of the trials' own metrics in the same units
@@ -1984,10 +2027,8 @@ class _Bootstrap:
     one of differences. The strategy's trades are each sized off the room at their entry, so
     their P&L is already what the objective reads the strategy on, its returns on its room.
 
-    The band is composition's `ci90`. It is a confidence band of the certification
-    window's statistic, not the band a paper window of another length is judged against:
-    that one is struck from the value's error and the window's periods
-    (`kanso.criteria.band`).
+    The band is composition's `ci90`: a confidence band of the certification window's
+    statistic.
     """
 
     id: ClassVar[str] = "bootstrap"
@@ -2007,7 +2048,7 @@ class _Bootstrap:
                 )
         elif len(ctx.run.trades) < 2:
             return skipped(self.id, "fewer than two closed trades, so there is nothing to resample")
-        limit = ctx.hyp.risk_limits.max_drawdown_pct
+        limit = ctx.hyp.limits().max_drawdown_pct
         low, high, worst, drawn = self._resample(ctx, objective, statistic, replications)
         return verdict(
             self.id,

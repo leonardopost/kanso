@@ -3,7 +3,8 @@
 The taxonomy is the domain, not a menu of what this version happens to implement, so every
 construct practice uses is in the catalogue and classifiable. A construct declares what it
 attaches to (`needs_host`), whether its objective is measured on its own or against its
-host (`objective_mode`), and whether this version can run it (`runnable`). A construct that
+host (`objective_mode`), what it is evaluated on — a backtest of its orders, or a forecast's
+answers (`evaluates`) — and whether this version can run it (`runnable`). A construct that
 is classifiable but not runnable is accepted by classification and refused only when a run
 is begun, naming the seam that would make it runnable — the refusal is late on purpose, so
 the taxonomy stays honest about what an idea is even where the loop cannot yet test it.
@@ -13,7 +14,9 @@ Each catalogue item is a YAML file beside this module; its `impl` names a module
 item, so the file the classifier reads and the object the runner uses cannot drift apart. A
 workspace extension adds constructs by exposing the same item shape as a `CONSTRUCTS`
 sequence; an extension id that is also a built-in id is reported and the built-in wins,
-since an operator package must not silently redefine what a sleeve is.
+since an operator package must not silently redefine what a sleeve is. An extension's construct
+that declares `evaluates: forecast` is refused where it is declared, since a forecast is scored
+by the package's own libraries.
 
 Three things a construct owes the rest of the system:
 
@@ -23,8 +26,8 @@ Three things a construct owes the rest of the system:
 * `compose` — the strategy version certification produces: a sleeve is version 1 of a new
   strategy, or version n+1 of its own — bare, `attached: []` — when it is certified again;
   an attached construct is its host's version n+1 with itself appended. What the version was
-  certified under and what composition measured are supplied by the caller, which is the
-  only part of a version this module does not decide;
+  certified under is supplied by the caller, which is the only part of a version this module
+  does not decide;
 * `host_run` — the host-alone run a relative objective is differenced against, computed
   once per run and cached by data snapshot and host version, since the same host over the
   same data yields the same run for every card of that run.
@@ -45,7 +48,6 @@ from kanso.schemas import (
     AttachedRef,
     ConstructItem,
     ConstructRef,
-    Expectation,
     Hypothesis,
     Params,
     Pins,
@@ -64,15 +66,31 @@ SIZING_BUDGET: Final = "sizing_budget"
 its own budget under a `sizing` rule, which its config takes (`KansoModifierConfig`) and
 which research and certification already hand it the same way."""
 
+SLEEVE: Final = "sleeve"
+"""The construct a sleeve component records."""
+
 SLEEVE_ENTRY: Final = "Strategy"
 MODIFIER_ENTRY: Final = "Modifier"
 SLEEVE_BASE: Final = "kanso.nautilus.strategy.KansoStrategy"
 MODIFIER_BASE: Final = "kanso.nautilus.strategy.KansoModifier"
 SLEEVE_TEMPLATE: Final = "strategy_sleeve.py"
 MODIFIER_TEMPLATE: Final = "strategy_modifier.py"
+FORECAST_TEMPLATE: Final = "strategy_forecast.py"
+"""The forecaster a forecast's run starts from: per horizon, the mean of today's answers of the
+naive members the library offers its target, a value every loss admits."""
 
 PACKAGE: Final = "kanso"
 """The source recorded on a construct this package ships."""
+
+FORECAST: Final = "forecast"
+"""What a construct evaluates when a card of it is a forecast's answers, not a backtest."""
+
+FORECAST_REFUSAL: Final = (
+    "evaluates forecasts, which only the package's own constructs do: a forecast is scored "
+    "on the package's quantity catalogue, naive library and skill objectives, so a construct "
+    "that evaluates one is written in the package (docs/extensions.md)"
+)
+"""Why an extension's construct declaring `evaluates: forecast` is refused where declared."""
 
 CONSTRUCTS_PACKAGE: Final = "kanso.classify.constructs"
 CONSTRUCT_ATTR: Final = "CONSTRUCT"
@@ -92,7 +110,7 @@ class HostRef:
     """The certified host version a relative construct attaches to.
 
     A host is pinned by version, not by "latest": every card of a run differences against
-    the same host, and the generated implementation the runner loads lives at `impl`.
+    the same host.
     """
 
     strategy_id: str
@@ -101,16 +119,10 @@ class HostRef:
     attached: tuple[AttachedRef, ...] = ()
 
     @property
-    def impl(self) -> str:
-        """The workspace-relative directory holding this version's generated impl."""
-        return f"strategies/{self.strategy_id}/impl/{self.version}"
-
-    def sleeve_file(self, source: bytes) -> str:
-        """The file this version's implementation holds its sleeve's bytes `source` in, which a
-        refusal of those bytes names (`kanso.strategy.impl.module_name`)."""
-        from kanso.strategy.impl import SLEEVE, module_name
-
-        return f"{module_name(SLEEVE, self.sleeve.hyp_id, source)}.py"
+    def sleeve_file(self) -> str:
+        """The workspace-relative copy of this version's sleeve bytes its certificate keeps
+        (`kanso.certify.certificate.source_file`), which a refusal of those bytes names."""
+        return f"certificates/{self.sleeve.hyp_id}/{self.sleeve.strategy_sha[:7]}.py"
 
     @classmethod
     def of(cls, strategy: StrategyFile, version: int | None = None) -> HostRef:
@@ -196,6 +208,7 @@ class Construct(Protocol):
     id: ClassVar[str]
     needs_host: ClassVar[str]
     objective_mode: ClassVar[str]
+    evaluates: ClassVar[str]
     runnable: ClassVar[bool]
     params: ClassVar[Mapping[str, tuple[str, ...]]]
 
@@ -220,7 +233,6 @@ class Construct(Protocol):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion: ...
 
@@ -239,6 +251,7 @@ class Base:
     id: ClassVar[str]
     needs_host: ClassVar[str] = "sleeve"
     objective_mode: ClassVar[str] = "relative"
+    evaluates: ClassVar[str] = "backtest"
     runnable: ClassVar[bool] = True
     params: ClassVar[Mapping[str, tuple[str, ...]]] = {}
 
@@ -308,7 +321,6 @@ class Sleeve(Base):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
         self.check_params(params)
@@ -324,7 +336,6 @@ class Sleeve(Base):
             sleeve=SleeveRef(hyp_id=hyp_id, strategy_sha=strategy_sha),
             attached=[],
             pins=pins,
-            expectation=expectation,
             state="composed",
             created_at=created_at or datetime.now(UTC),
         )
@@ -394,7 +405,6 @@ class Attached(Base):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
         self.check_params({k: v for k, v in (params or {}).items() if k != SIZING_BUDGET})
@@ -418,7 +428,6 @@ class Attached(Base):
             ],
             config=latest.config,
             pins=pins,
-            expectation=expectation,
             state="composed",
             created_at=created_at or datetime.now(UTC),
         )
@@ -462,7 +471,6 @@ class Seam(Base):
         params: Params | None = None,
         *,
         pins: Pins,
-        expectation: Expectation,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
         raise self.refusal()
@@ -514,6 +522,9 @@ class Catalogue:
     entries: Mapping[str, Entry]
     shadowed: tuple[Shadow, ...] = ()
     errors: tuple[str, ...] = ()
+    forecasts: frozenset[str] = frozenset()
+    """The ids an extension declared as constructs that evaluate forecasts, each refused, and
+    named among `errors` with the extension that declared it."""
 
     @property
     def items(self) -> list[ConstructItem]:
@@ -564,6 +575,7 @@ def implementation(item: ConstructItem) -> Construct:
         "id": construct.id,
         "needs_host": construct.needs_host,
         "objective_mode": construct.objective_mode,
+        "evaluates": construct.evaluates,
         "runnable": construct.runnable,
         "params": {name: list(values) for name, values in construct.params.items()} or None,
     }
@@ -571,6 +583,7 @@ def implementation(item: ConstructItem) -> Construct:
         "id": item.id,
         "needs_host": item.needs_host,
         "objective_mode": item.objective_mode,
+        "evaluates": item.evaluates,
         "runnable": item.runnable,
         "params": item.params,
     }
@@ -594,10 +607,11 @@ def catalogue(ws: Workspace | None = None) -> Catalogue:
         if kind == KIND
     ]
     errors: list[str] = []
+    refused: list[str] = []
     for extension in extensions:
         if extension.ok:
-            _merge(extension, entries, shadowed, errors)
-    return Catalogue(entries, tuple(dict.fromkeys(shadowed)), tuple(errors))
+            _merge(extension, entries, shadowed, errors, refused)
+    return Catalogue(entries, tuple(dict.fromkeys(shadowed)), tuple(errors), frozenset(refused))
 
 
 def _merge(
@@ -605,8 +619,10 @@ def _merge(
     entries: dict[str, Entry],
     shadowed: list[Shadow],
     errors: list[str],
+    refused: list[str],
 ) -> None:
-    """Fold one extension's declared items into the catalogue, reporting what it cannot."""
+    """Fold one extension's declared items into the catalogue, reporting what it cannot, and
+    collecting in `refused` the ids of those refused for evaluating forecasts."""
     declared = getattr(extension.module, CONSTRUCTS_ATTR, None)
     if declared is None:
         return
@@ -617,7 +633,10 @@ def _merge(
         try:
             item = ConstructItem.model_validate(raw)
             held = entries.get(item.id)
-            if held is not None and held.source == PACKAGE:
+            if item.evaluates == FORECAST:
+                errors.append(f"{extension.name}: the construct {item.id!r} {FORECAST_REFUSAL}")
+                refused.append(item.id)
+            elif held is not None and held.source == PACKAGE:
                 shadowed.append(Shadow(extension.name, item.id))
             elif held is not None:
                 errors.append(

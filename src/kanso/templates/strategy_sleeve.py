@@ -1,7 +1,7 @@
 """strategy.py — {{hyp_id}} (construct: sleeve). The only file the research loop may edit.
 
 Contract: subclass KansoStrategy; kanso injects universe, resolution and costs from
-hypothesis.yaml and runs this class unchanged in backtest, paper and live nodes. Allowed imports are
+hypothesis.yaml and runs this class unchanged on every card and certificate. Allowed imports are
 listed in program.md; anything else fails the strategy_integrity gate.
 
 Time comes from `self.data_time` (the ts_event of the last data event), never from a clock.

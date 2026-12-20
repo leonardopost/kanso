@@ -2,7 +2,7 @@
 
 An **extension** is code a workspace carries of its own, reaching kanso through the same
 interfaces the package's own components reach it through. It can provide a loader, a custom
-data type, a construct, an execution client or a whole data adapter, and once it loads there
+data type, a construct or a whole data adapter, and once it loads there
 is nothing second-class about what it provided: the registry that hands out `synthetic`
 hands out your loader, the catalogue that holds `sleeve` holds your construct, and the
 refusals that apply to one apply to the other.
@@ -26,7 +26,7 @@ nothing about the package. A clash is not resolved, it is reported: `kanso ext s
 the id `shadowed`, `kanso doctor` grades the workspace `warn` for it, and the packaged
 definition is what the workspace uses. Both read one table of what ships —
 `kanso.ext.shipped`, asked of the registries themselves — in every kind a declaration may
-carry: the framework's own `sandbox` client, the data adapters a broker's package exposes,
+carry: the data adapters a broker's package exposes,
 and the loaders a packaged *adapter* provides (`massive_bars` and its siblings) included. `ext show` is the one of the two that says why
 an id is `absent`.
 
@@ -61,9 +61,9 @@ json            failed · kanso_ext/json
 
 Nothing about an extension is lazy. Every configured directory is walked and every extension
 imported whenever a command consults a registry — `doctor`, `ext show`, `data adapters`,
-`portfolio clients`, and everything that resolves a loader, a construct, a data type or an
-execution client. (`status`, `inbox`, `hyp show`, `data show`, `portfolio show` and
-`research status` import nothing, because they read the workspace and no registry.) Work in
+and everything that resolves a loader, a construct or a data type. (`status`, `inbox`,
+`hyp show`, `data show` and `research status` import nothing, because they read the
+workspace and no registry.) Work in
 a module body is work each of the first group pays for every time it runs, so build in a
 factory or on first use rather than at import.
 
@@ -75,7 +75,7 @@ An extension says what it registers in a module-level `PROVIDES`, a table of kin
 PROVIDES = {"loaders": ["house_bars"], "data_types": ["house_signal"]}
 ```
 
-Five kinds are accepted. Each is registered by one module attribute, read by the registry
+Four kinds are accepted. Each is registered by one module attribute, read by the registry
 for that kind:
 
 | kind | where the registry reads it |
@@ -83,7 +83,6 @@ for that kind:
 | `loaders` | `LOADERS`, a mapping of id to a `Loader` |
 | `adapters` | `ADAPTERS`, a mapping of id to an `Adapter` |
 | `constructs` | `CONSTRUCTS`, a sequence of `ConstructItem` |
-| `exec_clients` | `EXEC_CLIENTS`, a sequence of `ExecutionClientSpec` |
 | `data_types` | a `register_custom_type` call made while the module is imported |
 
 A registered type's numeric field can be a screen's signal (`signals:` in `screen.yaml`,
@@ -97,12 +96,13 @@ the section below says where a gate goes instead, and a screen's measure goes th
 a YAML entry in `src/kanso/screen/library/` and its implementation in `kanso.screen`, because
 a screen's verdict means the package's arithmetic or it means nothing.
 
-A kind outside those five, or an id list written as a bare string, is reported as an
-unusable declaration and the rest of the table is still read. Neither that nor a refused
-kind is free, though: the construct catalogue and the execution client registry take nothing
-at all from an extension whose declaration did not read, where the loader, adapter and
-data-type registries take what they can. So one bad kind costs an extension its constructs
-and its clients and leaves its loaders alone, and `kanso ext show` blames the declaration
+A kind outside those four, or an id list written as a bare string, is reported as an
+unusable declaration and the rest of the table is still read. `exec_clients`, which an earlier
+kanso read, is one: kanso deploys nothing, so no registry takes an execution client. Neither
+an unusable nor a refused kind is free, though: the construct catalogue takes nothing at all
+from an extension whose declaration did not read, where the loader, adapter and data-type
+registries take what they can. So one bad kind costs an extension its constructs and leaves
+its loaders alone, and `kanso ext show` blames the declaration
 rather than the table, so that the thing you go and check is the thing that is wrong:
 
 ```
@@ -111,16 +111,14 @@ paths      kanso_ext
 typo            loaded · kanso_ext/typo
                 PROVIDES has unusable kinds: widgets
                 constructs   typo_construct      absent · the declaration above did not read, and this registry skips such an extension
-                exec_clients typo_exec           absent · the declaration above did not read, and this registry skips such an extension
                 loaders      typo_loader         registered
-1/1 loaded · 1 registered · 0 shadowed · 2 absent
+1/1 loaded · 1 registered · 0 shadowed · 1 absent
 ```
 
 **Declare every id, whether or not its registry insists on it.** `loaders` and `adapters`
 take only declared ids: an entry in `LOADERS` that `PROVIDES` does not name is registered
 nowhere, and that is the single most common way an extension appears to do nothing.
-`constructs` and `exec_clients` are read from their tables whether the declaration mentions
-them or not, so an undeclared one *works* — and is reported by nothing, because
+`constructs` are read from their table whether the declaration mentions them or not, so an undeclared one *works* — and is reported by nothing, because
 `kanso ext show` lists what is declared and the shadow check compares what is declared. An
 extension whose declaration is complete is an extension whose absence is diagnosable.
 
@@ -133,15 +131,13 @@ $ kanso ext show
 paths      kanso_ext
 house_bars      loaded · kanso_ext/house_bars.py
                 loaders      house_bars          registered
-house_broker    loaded · kanso_ext/house_broker.py
-                exec_clients house_paper         registered
 house_overlay   loaded · kanso_ext/house_overlay
                 constructs   vol_target          registered
 house_signal    loaded · kanso_ext/house_signal.py
                 data_types   house_signal        registered
 house_vendor    loaded · kanso_ext/house_vendor.py
                 adapters     house               registered
-5/5 loaded · 5 registered · 0 shadowed · 0 absent
+4/4 loaded · 4 registered · 0 shadowed · 0 absent
 ```
 
 Three states, and each is a fact about the registry for that kind rather than a claim about
@@ -185,23 +181,27 @@ boom            loaded · kanso_ext/boom
 
 ## A gate or an objective goes in the package
 
-`PROVIDES` refuses `gates`, `objectives` and `measures`; the last is a screen's, and goes in
-`src/kanso/screen/library/` on the same terms. Certification plans from, and judges by, the
-toolbox in the package: one YAML file per item under `src/kanso/criteria/library/`, naming
-the implementation it resolves, and nothing that builds that toolbox takes a workspace. A
-declaration is therefore refused where it is written:
+`PROVIDES` refuses `gates`, `objectives`, `measures`, `quantities` and `naive`. A measure is
+a screen's, and goes in `src/kanso/screen/library/` on the same terms; a quantity and a naive
+forecaster are a forecast's — what its target is computed as, and what it is scored against —
+and go in `src/kanso/forecast/library/quantities/` and `src/kanso/forecast/library/naive/`,
+each a YAML file naming the arithmetic it resolves in `kanso.forecast.targets` or
+`kanso.forecast.naive`, which nothing that scores a forecast reads from a workspace.
+Certification plans from, and judges by, the toolbox in the package: one YAML file per item
+under `src/kanso/criteria/library/`, naming the implementation it resolves, and nothing that
+builds that toolbox takes a workspace. A declaration is therefore refused where it is written:
 
 ```
 $ kanso ext show
 paths      kanso_ext
 house_rules     loaded · kanso_ext/house_rules.py
-                PROVIDES declares gates, objectives, which a workspace cannot provide: the toolbox a plan is drawn from and judged by, and the measures a screen measures by, are the package's own libraries, so a gate, an objective or a measure is written in the package (docs/extensions.md)
+                PROVIDES declares gates, objectives, which a workspace cannot provide: the toolbox a plan is drawn from and judged by, the measures a screen measures by, and the quantities and naive forecasters a forecast is scored on are the package's own libraries, so a gate, an objective, a measure, a quantity or a naive forecaster is written in the package (docs/extensions.md)
                 declares nothing
 1/1 loaded · 0 registered · 0 shadowed · 0 absent
 ```
 
-The module still imported; what it said about itself did not read, so its constructs and
-its execution clients are skipped with it. Collecting the declaration instead would buy a
+The module still imported; what it said about itself did not read, so its constructs are
+skipped with it. Collecting the declaration instead would buy a
 green `doctor` and a loaded extension, and then a hypothesis refused a command later for an
 id nothing holds:
 
@@ -215,6 +215,21 @@ lands **in** the package rather than in the workspace. Prototyping one under `ka
 still worth doing — a gate is a function of a `GateContext` and can be exercised against a
 real `CardRun` with nothing else running — but declare nothing for it, and the workspace
 will judge nothing with it until it is upstream.
+
+For the same reason an extension may not provide a construct that evaluates forecasts. A
+forecast is scored on the package's quantities, naive library and `skill_*` objectives, and
+the package's own `forecast` construct is the one a file stating a `forecast` block is
+(`docs/constructs.md`), so an item declaring `evaluates: forecast` is refused where it is
+declared, and the rest of the catalogue stands:
+
+```
+$ kanso ext show
+paths      kanso_ext
+house_forecast  loaded · kanso_ext/house_forecast.py
+                constructs   house_forecast      absent · refused: it evaluates forecasts, which only the package's own constructs do; the note below says why
+           house_forecast: the construct 'house_forecast' evaluates forecasts, which only the package's own constructs do: a forecast is scored on the package's quantity catalogue, naive library and skill objectives, so a construct that evaluates one is written in the package (docs/extensions.md)
+1/1 loaded · 0 registered · 0 shadowed · 1 absent
+```
 
 Two files make one item, and both go in the package. The YAML **is** the catalogue: nothing
 enumerates gates, so the file is the declaration the classifier and the planner read, and
@@ -240,7 +255,7 @@ time-zone name the host's zone database holds; each of the last three is refused
 parameters are checked when it is not what it says. A gate evaluates a
 `GateContext` and returns a verdict with the numbers it decided on, or a skip saying what it
 could not judge — never a `False` it cannot support, because a `False` decides something (a
-card discarded, a live version demoted) and a skip decides nothing:
+card discarded) and a skip decides nothing:
 
 ```python
 # src/kanso/criteria/gates/__init__.py
@@ -388,19 +403,16 @@ remedy: require one of those, or install the extension that registers the type
 A hypothesis that requires the type is handed it. The runner loads the type's points for
 the universe over the window, the harness subscribes the sleeve to the class, and each point
 reaches the author's `on_data` as an instance of it, at the instant it became public — on a
-card, on either replay path and on a stage replaying the catalog. A stage fed by a broker's
-live feed is handed what that feed publishes, and no feed kanso ships publishes a custom
-type. The author subscribes nothing and imports nothing, which is as well: `strategy_integrity` refuses a `strategy.py` that imports `kanso.data` or an
+card and on either code path. The author subscribes nothing and imports nothing, which is as well: `strategy_integrity` refuses a `strategy.py` that imports `kanso.data` or an
 extension's module, so the class a subscription needs is out of its reach. A point read
 back from the catalog travels inside the engine's `CustomData` wrapper, and everything that
 reads a window in this process — a certification's evidence gates among it — groups the
 point by the type inside the wrapper, exactly as a loader's bare output is grouped.
 
-Research, cards, certification, composition, replays and stages all see an extension's type,
+Research, cards, certification and composition all see an extension's type,
 because every process that reads a hypothesis's data imports the workspace's extensions
 before it does: a daemon lane and every `kanso research` command as they set a card up,
-`kanso cert run`, `kanso strat compose`, `kanso replay run` and `parity` on a card or a
-version, and `kanso portfolio deploy` as it resolves the versions a stage runs. A card is a
+`kanso cert run` and `kanso strat compose`. A card is a
 child process with no workspace — started in the lane directory, on an environment
 allow-list — so it is handed each extension's directory and module name beside its points
 and imports them before it unpickles one: a point names its class by the module it was
@@ -478,34 +490,18 @@ else to keep in step with it.
 
 ### An execution client
 
-A broker adapter's presence in the portfolio is a set of `ExecutionClientSpec`s. The two
-fields are the whole of what the core is allowed to know about a broker, and they are what
-`portfolio deploy` decides its refusals from — before anything connects, which is why they
-are declarations rather than behaviour. `capital` is `simulated`, `broker_paper` or `real`;
-`clock` is `replay` or `wall`.
-
-```python
-# kanso_ext/house_broker.py
-from kanso.schemas import ExecutionClientSpec
-
-PROVIDES = {"exec_clients": ["house_paper"]}
-
-EXEC_CLIENTS = [ExecutionClientSpec(id="house_paper", capital="broker_paper", clock="wall")]
-```
-
-A stage names the id in `portfolio.yaml`, `kanso portfolio clients` lists it beside the
-packaged ones, and every refusal in `docs/cli.md` applies to it unchanged: a `real` client
-is refused anywhere but the live stage, and in this version a `clock: wall` client is
-refused outright, because a stage node here is a bounded replay into kanso's own simulated
-venue. An id nothing provides is refused by name:
+None: kanso deploys nothing, so no registry takes an execution client and `exec_clients` is
+not a kind. An extension an earlier kanso read one from still loads, and says why it now
+registers nothing:
 
 ```
-paper      exec: 'house_exec' is not an execution client of this workspace, which has alpaca, alpaca_paper, sandbox
+$ kanso ext show
+paths      kanso_ext
+house_broker    loaded · kanso_ext/house_broker.py
+                PROVIDES has unusable kinds: exec_clients
+                declares nothing
+1/1 loaded · 0 registered · 0 shadowed · 0 absent
 ```
-
-The execution client itself — the factory the node builds, the order parsing, the
-reconciliation — is the broker adapter's, and `docs/adapters.md` states what one must
-honour. Declaring the client is what makes it nameable.
 
 ### A data adapter
 
@@ -584,7 +580,7 @@ house · data · extension · 0/1 credentials resolve · bars
 
 ## When an extension does not do anything
 
-Seven failures, in the order they are worth checking.
+Eight failures, in the order they are worth checking.
 
 | what you see | what happened |
 |---|---|
@@ -592,7 +588,8 @@ Seven failures, in the order they are worth checking.
 | `failed · …` and `the name … was already taken` | the extension's name is one an importable module already has. Rename the directory or file |
 | `loaded` and `declares nothing` | there is no `PROVIDES`, or nothing in it was usable |
 | `loaded` and `PROVIDES has unusable kinds` | a kind or an id list kanso cannot read. Its constructs and clients are lost with it; its loaders, adapters and types are not |
-| `loaded` and `PROVIDES declares gates` (or `objectives`) | a kind no registry reads. Delete it from the declaration; the criterion itself goes in the package |
+| `loaded` and `PROVIDES declares gates` (or `objectives`, `measures`, `quantities`, `naive`) | a kind no registry reads. Delete it from the declaration; the item itself goes in the package |
+| `absent · refused: it evaluates forecasts` on a declared construct | the construct declares `evaluates: forecast`, and the note below the extension names it. A forecast is the package's `forecast` construct; drop the item |
 | `absent` on a declared id | the registry for that kind found nothing under it; the reason is on the line |
 | `shadowed` on a declared id | a packaged id of that name exists, and the packaged one is what the workspace uses |
 

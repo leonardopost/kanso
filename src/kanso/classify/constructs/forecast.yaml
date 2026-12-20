@@ -1,0 +1,9 @@
+id: forecast
+description: >-
+  A forecast of a declared target at declared horizons, scored by its skill against the
+  strongest naive of a library: it places no order and attaches to nothing.
+needs_host: none
+objective_mode: absolute
+evaluates: forecast
+runnable: true
+impl: kanso.classify.constructs.forecast

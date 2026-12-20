@@ -30,7 +30,6 @@ from kanso.nautilus import backtest
 from kanso.research import daemon, explore, lanes, records, scheduler
 from kanso.research import driver as research_driver
 from kanso.research import loop as research_loop
-from kanso.schemas import parse_duration
 from kanso.state import StateStore
 from kanso.workspace import Workspace
 from tests.certify.test_run import a_card, write_plan
@@ -476,55 +475,6 @@ def test_a_run_that_failed_mid_flight_stays_beside_the_stalled_ones(
     assert records.active(store, hyp_id) is not None
 
 
-def test_the_monitor_runs_a_pass_every_interval(
-    ws: Workspace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    passes: list[int] = []
-
-    def counted(*_: Any, **__: Any) -> list[Any]:
-        passes.append(1)
-        daemon.request_stop()
-        return []
-
-    monkeypatch.setattr("kanso.monitor.run_once", counted)
-
-    assert daemon.monitor(ws, os.getppid()) == 0
-    assert passes == [1], "the loop is the pass, not a placeholder around one"
-
-
-def test_a_pass_that_cannot_run_is_recorded_and_the_cadence_is_kept(
-    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The loop that watches the money is the last thing that should stop."""
-
-    def failing(*_: Any, **__: Any) -> Any:
-        daemon.request_stop()
-        raise PreconditionError("the plan names a stage this build cannot judge")
-
-    monkeypatch.setattr("kanso.monitor.run_once", failing)
-
-    assert daemon.monitor(ws, os.getppid()) == 0
-    assert [event.kind for event in store.events(subject="monitor")] == ["monitor_failed"]
-
-
-def test_a_workspace_with_nothing_deployed_is_an_ordinary_pass(
-    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The pass finds no version and the loop simply keeps its cadence."""
-    waited: list[float] = []
-
-    def waiting(seconds: float) -> None:
-        waited.append(seconds)
-        daemon.request_stop()
-
-    monkeypatch.setattr(daemon, "_wait", waiting)
-    interval = parse_duration(ws.config.monitor.interval, "monitor.interval").total_seconds()
-
-    assert daemon.monitor(ws, os.getppid()) == 0
-    assert waited == [interval]
-    assert store.events(kind=daemon.MONITOR_FAILED) == []
-
-
 def test_the_supervisor_writes_a_pid_starts_its_children_and_stops_them(
     ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -532,18 +482,18 @@ def test_the_supervisor_writes_a_pid_starts_its_children_and_stops_them(
     children: list[FakeChild] = []
 
     def fake_spawn(_ws: Workspace, _command: str, *_rest: str) -> Any:
-        children.append(FakeChild(alive=len(children) < 2))
+        children.append(FakeChild(alive=len(children) < 1))
         return children[-1]
 
     monkeypatch.setattr(daemon, "_spawn", fake_spawn)
     monkeypatch.setattr(daemon, "_wait", lambda _seconds: daemon.request_stop())
 
     assert daemon.serve(ws) == 0
-    # Two lanes and the monitor.
-    assert len(children) == 3
-    assert [child.terminated for child in children] == [True, True, False]
+    # Two lanes, and no monitor beside them.
+    assert len(children) == 2
+    assert [child.terminated for child in children] == [True, False]
     assert not daemon.pid_path(ws).exists()
-    assert store.events(kind=daemon.MONITOR_DIED) == []
+    assert store.events(kind=daemon.LANE_DIED) == []
 
 
 def test_the_supervisor_starts_again_a_child_that_ended_while_it_ran(
@@ -576,7 +526,6 @@ def test_the_supervisor_starts_again_a_child_that_ended_while_it_ran(
     assert [argv for argv, _ in spawned] == [
         ("lane", "l1", me),
         ("lane", "l2", me),
-        ("monitor", me),
         ("lane", "l1", me),
     ]
     ended, *running = (child for _, child in spawned)
@@ -601,7 +550,7 @@ def test_a_lane_that_died_after_a_long_run_is_recorded_and_started_again_at_once
 
     monkeypatch.setattr(daemon, "_spawn", fake_spawn)
     killed = FakeChild(alive=False, code=-signal.SIGKILL, pid=4242)
-    child = daemon._Child(daemon.LANE, "l1", process=killed, started=1_000.0)  # type: ignore[arg-type]
+    child = daemon._Child("l1", process=killed, started=1_000.0)  # type: ignore[arg-type]
     later = 1_000.0 + daemon.SETTLED_S + 12.5
 
     daemon._tend(ws, [child], later)
@@ -635,7 +584,7 @@ def test_a_child_that_keeps_dying_young_waits_longer_each_time_up_to_a_cap(
         return spawned[-1]
 
     monkeypatch.setattr(daemon, "_spawn", dying)
-    child = daemon._Child(daemon.MONITOR, daemon.MONITOR, process=dying(), started=0.0)
+    child = daemon._Child("l1", process=dying(), started=0.0)
     now = 1.0
     waits: list[float] = []
     for _ in range(12):
@@ -651,10 +600,20 @@ def test_a_child_that_keeps_dying_young_waits_longer_each_time_up_to_a_cap(
 
     assert waits == [2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 300.0, 300.0, 300.0, 300.0]
     assert daemon.RESTART_S == 2.0 and daemon.RESTART_CAP_S == 300.0
-    died = store.events(kind=daemon.MONITOR_DIED)
+    died = store.events(kind=daemon.LANE_DIED)
     assert [event.detail["restart_in_s"] for event in died] == waits
-    assert {event.subject for event in died} == {daemon.MONITOR}
-    assert set(died[0].detail) == {"pid", "exit", "signal", "lived_s", "restart_in_s", "daemon"}
+    assert {event.subject for event in died} == {"l1"}
+    assert set(died[0].detail) == {
+        "lane",
+        "pid",
+        "exit",
+        "signal",
+        "lived_s",
+        "restart_in_s",
+        "daemon",
+        "run",
+        "put_back",
+    }
 
     started = len(spawned)
     daemon._tend(ws, [child], now - 1.0 + daemon.SETTLED_S)
@@ -669,7 +628,7 @@ def test_a_dead_lane_s_open_run_is_left_to_the_lane_started_in_its_place(
     open_run(store, hyp_id, lane="l1")
     monkeypatch.setattr(daemon, "_spawn", lambda *_a: FakeChild())
     killed = FakeChild(alive=False, code=-signal.SIGKILL)
-    child = daemon._Child(daemon.LANE, "l1", process=killed, started=0.0)  # type: ignore[arg-type]
+    child = daemon._Child("l1", process=killed, started=0.0)  # type: ignore[arg-type]
 
     daemon._tend(ws, [child], daemon.SETTLED_S)
 
@@ -697,7 +656,7 @@ def test_what_a_dead_lane_held_with_no_run_goes_back_and_its_directory_with_it(
     theirs = lanes.prepare(lanes.lane_dir(ws, "l2", elsewhere))
     monkeypatch.setattr(daemon, "_spawn", lambda *_a: FakeChild())
     killed = FakeChild(alive=False, code=-signal.SIGKILL)
-    child = daemon._Child(daemon.LANE, "l1", process=killed, started=0.0)  # type: ignore[arg-type]
+    child = daemon._Child("l1", process=killed, started=0.0)  # type: ignore[arg-type]
 
     daemon._tend(ws, [child], 1.0)
 
@@ -799,15 +758,15 @@ def test_a_supervisor_goes_within_one_grace_however_many_children_will_not_answe
     assert daemon.serve(ws) == 0
     took = time.monotonic() - ready[-1]
 
-    assert len(spawned) == 3, "two lanes and the monitor"
+    assert len(spawned) == 2, "two lanes"
     assert all(child.poll() is not None for child in spawned)
-    assert took < 2.0, f"shutting three children down took {took:.2f}s: a grace each"
+    assert took < 2.0, f"shutting two children down took {took:.2f}s: a grace each"
 
 
 def test_a_daemon_that_will_not_answer_is_killed_with_every_process_in_its_group(
     ws: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The lanes and the monitor run in the supervisor's group: none survives its kill, and
+    """The lanes run in the supervisor's group: none survives its kill, and
     none is then taken for one that outlived its supervisor, however long the kernel takes to
     let go of its lock — the stop waits for that, then for the card the lane left.
 
@@ -867,20 +826,6 @@ def test_a_lane_whose_supervisor_is_gone_stops_as_though_told_to(
     from kanso.nautilus import backtest as runner
 
     assert runner._INTERRUPT.is_set(), "a card in flight is killed as on a stop"
-
-
-def test_a_monitor_whose_supervisor_is_gone_stops_after_the_pass_it_is_on(
-    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The supervisor goes during the pass. Its parent is read from what the pass has done
-    rather than from how many times it was asked, since the monitor's own thread asks too."""
-    passes: list[int] = []
-    monkeypatch.setattr(daemon.os, "getppid", lambda: 1 if passes else 4242)
-    monkeypatch.setattr("kanso.monitor.run_once", lambda *_: passes.append(1) or [])
-
-    assert daemon.monitor(ws, 4242) == 0
-    assert passes == [1]
-    assert daemon.stopping()
 
 
 def test_a_lane_watching_a_card_notices_its_supervisor_is_gone_and_kills_the_card(
@@ -1153,7 +1098,6 @@ def test_a_lane_killed_mid_card_is_started_again_and_resumes_its_run(
     daemon.stop(ws)
     assert ends(again, within_s=10.0)
     assert len(store.events(kind=daemon.LANE_DIED)) == 1, "a stop is not a death"
-    assert store.events(kind=daemon.MONITOR_DIED) == []
 
 
 STARTER: Final = (
@@ -1209,7 +1153,7 @@ def test_a_lane_whose_supervisor_is_killed_mid_card_kills_the_card_and_records_n
     ws = stopped
     hyp_id, supervisor, lane, card = mid_card(ws, store)
     cards = len(records.cards_of(store, hyp_id))
-    named = ["l1", "l2", daemon.MONITOR]
+    named = ["l1", "l2"]
     until(lambda: True if [c.child for c in daemon.living(ws)] == named else None, "the locks")
 
     os.kill(supervisor, signal.SIGKILL)
@@ -1287,10 +1231,11 @@ def test_what_a_gone_lane_started_is_named_until_it_ends_and_a_stop_waits_for_it
 def test_a_child_that_outlived_its_daemon_is_reported_refused_past_and_ended(
     ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A lane or the monitor still running once its supervisor is gone — a lane waiting on a
-    model when the supervisor was killed, say — holds its lock, and its lock is what every
-    command reads: `status` names it, `start` refuses, and `stop` ends it, signalling it and
-    killing it if the signal is not enough."""
+    """A lane still running once its supervisor is gone — waiting on a model when the
+    supervisor was killed, say — holds its lock, and its lock is what every command reads:
+    `status` names it, `start` refuses, and `stop` ends it, signalling it and killing it if the
+    signal is not enough. So does a monitor an earlier kanso's daemon started, which this one
+    names as one (`MONITOR`)."""
     monkeypatch.setattr(daemon, "GRACE_S", 0.5)
     lane = holding(ws.root, "l1")
     monitor = holding(ws.root, daemon.MONITOR, deaf=True)
@@ -1338,8 +1283,8 @@ def test_a_child_that_outlived_its_daemon_is_reported_refused_past_and_ended(
 def test_a_stop_that_kills_a_lane_waits_for_it_to_go_before_it_reads_what_it_started(
     ws: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A lane of a daemon that is gone that does not answer `SIGTERM` — waiting on a model, or
-    the monitor waiting on a demotion — is killed, and the card it was running is left to end
+    """A lane of a daemon that is gone that does not answer `SIGTERM` — waiting on a model, say
+    — is killed, and the card it was running is left to end
     itself. The stop reads what is ending only once the lane has let go of its own lock: read
     while it still held it, the lane is alive, its card's lock is its own, and nothing ends.
 
@@ -1382,7 +1327,7 @@ def test_a_lock_a_killed_child_left_names_nothing_and_a_supervisor_removes_it(
     card = work.open("ab")  # a card the lane started, yet to see its lane gone
     fcntl.flock(card.fileno(), fcntl.LOCK_EX)
     killed = FakeChild(alive=False, code=-signal.SIGKILL, pid=4242)
-    buried = daemon._Child(daemon.LANE, "l1", process=killed)  # type: ignore[arg-type]
+    buried = daemon._Child("l1", process=killed)  # type: ignore[arg-type]
     daemon._tend(ws, [buried], 1.0)
     assert not left.exists(), "the supervisor that buried it removed its lock"
     assert work.exists(), "and left the one its card still holds"
@@ -1552,7 +1497,8 @@ def test_status_reports_every_child_the_running_daemon_started_again(
         store.event(daemon.LANE_DIED, "l2", {"lane": "l2", **killed, "daemon": running.pid + 1})
         store.event(daemon.LANE_DIED, "l1", {"lane": "l1", **killed, "daemon": running.pid})
         exited = {**killed, "exit": 1, "signal": None, "lived_s": 3.0, "restart_in_s": 2.0}
-        store.event(daemon.MONITOR_DIED, daemon.MONITOR, {**exited, "daemon": running.pid})
+        # an earlier kanso's daemon recorded its monitor's deaths so; this one starts none
+        store.event("monitor_died", daemon.MONITOR, {**exited, "daemon": running.pid})
         young = {**killed, "lived_s": 5.5, "restart_in_s": 4.0}
         store.event(daemon.LANE_DIED, "l1", {"lane": "l1", **young, "daemon": running.pid})
 
@@ -1564,18 +1510,7 @@ def test_status_reports_every_child_the_running_daemon_started_again(
 
     newest = store.events(kind=daemon.LANE_DIED)[-1]
     assert reported.running and reported.pid == running.pid
-    assert reported.restarts == (
-        daemon.Restart("l1", 2, newest.ts, None, "SIGKILL", 5.5, 4.0),
-        daemon.Restart(
-            daemon.MONITOR,
-            1,
-            store.events(kind=daemon.MONITOR_DIED)[0].ts,
-            1,
-            None,
-            3.0,
-            2.0,
-        ),
-    )
+    assert reported.restarts == (daemon.Restart("l1", 2, newest.ts, None, "SIGKILL", 5.5, 4.0),)
     payload: Any = reported.payload()
     assert payload["restarts"][0] == {
         "child": "l1",
@@ -1592,7 +1527,7 @@ def test_status_reports_every_child_the_running_daemon_started_again(
 # --- the child's entry point -------------------------------------------------
 
 
-def test_the_module_runs_as_a_supervisor_a_lane_or_the_monitor(
+def test_the_module_runs_as_a_supervisor_or_a_lane(
     ws: Workspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(daemon, "_spawn", lambda *_a: FakeChild(alive=False))
@@ -1602,7 +1537,6 @@ def test_the_module_runs_as_a_supervisor_a_lane_or_the_monitor(
     supervisor = str(os.getppid())
     assert daemon.main(["serve", root]) == 0
     assert daemon.main(["lane", root, "l1", supervisor]) == 0
-    assert daemon.main(["monitor", root, supervisor]) == 0
 
 
 def test_the_module_refuses_a_command_it_does_not_have(ws: Workspace) -> None:
@@ -1611,8 +1545,11 @@ def test_the_module_refuses_a_command_it_does_not_have(ws: Workspace) -> None:
         daemon.main(["serve"])
     with pytest.raises(PreconditionError, match="is not one of"):
         daemon.main(["dance", root])
-    # A lane and the monitor are told their supervisor's pid, and nothing else is.
-    for argv in (["lane", root, "l1"], ["monitor", root, "l1"], ["serve", root, "4242"]):
+    # An earlier kanso's daemon ran a monitor beside its lanes; this one runs none.
+    with pytest.raises(PreconditionError, match="'monitor' is not one of serve, lane"):
+        daemon.main(["monitor", root, "4242"])
+    # A lane is told its supervisor's pid, and nothing else is.
+    for argv in (["lane", root, "l1"], ["serve", root, "4242"]):
         with pytest.raises(PreconditionError, match="usage:"):
             daemon.main(argv)
 
@@ -1639,7 +1576,6 @@ def test_no_module_of_the_research_package_reaches_for_git(ws: Workspace) -> Non
     built = [
         daemon._argv(ws.root, "serve", awake=True)[0],
         daemon._argv(ws.root, "lane", "l1")[0],
-        daemon._argv(ws.root, "monitor")[0],
     ]
     assert set(built) <= {sys.executable, daemon.CAFFEINATE[0]}
 
@@ -1894,23 +1830,23 @@ class Signalled(FakeChild):
 
 
 @pytest.mark.parametrize("stopped_meanwhile", [False, True])
-def test_a_drain_tells_lanes_to_drain_and_the_monitor_to_stop_and_waits_for_every_one(
+def test_a_drain_tells_every_lane_to_drain_and_waits_for_every_one(
     stopped_meanwhile: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """However long a card takes; a stop meanwhile ends the wait, for `_terminate` to answer."""
     sent: list[tuple[int, int]] = []
-    lane, monitor = Signalled(1, sent), Signalled(2, sent)
+    lane, quick = Signalled(1, sent), Signalled(2, sent)
     children = [
-        daemon._Child(daemon.LANE, "l1", process=lane),  # type: ignore[arg-type]
-        daemon._Child(daemon.MONITOR, daemon.MONITOR, process=monitor),  # type: ignore[arg-type]
-        daemon._Child(daemon.LANE, "l2"),
+        daemon._Child("l1", process=lane),  # type: ignore[arg-type]
+        daemon._Child("l2", process=quick),  # type: ignore[arg-type]
+        daemon._Child("l3"),
     ]
     slept: list[float] = []
 
     def sleeping(seconds: float) -> None:
         slept.append(seconds)
         if len(slept) == 1:
-            monitor.alive = False
+            quick.alive = False
         elif stopped_meanwhile:
             daemon.request_stop()
         elif len(slept) == 3:
@@ -1920,7 +1856,7 @@ def test_a_drain_tells_lanes_to_drain_and_the_monitor_to_stop_and_waits_for_ever
 
     daemon._drain(children)
 
-    assert sent == [(1, daemon.DRAIN), (2, signal.SIGTERM)]
+    assert sent == [(1, daemon.DRAIN), (2, daemon.DRAIN)]
     assert lane.alive is stopped_meanwhile
     assert len(slept) == (2 if stopped_meanwhile else 3)
     assert not lane.terminated and not lane.killed

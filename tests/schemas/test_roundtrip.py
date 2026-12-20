@@ -7,7 +7,6 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from kanso.errors import ValidationError
-from kanso.replay.record import Session
 from kanso.schemas import (
     DIGEST_COLUMNS,
     Card,
@@ -18,6 +17,8 @@ from kanso.schemas import (
     ConstructItem,
     CriteriaItem,
     Envelope,
+    ForecastDigest,
+    ForecastReport,
     Holdout,
     Hypothesis,
     InstrumentsFile,
@@ -41,6 +42,11 @@ def test_hypothesis_round_trips(value: Hypothesis) -> None:
     assert parse_yaml(Hypothesis, dump_yaml(value)) == value
 
 
+@given(gen.forecast_hypotheses())
+def test_a_forecast_hypothesis_round_trips(value: Hypothesis) -> None:
+    assert parse_yaml(Hypothesis, dump_yaml(value)) == value
+
+
 @given(gen.run_records())
 def test_run_record_round_trips(value: RunRecord) -> None:
     assert parse_yaml(RunRecord, dump_yaml(value)) == value
@@ -49,6 +55,24 @@ def test_run_record_round_trips(value: RunRecord) -> None:
 @given(gen.cards())
 def test_card_round_trips(value: Card) -> None:
     assert parse_yaml(Card, dump_yaml(value)) == value
+
+
+@given(gen.forecast_cards())
+def test_a_forecast_card_round_trips(value: Card) -> None:
+    assert parse_yaml(Card, dump_yaml(value)) == value
+    assert value.venue_model is None and value.n_trades == 0
+
+
+@given(gen.forecast_digests())
+def test_a_forecast_digest_round_trips_through_the_json_a_card_row_holds(
+    value: ForecastDigest,
+) -> None:
+    """Stored as JSON in its card's row, carrying its `kind`, and read back whole by it."""
+    stored = value.model_dump(mode="json")
+    assert stored["kind"] == "forecast"
+    assert ForecastDigest.model_validate(stored) == value
+    skill, calibration = value.cells()
+    assert len(skill.split(",")) == len(calibration.split(",")) == len(value.horizons)
 
 
 @given(gen.digests())
@@ -106,6 +130,28 @@ def test_plan_round_trips(value: CertificationPlan) -> None:
 @given(gen.certificates())
 def test_certificate_round_trips(value: Certificate) -> None:
     assert parse_yaml(Certificate, dump_yaml(value)) == value
+
+
+@given(gen.forecast_certificates())
+def test_a_forecast_s_certificate_round_trips(value: Certificate) -> None:
+    """Through the YAML its file holds and the JSON its row does: no venue model and no trade, and
+    the report with the members not eligible at a horizon still named beside no loss."""
+    back = parse_yaml(Certificate, dump_yaml(value))
+    assert back == value
+    assert back.venue_model is back.net_per_trade is back.period_stops is None
+    if value.forecast is not None:
+        stored = value.forecast.model_dump(mode="json")
+        assert ForecastReport.model_validate(stored) == back.forecast == value.forecast
+
+
+@given(gen.forecast_reports())
+def test_a_forecast_report_round_trips(value: ForecastReport) -> None:
+    """One entry per lag and then per block, its p the worst of them; horizons in order; and the
+    certified hypothesis first in a family no larger than it declares."""
+    assert parse_yaml(ForecastReport, dump_yaml(value)) == value
+    assert value.test.p == max(entry.p for entry in value.test.entries)
+    assert len(value.test.entries) == len(value.test.lags) + len(value.test.blocks)
+    assert value.family is None or len(value.family.members) <= value.family.size
 
 
 @given(gen.holdouts())
@@ -174,14 +220,6 @@ def test_criteria_item_round_trips(value: CriteriaItem) -> None:
 @given(gen.venue_models())
 def test_venue_model_round_trips(value: VenueModel) -> None:
     assert parse_yaml(VenueModel, dump_yaml(value)) == value
-
-
-@given(gen.sessions())
-def test_session_round_trips(value: Session) -> None:
-    """`sessions/<id>/session.yaml` spells `from` and `exec` as written, and reads back whole."""
-    text = dump_yaml(value)
-    assert parse_yaml(Session, text) == value
-    assert "from:" in text and "exec:" in text and "from_:" not in text and "exec_:" not in text
 
 
 @pytest.mark.parametrize(

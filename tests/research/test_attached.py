@@ -19,7 +19,6 @@ from kanso.hyp.registry import hypothesis_of
 from kanso.research import loop, records
 from kanso.schemas import StrategyFile, resolve_venue_model, write_yaml
 from kanso.state import StateStore
-from kanso.strategy import impl
 from kanso.workspace import Workspace
 from tests.own_bar_size import REFUSED, version_remedy
 
@@ -262,7 +261,7 @@ def test_a_host_version_whose_config_gives_bar_resolution_a_default_is_refused_a
     ws: Workspace, store: StateStore
 ) -> None:
     """The run under the construct is the host version's certified sleeve, so the refusal
-    names the module the host's implementation holds those bytes in and gives the host's
+    names the copy of those bytes the host's certificate keeps and gives the host's
     version remedy — its file holds the class — and the host-alone run carries both across the
     card's process boundary rather than reporting an exception. The construct's own file holds
     no such field."""
@@ -273,9 +272,9 @@ def test_a_host_version_whose_config_gives_bar_resolution_a_default_is_refused_a
     with pytest.raises(PreconditionError) as refused:
         loop.begin(ws, store, hyp_id)
 
-    module = impl.module_name(impl.SLEEVE, HOST, DECLARING_HOST)
+    copy = f"certificates/{HOST}/{sha256(DECLARING_HOST).hexdigest()[:7]}.py"
     assert f"host: {HOST} version 1 did not run over the research window" in (refused.value.message)
-    assert f"{module}.py: {REFUSED}" in refused.value.message
+    assert f"{copy}: {REFUSED}" in refused.value.message
     assert refused.value.remedy == version_remedy(HOST)
 
 

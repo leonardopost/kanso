@@ -1081,6 +1081,96 @@ def test_an_exit_counts_the_child_of_an_exit_sent_one_triggers_other(
     assert never_short(run.fills) == (100.0, 100.0, 0.0), run.fills
 
 
+CANCELS = [
+    "self.cancel_order(order)",
+    "self.cancel_orders([order])",
+    "self.cancel_all_orders(instrument_id)",
+]
+"""The three ways a sleeve cancels one of its own orders."""
+
+
+CHILD_CANCELLED_UNSENT = (
+    HEAD
+    + b'''
+from nautilus_trader.core.uuid import UUID4
+from nautilus_trader.model.enums import ContingencyType, OrderSide, TriggerType
+from nautilus_trader.model.objects import Price, Quantity
+from nautilus_trader.model.orders import LimitOrder, OrderList
+
+
+class Strategy(KansoStrategy):
+    """Buys 100 once; on its fifth quote sells 50 at the bid, held by the order emulator, with
+    a child of 50 far above the market sent one-triggers-other under it, and in the same
+    handler cancels the child, which the emulator has not handed on; on its thirtieth quote
+    fails the run unless the child is closed."""
+
+    config_cls = Config
+
+    def on_start(self):
+        self.seen = 0
+
+    def on_quote_tick(self, tick):
+        instrument_id = tick.instrument_id
+        bid = float(tick.bid_price)
+        self.seen += 1
+        if self.seen == 1:
+            self.submit_entry(instrument_id, "BUY", qty=100)
+        if self.seen == 5:
+            ids = [self.order_factory.generate_client_order_id() for _ in range(2)]
+            list_id = self.order_factory.generate_order_list_id()
+            links = (
+                {"contingency_type": ContingencyType.OTO, "linked_order_ids": [ids[1]]},
+                {"parent_order_id": ids[0]},
+            )
+            orders = [
+                LimitOrder(
+                    trader_id=self.trader_id,
+                    strategy_id=self.id,
+                    instrument_id=instrument_id,
+                    client_order_id=ids[index],
+                    order_side=OrderSide.SELL,
+                    quantity=Quantity.from_int(50),
+                    price=Price(round(bid * (1.0, 1.5)[index], 2), 2),
+                    init_id=UUID4(),
+                    ts_init=self.clock.timestamp_ns(),
+                    order_list_id=list_id,
+                    emulation_trigger=TriggerType.BID_ASK,
+                    **links[index],
+                )
+                for index in range(2)
+            ]
+            self.submit_order_list(OrderList(list_id, orders))
+            order = self.child = orders[1]
+            CANCEL
+        if self.seen == 30 and not self.cache.order(self.child.client_order_id).is_closed:
+            raise RuntimeError("the child cancelled before the emulator handed it on still rests")
+'''
+)
+
+
+@pytest.mark.parametrize("latency_ms", [0.0, 20.0])
+@pytest.mark.parametrize("cancel", CANCELS)
+def test_a_cancel_of_an_order_the_emulator_has_not_handed_on_goes_once_it_is(
+    request_for, cancel: str, latency_ms: float
+) -> None:
+    """The child of an emulated one-triggers-other pair, cancelled before its parent filled,
+    is an order the engine has not submitted, and the engine's own batch cancel sends nothing
+    for it, so the child would rest once the emulator released it. kanso holds the cancel and
+    sends it when the child leaves `INITIALIZED`, however the sleeve cancels it — alone, in a
+    batch or with every order of the name: the child is closed, and the sleeve sells the
+    parent's 50 unless the cancel took the parent with it. Measured with the cancel not held:
+    in a batch the child was still open on the thirtieth quote, at 0 ms and at 20 ms; alone or
+    with every order of the name it was closed either way."""
+    run = _run(
+        request_for,
+        latency_ms,
+        CHILD_CANCELLED_UNSENT.replace(b"CANCEL", cancel.encode()),
+        quotes=True,
+    )
+    sold = [] if "cancel_all_orders" in cancel else [("SELL", 50.0)]
+    assert [(fill.side, fill.qty) for fill in run.fills] == [("BUY", 100.0), *sold]
+
+
 @pytest.mark.parametrize("latency_ms", [0.0, 20.0])
 def test_a_batch_of_cancels_with_an_emulated_order_in_it_cancels_every_one(
     request_for, latency_ms: float
@@ -1118,14 +1208,6 @@ def test_an_exit_owed_to_a_sleeve_that_holds_only_the_book_is_still_paid(
     assert [(fill.side, fill.qty) for fill in fills] == [("BUY", 100.0), ("SELL", 100.0)]
     base = midnight_ns(day) + BOOK_OPEN_NS
     assert all(fill.ts_ns - base < 80 * 1_000_000_000 for fill in fills)
-
-
-CANCELS = [
-    "self.cancel_order(order)",
-    "self.cancel_orders([order])",
-    "self.cancel_all_orders(instrument_id)",
-]
-"""The three ways a sleeve cancels one of its own orders."""
 
 
 @pytest.mark.parametrize("cancel", CANCELS)

@@ -1,8 +1,8 @@
 """The venue model: account type, account currency and cost model, and where each came from.
 
 A venue's trading model is inherited, never invented. The workspace's `[research]`
-table states an account type and an account currency for every venue; the broker behind
-the configured execution client declares them, and its costs, for the venues it serves; a
+table states an account type and an account currency for every venue; the broker
+`[research] broker` names declares them, and its costs, for the venues it serves; a
 per-venue entry in the portfolio overrides any field; a hypothesis's own `costs` overrides
 the cost model for that hypothesis alone. Where nothing is declared the shipped defaults
 apply: a margin account whose leverage is the hypothesis's `max_leverage`, USD, zero
@@ -61,8 +61,8 @@ pessimistic the simulation is about execution — and is stated at the same thre
 `orders_per_minute` is how many of the account's requests a minute the sleeve's orders may
 spend: the sleeve holds itself to it on the data clock, on every path (`kanso.nautilus.rate`),
 each submit and each modify spending one and each cancel of an order `requests_per_cancel`,
-the requests the broker's client sends for one (one unless stated), and with it unset nothing
-holds a sleeve to any rate. A broker states its figure and its client's cancel for its venues
+the requests an account counts for one (one unless stated), and with it unset nothing
+holds a sleeve to any rate. A broker states its figure and a cancel's count for its venues
 and a workspace its plan's figure; it is the sleeve's own figure, so sleeves sharing one
 account state shares of it. A rate below what one cancel spends is refused where the model is
 resolved, naming the venue, and by the model itself: the sleeve's bucket holds no more than the
@@ -85,10 +85,6 @@ The resolved model records the origin of each block — `account`, `currency` an
 rather than of each field (`Origins`): a number on a card, a certificate or a strategy
 version is traceable to the venue that produced it, and its block to the last layer that
 stated anything in it, which for a cost need not be the layer that set that number.
-
-An execution client declares how its capital is funded and which clock it runs on. Those
-two declarations are what forbid real money off the live stage and a historical replay
-feeding a broker that matches against current prices.
 """
 
 from __future__ import annotations
@@ -107,15 +103,13 @@ from pydantic import (
     model_validator,
 )
 
-from kanso.errors import ApprovalError, PreconditionError, ValidationError
+from kanso.errors import ValidationError
 from kanso.schemas.base import KansoModel, NonEmpty, RemedyError
 
 Account = Literal["margin", "cash"]
 Spread = Literal["quotes", "fixed_bps", "dated"]
 LimitFill = Literal["touch", "through", "print_through", "print_through_whole"]
 Origin = Literal["default", "config", "broker", "venue_override", "hypothesis"]
-Funding = Literal["simulated", "broker_paper", "real"]
-Clock = Literal["replay", "wall"]
 
 VenueCode = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{1,16}$")]
 Currency = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9]{1,7}$")]
@@ -137,10 +131,6 @@ that print's size, one at its price past the size the quote showed ahead of it �
 the quote in force. On a tape `touch` credits a resting limit with no
 queue ahead of it, all that is left of it from any point beyond its price, and the size a
 quote shows again at every quote that shows it — fills the market did not give."""
-REPLAY_DATA_CLIENT = "replay"
-"""The catalog replay data client; every other data client id belongs to an adapter."""
-
-
 UNWRITTEN_UNSTATED: Final = ("orders_per_minute", "requests_per_cancel", "dated")
 """The cost keys a resolved model leaves out of what it dumps when no layer states them."""
 
@@ -405,18 +395,6 @@ class VenueModel(KansoModel):
         return self
 
 
-class ExecutionClientSpec(KansoModel):
-    """How an execution client is funded and which clock it runs on."""
-
-    id: NonEmpty
-    capital: Funding
-    clock: Clock
-
-
-SANDBOX = ExecutionClientSpec(id="sandbox", capital="simulated", clock="replay")
-"""The only execution client the framework itself provides; brokers declare their own."""
-
-
 def _merge_costs(
     layers: list[tuple[Origin, CostsOverride | None]],
     *,
@@ -584,44 +562,3 @@ def single_currency(models: dict[str, VenueModel]) -> str:
             "a hypothesis trades one currency"
         )
     return next(iter(by_currency))
-
-
-def check_execution_client(
-    stage: str,
-    spec: ExecutionClientSpec,
-    *,
-    data_client: str,
-    speed: float,
-    approved: bool = False,
-) -> None:
-    """Refuse the two pairings that would trade the wrong money or at the wrong price.
-
-    Real capital off the live stage, or without a recorded approval, is an approval
-    failure. A wall-clock execution client fed by historical replay, or run at anything
-    but real time, is a precondition failure: the broker matches against current prices,
-    so the fills would bear no relation to the data that triggered them.
-    """
-    if spec.capital == "real":
-        if stage != "live":
-            raise ApprovalError(
-                f"stages.{stage}.exec: {spec.id!r} trades real capital and may be configured "
-                "only on the live stage",
-                remedy="move it to stages.live",
-            )
-        if not approved:
-            raise ApprovalError(
-                f"stages.{stage}.exec: {spec.id!r} trades real capital and needs a recorded "
-                "operator approval",
-                remedy="kanso promote <strategy> --live --as NAME",
-            )
-    if spec.clock == "wall":
-        if data_client == REPLAY_DATA_CLIENT:
-            raise PreconditionError(
-                f"stages.{stage}.data: {spec.id!r} runs on the wall clock and needs a live data "
-                f"client, not {REPLAY_DATA_CLIENT!r}",
-            )
-        if speed != 1:
-            raise PreconditionError(
-                f"stages.{stage}.speed: {spec.id!r} runs on the wall clock and needs speed 1, "
-                f"not {speed}",
-            )

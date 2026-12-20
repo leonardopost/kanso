@@ -3,12 +3,10 @@
 A US equity trades from 04:00 to 20:00 New York time, and what a point means — whether an
 entry is in regular hours, which part of the session a bar covers — is read off the New York
 wall clock, which daylight saving moves against UTC twice a year. The harness reads a point's
-segment and minute here and only here, so a sleeve and the shared book's ledger read one
-clock. They read it at different instants: the ledger labels the instant it places an entry
-at (`segment_of`), and a sleeve the minute its point covers (`session_of`). So the two part
-at the bars stamped 09:30 and 16:00: a sleeve reads the first as `pre` and the second as
-`rth`, and the ledger places an entry sent on the first in regular hours and refuses one sent
-on the second as outside them while its leverage there is unset.
+segment and minute here and only here, so every sleeve reads one clock. The clock reads two
+instants: the one it is handed (`segment_of`) and the minute a point covers (`session_of`).
+The two part at the bars stamped 09:30 and 16:00: a sleeve reads the first as `pre` and the
+second as `rth`, the minutes they cover, where the instants themselves are `rth` and `post`.
 
 **Segments.** Regular hours (`rth`) run from 09:30 to 16:00, the pre-market (`pre`) from
 04:00 and the post-market (`post`) to 20:00; anything else is `overnight`. No calendar is
@@ -196,8 +194,8 @@ def week_closing(opening_ns: int) -> int:
     clock reads that opening's weekday and minute seven days on.
 
     A week is read from its own opening, never from a rule, so one struck under a
-    `period_target.opens` closes where that rule closed it however the rule has moved since
-    (`kanso.nautilus.backtest.RunRequest.resumed`). It is the next opening `week_opening` gives
+    `period_target.opens` closes where that rule closed it however the rule has moved since.
+    It is the next opening `week_opening` gives
     for the rule the week opened under, for every opening that reads the rule's minute — every
     one but a Sunday opening a March change skips, at or past 02:00 and before 03:00, which
     opens at the change and reads 03:00, and which `kanso hyp validate` refuses as an `opens`.

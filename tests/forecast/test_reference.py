@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,7 +30,7 @@ from kanso.forecast.losses import LOSSES
 from kanso.forecast.panel import BUILDER, Panel
 from kanso.forecast.targets import Bars
 from tests.forecast import test_panel
-from tests.forecast.panels import DAY, panel
+from tests.forecast.panels import DAY, ahead, panel
 from tests.forecast.test_targets import spec
 
 RV = spec("realised_variance", {"grid": "5m", "gap": True, "span": "day"})
@@ -81,6 +82,9 @@ def made(bars: Bars, first: int, missing: tuple[int, ...] = (), target: str = IN
         daily={},
         signals={},
         missing=np.isin(np.arange(len(days)), missing),
+        grid="5m",
+        basis={target: np.ones(len(days))},
+        schedule=ahead(bars, 2),
         sha="5" * 64,
     )
 
@@ -228,6 +232,53 @@ def test_an_origin_decided_on_a_fold_edge_falls_in_the_later_fold_as_the_reality
     bounds = (midnight_ns(window[0]), midnight_ns(window[1] + timedelta(days=1)))
     grid = reality.layout(SimpleNamespace(bounds=bounds, period_ends_ns=decisions), 2)  # type: ignore[arg-type]
     assert grid is not None and grid.folds == (0, 1, 1)
+
+
+def test_what_a_window_can_score_is_read_off_the_calendar_as_the_scored_set_finds_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Thanksgiving week whole: the sessions, the decision instants — the early close's among
+    them — and the scored origins that weigh the folds are the ones a panel of the window gives a
+    reference, with no point of it read. A window a fold of which can score nothing is refused as
+    the reference refuses it."""
+    before: list[date] = []
+    day = test_panel.WINDOW[0]
+    while len(before) < HISTORY:
+        day -= timedelta(days=1)
+        if not US_EQUITY.closed(day):
+            before.append(day)
+    inside = [day for day in test_panel.SESSIONS if day >= test_panel.WINDOW[0]]
+    points = test_panel.week(days=[*reversed(before), *inside])
+    held = test_panel.made(test_panel.store(tmp_path, points), warmup=HISTORY)
+    built = reference.build(held, test_panel.spec(), loss="qlike", folds=2)
+    weighed: list[Any] = []
+    weigh = reference.fold_weights
+
+    def spy(*given: Any) -> Any:
+        weighed.append(given)
+        return weigh(*given)
+
+    monkeypatch.setattr(reference, "fold_weights", spy)
+    reference.scorable(US_EQUITY, test_panel.spec(), test_panel.WINDOW, 2)
+
+    ((decisions, scored, window, folds),) = weighed
+    own = slice(HISTORY, None)
+    assert decisions.tolist() == built.decisions[own].tolist()
+    assert scored.tolist() == built.scored[own].tolist() and scored.any()
+    assert (window, folds) == (test_panel.WINDOW, 2)
+    assert date(2024, 11, 29) in held.days, "the early close is one of its sessions"
+    with pytest.raises(PreconditionError, match="fold 3 of the 3 equal spans"):
+        reference.scorable(US_EQUITY, test_panel.spec(), test_panel.WINDOW, 3)
+
+
+def test_a_window_the_calendar_ends_with_is_refused_as_its_panel_would_be(tmp_path: Path) -> None:
+    """The sessions a window's last origins forecast are dates a panel of it states, so one that
+    ends with its calendar is refused off the calendar, in the words its panel is refused in."""
+    ends = replace(US_EQUITY, last=test_panel.WINDOW[1])
+    said = f"window: its last session, {test_panel.WINDOW[1]}, names the"
+    with pytest.raises(PreconditionError) as refused:
+        reference.scorable(ends, test_panel.spec(), test_panel.WINDOW, 2)
+    assert refused.value.message.startswith(said)
 
 
 def test_a_fold_that_scores_no_origin_is_refused() -> None:

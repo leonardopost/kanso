@@ -7,7 +7,7 @@ one, and that assignment decides what the hypothesis attaches to, what its objec
 measures, and what class the lane's `strategy.py` has to define. `docs/concepts.md` covers
 the surrounding vocabulary; this page is the catalogue.
 
-**The catalogue is the domain, not a menu of what this version implements.** Three of the
+**The catalogue is the domain, not a menu of what this version implements.** Four of the
 constructs below cannot be run in this version, and they are in the catalogue anyway. A
 taxonomy that names only what is built teaches an operator to misclassify their own idea —
 a forecast that does not trade by itself gets written up as a sleeve, and the thing that
@@ -36,9 +36,10 @@ not the refusal are elided as `…`.*
 | `alpha` | A return forecast that does not trade by itself; combined with other alphas inside an alpha-combining sleeve. | a sleeve | absolute | classification only |
 | `execution` | How a host's orders are worked: order types, passive or aggressive tactics, slicing — implementation shortfall. | a sleeve | relative | classification only |
 | `allocation` | Capital or risk allocation across sleeves: risk parity, regime switching, a strategy of strategies. | the portfolio | relative | classification only |
-| `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; no stage runs one yet |
+| `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; composes nothing |
+| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | **carded** in a lane, judged on research data at a stall, certified by `kanso cert run` alone, never composed |
 
-Three declarations carry all of that, and each one refuses something.
+Four declarations carry all of that, and each one refuses something.
 
 - **`needs_host`** — `none`, `sleeve` or `portfolio`. A hypothesis whose construct needs a
   host and names none is refused at validation, and so is one that names a host the
@@ -47,6 +48,12 @@ Three declarations carry all of that, and each one refuses something.
 - **`objective_mode`** — `absolute` or `relative`. This chooses the objective, together with
   the horizon; an objective that does not apply is refused by name, with the applicable ones
   listed.
+- **`evaluates`** — `backtest` or `forecast`: whether a card of it is a backtest of the
+  orders it places or a forecast's answers scored against a naive. A file that states no
+  `forecast` block is classified onto a construct that does not evaluate a forecast, and
+  `kanso classify` sends the crossing back to the model with the complaint. A file that states
+  one (`docs/workspace.md`) and that validation admits is classified onto `forecast`, the one
+  construct that evaluates a forecast, which the forecast runner runs.
 - **`runnable`** — whether this build can execute it. `false` means classifiable and
   nothing more.
 
@@ -62,7 +69,7 @@ $ kanso hyp validate hypotheses/demo_f2/hypothesis.yaml
 error: construct.params.scope: 'sideways' is not one of time, instrument
 ```
 
-## The four runnable constructs
+## The five runnable constructs
 
 ### `sleeve`
 
@@ -77,12 +84,10 @@ Composition makes a certified sleeve **a version of its own strategy**: version 
 strategy does not exist yet, and version n+1 — a bare sleeve, `attached: []` — when the
 sleeve is certified again with different bytes or under another engine. It is the only
 construct that creates a strategy; every other runnable one adds a version to a strategy a
-sleeve already made. The paper stage then replaces the version it holds with the new one and
-retires it, and a construct that was attached to the old version stays there until its own
+sleeve already made. A construct that was attached to the old version stays there until its own
 certification against the new one. A universe of more than one instrument is one book at each
-instant (`docs/concepts.md`, Delivery): `on_bar` of the first name sees every name's last
-close for that instant, and a fill against another instrument of the instant is at that
-close.
+instant (`docs/concepts.md`, Delivery): `on_bar` of the first name sees every name's last close for
+that instant, and a fill against another instrument of the instant is at that close.
 
 ### `filter`, `overlay` and `exit`
 
@@ -150,9 +155,8 @@ print.
 
 When the overlay's resolution is finer than the host's, the runner loads both grains and
 the host's `on_bar` still runs only on the host grain; the host's orders then fill on the
-finer book (`docs/concepts.md`, Delivery). A composed version records the overlay's grain
-and its budget in its manifest, so a stage node and a `--strategy` replay load what a card
-did.
+finer book (`docs/concepts.md`, Delivery). A composed version records the overlay by its bytes,
+with its budget in its attached ref.
 
 Several modifiers may be attached to one sleeve, and they compose without conferring: an
 entry needs **every** filter to allow it, scales multiply, hedge legs are the union, and
@@ -203,7 +207,7 @@ classified `scope: instrument` running a time filter, with nothing anywhere sayi
 **The host is pinned by version, never by "latest".** Every card of a run differences
 against the same host version, so a host that gains a version mid-run does not silently
 change what the run is measuring. Composition appends this construct to the host's latest
-version as n+1, and refuses — the certificate stands, the refusal is a `deploy_blocked`
+version as n+1, and refuses — the certificate stands, the refusal is a `compose_blocked`
 escalation naming both versions — when the latest version's sleeve is not the sleeve of the
 version the run was pinned to, because the certificate then measured a host that no longer
 exists; the construct's next run pins the new version, and `kanso research begin ID
@@ -217,6 +221,42 @@ bytes under the same pinned file, plan and engine are refused as already certifi
 next run measures them against the host's new version, so certifying them there takes a
 replan or another engine; and a best measured against the old version stands until a card
 against the new one beats it, unless `--from-workspace` clears it.
+
+### `forecast`
+
+A forecast of a declared target — a session's realised variance, a log return, a quantile or
+a probability of one — answered at each origin of its panel for the horizons the file declares,
+and scored by its skill against the strongest member of a library of naive forecasts (the
+`skill_*` objectives below). It is what a file stating a `forecast` block is, and nothing else
+is: the construct declares `evaluates: forecast`, attaches to nothing and is measured
+absolutely, since the naive it is set against is already inside its skill.
+
+The lane's `strategy.py` is a **forecaster**: a module defining `forecast(history, state,
+config)`, which returns one value per declared horizon, in order, each finite and inside the
+domain of the objective's loss. `history` (`kanso.forecast.history.History`) is the one name of
+kanso it may import and the only thing it reads — what had become public by the origin's
+decision instant and nothing later — and the forecast rule set of `strategy_integrity` refuses
+every other import of kanso, the engine, files, processes and the clock. A card runs it through
+the forecast runner, never the engine: the parent builds the research window's decision panel
+once for the run and streams it to a catalog-less child one origin at a time, writing an origin
+only once the child has answered the one before it (`docs/concepts.md`, Forecast). `kanso hyp
+new ID --forecast` scaffolds one — per horizon the mean of the naive members the target admits
+— beside the forecast protocol as `program.md` (`docs/workspace.md`).
+
+It places no order, so it is **certified, never composed**: no strategy version is made of it
+and no host run is read beside it, and both entry points refuse whatever the version with `a
+forecast is certified, never composed` — composing with the remedy `kanso cert show ID`, where
+a forecast ends, and a host run with the remedy of dropping `construct.host`. A file stating a
+`forecast` block that validation admits (`docs/workspace.md`) is classified onto it, and
+`kanso research begin` runs it; `kanso forecast baseline` reads the bar it is scored against
+before any run, and `kanso forecast show` what a card answered (`docs/cli.md`). `kanso cert run`
+alone certifies it, by hand (`docs/concepts.md`, *A forecast's certification*): a stall judges its
+research gates on research data and reads no certification window. An extension may not provide
+a construct that evaluates forecasts (`docs/extensions.md`). A forecast's plan is offered the
+card and cert gates whose library file claims forecasts — `forecasts: also` or `forecasts: only`
+— as a sleeve book's is offered the ones that claim books; a trading hypothesis's plan is offered
+every card and cert gate but the `only` ones, and a plan naming a gate across that line is sent
+back with the complaint.
 
 ## `sleeve_book`: a book of researched sleeves
 
@@ -296,9 +336,7 @@ each period is `Σ w_i r_i`, its equity `Σ w_i e_i`, its trades and fills each 
 by its weight. A member that is flat leaves its share idle rather than lending it to the
 others: re-weighting the book to whichever sleeves are trading raises the return on capital
 of the active ones and lowers the book's Sharpe, which is what certification reads, and a
-fixed split of independent sleeves is what maximises it. The ledger that hands several
-versions room from one balance (`kanso.nautilus.book`) is a different book — members sized to
-the whole capital and cut to what is left — and is not this construct's arithmetic.
+fixed split of independent sleeves is what maximises it.
 
 **Its members must agree on what they were measured under.** A book card refuses (exit 2),
 naming the member, a member with no best or whose best kept no measurement, a best carded
@@ -328,20 +366,18 @@ is a second draw of it, priced as below.
 **How it certifies.** `kanso cert plan ID` and `kanso cert run ID` are the commands, with every
 rule a plan is held to: the search correction for the objective from the second draw, with
 its threshold; `entry_timing` on `wf_contribution_bps` and `wf_sharpe_net`; `embargoed_window`,
-`walk_forward_consistency`, `research_plateau`, `publication_lag`, `parity_replay`; both paper
-gates, `paper_forward` and `forward_holdout`, each with both parameters. Which gates, which
+`walk_forward_consistency`, `research_plateau`, `publication_lag`; cert gates alone, as every
+plan holds. Which gates, which
 thresholds and which values are the planner's, as for any hypothesis. What differs is the
 subject:
 
-* the plan may name a card or certification gate only where its library file declares
-  `books: true` — a gate whose arithmetic reads the book's combined run, or a part this
-  version supplies member by member — and the planner is shown those alone; paper and live
-  gates are offered as for every hypothesis, since stages run them, and no stage runs a book
-  in this version. `maintenance_margin`, `intraday_drawdown`, `leg_edge`,
-  `overfit_probability`, `book_correlation` and `deflated_edge` do not declare it, so neither
-  a book's constraints nor its plan can name them: the combined run keeps no worst margin
-  ratio and no period stops, fills merged from several members are no one member's replay, a
-  leg is a member's, and the overfit matrix ranks a subject among trials it is not one of;
+* the plan may name a card or certification gate only where its library file declares `books: true`
+— a gate whose arithmetic reads the book's combined run, or a part this version supplies member by
+member — and the planner is shown those alone. `maintenance_margin`, `intraday_drawdown`,
+`leg_edge`, `overfit_probability`, `book_correlation` and `deflated_edge` do not declare it, so
+neither a book's constraints nor its plan can name them: the combined run keeps no worst margin
+ratio and no period stops, fills merged from several members are no one member's replay, a leg is a
+member's, and the overfit matrix ranks a subject among trials it is not one of;
 * each member is run again exactly as its own certification would run it — its pinned
   hypothesis bytes, snapshot and venue model — over the research window, then the
   certification window, and the book's run of each window is their combination at the pinned
@@ -351,19 +387,13 @@ subject:
   hold-out was read: no certificate is written and no look is counted;
 * `research_plateau` and `param_plateau` move each member's own parameters, named
   `<member>.<field>`, re-running that member alone; `latency_stress` re-runs every member under
-  the moved latency; `parity_replay` replays every member on both code paths and passes when
-  every one that compared passes; `entry_timing` shifts the book's combined trades, read from
+  the moved latency; `entry_timing` shifts the book's combined trades, read from
   the certification window through a member whose universe holds every name the book traded;
 * a member whose snapshot cannot support a claim fails the book's certificate as it would
   fail its own; the certificate records the members' snapshots joined by `+` and writes the
   composition's bytes beside itself as `<sha7>.py`, where every certificate keeps its subject's;
-* **a passing book is certified and composes nothing.** No version is written, nothing is
-  offered to the paper stage, and `promote` has nothing to move: a `book_certified` event says
-  so. Running a book on the paper and live paths — each member as its own sleeve at its weight
-  of the book's capital, the same generated implementation every card and certificate ran,
-  with the book's realised objective struck by this combination from their realised runs — is
-  the next version's, and until then the plan's paper and live gates are pinned and judge
-  nothing.
+* **a passing book is certified and composes nothing.** No version is written: a
+  `book_certified` event says so.
 
 **Its search is priced in full.** A book inherits its members' selection: each member is the
 maximum of its own search, and a sum of maxima over-reads as a sum of means does not. Three
@@ -440,9 +470,9 @@ with the complaint, as one naming a gate that does not exist is; a pinned one is
 ## The three that classify but do not run
 
 Each declares the seam that would make it runnable and refuses every entry point with it,
-so an operator reads what is missing rather than a stack trace. The one exception is a
-construct hosted on the portfolio, where an earlier refusal about the missing host arrives
-first — see `allocation` below.
+so an operator reads what is missing rather than a stack trace. There is one exception: a
+construct hosted on the portfolio meets an earlier refusal about the missing host first — see
+`allocation` below.
 
 ### `alpha`
 
@@ -452,7 +482,9 @@ pieces neither of which exists here: **a canonical wrapper** that turns a foreca
 strategy measurable on an absolute objective, and **a combination rule** for holding several
 forecasts inside one alpha-combining sleeve. Both are decisions about what a forecast is
 worth, and shipping an arbitrary one would make every `alpha` result a statement about the
-wrapper.
+wrapper. The `forecast` construct does not close that seam: it scores a forecast's answers
+against a naive and places no order, while an `alpha` is a forecast inside a trading wrapper,
+judged by what the wrapper does with it, and that wrapper is the decision still missing.
 
 Classification takes it; `research begin` does not:
 
@@ -478,15 +510,9 @@ error: execution is classifiable but not runnable in this version; the seam is N
 remedy: classify onto a runnable construct, or implement the execution seam
 ```
 
-Worth knowing before you plan on it: the same subject has an open measurement gap on the
-deployed side. A fill recorded in a run carries the cost kanso's extraction charged, not the
-price the order gave up against a reference, which is why the `fill_quality_drift` live gate
-skips on every stage today: no client records an order's reference price at submission, so
-nothing sets the realised slippage the gate reads.
-
 ### `allocation`
 
-Capital or risk allocation across the deployed sleeves — risk parity, regime switching, a
+Capital or risk allocation across composed sleeves — risk parity, regime switching, a
 strategy of strategies. It hosts on the **portfolio** rather than on one sleeve, and that is
 what makes it a seam: a relative objective needs a host run to difference against, and there
 is no portfolio-level host run in this build.
@@ -546,6 +572,63 @@ file instead. Each mode admits two on either side of a day, and the set is never
 | `wf_sharpe_vs_hold` | absolute, with a `benchmark` | 1d or more | the fold-wise Sharpe of returns on the room an entry is sized off, minus that of holding the universe's first leg on its equity, differenced fold by fold |
 | `wf_contribution_bps` | absolute | any | fold-wise mean net return per return period, in basis points of the capital; carries `edge_per_trade` |
 | `marginal_wf_contribution_bps` | relative | any | what the construct adds to its host's return per period on the capital, differenced fold by fold; carries `edge_per_trade` |
+| `skill_qlike` | absolute, a forecast of a mean | any, on a positive target | the forecast's skill against the strongest naive under the QLIKE loss |
+| `skill_squared` | absolute, a forecast of a mean | any | the same skill under the squared error |
+| `skill_poisson` | absolute, a forecast of a mean | any, on a nonnegative target | the same skill under the Poisson deviance |
+| `skill_pinball` | absolute, a forecast of a quantile | any | the same skill under the pinball loss at the declared level |
+| `skill_brier` | absolute, a forecast of a probability | any, on a binary target | the same skill under the Brier score |
+| `skill_log` | absolute, a forecast of a probability | any, on a binary target | the same skill under the log score |
+
+**A forecast is scored apart.** The six `skill_*` objectives apply to a hypothesis that states a
+`forecast` block and to no other, and the seven above to no hypothesis that states one: an
+objective's `applies` names the functionals it scores — `mean`, `quantile` or `probability` —
+and the target supports it is defined on, read off the block's `kind` and its target's quantity,
+and a trading objective names none. Each scores one loss, so naming the objective names the
+loss, and the strongest naive is the library member with the least weighted loss over the window
+its reference is struck on. Per horizon the skill is one minus the forecast's weighted loss over
+that naive's, and the objective is its mean over the horizons; a copy of any library member
+scores at most zero, and the strongest itself exactly zero. Its error is the delta method's,
+over the variances of the fold means read at the worst of three lags the window's length and the
+deepest horizon set, so overlapping answers widen it rather than shrink it. Two forecasts are
+differenced origin by origin, and only two scored against the same naive reference are
+(`kanso.criteria.objectives.difference`), so the naive they share cancels. Every skill objective
+is deflated by `deflated_skill`, which a forecast's plan carries from its second draw as a
+trading plan carries its own correction.
+
+**What the error does not do, measured on 2026-12-13.** It is a first-order error, and two
+readings, each seeded and held by `tests/criteria/test_skill.py`, say where it falls short. A
+forecaster no better than its naive passes a card's one-sided test of a skill above nought at
+0.05 a little more often than 0.05: of 600 readings of 1,500 origins scored by QLIKE at
+horizons one to five, its errors persisting at 0.5, 0.8 and 0.9, it passed 37, 38 and 41 read at
+the three lags, and 51, 52 and 51 read at the customary lag alone, so the lags halve the excess
+over the level without removing it, and a card's t is not read as an exact test. And on a
+heavy-tailed target the error under squared loss runs short of the skill's spread across 300
+draws of 1,000 origins — 0.84 and 0.89 of it, for a forecaster removing part of the naive's loss
+and one adding to it, where under QLIKE it read 0.93 and 0.92 — since a first-order error does
+not carry the tails of squared losses. Neither is claimed beyond those readings.
+
+A forecast validation admits (`docs/workspace.md`) is classified onto a skill objective whose
+loss scores its functional on its target's support, whichever the model names of those:
+`skill_squared`, `skill_qlike` or `skill_poisson` for a mean, `skill_pinball` for a quantile, and
+`skill_brier` or `skill_log` for a probability.
+
+Scored without the check of its calibration, a quantile's or a probability's skill rewards a
+forecaster that reads its own law wrongly, so `forecast_calibration`, a card gate, is declared
+`required_for` `skill_pinball`, `skill_brier` and `skill_log`: a hypothesis scored on one
+carries it, with `min_p` and `max_gap` both set, from the classifier's `constraints` or the
+operator's `required_constraints`, and `kanso classify` sends an answer back without it. It
+reads the card's answers through the functional's identification function, at the ladder of
+lags the skill's error is read at — one lag read short failed a calibrated forecaster whose
+errors persist past it up to 11.25% of windows at a `min_p` of 0.05, where the ladder failed at
+most 5.75%, and at most 2.5% at a `min_p` of 0.01, still more often than that level says — and
+it has little power against a five per cent quantile's miscalibration: off by a relative 0.2
+under a `max_gap` of 0.1, such a quantile passed half the time (`kanso.criteria.calibration`).
+`horizon_floor`, a card gate the classifier may name or the operator require in
+`required_constraints`, holds each horizon's skill, less `k_se` of its own errors, to
+`min_skill`. And every plan for a forecast carries `holdout_skill` with `max_p` set, which tests
+the skill on the window it is judged on and passes at `max_p` over the size of the forecast
+family the hypothesis declares, one where it declares none, and is refused at a `max_p` under a
+thousandth of that size, which no forecaster could pass (`docs/concepts.md`).
 
 A sub-daily holding period gives few return periods and many trades, so the edge per trade
 is the estimate with a sample behind it; a day or longer gives enough return periods for a
@@ -627,37 +710,34 @@ host (every attached construct but `alpha`) have no objective that measures a ho
 `kanso hyp validate` refuses one that declares the key — the first on a draft too, before
 `kanso classify` asks a model anything. The hold is a run, not a price
 series: `templates/strategy_hold.py` through the same runner, so its costs, splits, book and
-warmup are the strategy's own arithmetic. The bootstrap band a certificate and an expectation
-record for it is the resampled Sharpe of the strategy's trades less the hold's fold-wise
-Sharpe, a band of differences; the paper and live gates compare a realised difference with
-the band they strike from the expectation's value — a difference — and its paired error.
-The band's width is the strategy's alone: the hold's fold-wise Sharpe is a constant under the
-resample, since a hold that never sells closes no trade to draw beside the strategy's. On a
-stage the hold is sized to the sleeve's budget, so a version carrying a sized overlay is set
-against a hold of the sleeve's share; and `first_leg` is the one hold, so a pair, a basket or
+warmup are the strategy's own arithmetic. The bootstrap band a certificate records for it is
+the resampled Sharpe of the strategy's trades less the hold's fold-wise Sharpe, a band of
+differences. The band's width is the strategy's alone: the hold's fold-wise
+Sharpe is a constant under the
+resample, since a hold that never sells closes no trade to draw beside the strategy's; and
+`first_leg` is the one hold, so a pair, a basket or
 an index cannot be named.
 
-**The hold is read sized as the strategy is sized.** An entry is sized off the room, the
-lesser of the capital and the balance (`docs/concepts.md`, What a card must satisfy), so once a
-strategy's balance passes its capital its positions stop growing; the hold keeps the quantity it
-bought, and its book compounds. Their changes in the account currency are not comparable: the
-hold's late periods, on a book several times the capital, carry most of its variance, and its
-Sharpe falls for that alone. So the strategy's Sharpe is of its returns on its room and the
-hold's of its returns on its equity: per unit of room, a book long all its room every period
-earns what the hold earns on its equity, so the two differ by what the strategy did with its
-room. On a card timing a leveraged ETF over fourteen years of weeks, measured in December 2026,
-the strategy read 0.79 in the currency to the hold's 0.46, 0.33 over it and ahead in nine folds
-of twelve; read so, it is 0.79 to the hold's 0.89, 0.10 under it and ahead in five. A period's
-room is the lesser of the capital and the equity struck at the end before it — the book after a
-monthly reset's transfer, on a book that resets — or the capital for the first, and the hold's
-base is that equity alone; a fold, a rolling paper or live window and the forward span read
-each period over what the whole run does, and a period opened at or below zero equity reads
-zero. Every reader of the objective reads it so: a card's metric and error, the deflation and
-its reality check of the trials' stored series, the keep rule's difference of two cards — which
-the hold's part cancels from — and the hold's level the bootstrap band is moved by. The band's
-own draws are of the strategy's trades, each sized off the room at its entry, and are unchanged:
-on that card a Sharpe of the trades' P&L over the room each opened with is 0.78, as it is in the
-currency. Every other objective reads the currency changes as the runner struck them. A card
+**The hold is read sized as the strategy is sized.** An entry is sized off the room, the lesser of
+the capital and the balance (`docs/concepts.md`, What a card must satisfy), so once a strategy's
+balance passes its capital its positions stop growing; the hold keeps the quantity it bought, and
+its book compounds. Their changes in the account currency are not comparable: the hold's late
+periods, on a book several times the capital, carry most of its variance, and its Sharpe falls for
+that alone. So the strategy's Sharpe is of its returns on its room and the hold's of its returns on
+its equity: per unit of room, a book long all its room every period earns what the hold earns on its
+equity, so the two differ by what the strategy did with its room. On a card timing a leveraged ETF
+over fourteen years of weeks, measured in December 2026, the strategy read 0.79 in the currency to
+the hold's 0.46, 0.33 over it and ahead in nine folds of twelve; read so, it is 0.79 to the hold's
+0.89, 0.10 under it and ahead in five. A period's room is the lesser of the capital and the equity
+struck at the end before it — the book after a monthly reset's transfer, on a book that resets — or
+the capital for the first, and the hold's base is that equity alone; a fold reads each period over
+what the whole run does, and a period opened at or below zero equity reads zero. Every reader of the
+objective reads it so: a card's metric and error, the deflation and its reality check of the trials'
+stored series, the keep rule's difference of two cards — which the hold's part cancels from — and
+the hold's level the bootstrap band is moved by. The band's own draws are of the strategy's trades,
+each sized off the room at its entry, and are unchanged: on that card a Sharpe of the trades' P&L
+over the room each opened with is 0.78, as it is in the currency. Every other objective reads the
+currency changes as the runner struck them. A card
 scored under the reading before this one is another criteria version, and is never compared
 with one scored under it.
 

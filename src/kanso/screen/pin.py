@@ -10,11 +10,18 @@ declared is availability nobody can rely on. Among the covering snapshots the ne
 instrument checksum is the store's own is the one a screen is pinned to; when one covers and
 none matches, the definitions moved since it was taken, and that is refused by name. When none
 covers because what the catalog holds has not been frozen yet, the screen freezes it.
+`newest` asks the question of any list of series, so a forecast's panel is pinned by it too,
+and of a series whose points are each stamped at the close of the day it covers, on the date
+after it — a bar of a day, by this build's rule that a bar is stamped at its window's close —
+in the days its points cover: such a dataset spans the dates its bars were stamped on, so
+its spans are read a day earlier, and the bar a session closes counts on the session's own
+day rather than on the weekend or holiday after it.
 """
 
 from __future__ import annotations
 
-from datetime import date
+from collections.abc import Collection, Mapping, Sequence
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from kanso.data import closures
@@ -27,6 +34,8 @@ from kanso.schemas.screen import Screen
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.state import StateStore
     from kanso.workspace import Workspace
+
+_DAY = timedelta(days=1)
 
 
 def covering(
@@ -41,10 +50,10 @@ def covering(
     When the data is held and no snapshot pins it yet, one is taken, as a fetch takes one:
     a screen does its own data step, and freezing what is held is the last of it.
     """
-    found = _newest(ws, screen, window, defined)
+    found = newest(ws, _wanted(screen), window, defined)
     if found is None:
         freeze(ws, store)
-        found = _newest(ws, screen, window, defined)
+        found = newest(ws, _wanted(screen), window, defined)
     if found is None:
         series = ", ".join(_spelled(key) for key in _wanted(screen))
         raise PreconditionError(
@@ -62,19 +71,27 @@ def _wanted(screen: Screen) -> list[tuple[str, str, str | None]]:
     return sorted(legs | signals, key=lambda key: (key[0], key[1], key[2] or ""))
 
 
-def _newest(
-    ws: Workspace, screen: Screen, window: tuple[date, date], defined: dict[str, object]
+def newest(
+    ws: Workspace,
+    wanted: Sequence[tuple[str, str, str | None]],
+    window: tuple[date, date],
+    defined: Mapping[str, object],
+    reader: str = "a screen",
+    stamped: Collection[tuple[str, str, str | None]] = (),
 ) -> Snapshot | None:
-    """The newest snapshot covering the screen whose definitions are the store's, `None` when
-    none covers, and refused by name when one covers and the definitions moved since."""
-    wanted = _wanted(screen)
+    """The newest snapshot covering every series `wanted` — each an instrument, a type and a
+    resolution, as a dataset is filed under them — over `window`, whose definitions are the
+    store's, `None` when none covers, and refused by name when one covers and the definitions
+    moved since, saying that `reader` reads the definitions its snapshot pins. A series in
+    `stamped` is stamped on the date after each day it covers, so each of its spans is read a
+    day earlier, as the days its points cover."""
     closed = closures.by_instrument(defined.values())
     held = manifests(ws)
-    candidates: list[Snapshot] = []
-    for snapshot in sorted(snapshots(ws), key=lambda item: item.created_at, reverse=True):
-        picked = [held[name] for name in snapshot.datasets if name in held]
-        if len(picked) == len(snapshot.datasets) and _covers(picked, wanted, window, closed):
-            candidates.append(snapshot)
+    candidates = [
+        snapshot
+        for snapshot in sorted(snapshots(ws), key=lambda item: item.created_at, reverse=True)
+        if _covers(snapshot, held, wanted, window, closed, stamped)
+    ]
     if not candidates:
         return None
     drifts = [instrument_drift(ws, snapshot) for snapshot in candidates]
@@ -85,22 +102,43 @@ def _newest(
     assert moved is not None
     raise PreconditionError(
         f"snapshot {moved.snapshot_id} pins instruments {moved.pinned}, and the store now "
-        f"holds {moved.held}; a screen reads the definitions its snapshot pins",
+        f"holds {moved.held}; {reader} reads the definitions its snapshot pins",
         remedy="run `kanso data snapshot` to pin the definitions the store holds now",
     )
 
 
-def _covers(
-    picked: list[Manifest],
-    wanted: list[tuple[str, str, str | None]],
+def covers(
+    ws: Workspace,
+    snapshot: Snapshot,
+    wanted: Sequence[tuple[str, str, str | None]],
     window: tuple[date, date],
-    closed: dict[str, closures.Closed],
+    defined: Mapping[str, object],
+    stamped: Collection[tuple[str, str, str | None]] = (),
 ) -> bool:
+    """Whether `snapshot` covers every series `wanted` over `window`, each read as `newest`
+    reads it: what a caller asks of the one snapshot its run is pinned to."""
+    closed = closures.by_instrument(defined.values())
+    return _covers(snapshot, manifests(ws), wanted, window, closed, stamped)
+
+
+def _covers(
+    snapshot: Snapshot,
+    held: Mapping[str, Manifest],
+    wanted: Sequence[tuple[str, str, str | None]],
+    window: tuple[date, date],
+    closed: Mapping[str, closures.Closed],
+    stamped: Collection[tuple[str, str, str | None]],
+) -> bool:
+    picked = [held[name] for name in snapshot.datasets if name in held]
+    if len(picked) < len(snapshot.datasets):
+        return False
     for key in wanted:
         relied = [manifest for manifest in picked if manifest.filed_under == key]
         if any(manifest.publication == UNKNOWN_PUBLICATION for manifest in relied):
             return False
         spans = [manifest.span for manifest in relied]
+        if key in stamped:
+            spans = [(first - _DAY, last - _DAY) for first, last in spans]
         if not contains(spans, window, closed.get(key[0], closures.never)):
             return False
     return True

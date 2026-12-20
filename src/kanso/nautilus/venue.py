@@ -5,9 +5,8 @@ trades are read off the universe rather than declared twice. Each of them become
 engine venue configuration carrying the resolved venue model's account type and account
 currency, netting, bar execution, the hypothesis's leverage ceiling, the fill model its
 `limit_fill` names, and a starting balance of the run's capital. `venue_config` is the one
-place such a configuration is built: a card's venues come from it through `venue_configs`,
-and a stage's from it through `kanso.nautilus.node.venues_for`, so the two paths cannot
-disagree about a field a version was certified under.
+place such a configuration is built, and a run's venues come from it through
+`venue_configs`.
 
 **The simulated venue is deliberately cost-neutral.** No fee model is configured, and the
 fill model slips nothing, because kanso deducts commission, slippage and the spread exactly
@@ -22,7 +21,7 @@ too late finds the order already filled. Zero, the default, configures no model 
 a venue model that states no latency is built exactly as it was before the key existed. One
 application means one number:
 the same cost arithmetic produces the figure on a card, the figure a certification gate
-reads and the figure a replay or a broker-paper session is compared against, and a cost
+reads and the figure a composed version is measured at, and a cost
 model's charges can be re-applied to recorded fills without re-running anything. A venue
 that also charged would double-count, and the two counts would disagree the moment either
 changed.
@@ -42,23 +41,18 @@ stays at the engine's default, off: on a top-of-book venue it remembers what it 
 price until the size shown there changes, so a second print of the same size at the order's
 price fills nothing, and a market order against a level it has consumed is neither filled
 nor rejected (`kanso.nautilus.facts`). Under `print_through` and `print_through_whole` the fill
-model is kanso's own, `kanso.nautilus.tape.PrintThrough`, with the `Tape` module both venues
-load: it fills a resting limit only from later lit prints — one strictly through its price by
+model is kanso's own, `kanso.nautilus.tape.PrintThrough`, with the `Tape` module the venue
+loads: it fills a resting limit only from later lit prints — one strictly through its price by
 that print's own size, or all that is left of it, and one at its price past the size the quote
 showed ahead of it — and a taker from the last quote, less what earlier takers took from it,
 and decides nothing else either: its limit probability is one and it draws nothing. The
-engine's own `queue_position` stays off on the top-of-book venue under every rule. Both code paths
-build their fill model from this one configuration, so a card and a stage apply the same rule
-to which orders filled. Under `touch` and `through` they can still part where a command lands,
-for any instrument on any venue and at any latency, zero included: the research engine then
-matches every resting order again against its book as it stands — a quote, or a print, which
-stands as both sides of the book until the next quote — while the node's venue matches an
-instrument's orders again only at its next point, so a point at or through a resting order's
-price can fill it on the research path alone. Under the print rules a resting order is
-credited only in a print's own match and a taker is decided from the quote in force alone, so
-neither that second match nor the bid and ask the two engines then hold apart moves a fill
-(`kanso.nautilus.tape`); a sleeve's cancel can still part them, and a few tapes measured part
-them otherwise, not traced.
+engine's own `queue_position` stays off on the top-of-book venue under every rule. Under `touch`
+and `through`, wherever a command lands — for any instrument on any venue and at any latency,
+zero included — the research engine matches every resting order again against its book as it
+stands: a quote, or a print, which stands as both sides of the book until the next quote, so a
+point at or through a resting order's price can fill it again. Under the print rules a resting
+order is credited only in a print's own match and a taker is decided from the quote in force
+alone, so that second match moves no fill (`kanso.nautilus.tape`).
 
 Every venue account is funded with the whole run capital, because the engine keeps one
 account per venue and has no cross-venue book. What bounds exposure across venues is the
@@ -268,7 +262,7 @@ def venue_configs(
             venue,
             model,
             capital,
-            hyp.risk_limits.max_leverage,
+            hyp.limits().max_leverage,
             book=BOOK in hyp.data_requirements,
         )
         for venue in venues_of(hyp.universe)
@@ -278,10 +272,10 @@ def venue_configs(
 def venue_config(
     venue: str, model: VenueModel, capital: float, leverage: float, *, book: bool
 ) -> BacktestVenueConfig:
-    """The one venue configuration both code paths are built from.
+    """The one venue configuration every run is built from.
 
-    A card's venue and a stage's are this function's answer and nothing else's, so the two
-    cannot disagree about a field: the account type and currency, the starting balance,
+    A card's venue and a certificate's are this function's answer and nothing else's, so the
+    two cannot disagree about a field: the account type and currency, the starting balance,
     the leverage ceiling — `leverage` on a margin account, one on a cash account, which
     cannot borrow — bar and trade execution, the book type and queue position `book` asks
     for, the fill model the model's `limit_fill` names, the fee model left unset — so the

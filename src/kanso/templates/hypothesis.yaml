@@ -90,7 +90,7 @@ risk_limits:                       # *_pct are percentages of capital; an unsize
 windows:                           # dates YYYY-MM-DD; certification.start ≥ research.end + max(5×horizon, 1d)
   research:      {start: , end: }
   certification: {start: , end: }
-  forward:       {start: }         # no end; paper/live replay starts here
+  forward:       {start: }         # no end; the days no run reads
 # warmup:                          # yours: kanso never writes it; the classifying model reads it with the rest of the file. Scope: changing it clears `best`
 #   sessions: 20                   # the last N sessions (days of a universe name's market it printed on at the
 #                                  # sleeve's grain — the host's, for an attached construct — while that market was
@@ -140,4 +140,4 @@ windows:                           # dates YYYY-MM-DD; certification.start ≥ r
 #                                  # every_ms, and on_quote_tick level one on every instant the top moved
 construct:                         # (set by kanso classify) {id: sleeve|alpha|filter|overlay|exit|execution|allocation|<extension>, host?, params?, rationale}
 objective:                         # (set by kanso classify, or by you: classify keeps one you state) {id, params: {min_delta, k_se}}
-constraints:                       # (set by kanso classify) card-stage gates [{id, params}]; cert/paper/live gates are planned at certification
+constraints:                       # (set by kanso classify) card-stage gates [{id, params}]; cert gates are planned at certification

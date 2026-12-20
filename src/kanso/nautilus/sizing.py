@@ -12,11 +12,8 @@ failed `sizing` gate, and so reaches the proposer with its next twenty cards.
 
 One refusal holds without a sizing rule: `unfunded_order`, an entry a strategy built by hand
 that would take gross exposure past what the book can fund. kanso cuts the orders it builds to
-its room; it does not rebuild one it did not build, so that one is refused the same way. So,
-for the same reason, is any order a member of a book sends past `submit_entry` and
-`submit_exit`, any modify it sends, and any order in the name of a strategy that is no member
-(`book_entry`): the book hands every entry its share of one room, and can only cut one it
-sizes. And so is an exit kanso did not size — one the strategy built itself, at market or at
+its room; it does not rebuild one it did not build, so that one is refused the same way. And
+so is an exit kanso did not size — one the strategy built itself, at market or at
 a limit in any time in force, a stop, a list that closes, or an overlay's leg or clip — sent
 when the venue model's `orders_per_minute` left the bucket too few tokens for it
 (`order_rate`): the account would not have taken it, dropping it would leave open what the
@@ -71,11 +68,6 @@ BUDGET_BELOW_LOT: Final = "budget_below_lot"
 
 UNFUNDED_ORDER: Final = "unfunded_order"
 """An entry a strategy with no sizing rule built by hand, larger than the book can fund."""
-
-BOOK_ENTRY: Final = "book_entry"
-"""An order of a book member that did not come through `submit_entry`, which the book allots,
-or `submit_exit`, which sizes it never past flat; a modify a member sent; or an order in the
-name of a strategy that is no member of the book."""
 
 ORDER_RATE: Final = "order_rate"
 """An exit kanso did not size — one the strategy built itself, or an overlay's leg or clip —

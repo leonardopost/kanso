@@ -9,7 +9,16 @@ from typer.testing import CliRunner
 
 from kanso.errors import Exit
 
-from .conftest import HYP_ID, INSTRUMENT, SHADOWING, at, payload, write_hypothesis
+from .conftest import (
+    HYP_ID,
+    HYPOTHESIS,
+    INSTRUMENT,
+    RESEARCH,
+    SHADOWING,
+    at,
+    payload,
+    write_hypothesis,
+)
 
 
 def test_new_renders_the_three_scoped_files(runner: CliRunner, workspace: Path) -> None:
@@ -27,6 +36,17 @@ def test_new_points_the_operator_at_the_next_command(runner: CliRunner, workspac
 
     assert result.exit_code == Exit.OK
     assert "kanso hyp add" in result.stdout
+
+
+def test_new_scaffolds_a_forecast_with_its_protocol_and_a_forecaster(
+    runner: CliRunner, workspace: Path
+) -> None:
+    result = at(runner, workspace, "hyp", "new", "trial_one", "--forecast", "--json")
+
+    assert result.exit_code == Exit.OK, result.stdout
+    directory = Path(payload(result)["dir"])
+    assert "research protocol for forecast" in (directory / "program.md").read_text()
+    assert "def forecast(" in (directory / "strategy.py").read_text()
 
 
 def test_new_refuses_an_id_that_is_not_one(runner: CliRunner, workspace: Path) -> None:
@@ -249,6 +269,98 @@ def test_validate_refuses_a_strategy_that_binds_a_name_its_base_owns(
     assert "line 14: '_close' belongs to KansoStrategy, and binding 'self._close'" in error
     assert f"kanso hyp validate hypotheses/{HYP_ID}/hypothesis.yaml" in payload(result)["remedy"]
     assert at(runner, loaded, "hyp", "add", path).exit_code == Exit.OK
+
+
+FORECAST_FILE = {
+    **{
+        key: value
+        for key, value in HYPOTHESIS.items()
+        if key not in ("costs", "risk_limits", "construct", "objective", "constraints")
+    },
+    "horizon": "11d",
+    "resolution": "30m",
+    "windows": {
+        "research": {"start": str(RESEARCH[0]), "end": str(RESEARCH[1])},
+        "certification": {"start": "2024-06-03", "end": "2024-06-28"},
+        "forward": {"start": "2024-07-01"},
+    },
+    "warmup": {"sessions": 510},
+    "forecast": {
+        "target": {
+            "instrument": INSTRUMENT,
+            "quantity": "realised_variance",
+            "params": {"grid": "30m", "gap": True, "span": "day"},
+        },
+        "functional": "mean",
+        "horizons": [1, 2, 3, 4, 5],
+        "decision": {"before_close": "30m"},
+        "panel": {"grid": "30m", "instruments": [INSTRUMENT]},
+    },
+}
+"""A mean forecast of realised variance on the US equity calendar's sessions, warmed long
+enough, beside nothing that trades: its 30m grid divides a full day and an early close, and
+its horizon spans the eleven calendar days five sessions can reach."""
+
+
+def test_validate_and_add_admit_a_forecast_the_workspace_answers_for(
+    runner: CliRunner, loaded: Path
+) -> None:
+    """A forecast asks no venue model, cost or risk limit, so it is validated against what the
+    workspace answers for its block and registered as a draft."""
+    path = write_hypothesis(loaded, base=FORECAST_FILE)
+
+    checked = at(runner, loaded, "hyp", "validate", path, "--json")
+    added = at(runner, loaded, "hyp", "add", path, "--json")
+
+    assert checked.exit_code == Exit.OK, checked.stdout
+    assert payload(checked)["warnings"] == []
+    assert added.exit_code == Exit.OK, added.stdout
+    shown = payload(at(runner, loaded, "hyp", "show", HYP_ID, "--json"))
+    assert (shown["status"], shown["pinned"]) == ("draft", True)
+
+
+def test_validate_refuses_a_forecast_the_workspace_cannot_answer_for(
+    runner: CliRunner, loaded: Path
+) -> None:
+    """A grid finer than the bars the panel reads is refused (exit 3) with its remedy, and
+    nothing is registered."""
+    from kanso.state import StateStore
+
+    path = write_hypothesis(loaded, base={**FORECAST_FILE, "resolution": "1h"})
+
+    for command in ("validate", "add"):
+        result = at(runner, loaded, "hyp", command, path, "--json")
+
+        assert result.exit_code == Exit.VALIDATION, (command, result.stdout)
+        assert payload(result)["error"] == (
+            "forecast.panel.grid: 30m is not a whole number of the 1h bars the panel reads"
+        )
+        assert "a whole multiple of resolution 1h" in payload(result)["remedy"]
+    with StateStore(loaded / "state.db") as store:
+        assert store.connection.execute("SELECT count(*) FROM hypotheses").fetchone()[0] == 0
+
+
+def test_a_forecast_horizon_short_of_its_deepest_outcome_is_refused_as_the_page_shows(
+    runner: CliRunner, loaded: Path
+) -> None:
+    """Five sessions from the Friday before Christmas 2022 reach eleven calendar days, so a week
+    is refused naming the stretch and the days to write, line for line as the workspace page
+    shows it."""
+    windows = {
+        "research": {"start": "2022-06-01", "end": "2023-05-31"},
+        "certification": {"start": "2023-07-10", "end": "2023-09-29"},
+        "forward": {"start": "2023-10-02"},
+    }
+    week = {**FORECAST_FILE, "id": "fc_rv", "windows": windows, "horizon": "1w"}
+    path = write_hypothesis(loaded, base=week)
+
+    result = at(runner, loaded, "hyp", "validate", path)
+
+    assert result.exit_code == Exit.VALIDATION, result.stderr
+    typed = "$ kanso hyp validate hypotheses/fc_rv/hypothesis.yaml"
+    shown = "\n".join([typed, *result.stderr.splitlines()])
+    page = (Path(__file__).resolve().parents[2] / "docs" / "workspace.md").read_text("utf-8")
+    assert f"{shown}\n" in page
 
 
 def test_add_registers_the_file_under_the_sha_of_its_bytes(runner: CliRunner, loaded: Path) -> None:

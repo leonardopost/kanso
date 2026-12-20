@@ -8,7 +8,7 @@ metadata:
 
 # kanso-screen
 
-A screen measures declared relationships between declared series over a declared lattice. It runs no strategy and calls no model. Every command takes `--json`.
+A screen measures declared relationships between declared series over a declared lattice. It runs no strategy and calls no model. Every command takes `--json`. `kanso screen measures --json` lists every measure with the range each of its parameters admits, and `kanso commands --json` every command with its options and exit codes.
 
 ## Choose the form
 - **Bound** (`kanso screen new <id> --hyp <hyp>`): a registered hypothesis's research window and costs; every leg must be an instrument of its universe, at a type and grain it requires. Use it before `kanso research queue add`, and after a stall before re-queuing.

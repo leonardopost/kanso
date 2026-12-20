@@ -80,13 +80,6 @@ CONSTRUCTS = [
 ]
 """
 
-CLIENT = """from kanso.schemas import ExecutionClientSpec
-
-PROVIDES = {{"exec_clients": ["{id}"]}}
-
-EXEC_CLIENTS = [ExecutionClientSpec(id="{id}", capital="simulated", clock="replay")]
-"""
-
 TYPE = """from nautilus_trader.core.data import Data
 from nautilus_trader.model.custom import customdataclass
 
@@ -224,16 +217,20 @@ def test_a_declared_construct_no_table_exposes_is_absent(
     assert "CONSTRUCTS" in item["note"]
 
 
-def test_a_declared_execution_client_no_table_exposes_is_absent(
+def test_an_execution_client_an_earlier_kanso_read_is_an_unusable_kind(
     runner: CliRunner, workspace: Path
 ) -> None:
+    """kanso deploys nothing, so no registry reads `exec_clients` and declaring one says so."""
     module(workspace, "house_clientless", 'PROVIDES = {"exec_clients": ["house_exec"]}\n')
 
+    result = at(runner, workspace, "ext", "show")
     document = payload(at(runner, workspace, "ext", "show", "--json"))
 
-    item = provisions(document, "house_clientless")[("exec_clients", "house_exec")]
-    assert item["state"] == "absent"
-    assert "EXEC_CLIENTS" in item["note"]
+    assert result.exit_code == Exit.OK
+    assert "exec_clients" not in KINDS
+    assert provisions(document, "house_clientless") == {}
+    (found,) = document["extensions"]
+    assert found["error"] == "PROVIDES has unusable kinds: exec_clients"
 
 
 def test_a_declared_data_type_nothing_registered_is_absent(
@@ -252,6 +249,70 @@ def test_a_declared_data_type_nothing_registered_is_absent(
     item = provisions(document, "house_typeless")[("data_types", "absent_signal")]
     assert item["state"] == "absent"
     assert "register_custom_type" in item["note"]
+
+
+PAGE = Path(__file__).resolve().parents[2] / "docs" / "extensions.md"
+
+HOUSE_FORECAST = """\"\"\"A house extension.\"\"\"
+from kanso.schemas import ConstructItem
+
+PROVIDES = {"constructs": ["house_forecast"]}
+
+CONSTRUCTS = [
+    ConstructItem(
+        id="house_forecast",
+        description="A forecast of the house volatility index.",
+        needs_host="none",
+        objective_mode="absolute",
+        evaluates="forecast",
+        runnable=False,
+        impl="kanso.classify.constructs.forecast",
+    )
+]
+"""
+"""An extension claiming a construct that evaluates forecasts, as the page writes one."""
+
+
+def shown_on_the_page(result_stdout: str) -> bool:
+    """Whether the page carries this `kanso ext show` output line for line."""
+    shown = "\n".join(["$ kanso ext show", *result_stdout.splitlines()])
+    return f"{shown}\n" in PAGE.read_text(encoding="utf-8")
+
+
+def test_a_gate_and_an_objective_declared_read_as_the_page_shows(
+    runner: CliRunner, workspace: Path
+) -> None:
+    module(
+        workspace,
+        "house_rules",
+        'PROVIDES = {"gates": ["min_holding_period"], "objectives": ["net_edge_per_turn"]}\n',
+    )
+
+    result = at(runner, workspace, "ext", "show")
+
+    assert result.exit_code == Exit.OK
+    assert shown_on_the_page(result.stdout), result.stdout
+
+
+def test_a_construct_that_evaluates_forecasts_is_refused_as_the_page_shows(
+    runner: CliRunner, workspace: Path
+) -> None:
+    """The extension loads and its construct is refused where it is declared: absent from the
+    catalogue, said to be refused on its own line, with the reason on the catalogue's note,
+    and nothing else of it lost."""
+    module(workspace, "house_forecast", HOUSE_FORECAST)
+
+    result = at(runner, workspace, "ext", "show")
+    document = payload(at(runner, workspace, "ext", "show", "--json"))
+
+    assert result.exit_code == Exit.OK
+    assert shown_on_the_page(result.stdout), result.stdout
+    refused = provisions(document, "house_forecast")[("constructs", "house_forecast")]
+    assert (refused["state"], refused["note"]) == (
+        "absent",
+        "refused: it evaluates forecasts, which only the package's own constructs do; the note "
+        "below says why",
+    )
 
 
 def test_a_declared_gate_or_objective_is_refused_and_names_the_page(
@@ -301,7 +362,6 @@ def test_an_id_that_ships_is_reported_shadowed_for_every_kind(
         '    "loaders": ["synthetic"],\n'
         '    "adapters": ["massive"],\n'
         '    "constructs": ["filter"],\n'
-        '    "exec_clients": ["sandbox"],\n'
         '    "data_types": ["bar"],\n'
         "}\n",
     )
@@ -376,25 +436,21 @@ def test_a_declaration_kanso_cannot_read_is_reported_beside_what_it_could(
 def test_an_unusable_declaration_kind_costs_the_kinds_that_skip_such_an_extension(
     runner: CliRunner, workspace: Path
 ) -> None:
-    """Two registries take nothing from an extension whose declaration did not read.
+    """The construct catalogue takes nothing from an extension whose declaration did not read.
 
-    The construct catalogue and the execution client registry both skip an extension that
-    is not `ok`, where the loader registry takes what it can. So one bad kind in `PROVIDES`
-    silently costs an extension its constructs and its clients, and the reason is the
-    declaration rather than the table — which is what this reports instead of blaming the
-    table the operator would then go and check.
+    It skips an extension that is not `ok`, where the loader registry takes what it can. So
+    one bad kind in `PROVIDES` silently costs an extension its constructs, and the reason is
+    the declaration rather than the table — which is what this reports instead of blaming
+    the table the operator would then go and check.
     """
     package(
         workspace,
         "house_typo",
-        "from kanso.schemas import ExecutionClientSpec\n\n"
         "PROVIDES = {\n"
         '    "widgets": ["w"],\n'
         '    "loaders": ["house_bars"],\n'
-        '    "exec_clients": ["house_exec"],\n'
+        '    "constructs": ["house_overlay"],\n'
         "}\n\n"
-        'EXEC_CLIENTS = [ExecutionClientSpec(id="house_exec", capital="simulated", '
-        'clock="replay")]\n\n'
         "from house_typo.loader import LOADERS  # noqa: E402\n",
         loader=LOADER.format(id="house_bars"),
     )
@@ -405,9 +461,9 @@ def test_an_unusable_declaration_kind_costs_the_kinds_that_skip_such_an_extensio
     assert result.exit_code == Exit.OK
     found = provisions(document, "house_typo")
     assert found[("loaders", "house_bars")]["state"] == "registered"
-    client = found[("exec_clients", "house_exec")]
-    assert client["state"] == "absent"
-    assert client["note"] == (
+    construct = found[("constructs", "house_overlay")]
+    assert construct["state"] == "absent"
+    assert construct["note"] == (
         "the declaration above did not read, and this registry skips such an extension"
     )
     assert "PROVIDES has unusable kinds: widgets" in result.stdout
@@ -491,21 +547,6 @@ def test_an_implementation_that_raises_does_not_take_the_command_with_it(
         "the construct catalogue: RuntimeError: the house model server is not running"
     ]
     assert "the house model server is not running" in result.stdout
-
-
-def test_an_execution_client_an_extension_provides_is_registered(
-    runner: CliRunner, workspace: Path
-) -> None:
-    module(workspace, "house_broker", CLIENT.format(id="house_exec"))
-
-    document = payload(at(runner, workspace, "ext", "show", "--json"))
-    listed = payload(at(runner, workspace, "portfolio", "clients", "--json"))
-
-    assert provisions(document, "house_broker")[("exec_clients", "house_exec")]["state"] == (
-        "registered"
-    )
-    # The same registry `portfolio clients` and `deploy` read, not a restatement of it.
-    assert "house_exec" in {one["id"] for one in listed["clients"]}
 
 
 def test_a_data_type_an_extension_registers_is_registered(

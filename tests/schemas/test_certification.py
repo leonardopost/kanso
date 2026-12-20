@@ -9,7 +9,13 @@ from typing import Any
 import pytest
 
 from kanso.errors import ValidationError
-from kanso.schemas import Certificate, CertificationPlan, resolve_venue_model
+from kanso.schemas import (
+    Certificate,
+    CertificationPlan,
+    ForecastReport,
+    Holdout,
+    resolve_venue_model,
+)
 
 SHA = "b" * 64
 PIN = "c" * 64
@@ -34,8 +40,7 @@ PLAN: dict[str, Any] = {
             "params": {"min_fraction": 0.5},
             "rationale": "r",
         },
-        {"id": "paper_forward", "stage": "paper", "params": {}, "rationale": "r"},
-        {"id": "live_drift", "stage": "live", "params": {}, "rationale": "r"},
+        {"id": "bootstrap", "stage": "cert", "params": {"n": 400}, "rationale": "r"},
     ],
     "excluded": [{"id": "capacity_vs_adv", "reason": "no volume"}],
 }
@@ -61,18 +66,25 @@ CERT: dict[str, Any] = {
 }
 
 
-def test_a_plan_reaches_every_stage() -> None:
+def test_a_plan_holds_cert_gates() -> None:
     plan = CertificationPlan.model_validate(PLAN)
-    assert [g.id for g in plan.stage_gates("cert")] == ["embargoed_window"]
+    assert [g.id for g in plan.stage_gates("cert")] == ["embargoed_window", "bootstrap"]
     assert plan.inputs.construct.id == "sleeve"
 
 
-@pytest.mark.parametrize("stage", ["cert", "paper", "live"])
-def test_a_plan_missing_a_stage_is_refused(stage: str) -> None:
-    gates = [g for g in PLAN["gates"] if g["stage"] != stage]
+def test_a_plan_pinned_with_paper_and_live_gates_still_reads() -> None:
+    """A plan pinned before plans held cert gates alone carries its paper and live gates, and
+    reads as written; a plan with no cert gate does not."""
+    staged = [
+        {"id": "paper_forward", "stage": "paper", "params": {}, "rationale": "r"},
+        {"id": "live_drift", "stage": "live", "params": {}, "rationale": "r"},
+    ]
+    plan = CertificationPlan.model_validate({**PLAN, "gates": [*PLAN["gates"], *staged]})
+    assert [g.id for g in plan.stage_gates("paper")] == ["paper_forward"]
+    assert [g.id for g in plan.stage_gates("live")] == ["live_drift"]
     with pytest.raises(ValidationError) as caught:
-        CertificationPlan.model_validate({**PLAN, "gates": gates})
-    assert f"no {stage} gate" in caught.value.message
+        CertificationPlan.model_validate({**PLAN, "gates": staged})
+    assert "no cert gate" in caught.value.message
 
 
 def test_a_plan_names_each_gate_once() -> None:
@@ -82,9 +94,7 @@ def test_a_plan_names_each_gate_once() -> None:
 
 def test_a_gate_is_included_or_excluded_but_not_both() -> None:
     with pytest.raises(ValidationError, match="both included and excluded"):
-        CertificationPlan.model_validate(
-            {**PLAN, "excluded": [{"id": "live_drift", "reason": "x"}]}
-        )
+        CertificationPlan.model_validate({**PLAN, "excluded": [{"id": "bootstrap", "reason": "x"}]})
 
 
 def test_a_rationale_is_bounded() -> None:
@@ -262,3 +272,167 @@ def test_a_plan_counts_the_looks_taken_before_it_and_one_made_before_counts_none
     assert CertificationPlan.model_validate(counted).inputs.looks == 3
     with pytest.raises(ValidationError, match="looks"):
         CertificationPlan.model_validate({**PLAN, "inputs": {**PLAN["inputs"], "looks": -1}})
+
+
+def test_a_plan_records_what_the_looks_before_it_bound_and_one_made_before_records_nought() -> None:
+    assert CertificationPlan.model_validate(PLAN).inputs.looks_bound == 0.0
+    counted = {**PLAN, "inputs": {**PLAN["inputs"], "looks": 2, "looks_bound": 0.02}}
+    assert CertificationPlan.model_validate(counted).inputs.looks_bound == 0.02
+    for outside in (-0.01, 1.01, nan):
+        with pytest.raises(ValidationError, match="looks_bound"):
+            CertificationPlan.model_validate(
+                {**PLAN, "inputs": {**PLAN["inputs"], "looks_bound": outside}}
+            )
+
+
+REPORT: dict[str, Any] = {
+    "window_start": "2024-02-19",
+    "window_end": "2024-06-28",
+    "loss": "qlike",
+    "origins": 88,
+    "research_origins": 400,
+    "skill": 0.12,
+    "skill_se": 0.05,
+    "research_skill": 0.15,
+    "research_se": 0.03,
+    "folds": [0.1, 0.14],
+    "horizons": [
+        {
+            "h": 1,
+            "skill": 0.12,
+            "skill_se": 0.05,
+            "naive": "ewma",
+            "naive_loss": 0.4,
+            "losses": {"ewma": 0.4, "har": None},
+        }
+    ],
+    "test": {
+        "p": 0.02,
+        "max_p": 0.05,
+        "family_size": 1,
+        "level": 0.05,
+        "min_attainable_p": 0.001,
+        "standard_error": 0.06,
+        "lags": [4],
+        "blocks": [4],
+        "seed": "0123456789abcdef",
+        "worst": {"kind": "block", "length": 4},
+        "entries": [
+            {"kind": "lag", "length": 4, "factor": 1.2, "p": 0.01},
+            {"kind": "block", "length": 4, "factor": 1.1, "p": 0.02},
+        ],
+    },
+    "size": {"level": 0.05, "passed": 31, "windows": 1000, "inside": False},
+    "panel_sha": SHA,
+    "reference_sha": PIN,
+    "builder": 1,
+    "numpy": "2.3.0",
+    "python": "3.12.1",
+    "platform": "Darwin arm64",
+}
+
+FORECAST_CERT: dict[str, Any] = {
+    **{name: value for name, value in CERT.items() if name != "venue_model"},
+    "construct": {"id": "forecast"},
+    "objective": {"id": "skill_qlike", "value": 0.12, "se": 0.05},
+    "gates": [
+        {
+            "id": "holdout_skill",
+            "stage": "cert",
+            "params": {"max_p": 0.05},
+            "evidence": {"p": 0.02, "level": 0.05},
+            "pass": True,
+        }
+    ],
+    "holdout": {
+        "window_start": "2024-02-19",
+        "window_end": "2024-06-28",
+        "look": 1,
+        "lineage": ["demo_mr"],
+        "bound": 0.05,
+    },
+    "forecast": REPORT,
+}
+
+
+def test_a_forecast_s_certificate_holds_its_report_and_no_venue_model() -> None:
+    made = Certificate.model_validate(FORECAST_CERT)
+
+    assert made.venue_model is None and made.forecast is not None
+    assert made.forecast.horizons[0].losses == {"ewma": 0.4, "har": None}
+    assert made.holdout is not None and made.holdout.bound == 0.05
+    assert Certificate.model_validate(CERT).forecast is None
+    unread = {
+        key: FORECAST_CERT[key] for key in FORECAST_CERT if key not in ("forecast", "holdout")
+    }
+    assert Certificate.model_validate(unread).forecast is None, "one that read no window"
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ({"venue_model": CERT["venue_model"]}, "a forecast fills nothing"),
+        ({"objective": {"id": "skill_qlike", "value": 0.13, "se": 0.05}}, "not the certificate's"),
+        ({"objective": {"id": "skill_qlike", "value": 0.12, "se": 0.06}}, "not the certificate's"),
+        ({"holdout": None}, "holdout does not state the window"),
+        (
+            {"holdout": {**FORECAST_CERT["holdout"], "window_end": "2024-06-27"}},
+            "holdout does not state the window",
+        ),
+        (
+            {"gates": [{**FORECAST_CERT["gates"][0], "evidence": {"p": 0.03, "level": 0.05}}]},
+            "not the one holdout_skill judged",
+        ),
+        (
+            {"gates": [{**FORECAST_CERT["gates"][0], "evidence": {"p": 0.02, "level": 0.01}}]},
+            "not the one holdout_skill judged",
+        ),
+        (
+            {"gates": [{**FORECAST_CERT["gates"][0], "id": "n_forecasts_floor"}]},
+            "not the one holdout_skill judged",
+        ),
+        ({"forecast": None, "net_per_trade": NET}, "charged them under one"),
+        (
+            {"forecast": None, "period_stops": {"openings": [], "stops": []}},
+            "charged them under one",
+        ),
+    ],
+)
+def test_a_forecast_s_certificate_that_contradicts_itself_is_refused(
+    change: dict[str, Any], said: str
+) -> None:
+    with pytest.raises(ValidationError, match=said):
+        Certificate.model_validate({**FORECAST_CERT, **change})
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ({"window_end": "2024-02-18"}, "window_end: 2024-02-18 is before 2024-02-19"),
+        ({"horizons": [REPORT["horizons"][0]] * 2}, "are not strictly increasing"),
+        ({"test": {**REPORT["test"], "lags": [4, 8]}}, "test.entries"),
+        ({"test": {**REPORT["test"], "blocks": [5]}}, "test.entries"),
+        ({"test": {**REPORT["test"], "entries": REPORT["test"]["entries"][::-1]}}, "test.entries"),
+        ({"test": {**REPORT["test"], "seed": "0x12"}}, "seed"),
+        ({"skill": inf}, "skill"),
+        (
+            {
+                "family": {
+                    "id": "rv_family",
+                    "size": 3,
+                    "members": [{"hyp_id": "demo_mr", "looks": 0}] * 2,
+                }
+            },
+            "names a hypothesis twice",
+        ),
+    ],
+)
+def test_a_report_that_contradicts_itself_is_refused(change: dict[str, Any], said: str) -> None:
+    with pytest.raises(ValidationError, match=said):
+        ForecastReport.model_validate({**REPORT, **change})
+
+
+def test_a_hold_out_s_bound_is_a_probability() -> None:
+    assert Holdout.model_validate(HOLDOUT).bound is None, "a look written before kanso struck it"
+    with pytest.raises(ValidationError, match="bound"):
+        Holdout.model_validate({**HOLDOUT, "bound": 1.2})

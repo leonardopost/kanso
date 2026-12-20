@@ -4,10 +4,9 @@ With no argument it lists the entries nobody has acknowledged, oldest first, eac
 commands its kind offers over its subject — so the answer to "what now" is on the line
 that raised the question. `ack` marks one entry read.
 
-`ack` is never an approval. It writes one timestamp on one row: it moves no capital,
-changes no status and stands for no decision, so acknowledging that a hypothesis failed
-still leaves it failed and acknowledging that a version is promotable still leaves the
-promotion to `promote --live --as NAME`. Acknowledging twice is the same as once.
+`ack` is never an approval. It writes one timestamp on one row: it changes no status and
+stands for no decision, so acknowledging that a hypothesis failed still leaves it failed.
+Acknowledging twice is the same as once.
 
 The file `escalations/inbox.md` is append-only and is never rewritten, so a line
 acknowledged an hour ago still reads as unchecked there; the rows are what this command
@@ -27,6 +26,7 @@ from typing import Annotated, Any
 import typer
 
 from kanso import inbox
+from kanso.cli.commands import declares
 from kanso.cli.context import JsonOption, global_json, open_workspace, store
 from kanso.cli.render import Report, emit, field, indent
 from kanso.research import explore
@@ -37,12 +37,13 @@ app = typer.Typer(help="Unread escalations, and acknowledging one.", invoke_with
 KIND, SUBJECT = max(map(len, inbox.KINDS)) + 1, 20
 """Widths of the kind and subject columns of the human list.
 
-The kind column is one wider than the longest kind, so every kind — `deploy_blocked`
+The kind column is one wider than the longest kind, so every kind — `compose_blocked`
 included — keeps a space before its subject.
 """
 
 
 @app.callback(invoke_without_command=True)
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=False, reads_store=True)
 def inbox_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
     """List the escalations nobody has acknowledged."""
     if ctx.invoked_subcommand is not None:
@@ -51,6 +52,7 @@ def inbox_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
 
 
 @app.command("ack")
+@declares(exits=(0, 1, 2, 3), calls_model=False, writes_workspace=True, reads_store=True)
 def ack_command(
     ctx: typer.Context,
     entry_id: Annotated[str, typer.Argument(metavar="ID", help="An escalation id.")],

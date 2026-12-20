@@ -113,48 +113,20 @@ the quote before, if neither that print nor one since traded outside it: a print
 quote ends it before what is due by the print lands, so a taker in flight across a gap or a
 jump is refused or rests, as one sent on that print is.
 
-**The two paths fill alike because the model decides.** The engine decides whether an order is
-marketable from its own bid and ask, and the two paths can hold those differently: once a
-command lands the research engine matches every resting order again and re-reads its bid and
-ask from its book, which a print sets to the print's price on both sides, while the node's
-venue keeps the side the engine put back to the last quote after a print with an aggressor.
-While a quote is in force neither path's bid is under its bid nor its ask over its ask — a
+**The model decides, from the quote alone.** The engine decides whether an order is marketable
+from its own bid and ask: once a command lands it matches every resting order again and
+re-reads its bid and ask from its book, which a print sets to the print's price on both sides.
+While a quote is in force its bid is never under the quote's bid nor its ask over its ask — a
 print inside the quote moves them only towards each other, one outside ends the quote, and no
 bar reaches an instrument that carries quotes (`kanso hyp validate` refuses a hypothesis that
-asks one for both, and a stage's `deploy` versions that do between them) — so
-the engine asks the model about every order the quote makes marketable, and the model answers
-from the quote alone; with none in force it rests or refuses whatever it is asked about; and a
-resting order is credited only by the print's own match, which both paths make alike, the
-research path's later matches finding it credited, of the other side or not resting at that
-price. The model keeps the last quote and the print in hand for each instrument and the module
-none of its own; neither reads a clock nor draws a number, and `prob_fill_on_limit` is one and
-`prob_slippage` zero. Both paths build one model per exchange from the same configuration, hand
-both pieces the same points in the same order and land the same commands before each, so on a
-feed of quotes and prints, where a sleeve sends no cancel, the venue's rule parted the two on
-none of 5,400 seeded runs of two names that send entries, market orders, modifies and orders
-from their fill handlers, where under `touch` most such runs part. They still part on a few
-tapes: where a sleeve cancels, most of them tapes the engine's own rules part as well; on one
-tape of a generator with a split and an exit that cancels what rests, whose script sends no
-cancel; and on some the two record one instant's fills in another order. Of the tapes only
-the print rules part, one is traced: a sleeve's cancel sent right behind its own modify
-overtakes it on the node, whose modify goes through the live risk engine's queue and whose
-cancel goes straight to the execution engine's, where the backtest engine lands the modify
-first; the others are not. A node's fills were not always reproducible on a loaded machine
-either: measured on 2026-10-10 under v0.15.0, 37 of 12,600 seeded runs made 21 processes at a
-time parted between the paths in the batch and agreed when run again alone, and what the
-node's fills depend on there is not established. Nothing is copied, re-stamped or reordered:
-the sleeve is handed every point it was, at the same `data_time`.
-
-**A stage's flatten is filled.** A stage node closes every position after its window's last
-point, and no point follows to bring a quote: a close refused there would leave the stage
-holding a book no restart inherits. So the node first lands what the sleeves sent on that
-point and still had in flight, which the rule answers as on any point — a market order with
-no quote in force refused — and only then tells the model it is closing (`closing`). From
-there a market order the quote in force cannot fill — none in force after a print outside it,
-or one showing nothing on the side the close takes — is answered nothing at all, which the
-engine fills from its own book: the last print, or the quote, at that point's price and the
-rest one increment past it, exactly as `touch` closes it. Where that book is empty too, the engine
-refuses the close under every rule.
+asks one for both) — so the engine asks the model about every order the quote makes
+marketable, and the model answers from the quote alone; with none in force it rests or refuses
+whatever it is asked about; and a resting order is credited only by the print's own match, the
+later matches finding it credited, of the other side or not resting at that price. The model
+keeps the last quote and the print in hand for each instrument and the module none of its own;
+neither reads a clock nor draws a number, and `prob_fill_on_limit` is one and `prob_slippage`
+zero. Nothing is copied, re-stamped or reordered: the sleeve is handed every point it was, at
+the same `data_time`.
 
 **A split restates the model's own quote.** The corporate actions restate an instrument's book
 in the new share count past the venue's modules, so the module cannot see it; the model's last
@@ -164,10 +136,10 @@ sent before the split name's next quote fills at the restated quote, never at a 
 
 Engine facts this module relies on (nautilus_trader 1.231.0). `kanso doctor` checks the first
 six on the raw engine (`kanso.nautilus.facts`), and checks this module as kanso loads it, which
-also exercises the seventh and eighth; the suite pins the last six, through a modify that
-moves an order ahead of another, through a stage's flatten, through a print at a resting
-order's price, through FOK limits, through an order filled in parts and through `Unlit` prints
-on both paths:
+also exercises the seventh and eighth; the ninth is why a refusal is answered a fill of zero,
+and nothing kanso runs answers `None`; the suite pins the last five, through a modify that
+moves an order ahead of another, through a print at a resting order's price, through FOK
+limits, through an order filled in parts and through `Unlit` prints:
 
 * The matching engine asks `FillModel.get_orderbook_for_fill_simulation(instrument, order,
   best_bid, best_ask)` for the fills of an order it has matched — a market order, a limit on
@@ -196,14 +168,14 @@ on both paths:
   `get_open_bid_orders()` and `get_open_ask_orders()` the engine's own two lists of them.
 * `OrderMatchingEngine.cancel_order(order)` cancels an order the engine has accepted and
   reports it, also from inside the fill model's call for that order.
-* A modify changes a resting order's price in place, without re-sorting the lists the engine
-  walks, and the venue reports it with an `OrderUpdated` stamped (`ts_event`) at the instant
-  it lands, as it stamps the order's `ts_accepted`, and a stop's trigger with an
-  `OrderTriggered` stamped at the instant it triggers; both paths apply each event to the order
-  before the next point reaches the venue.
 * A market order whose fill model answers `None`, or a book that fills nothing, is filled from
   the engine's own book (`determine_market_fills_with_simulation`) — which is why a refusal is
   answered a fill of zero rather than an empty book.
+* A modify changes a resting order's price in place, without re-sorting the lists the engine
+  walks, and the venue reports it with an `OrderUpdated` stamped (`ts_event`) at the instant
+  it lands, as it stamps the order's `ts_accepted`, and a stop's trigger with an
+  `OrderTriggered` stamped at the instant it triggers; the engine applies each event to the
+  order before the next point reaches the venue.
 * A print at a resting limit's price is a match the engine asks the fill model about, as a print
   through it is: a print with no aggressor sets the matching engine's bid and ask to its price,
   a seller's its ask, a buyer's its bid, and the limit probability is one.
@@ -211,8 +183,8 @@ on both paths:
   it applies any of them, so what a FOK is answered is taken only when it fills whole.
 * An order's `event_count` grows with every event applied to it — its acceptance, each fill, a
   modify, a trigger — so an order whose count has not moved has not moved its place.
-* A subclass of `TradeTick` is a print to both paths: the backtest loop, the live data engine
-  and a venue's own subscription dispatch a point by `isinstance`, so an `Unlit` reaches
+* A subclass of `TradeTick` is a print to the engine: the backtest loop and a venue's own
+  subscription dispatch a point by `isinstance`, so an `Unlit` reaches
   `process_trade_tick`, the modules and a sleeve's `on_trade_tick` as any print does, and it
   pickles by the engine's own state with no reducer of its own.
 """
@@ -246,7 +218,6 @@ __all__ = [
     "Rested",
     "Tape",
     "Unlit",
-    "closing",
     "observe",
     "restate",
 ]
@@ -351,8 +322,6 @@ class PrintThrough(FillModel):  # type: ignore[misc]
         self.exchange: Any = None
         """The exchange the model fills for, set by `observe`: an IOC limit it answers nothing
         is cancelled on that exchange's matching engine."""
-        self.closing = False
-        """Whether a stage node is flattening after its window's last point (`closing`)."""
 
     def seen(self, point: Any, resting: Sequence[Any]) -> None:
         """The point the venue is about to apply, and the limits resting before it: a quote
@@ -485,9 +454,7 @@ class PrintThrough(FillModel):  # type: ignore[misc]
         self, instrument: Any, order: Any, best_bid: Any, best_ask: Any
     ) -> Any:
         """The book an order the engine has matched is filled from: the rule's fills for a
-        resting limit, the last quote less what the sleeve's takers took from it for a taker —
-        or `None`, the engine's own book, for a stage's closing market order the quote cannot
-        fill."""
+        resting limit, the last quote less what the sleeve's takers took from it for a taker."""
         if order.liquidity_side == LiquiditySide.MAKER:
             return _Answer(instrument.id, self._rested(instrument, order))
         return self._taken_by(instrument, order, best_bid, best_ask)
@@ -532,11 +499,9 @@ class PrintThrough(FillModel):  # type: ignore[misc]
             # A market order: the quote's touch, its rest walking one increment past it — the
             # whole order once the sleeve's takers have taken all the quote showed there — an
             # IOC's cancelled instead; refused with no quote in force or when the side it takes
-            # shows nothing — except a stage's flatten, which the engine fills from its own book.
+            # shows nothing.
             if spent and not filled:
                 return _Answer(instrument.id, [(_past(quote, buy, instrument), order.leaves_qty)])
-            if self.closing and not filled:
-                return None
             self._took(instrument.id, buy, filled)
             return _Answer(instrument.id, filled or [(touch, zero)])
         if order.time_in_force == TimeInForce.IOC:
@@ -733,16 +698,6 @@ def observe(exchange: Any, point: Any) -> None:
     if isinstance(point, (QuoteTick, TradeTick)):
         orders = _limits(exchange.get_matching_engine(point.instrument_id))
     model.seen(point, orders)
-
-
-def closing(exchange: Any) -> None:
-    """Tell a venue's fill model, if it is a `PrintThrough`, that the node is flattening after
-    its window's last point, once what the sleeves sent on that point has landed: from here a
-    market order the quote in force cannot fill is filled from the engine's own book, as
-    under `touch`, rather than refused."""
-    model = exchange.fill_model
-    if isinstance(model, PrintThrough):
-        model.closing = True
 
 
 def restate(exchange: Any, instrument_id: Any, ratio: float, ts_event: int, ts_init: int) -> None:

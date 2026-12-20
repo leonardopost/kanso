@@ -1,5 +1,5 @@
-"""How many times a hypothesis's lineage has already looked at a hold-out window: at a
-certification window, and at its forward window.
+"""How many times a hypothesis's lineage has already looked at its certification window, and
+how many readings of its search the correction has made.
 
 A certification window is the one sample research never saw, and every certificate reads it:
 pass or fail, the verdict is a look, and a lineage that looks again — a new best, a replan,
@@ -9,9 +9,17 @@ module does. The count is shown — to the planner when it plans (`PlanInputs.lo
 certificate (`Certificate.holdout`), on `kanso status` — and judges nothing: every gate that
 judges does so by the threshold the plan pins at any look, and a search correction that skips
 judges a look by none and passes, so how high the bar sits at a later look stays the
-planner's, at a replan. A certificate whose correction skipped is a look like any other.
+planner's, at a replan. A certificate whose correction skipped is a look like any other. A
+forecast's hold-out test, `holdout_skill`, is a gate that judges so: at every look it judges at
+the plan's `max_p` over the size of the forecast family its hypothesis declares, one where it
+declares none (`kanso.criteria.gates.forecast`). The sum over a lineage's looks of the level
+each was judged at is struck here (`Looks.bound`) and shown beside the count — to the planner
+(`PlanInputs.looks_bound`) and, with the certificate's own, on a forecast's certificate
+(`Holdout.bound`): a lineage with no skill passes that test at one of its looks at most that
+often, as far as the test holds its level, and the sum moves no level.
 
-**A look is a certificate of the lineage that read a window intersecting this one.** The
+**A look is a certificate of the lineage that read a window intersecting this one, or a
+forecast's recorded read of such a window that left no certificate.** The
 lineage is the connected component of `derived_from` among registered hypotheses
 (`kanso.research.records.lineage`): a sibling certified on the same window looked at the same
 data, so it is counted, where `family` — ancestors only — would let each new sibling start
@@ -41,56 +49,28 @@ its own pinned window, which its first card's run will pin.
 **A certificate that read no window is not a look.** On a snapshot that cannot support a
 claim certification runs nothing and records every gate as failed with the snapshot's
 reasons under `inadmissible` (`kanso.certify.run`); it read nothing of the window, so it is
-left out. A stall spared by its search correction writes no certificate and is no look
-either.
+left out. So is a forecast's whose research gates refused it, which is written with the window
+unread and says so under `unread`. A stall spared by its search correction writes no
+certificate and is no look either.
 
-Nothing here is stored. The count is struck from the certificates table each time it is
-asked for, so certificates written before kanso counted looks count at once, and the one a
-certificate records (`Certificate.holdout`) is what stood when it was written: certification
-counts under the write lock its row is written under (`kanso.certify.run`).
+**A forecast's read is recorded before it is made.** A certificate cannot record every look: a
+run that dies in the window — its forecaster raised there, its process was killed — writes none.
+So certification appends one `holdout_read` event before it reads a forecast's window
+(`record_read`), naming the certification the read belongs to by the facts a repeat is refused
+by (`Key`) and no number of any kind. It is a look until a certificate of that key that read the
+window stands for it, and one look however many runs of that certification died. It adds nothing
+to the bound, since it certified nothing. A trading certification records no read, so one that
+raises in its window is counted by nothing (`kanso.certify.run`).
 
-**A look at the forward window.** The forward window — the days from a hypothesis's
-`windows.forward.start` on — is the one no research or certification run reads, and every act
-that shows someone a day of it is a read of it, recorded as a `forward_read` event whose subject
-is the hypothesis whose window it read (`record_read`, the one writer): how the read was made —
-by a paper or live stage (`STAGE`) or a replay (`REPLAY`) — what it was of — a composed version
-`S@V`, or a replay's session — the target, the stage or replay mode, the session, the forward
-start it was judged against, and the forward days it read, from the later of its range's start
-and that forward start through its range's end. A stage read also records `shown`, the days on
-which the stage released the version's own decisions, which is what a read is exempted by; a
-read recorded `exempt` counts nothing. A paper or live stage records one read per version per
-window it closes (`kanso.portfolio.deploy`), of `S@V`, judged against the forward start of its
-sleeve's registered pin: every stage window reaches it, and its read is on record before the
-window's realised result is. A replay whose range reaches its target's forward window records
-one read of its node session (`kanso.replay.run`) — a parity one for both its paths — charged
-to the target's hypothesis, and a second, of the same session, to its host sleeve's where the
-target is an attached construct's card run on its host version; a parity of a version `S@V`
-whose forward days lie wholly inside the days the stages showed that version (`ran_on_stage`)
-is recorded `exempt`, since the stage's own look read and showed them. The looks are struck
-from the reads each time they are asked for (`forward_looks`) and nothing else about a look is
-stored:
+The count itself is stored nowhere. It is struck from the certificates and the recorded reads
+each time it is asked for, so certificates written before kanso counted looks count at once, and
+the one a certificate records (`Certificate.holdout`) is what stood when it was written:
+certification counts under the write lock its row is written under (`kanso.certify.run`).
 
-* the lineage is `kanso.research.records.lineage` as it stands when counted, the one the
-  certification looks are counted over, so a re-pin that drops a `derived_from` link splits
-  the lineage and its looks alike;
-* every read of a lineage member that is not exempt and whose last day is on or after the
-  forward start asked about counts — it shares a day with the window — and a read whose days
-  do not parse cannot be shown to have read elsewhere, so it counts at every start, as a
-  certificate whose window does not read counts at every window;
-* reads are grouped by what they were of: every read of one version `S@V` is that version's
-  one look, however many windows its stages close and however many passes judge it, as one
-  certificate is one look however many gates read its window; every read of one replay is
-  that replay's one look, however many members of the lineage it read;
-* looks are ordered by when their first read was recorded, so a version's place never moves
-  when later looks arrive; a re-pin that joins or splits the lineage can move it, as it moves
-  a certificate's.
-
-The count judges nothing. It is shown on `forward_holdout`'s evidence, to the planner
-(`PlanInputs.forward_looks`), on `kanso status` — at the forward start of each hypothesis's
-registered pin (`forward_start`) — and by `kanso replay`. A read is read back totally
-(`ForwardRead.of_event`): a detail kanso did not write — a key missing, a value of another
-type, a day that does not parse — reads as an empty text, no day and no `shown`, never as an
-exception, so one corrupt event never ends the pass that counts it.
+**The forward window is read by nothing.** The days from a hypothesis's
+`windows.forward.start` on are read by no research or certification run, and this kanso runs
+no stage and no replay, so no command reads them. A `forward_read` event an earlier kanso's
+stage or replay recorded stays in the store, read by nothing.
 
 **A reading of the research window.** The search correction judges the search behind a subject
 at every stall's precheck and on every certificate, each time on the research window and on
@@ -104,46 +84,39 @@ them is stored but what each reading already recorded.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping, MutableMapping, Sequence, Set
+from collections.abc import Iterable, Mapping, MutableMapping, Set
 from dataclasses import dataclass
-from datetime import date, timedelta
-from typing import TYPE_CHECKING, Final
+from datetime import date
+from math import fsum
+from typing import TYPE_CHECKING, Any, Final
 
 import yaml
 
 from kanso.criteria.context import Reading
 from kanso.errors import ValidationError
 from kanso.research import records
-from kanso.schemas import DateWindow, Holdout, OpenWindow
+from kanso.schemas import DateWindow, Holdout
+from kanso.schemas.certification import HOLDOUT_SKILL
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
-    from kanso.state import Event, StateStore
+    from kanso.state import StateStore
 
 __all__ = [
-    "EXEMPT_STAGE",
-    "FORWARD_READ",
     "INADMISSIBLE",
-    "REPLAY",
-    "STAGE",
+    "READ",
+    "UNREAD",
     "Declared",
-    "ForwardLook",
-    "ForwardLooks",
-    "ForwardRead",
+    "Key",
     "Look",
     "Looks",
     "Reading",
     "Window",
     "certification_window",
-    "forward_looks",
-    "forward_start",
+    "intersect",
     "looks",
-    "ran_on_stage",
     "read_no_window",
-    "read_of",
     "readings",
-    "reads",
     "record_read",
-    "stage_days",
     "subject_pin",
     "window_of",
 ]
@@ -152,23 +125,18 @@ INADMISSIBLE: Final = "inadmissible"
 """The evidence key a gate failed on a snapshot that cannot support a claim records its
 reasons under: a certificate whose every gate carries it read no window."""
 
+UNREAD: Final = "unread"
+"""The evidence key a forecast's window gates record the research gates that refused it under: a
+certificate with a gate that carries it read no window."""
+
+READ: Final = "holdout_read"
+"""The event a forecast's read of its certification window is recorded as, before it is made."""
+
 Window = tuple[date, date]
 
 Declared = MutableMapping[object, Mapping[str, object] | None]
 """The `windows` each pinned file declares, by pin, as the files were read: a caller reading
-several windows of one file — `kanso status`, its certification window and its forward start —
-passes one, so the file is parsed once."""
-
-FORWARD_READ: Final = "forward_read"
-"""The event a read of a forward window is recorded as, its subject the hypothesis whose
-window it read."""
-
-STAGE: Final = "stage"
-REPLAY: Final = "replay"
-"""How a forward read was made: a paper or live stage realising a window, or a replay."""
-
-EXEMPT_STAGE: Final = "stage"
-"""Why a read counts nothing: a stage's own look had already read, and shown, its days."""
+the windows of many files — `kanso status` — passes one, so each file is parsed once."""
 
 STALLED: Final = "stalled"
 """The event a stall is recorded as, its precheck in its detail: the scheduler's `STALLED`,
@@ -179,15 +147,30 @@ THRESHOLDS: Final = ("min_probability", "min_dsr")
 
 
 @dataclass(frozen=True)
+class Key:
+    """The certification one read of a window belongs to: what
+    `kanso.certify.certificate.refuse_repeat` tells two apart by."""
+
+    hyp_id: str
+    strategy_sha: str
+    hypothesis_sha: str
+    plan_version: int
+    nautilus_version: str
+
+
+@dataclass(frozen=True)
 class Look:
-    """One certificate that looked at the window: whose, of which bytes, under which plan and
-    when — never what it found. The count is shown to the planner (`kanso.certify.plan`),
-    which is never shown a result, so nothing a look carries is one."""
+    """One look at the window: whose, of which bytes, under which plan and when — never what it
+    found. The count is shown to the planner (`kanso.certify.plan`), which is never shown a
+    result, so nothing a look carries is one. `level` is a plan's number, not a result: what its
+    hold-out test judged at, one where it skipped, which passes, and `None` where it made no
+    such test — a trading certificate, or a recorded read that left no certificate."""
 
     hyp_id: str
     sha7: str
     plan_version: int
     created_at: str
+    level: float | None = None
 
 
 @dataclass(frozen=True)
@@ -203,12 +186,38 @@ class Looks:
         """Which look the next certificate at this window is: one more than those taken."""
         return len(self.prior) + 1
 
-    def holdout(self) -> Holdout:
-        """What the next certificate at this window records about the looks before it."""
+    @property
+    def bound(self) -> float:
+        """The most often a lineage with no skill passes a hold-out test at one of these looks:
+        the sum of the level each was judged at, at most one."""
+        return min(1.0, fsum(look.level or 0.0 for look in self.prior))
+
+    def holdout(self, level: float | None = None) -> Holdout:
+        """What the next certificate at this window records about the looks before it. `level` is
+        what its own hold-out test judged at, which its bound adds; a certificate that made no
+        such test states no bound."""
         start, end = self.window
         return Holdout(
-            window_start=start, window_end=end, look=self.look, lineage=list(self.lineage)
+            window_start=start,
+            window_end=end,
+            look=self.look,
+            lineage=list(self.lineage),
+            bound=None if level is None else min(1.0, self.bound + level),
         )
+
+
+def record_read(store: StateStore, key: Key) -> None:
+    """Record that the certification `key` is about to read its window (module docstring)."""
+    store.event(
+        READ,
+        key.hyp_id,
+        {
+            "strategy_sha": key.strategy_sha,
+            "hypothesis_sha": key.hypothesis_sha,
+            "plan_version": key.plan_version,
+            "nautilus_version": key.nautilus_version,
+        },
+    )
 
 
 def looks(
@@ -216,12 +225,15 @@ def looks(
     hyp_id: str,
     window: Window,
     *,
+    own: Key | None = None,
     linked: Mapping[str, Set[str]] | None = None,
     pinned: MutableMapping[object, Window | None] | None = None,
     declared: Declared | None = None,
 ) -> Looks:
-    """The certificates `hyp_id`'s lineage has made at a certification window intersecting
-    `window` that read one, oldest first.
+    """The looks `hyp_id`'s lineage has taken at a certification window intersecting `window`:
+    its certificates that read one, then each recorded read that left no such certificate, at
+    the instant it was first recorded. `own` is the certification about to be recorded, whose
+    own read is its look and not one before it.
 
     A caller asking about many hypotheses at once — `kanso status`, one row each — passes the
     graph `records.links` read once as `linked`, and one `pinned` for every call, which holds
@@ -237,29 +249,70 @@ def looks(
         ).fetchall()
     }
     rows = store.connection.execute(
-        "SELECT hyp_id, hypothesis_sha, strategy_sha, plan_version, created_at, gates"
-        f" FROM certificates WHERE hyp_id IN ({marks}) ORDER BY created_at, rowid",
+        "SELECT hyp_id, hypothesis_sha, strategy_sha, plan_version, nautilus_version, created_at,"
+        f" gates FROM certificates WHERE hyp_id IN ({marks}) ORDER BY created_at, rowid",
         lineage,
     ).fetchall()
     windows: MutableMapping[object, Window | None] = {} if pinned is None else pinned
     prior: list[Look] = []
+
+    def took(pin: object, look: Look) -> None:
+        """Count a look taken under the hypothesis file `pin`, where its window is this one."""
+        seen = window_of(store, pin, windows, declared)
+        if seen is None or intersect(seen, window):
+            prior.append(look)
+
+    counted = {own}
     for row in rows:
-        if read_no_window(gate.get("evidence") or {} for gate in json.loads(str(row["gates"]))):
+        gates = json.loads(str(row["gates"]))
+        if read_no_window(gate.get("evidence") or {} for gate in gates):
             continue
-        seen = window_of(
-            store, row["hypothesis_sha"] or pins.get(str(row["hyp_id"])), windows, declared
+        key = _key(str(row["hyp_id"]), row)
+        counted.add(key)
+        took(
+            key.hypothesis_sha or pins.get(key.hyp_id),
+            _look(key, str(row["created_at"]), _tested_at(gates)),
         )
-        if seen is not None and not _intersect(seen, window):
-            continue
-        prior.append(
-            Look(
-                hyp_id=str(row["hyp_id"]),
-                sha7=str(row["strategy_sha"])[:7],
-                plan_version=int(row["plan_version"]),
-                created_at=str(row["created_at"]),
-            )
-        )
+    for row in store.connection.execute(
+        f"SELECT ts, subject, detail FROM events WHERE kind = ? AND subject IN ({marks})"
+        " ORDER BY event_id",
+        (READ, *lineage),
+    ).fetchall():
+        key = _key(str(row["subject"]), json.loads(str(row["detail"])))
+        if key not in counted:
+            counted.add(key)
+            took(key.hypothesis_sha, _look(key, str(row["ts"]), None))
     return Looks(window=window, lineage=lineage, prior=tuple(prior))
+
+
+def _key(hyp_id: str, held: Any) -> Key:
+    """The certification a certificate's row or a recorded read's detail names."""
+    return Key(
+        hyp_id=hyp_id,
+        strategy_sha=str(held["strategy_sha"]),
+        hypothesis_sha=str(held["hypothesis_sha"]),
+        plan_version=int(held["plan_version"]),
+        nautilus_version=str(held["nautilus_version"]),
+    )
+
+
+def _look(key: Key, at: str, level: float | None) -> Look:
+    return Look(
+        hyp_id=key.hyp_id,
+        sha7=key.strategy_sha[:7],
+        plan_version=key.plan_version,
+        created_at=at,
+        level=level,
+    )
+
+
+def _tested_at(gates: Iterable[Mapping[str, Any]]) -> float | None:
+    """The level a certificate's hold-out test judged at, one where it skipped, or `None` where
+    the certificate names no such test."""
+    for gate in gates:
+        if gate["id"] == HOLDOUT_SKILL:
+            return 1.0 if gate.get("skipped") is not None else float(gate["evidence"]["level"])
+    return None
 
 
 def readings(store: StateStore, hyp_id: str, gate: str) -> tuple[Reading, ...]:
@@ -384,19 +437,6 @@ def certification_window(
     return read.start, read.end
 
 
-def forward_start(store: StateStore, pin: object, declared: Declared | None = None) -> date | None:
-    """The day the forward window a pinned hypothesis file declares opens on, read as
-    `certification_window` reads its window — the file as a plain mapping, the day by the
-    schema's own `OpenWindow` — and `None` wherever that reads none."""
-    span = _window(store, pin, "forward", declared)
-    if span is None:
-        return None
-    try:
-        return OpenWindow.model_validate({"start": span.get("start")}).start
-    except ValidationError:
-        return None
-
-
 def _window(
     store: StateStore, pin: object, name: str, declared: Declared | None
 ) -> Mapping[str, object] | None:
@@ -425,235 +465,14 @@ def _windows(store: StateStore, pin: object) -> Mapping[str, object] | None:
     return windows if isinstance(windows, dict) else None
 
 
-def _intersect(one: Window, other: Window) -> bool:
+def intersect(one: Window, other: Window) -> bool:
     """Whether two closed spans of days share a day."""
     return one[0] <= other[1] and other[0] <= one[1]
 
 
 def read_no_window(evidence: Iterable[Mapping[str, object]]) -> bool:
-    """Whether a certificate whose gates recorded this evidence failed every one on a
-    snapshot that cannot support a claim, so it ran no window and is no look. A certificate
-    names at least one gate."""
-    return all(INADMISSIBLE in recorded for recorded in evidence)
-
-
-# --- the forward window -------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ForwardRead:
-    """One act that showed someone days of a hypothesis's forward window, as its event holds it.
-
-    `of` is what the read was of — `S@V` for a stage's, the node session's id for a replay's —
-    and every read sharing it is one look. `first` and `last` are the forward days it read,
-    `forward_start` the day they were judged against, and each is `None` where the recorded
-    day does not parse. `shown` is, for a stage read, the days the stage released the
-    version's own decisions on, which is what an exemption reads, and `None` for a replay or
-    a stage window that showed none. `exempt` names why a read counts nothing, and is `None`
-    for every read that counts. `event_id` and `at` are the event's, and zero and empty on a
-    read not yet recorded."""
-
-    hyp_id: str
-    via: str
-    of: str
-    target: str
-    where: str
-    session: str
-    forward_start: date | None
-    first: date | None
-    last: date | None
-    shown: Window | None = None
-    exempt: str | None = None
-    event_id: int = 0
-    at: str = ""
-
-    def payload(self) -> dict[str, object]:
-        """The read as its event's detail: every day as an ISO string, `shown` as two."""
-        return {
-            "via": self.via,
-            "of": self.of,
-            "target": self.target,
-            "where": self.where,
-            "session": self.session,
-            "forward_start": _iso(self.forward_start),
-            "from": _iso(self.first),
-            "to": _iso(self.last),
-            "shown": None if self.shown is None else [day.isoformat() for day in self.shown],
-            "exempt": self.exempt,
-        }
-
-    @classmethod
-    def of_event(cls, event: Event) -> ForwardRead:
-        """The read one `forward_read` event records, read totally: a text missing or of
-        another type is empty, a day that does not parse is `None`, a `shown` that is not two
-        days in order is `None` and so exempts nothing, an exemption kanso does not grant is
-        none, and a `via` kanso does not write is a replay's, which is a look of its own."""
-        detail = event.detail
-        via = _text(detail, "via")
-        return cls(
-            hyp_id=event.subject,
-            via=via if via in (STAGE, REPLAY) else REPLAY,
-            of=_text(detail, "of"),
-            target=_text(detail, "target"),
-            where=_text(detail, "where"),
-            session=_text(detail, "session"),
-            forward_start=_day(detail.get("forward_start")),
-            first=_day(detail.get("from")),
-            last=_day(detail.get("to")),
-            shown=_span(detail.get("shown")),
-            exempt=EXEMPT_STAGE if detail.get("exempt") == EXEMPT_STAGE else None,
-            event_id=event.event_id,
-            at=event.ts,
-        )
-
-
-@dataclass(frozen=True)
-class ForwardLook:
-    """One look at a forward window: a version's, every stage read of it together, or a
-    replay's, every read it made together — whose, how, of what, over which forward days
-    and when it was first taken; never what it showed."""
-
-    hyp_id: str
-    via: str
-    of: str
-    target: str
-    first: date | None
-    last: date | None
-    at: str
-
-
-@dataclass(frozen=True)
-class ForwardLooks:
-    """The looks a lineage has taken at the forward window that opens on `start`, oldest
-    first."""
-
-    start: date
-    lineage: tuple[str, ...]
-    taken: tuple[ForwardLook, ...]
-
-    def place(self, of: str) -> int | None:
-        """Which look, counting from one, the look of `of` is; `None` where none is counted."""
-        return next((index for index, look in enumerate(self.taken, 1) if look.of == of), None)
-
-
-def record_read(store: StateStore, read: ForwardRead) -> int:
-    """Record one read of a forward window, and return its event's id."""
-    return store.event(FORWARD_READ, read.hyp_id, read.payload())
-
-
-def reads(store: StateStore, hyp_id: str) -> tuple[ForwardRead, ...]:
-    """Every read of `hyp_id`'s forward window recorded, oldest first."""
-    return tuple(
-        ForwardRead.of_event(event) for event in store.events(kind=FORWARD_READ, subject=hyp_id)
-    )
-
-
-def read_of(store: StateStore, session_id: str) -> ForwardRead | None:
-    """The read of a forward window a replay's session made, or `None` where it read none.
-    Where it made two — an attached construct's card, charged to its host's sleeve too — the
-    first recorded, which is its target's own where it read its own window."""
-    for event in store.events(kind=FORWARD_READ):
-        found = ForwardRead.of_event(event)
-        if found.via == REPLAY and found.of == session_id:
-            return found
-    return None
-
-
-def stage_days(store: StateStore, hyp_id: str, version: str) -> tuple[Window, ...]:
-    """The days the paper and live stages showed `version` (`S@V`) its own decisions on, as
-    its stage reads of `hyp_id`'s forward window record them in `shown`, merged and with
-    adjacent days joined. A window that showed none — one that halted — adds nothing."""
-    shown = sorted(
-        read.shown
-        for read in reads(store, hyp_id)
-        if read.via == STAGE and read.of == version and read.shown is not None
-    )
-    merged: list[Window] = []
-    for first, last in shown:
-        if merged and first <= merged[-1][1] + timedelta(days=1):
-            merged[-1] = (merged[-1][0], max(merged[-1][1], last))
-        else:
-            merged.append((first, last))
-    return tuple(merged)
-
-
-def ran_on_stage(store: StateStore, hyp_id: str, version: str, span: Window) -> bool:
-    """Whether every day of `span` is a day a stage showed `version` its own decisions on."""
-    return any(
-        first <= span[0] and span[1] <= last for first, last in stage_days(store, hyp_id, version)
-    )
-
-
-def forward_looks(
-    store: StateStore,
-    hyp_id: str,
-    start: date,
-    *,
-    linked: Mapping[str, Set[str]] | None = None,
-) -> ForwardLooks:
-    """The looks `hyp_id`'s lineage has taken at the forward window that opens on `start`.
-
-    Every read of a member that is not exempt and whose last day is on or after `start`, or
-    does not parse, counts; the reads are grouped by what they were of, each group one look
-    placed at its first read. A caller asking about many hypotheses passes the graph
-    `records.links` read once as `linked`."""
-    lineage = records.lineage(store, hyp_id, linked)
-    counted = sorted(
-        (
-            read
-            for member in lineage
-            for read in reads(store, member)
-            if read.exempt is None and (read.last is None or read.last >= start)
-        ),
-        key=lambda read: read.event_id,
-    )
-    grouped: dict[tuple[str, int], list[ForwardRead]] = {}
-    for read in counted:
-        grouped.setdefault((read.of, 0 if read.of else read.event_id), []).append(read)
-    return ForwardLooks(
-        start=start, lineage=lineage, taken=tuple(_look(group) for group in grouped.values())
-    )
-
-
-def _look(group: Sequence[ForwardRead]) -> ForwardLook:
-    """One look from the reads that make it: placed at the first, over all their days."""
-    first = group[0]
-    return ForwardLook(
-        hyp_id=first.hyp_id,
-        via=first.via,
-        of=first.of,
-        target=first.target,
-        first=min((read.first for read in group if read.first is not None), default=None),
-        last=max((read.last for read in group if read.last is not None), default=None),
-        at=first.at,
-    )
-
-
-def _iso(day: date | None) -> str | None:
-    return None if day is None else day.isoformat()
-
-
-def _text(detail: Mapping[str, object], key: str) -> str:
-    """A text a detail records, or empty where it records none."""
-    value = detail.get(key)
-    return value if isinstance(value, str) else ""
-
-
-def _day(value: object) -> date | None:
-    """A day a detail records as an ISO string, or `None` where it does not parse."""
-    if not isinstance(value, str):
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return None
-
-
-def _span(value: object) -> Window | None:
-    """Two days in order a detail records, or `None` where it records anything else."""
-    if not isinstance(value, list) or len(value) != 2:
-        return None
-    first, last = _day(value[0]), _day(value[1])
-    if first is None or last is None or last < first:
-        return None
-    return first, last
+    """Whether a certificate whose gates recorded this evidence ran no window, and so is no
+    look: every one failed on a snapshot that cannot support a claim, or one says a forecast's
+    window was left unread. A certificate names at least one gate."""
+    found = list(evidence)
+    return all(INADMISSIBLE in each for each in found) or any(UNREAD in each for each in found)

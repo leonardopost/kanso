@@ -33,7 +33,7 @@ or `editable` — and from where.
 The suite is offline in its entirety: no test reaches a vendor, a broker or a model, and
 there is no `tests/live/` tree and no `live` marker to select one with. **Credentialed
 acceptance is a maintainer-driven CLI run, recorded in the pull request** — an adapter
-change is driven by hand against the live vendor or the paper account with the shipped
+change is driven by hand against the live vendor or the broker's public API with the shipped
 commands, and the commands, what they printed and what was found go in the PR body, where
 the M5 and M7 bodies are the precedent. A test that needed a credential to collect would be
 a test CI never runs and a promise nobody keeps.
@@ -73,7 +73,11 @@ Anything found in use without a checkout goes to the issue tracker with `kanso d
   at every weekend its chunks' edges meet. Extend the table before that date comes within a
   year: the closures the exchanges have published and any day closed by order, from the two
   requests `tests/data/catalog/fixtures/us_equity_sessions.txt` records, re-recorded with
-  them rather than edited, so the suite holds the table to the source day by day.
+  them rather than edited, so the suite holds the table to the source day by day. A day closed
+  by order, and an early close the exchanges' rule does not name, also go in
+  `US_EQUITY_ORDERED`, the days no calendar published ahead of them named, which a forecast's
+  panel names as full sessions to every origin before them; the closures test holds the table
+  to the exchanges' holiday rule and fails on a closure that is in neither.
 - Its early closes, `US_EQUITY_EARLY_CLOSES`, run to the same `last` and are extended with
   it. Measure every session since the record's last span from SPY's 1m bars, with the request
   and the rule `tests/data/catalog/fixtures/us_equity_early_closes.txt` states — an early close
@@ -88,7 +92,8 @@ Anything found in use without a checkout goes to the issue tracker with `kanso d
   `uv run pytest tests/data/catalog/test_closures.py` holds the table to
   the record and to the exchanges' rule — the day after Thanksgiving, Christmas Eve and July 3,
   each where it is a session — in both directions, so an early close the rule does not name
-  is added to the test's exceptions with the record's evidence for it.
+  is added to the test's exceptions, and to `US_EQUITY_ORDERED`, with the record's evidence
+  for it.
 - Schema changes ship with a migration `src/kanso/state/migrations/NNNN_name.sql`, numbered
   after the newest; the package's schema version follows from the newest migration file and
   nothing is bumped by hand. `tests/state` applies every migration after version 2 over
@@ -132,11 +137,10 @@ and say so, but do not document the version you would have preferred.
 
 `kanso research start` detaches a supervisor and returns. The supervisor takes an exclusive
 lock on `runs/daemon.pid`, writes its pid there, and starts one worker process per lane the
-envelope allows plus the monitor; `kanso research stop` signals it and everything is left
-exactly where it was, so the next start resumes the open runs before it takes new work. A
-lane or the monitor that dies while the daemon runs is the supervisor's to start again, with
-a backoff of its own and a `lane_died` or `monitor_died` event for each death, so the
-restart policies below are for the supervisor alone.
+envelope allows; `kanso research stop` signals it and everything is left exactly where it
+was, so the next start resumes the open runs before it takes new work. A lane that dies while
+the daemon runs is the supervisor's to start again, with a backoff of its own and a
+`lane_died` event for each death, so the restart policies below are for the supervisor alone.
 
 A service manager already provides detachment, restart and log capture, and it can only
 supervise a process it owns. So a unit does **not** run `kanso research start`: it runs the
@@ -254,8 +258,8 @@ systemd: `kanso research stop` really stops the service, and a crash brings it b
 ### What both get wrong if you are not careful
 
 - **A workspace that cannot start will loop.** A workspace with no `envelope.yaml`, one
-  whose lock another daemon already holds, or one where a lane or the monitor of a daemon
-  that is gone still runs, exits the supervisor `1` with a traceback; the restart policy
+  whose lock another daemon already holds, or one where a lane of a daemon that is gone
+  still runs, exits the supervisor `1` with a traceback; the restart policy
   starts it again, and the throttle is the only thing keeping it to twice a minute.
   `kanso doctor` names the first two and `kanso research status` the third, which
   `kanso research stop` ends; fix the workspace rather than the unit.
@@ -265,18 +269,18 @@ systemd: `kanso research stop` really stops the service, and a crash brings it b
   anything — so an un-migrated workspace exits the supervisor with the one sentence that
   explains it, and the restart policy loops on that sentence until you migrate.
 - **Stop the daemon before you upgrade kanso, and start it after.** A running supervisor
-  keeps the code it started with, while a lane or the monitor it starts again — after the
-  OOM killer, a crash — imports the new, and the two need not agree: a new kanso with a
-  migration refuses the store until it is migrated, and from 0.14 a lane and the monitor
-  take their supervisor's pid on the command line, which a supervisor started under an
-  earlier kanso does not give them. Either way each child it started again would exit `1`
-  with a traceback and come back on a wait that doubles to five minutes, until the daemon
-  was restarted. A certification or a demotion the daemon runs in a child process opens
-  `state.db` without the schema check, so one started by a daemon left running across an
-  upgrade, before `kanso migrate`, can fail reading a column the store does not have yet (an
-  `IndexError`, reported as the child's failure) where the CLI refuses with `kanso migrate`
-  as the remedy. Stop the service, or run `kanso research stop`; upgrade; run
-  `kanso doctor`; then start it.
+  keeps the code it started with, while a lane it starts again — after the OOM killer, a
+  crash — imports the new, and the two need not agree: a new kanso with a migration refuses
+  the store until it is migrated, from 0.14 a lane takes its supervisor's pid on the command
+  line, which a supervisor started under an earlier kanso does not give it, and a supervisor
+  started before this release also starts a monitor, which this kanso refuses to run. Either
+  way each child it started again would exit `1` with a traceback and come back on a wait
+  that doubles to five minutes, until the daemon was restarted. A certification the daemon
+  runs in a child process opens `state.db` without the schema check, so one started by a
+  daemon left running across an upgrade, before `kanso migrate`, can fail reading a column
+  the store does not have yet (an `IndexError`, reported as the child's failure) where the
+  CLI refuses with `kanso migrate` as the remedy. Stop the service, or run `kanso research
+  stop`; upgrade; run `kanso doctor`; then start it.
 - **One daemon per workspace, and the lock is what says so.** A hand-run `kanso research
   start` and a running unit cannot coexist: whichever is second refuses, the CLI with exit 2
   and the bare supervisor with a traceback and exit 1.

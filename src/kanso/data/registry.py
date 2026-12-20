@@ -258,8 +258,10 @@ def unprovided(ws: Workspace, known: Mapping[str, Adapter]) -> tuple[str, ...]:
     """The `[adapters.<id>]` tables in `kanso.toml` that nothing registered here provides.
 
     A broker is configured through the same table as a data adapter and lives in its own
-    registry, so both are consulted: a table for a broker that ships is configuration, and
-    calling it an orphan would send an operator to delete the settings a stage depends on.
+    registry, so both are consulted: a table for a broker that ships is that party's — read
+    by its public reference where its package carries one, and otherwise left by an earlier
+    kanso's clients — and calling it an orphan would send an operator to delete settings
+    that are no fault.
     `known` is the data adapters the caller already discovered, extensions' included. One
     rule, read by `kanso data adapters` and by `kanso doctor` alike.
     """

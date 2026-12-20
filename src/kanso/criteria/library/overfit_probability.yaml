@@ -1,6 +1,7 @@
 id: overfit_probability
 kind: gate
 stage: cert
+forecasts: also
 required: false
 together: true
 reads: research

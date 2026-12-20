@@ -37,9 +37,14 @@ def line_with(text: str, key: str) -> str:
 
 
 def test_the_config_template_renders_every_section_the_parser_declares() -> None:
+    """All but `[monitor]`, which the parser still reads from an earlier kanso's file and which
+    nothing in this one runs on, so a new workspace is given none."""
     rendered = render_config("0.1.0")
     headers = set(re.findall(r"^#? ?\[([a-z]+)", rendered, re.M))
+    assert "monitor" not in headers and "monitor" in Config.model_fields
     for name in Config.model_fields:
+        if name == "monitor":
+            continue
         if name in ("kanso_version", "schema_version"):
             assert re.search(rf"^{name} = ", rendered, re.M), name
         else:
@@ -69,10 +74,10 @@ def test_the_memory_per_lane_example_names_both_things_that_set_it() -> None:
     assert "max(4, 1.5 × max baseline peak_mem_gb over runs)" in line
 
 
-def test_the_stage_speed_is_commented_as_unpaced_in_this_version() -> None:
-    line = line_with(template("portfolio.yaml"), "speed:")
-    assert "replays unpaced whatever this says" in line
-    assert "`kanso replay run --speed`" in line
+def test_the_portfolio_template_holds_venue_overrides_and_no_stage() -> None:
+    text = template("portfolio.yaml")
+    assert "stages:" not in text and "limits:" not in text and "speed:" not in text
+    assert "venues:" in text
 
 
 def test_the_venue_costs_example_says_what_a_bar_only_hypothesis_needs() -> None:
@@ -278,7 +283,7 @@ def test_the_program_and_the_scaffold_say_an_overlay_s_closing_leg_or_clip_refus
     """An attached construct's research reads the same `program.md`, and an overlay cannot close
     with `submit_exit`: its leg or clip that closes past the rate refuses the card too, and the
     remedy it is given is fewer commands or the account's own figure. The bullet keeps no order
-    among what waits beyond what the replay tests pin — it once promised that a token coming
+    among what waits beyond what the node-path tests pin — it once promised that a token coming
     back went to the owed exits and the waiting cancels before any entry — and says a second
     ask past the rate does not replace an exit rule's."""
     bullet = re.sub(

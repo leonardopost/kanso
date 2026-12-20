@@ -10,11 +10,13 @@ import pytest
 from kanso.errors import ValidationError
 from kanso.schemas import (
     DIGEST_COLUMNS,
+    FORECAST_COLUMNS,
     RESULTS_HEADER,
     TAGS,
     Card,
     CardDigest,
     Commands,
+    ForecastDigest,
     GateResult,
     PeriodStop,
     PeriodStops,
@@ -106,6 +108,7 @@ def test_the_results_row() -> None:
         "keep",
         "widen the band",
         *[""] * len(DIGEST_COLUMNS),
+        *[""] * len(FORECAST_COLUMNS),
     ]
     assert len(card.row().split("\t")) == len(RESULTS_HEADER.split("\t"))
 
@@ -139,7 +142,8 @@ def test_a_digest_fills_the_columns_after_the_description() -> None:
     card = Card.model_validate({**CARD, "digest": DIGEST})
     cells = card.row().split("\t")
     assert cells[7:9] == ["keep", "widen the band"]
-    assert dict(zip(DIGEST_COLUMNS, cells[9:], strict=True)) == {
+    assert cells[9 + len(DIGEST_COLUMNS) :] == [""] * len(FORECAST_COLUMNS)
+    assert dict(zip(DIGEST_COLUMNS, cells[9 : 9 + len(DIGEST_COLUMNS)], strict=True)) == {
         "trades_per_session": "2.0000",
         "hit_rate": "0.5500",
         "median_hold_s": "1800.0000",
@@ -327,7 +331,7 @@ def test_a_card_made_by_hand_carries_no_tags_and_a_tag_is_from_the_vocabulary() 
     assert Card.model_validate(CARD).tags == []
     tagged = Card.model_validate({**CARD, "tags": ["signal_trend", "exit_stop"]})
     assert tagged.tags == ["signal_trend", "exit_stop"]
-    assert len(TAGS) == 21 and len(set(TAGS)) == len(TAGS)
+    assert len(TAGS) == 30 and len(set(TAGS)) == len(TAGS)
     with pytest.raises(ValidationError, match="tags"):
         Card.model_validate({**CARD, "tags": ["clever"]})
 
@@ -530,3 +534,109 @@ def test_a_span_of_the_record_holds_the_weeks_that_opened_in_it() -> None:
         "stops": [STOP],
         "last": None,
     }
+
+
+FORECAST_DIGEST: dict[str, Any] = {
+    "kind": "forecast",
+    "loss": "qlike",
+    "origins": 120,
+    "scored": 100,
+    "horizons": [
+        {
+            "h": 1,
+            "skill": 0.0123,
+            "skill_se": 0.004,
+            "naive": "partial_mean_5",
+            "naive_loss": 0.2678,
+            "calibration_p": 0.5,
+            "calibration_gap": 0.01,
+        },
+        {
+            "h": 2,
+            "skill": -0.0051,
+            "skill_se": 0.006,
+            "naive": "ewma_94",
+            "naive_loss": 0.3058,
+            "calibration_p": 0.25,
+        },
+    ],
+    "folds": [0.01, -0.02, 0.0, 0.03],
+    "years": {"2023": 0.004},
+}
+
+FORECAST_CARD: dict[str, Any] = {
+    **CARD,
+    "n_trades": 0,
+    "n_forecasts": 100,
+    "venue_model": None,
+    "digest": FORECAST_DIGEST,
+}
+
+
+def test_a_stored_digest_without_a_kind_reads_as_trades() -> None:
+    """Every digest stored before forecasts were carded lacks `kind`, and is a trading card's;
+    one stored since carries it, and a forecast's reads back as one."""
+    old = Card.model_validate({**CARD, "digest": DIGEST})
+    new = Card.model_validate({**CARD, "digest": {**DIGEST, "kind": "trades"}})
+    forecast = Card.model_validate(FORECAST_CARD)
+
+    assert isinstance(old.digest, CardDigest) and old.digest == new.digest
+    assert isinstance(forecast.digest, ForecastDigest)
+    assert old.model_dump(mode="json")["digest"]["kind"] == "trades"
+
+
+def test_a_forecast_card_fills_the_forecast_columns_and_no_trading_one() -> None:
+    cells = Card.model_validate(FORECAST_CARD).row().split("\t")
+
+    assert cells[4] == "0", "n_trades: a forecast trades nothing"
+    assert cells[9 : 9 + len(DIGEST_COLUMNS)] == [""] * len(DIGEST_COLUMNS)
+    assert dict(zip(FORECAST_COLUMNS, cells[9 + len(DIGEST_COLUMNS) :], strict=True)) == {
+        "skill_h": "0.0123,-0.0051",
+        "calibration_p_h": "0.5000,0.2500",
+    }
+    assert RESULTS_HEADER.split("\t")[-2:] == list(FORECAST_COLUMNS)
+
+
+@pytest.mark.parametrize(
+    ("change", "refused"),
+    [
+        ({"venue_model": VENUE}, "a forecast card answers and never trades"),
+        ({"n_trades": 3}, "a forecast card answers and never trades"),
+        ({"n_forecasts": 99}, "is not the 100 scored origins"),
+        ({"digest": DIGEST, "n_forecasts": 0}, "a card that traded was charged under one"),
+        ({"digest": None, "n_forecasts": 0, "n_trades": 2}, "a card that traded was charged"),
+        ({"n_forecasts": -1}, "n_forecasts"),
+    ],
+)
+def test_a_forecast_card_holds_to_what_a_forecast_does(
+    change: dict[str, Any], refused: str
+) -> None:
+    """A card that answered holds no trade and no venue model, a card with neither traded
+    nothing, and a forecast digest's scored origins are the card's `n_forecasts`."""
+    assert Card.model_validate(FORECAST_CARD).n_forecasts == 100
+    assert Card.model_validate({**FORECAST_CARD, "digest": None, "n_forecasts": 0}).n_trades == 0
+
+    with pytest.raises(ValidationError, match=refused):
+        Card.model_validate({**FORECAST_CARD, **change})
+
+
+@pytest.mark.parametrize(
+    ("change", "refused"),
+    [
+        ({"horizons": []}, "horizons"),
+        (
+            {"horizons": [FORECAST_DIGEST["horizons"][1], FORECAST_DIGEST["horizons"][0]]},
+            "increasing",
+        ),
+        ({"scored": 121}, "scored"),
+        ({"folds": []}, "folds"),
+        ({"years": {"2024": 0.1, "2023": 0.2}}, "years"),
+        ({"years": {"23": 0.1}}, "years"),
+        ({"folds": [float("nan")]}, "folds"),
+    ],
+)
+def test_a_forecast_digest_holds_to_its_horizons_and_origins(
+    change: dict[str, Any], refused: str
+) -> None:
+    with pytest.raises(ValidationError, match=refused):
+        ForecastDigest.model_validate({**FORECAST_DIGEST, **change})

@@ -2,8 +2,8 @@
 
 The plan is what an agent decided would count as proof for one hypothesis: which gates,
 at which stage, with which values, and which gates it deliberately left out. The framework
-holds only the structural invariants — a plan reaches all three stages and names no gate
-twice — because which gates and which thresholds is the planner's decision. Whether each
+holds only the structural invariants — a plan holds at least one cert gate and names no
+gate twice — because which gates and which thresholds is the planner's decision. Whether each
 id exists in the toolbox and each value sits inside its range is checked where the toolbox
 lives.
 
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from math import isfinite
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import Field, model_validator
 
@@ -32,7 +32,7 @@ from kanso.schemas.base import (
     Sha256,
     Versioned,
 )
-from kanso.schemas.duration import parse_duration
+from kanso.schemas.forecast import ForecastReport
 from kanso.schemas.hypothesis import ConstructRef
 from kanso.schemas.run import PeriodStops
 from kanso.schemas.venue import VenueModel
@@ -40,7 +40,14 @@ from kanso.schemas.venue import VenueModel
 PlanStage = Literal["cert", "paper", "live"]
 GateStage = Literal["card", "cert", "paper", "live"]
 Verdict = Literal["pass", "fail"]
-PLAN_STAGES: tuple[PlanStage, ...] = ("cert", "paper", "live")
+PLAN_STAGES: tuple[PlanStage, ...] = ("cert",)
+"""The stages a plan written by this version holds gates at: certification alone. A
+plan pinned before may also hold paper and live gates, which `PlanStage` still reads."""
+
+HOLDOUT_SKILL: Final = "holdout_skill"
+"""The gate that tests a forecast's skill on its hold-out, at `max_p` over the size of the
+forecast family its hypothesis declares, and whose evidence a forecast's report states its test
+from."""
 
 
 class Span(KansoModel):
@@ -76,19 +83,18 @@ class PlanInputs(KansoModel):
     kanso's own cards in `n_trials`: the plan carries its search correction once the two
     together reach two. 0 where none is declared, and on a plan made before kanso read them."""
     looks: int = Field(default=0, ge=0)
-    """How many certificates the hypothesis's lineage had already made, when the plan was
-    made, that read a window sharing a day with the certification window its subject is read
-    on: the one declared by the file the run that carded its best — or the card the
+    """How many looks the hypothesis's lineage had already taken (`kanso.certify.looks`), when
+    the plan was made, at a window sharing a day with the certification window its subject is
+    read on: the one declared by the file the run that carded its best — or the card the
     certification that made the plan names — pinned (`kanso.certify.looks.subject_pin`), so
     that subject's next certificate is look `looks + 1`; 0 on a plan made before kanso
     counted them."""
     forward_looks: int = Field(default=0, ge=0)
-    """How many looks the hypothesis's lineage had already taken at its forward window, the
-    days from its registered `windows.forward.start` on, when the plan was made: each composed
-    version of a lineage member a paper or live stage ran over any of those days, once however
-    many windows and passes it had, and each replay that read any of them, save a parity of a
-    version over days a stage showed it (`kanso.certify.looks.forward_looks`); 0 on a plan made
-    before kanso counted them. It judges nothing, and no check of a pinned plan reads it."""
+    """How many looks an earlier kanso counted the hypothesis's lineage as having taken at its
+    forward window — its stages' and its replays' — when the plan was made. 0 on every plan
+    made since plans held cert gates alone, and this kanso counts none: no command reads the
+    forward window. Kept so a plan pinned before reads as it was; it judges nothing, and no
+    check of a pinned plan reads it."""
     readings: int = Field(default=0, ge=0)
     """How many readings the search correction had already made of the hypothesis's search
     when the plan was made — one per count of draws it judged at a stall's precheck or on a
@@ -99,6 +105,11 @@ class PlanInputs(KansoModel):
     """The chance a search with no edge passed at least one of those readings, each at the
     level it was struck at, under independent draws (`kanso.criteria.gates.realised`): 0 with
     none, on a sleeve book, and on a plan made before kanso counted them. It judges nothing."""
+    looks_bound: float = Field(default=0.0, ge=0.0, le=1.0)
+    """The sum, over those looks, of the level a forecast's hold-out test was judged at at each
+    (`kanso.certify.looks.Looks.bound`): the chance a lineage with no skill passed one of them
+    is at most that. 0 with no look, where none of them made the test, and on a plan made before
+    kanso struck it. It judges nothing."""
 
     @property
     def construct(self) -> ConstructRef:  # type: ignore[override]
@@ -137,37 +148,13 @@ class CertificationPlan(Versioned):
         """The gates of one stage, in plan order."""
         return [g for g in self.gates if g.stage == stage]
 
-    def paper_window_s(self, horizon: str) -> float | None:
-        """How long this plan requires a version's paper window to be, in seconds.
-
-        The longer of a paper gate's own minimum and its multiple of the hypothesis's
-        horizon, over the paper gates that state one — that is the earliest a paper gate
-        can judge a version, and so the window the plan asks its evidence to be measured
-        over. `None` when no paper gate states either, which is a plan holding the paper
-        stage to no window at all.
-        """
-        floors: list[float] = []
-        for gate in self.stage_gates("paper"):
-            floor = 0.0
-            duration = gate.params.get("min_duration")
-            if isinstance(duration, str):
-                floor = max(floor, parse_duration(duration, "min_duration").total_seconds())
-            multiple = gate.params.get("horizon_mult")
-            if isinstance(multiple, int | float) and not isinstance(multiple, bool):
-                horizon_s = parse_duration(horizon, "horizon").total_seconds()
-                floor = max(floor, float(multiple) * horizon_s)
-            if floor > 0:
-                floors.append(floor)
-        return max(floors) if floors else None
-
     @model_validator(mode="after")
     def _invariants(self) -> CertificationPlan:
         ids = [g.id for g in self.gates]
         if len(set(ids)) != len(ids):
             raise ValueError("gates: names a gate twice")
-        for stage in PLAN_STAGES:
-            if not any(g.stage == stage for g in self.gates):
-                raise ValueError(f"gates: no {stage} gate, and a plan must reach every stage")
+        if not any(g.stage in PLAN_STAGES for g in self.gates):
+            raise ValueError("gates: no cert gate, and a plan holds at least one")
         clash = sorted(set(ids) & {e.id for e in self.excluded})
         if clash:
             raise ValueError(f"excluded: {', '.join(clash)} is both included and excluded")
@@ -254,11 +241,10 @@ class NetPerTrade(KansoModel):
     error. `sessions_with_trades` counts the sessions a closed trade fell on, by the day it
     closed, and `trades` the closed trades. The error and `net_t` are `None` when fewer than
     two sessions closed a trade, where the influences cannot vary, and `net_t` is `None` too
-    when the error is zero. Every number is finite, and so is the value over the error,
-    since a book orders its members by `net_t`.
+    when the error is zero. Every number is finite, and so is the value over the error.
 
-    It is what a book ranks a member by (`kanso.nautilus.book`): read off the certificate,
-    never computed again by running the certification window.
+    It is read off the certificate, never computed again by running the certification
+    window.
     """
 
     net_per_trade_bp: float = Field(allow_inf_nan=False)
@@ -296,9 +282,9 @@ class Holdout(KansoModel):
 
     `window_start` and `window_end` are the certification window the certificate read, and
     `lineage` the hypotheses joined to its own by `derived_from` when it was made
-    (`kanso.research.records.lineage`), its own first. `look` is one more than the
-    certificates of that lineage already made on a window intersecting this one that read a
-    window at all (`kanso.certify.looks`), counted when this one was written. It is shown and
+    (`kanso.research.records.lineage`), its own first. `look` is one more than the looks that
+    lineage had already taken at a window intersecting this one (`kanso.certify.looks`),
+    counted when this one was written. It is shown and
     judges nothing: the certificate's gates judged by the thresholds its plan pins, where they
     judged at all.
     """
@@ -307,6 +293,10 @@ class Holdout(KansoModel):
     window_end: date
     look: int = Field(ge=1)
     lineage: list[HypId] = Field(min_length=1)
+    bound: float | None = Field(default=None, ge=0.0, le=1.0)
+    """The most often a lineage with no skill passes one of its looks so far, this one included,
+    by the level each judged at (`kanso.certify.looks.Looks.holdout`); `None` on a trading
+    certificate and on one written before it was struck. It judges nothing."""
 
     @model_validator(mode="after")
     def _ordered_and_named_once(self) -> Holdout:
@@ -326,7 +316,9 @@ class Certificate(Versioned):
     """The hypothesis file the card's run was pinned to; `None` on a certificate written
     before pins were recorded, which refuses a repeat under any pin."""
     nautilus_version: NonEmpty
-    venue_model: VenueModel
+    venue_model: VenueModel | None = None
+    """What the certified strategy's fills were charged under; `None` for a forecast, which
+    fills nothing."""
     snapshot_id: NonEmpty
     criteria_version: NonEmpty
     plan_version: int = Field(ge=1)
@@ -355,8 +347,12 @@ class Certificate(Versioned):
     holdout: Holdout | None = None
     """Which look at its certification window this certificate was, over which window and
     by whose lineage; `None` on a certificate written before kanso counted looks, and on one
-    struck on a snapshot nothing could be measured on, which read no window and so is no
-    look."""
+    that read no window and so is no look: one struck on a snapshot nothing could be measured
+    on, or a forecast's that a research gate refused."""
+    forecast: ForecastReport | None = None
+    """What a forecast's certification window showed beside its gates
+    (`kanso.schemas.forecast`); `None` on a trading certificate, on one written before kanso
+    certified forecasts, and on one that read no window."""
 
     @property
     def construct(self) -> ConstructRef:  # type: ignore[override]
@@ -392,6 +388,11 @@ class Certificate(Versioned):
             raise ValueError("gates: names a gate twice")
         if self.holdout is not None and self.hyp_id not in self.holdout.lineage:
             raise ValueError(f"holdout: its lineage does not name {self.hyp_id}")
+        traded = self.net_per_trade is not None or self.period_stops is not None
+        if self.venue_model is None and traded:
+            raise ValueError("venue_model: a certificate that states trades charged them under one")
+        if self.forecast is not None:
+            self._states_its_forecast(self.forecast)
         evaluated = [g for g in self.gates if g.skipped is None]
         expected: Verdict = "pass" if all(g.passed for g in evaluated) else "fail"
         if self.verdict != expected:
@@ -400,3 +401,19 @@ class Certificate(Versioned):
                 f"verdict: {self.verdict!r} but the gates say {expected!r} (failing: {failed})"
             )
         return self
+
+    def _states_its_forecast(self, report: ForecastReport) -> None:
+        """Refuse a report that says otherwise than the certificate it is on."""
+        if self.venue_model is not None:
+            raise ValueError("forecast: a forecast fills nothing, so it holds no venue model")
+        if (self.objective.value, self.objective.se) != (report.skill, report.skill_se):
+            raise ValueError("forecast: its skill and error are not the certificate's objective")
+        look = self.holdout
+        if look is None or (look.window_start, look.window_end) != (
+            report.window_start,
+            report.window_end,
+        ):
+            raise ValueError("forecast: holdout does not state the window it was read on")
+        judged = next((gate.evidence for gate in self.gates if gate.id == HOLDOUT_SKILL), {})
+        if (judged.get("p"), judged.get("level")) != (report.test.p, report.test.level):
+            raise ValueError(f"forecast: its test is not the one {HOLDOUT_SKILL} judged")
