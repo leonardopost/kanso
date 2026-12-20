@@ -12,10 +12,14 @@ judges a look by none and passes, so how high the bar sits at a later look stays
 planner's, at a replan. A certificate whose correction skipped is a look like any other. A
 forecast's hold-out test, `holdout_skill`, is a gate that judges so: at every look it judges at
 the plan's `max_p` over the size of the forecast family its hypothesis declares, one where it
-declares none (`kanso.criteria.gates.forecast`), and copies the look into its evidence where
-its caller counted one; nothing strikes a bound across the lineage's looks from that level.
+declares none (`kanso.criteria.gates.forecast`). The sum over a lineage's looks of the level
+each was judged at is struck here (`Looks.bound`) and shown beside the count — to the planner
+(`PlanInputs.looks_bound`) and, with the certificate's own, on a forecast's certificate
+(`Holdout.bound`): a lineage with no skill passes that test at one of its looks at most that
+often, as far as the test holds its level, and the sum moves no level.
 
-**A look is a certificate of the lineage that read a window intersecting this one.** The
+**A look is a certificate of the lineage that read a window intersecting this one, or a
+forecast's recorded read of such a window that left no certificate.** The
 lineage is the connected component of `derived_from` among registered hypotheses
 (`kanso.research.records.lineage`): a sibling certified on the same window looked at the same
 data, so it is counted, where `family` — ancestors only — would let each new sibling start
@@ -45,13 +49,23 @@ its own pinned window, which its first card's run will pin.
 **A certificate that read no window is not a look.** On a snapshot that cannot support a
 claim certification runs nothing and records every gate as failed with the snapshot's
 reasons under `inadmissible` (`kanso.certify.run`); it read nothing of the window, so it is
-left out. A stall spared by its search correction writes no certificate and is no look
-either.
+left out. So is a forecast's whose research gates refused it, which is written with the window
+unread and says so under `unread`. A stall spared by its search correction writes no
+certificate and is no look either.
 
-Nothing here is stored. The count is struck from the certificates table each time it is
-asked for, so certificates written before kanso counted looks count at once, and the one a
-certificate records (`Certificate.holdout`) is what stood when it was written: certification
-counts under the write lock its row is written under (`kanso.certify.run`).
+**A forecast's read is recorded before it is made.** A certificate cannot record every look: a
+run that dies in the window — its forecaster raised there, its process was killed — writes none.
+So certification appends one `holdout_read` event before it reads a forecast's window
+(`record_read`), naming the certification the read belongs to by the facts a repeat is refused
+by (`Key`) and no number of any kind. It is a look until a certificate of that key that read the
+window stands for it, and one look however many runs of that certification died. It adds nothing
+to the bound, since it certified nothing. A trading certification records no read, so one that
+raises in its window is counted by nothing (`kanso.certify.run`).
+
+The count itself is stored nowhere. It is struck from the certificates and the recorded reads
+each time it is asked for, so certificates written before kanso counted looks count at once, and
+the one a certificate records (`Certificate.holdout`) is what stood when it was written:
+certification counts under the write lock its row is written under (`kanso.certify.run`).
 
 **The forward window is read by nothing.** The days from a hypothesis's
 `windows.forward.start` on are read by no research or certification run, and this kanso runs
@@ -73,7 +87,8 @@ import json
 from collections.abc import Iterable, Mapping, MutableMapping, Set
 from dataclasses import dataclass
 from datetime import date
-from typing import TYPE_CHECKING, Final
+from math import fsum
+from typing import TYPE_CHECKING, Any, Final
 
 import yaml
 
@@ -81,21 +96,27 @@ from kanso.criteria.context import Reading
 from kanso.errors import ValidationError
 from kanso.research import records
 from kanso.schemas import DateWindow, Holdout
+from kanso.schemas.certification import HOLDOUT_SKILL
 
 if TYPE_CHECKING:  # pragma: no cover - annotations only
     from kanso.state import StateStore
 
 __all__ = [
     "INADMISSIBLE",
+    "READ",
+    "UNREAD",
     "Declared",
+    "Key",
     "Look",
     "Looks",
     "Reading",
     "Window",
     "certification_window",
+    "intersect",
     "looks",
     "read_no_window",
     "readings",
+    "record_read",
     "subject_pin",
     "window_of",
 ]
@@ -103,6 +124,13 @@ __all__ = [
 INADMISSIBLE: Final = "inadmissible"
 """The evidence key a gate failed on a snapshot that cannot support a claim records its
 reasons under: a certificate whose every gate carries it read no window."""
+
+UNREAD: Final = "unread"
+"""The evidence key a forecast's window gates record the research gates that refused it under: a
+certificate with a gate that carries it read no window."""
+
+READ: Final = "holdout_read"
+"""The event a forecast's read of its certification window is recorded as, before it is made."""
 
 Window = tuple[date, date]
 
@@ -119,15 +147,30 @@ THRESHOLDS: Final = ("min_probability", "min_dsr")
 
 
 @dataclass(frozen=True)
+class Key:
+    """The certification one read of a window belongs to: what
+    `kanso.certify.certificate.refuse_repeat` tells two apart by."""
+
+    hyp_id: str
+    strategy_sha: str
+    hypothesis_sha: str
+    plan_version: int
+    nautilus_version: str
+
+
+@dataclass(frozen=True)
 class Look:
-    """One certificate that looked at the window: whose, of which bytes, under which plan and
-    when — never what it found. The count is shown to the planner (`kanso.certify.plan`),
-    which is never shown a result, so nothing a look carries is one."""
+    """One look at the window: whose, of which bytes, under which plan and when — never what it
+    found. The count is shown to the planner (`kanso.certify.plan`), which is never shown a
+    result, so nothing a look carries is one. `level` is a plan's number, not a result: what its
+    hold-out test judged at, one where it skipped, which passes, and `None` where it made no
+    such test — a trading certificate, or a recorded read that left no certificate."""
 
     hyp_id: str
     sha7: str
     plan_version: int
     created_at: str
+    level: float | None = None
 
 
 @dataclass(frozen=True)
@@ -143,12 +186,38 @@ class Looks:
         """Which look the next certificate at this window is: one more than those taken."""
         return len(self.prior) + 1
 
-    def holdout(self) -> Holdout:
-        """What the next certificate at this window records about the looks before it."""
+    @property
+    def bound(self) -> float:
+        """The most often a lineage with no skill passes a hold-out test at one of these looks:
+        the sum of the level each was judged at, at most one."""
+        return min(1.0, fsum(look.level or 0.0 for look in self.prior))
+
+    def holdout(self, level: float | None = None) -> Holdout:
+        """What the next certificate at this window records about the looks before it. `level` is
+        what its own hold-out test judged at, which its bound adds; a certificate that made no
+        such test states no bound."""
         start, end = self.window
         return Holdout(
-            window_start=start, window_end=end, look=self.look, lineage=list(self.lineage)
+            window_start=start,
+            window_end=end,
+            look=self.look,
+            lineage=list(self.lineage),
+            bound=None if level is None else min(1.0, self.bound + level),
         )
+
+
+def record_read(store: StateStore, key: Key) -> None:
+    """Record that the certification `key` is about to read its window (module docstring)."""
+    store.event(
+        READ,
+        key.hyp_id,
+        {
+            "strategy_sha": key.strategy_sha,
+            "hypothesis_sha": key.hypothesis_sha,
+            "plan_version": key.plan_version,
+            "nautilus_version": key.nautilus_version,
+        },
+    )
 
 
 def looks(
@@ -156,12 +225,15 @@ def looks(
     hyp_id: str,
     window: Window,
     *,
+    own: Key | None = None,
     linked: Mapping[str, Set[str]] | None = None,
     pinned: MutableMapping[object, Window | None] | None = None,
     declared: Declared | None = None,
 ) -> Looks:
-    """The certificates `hyp_id`'s lineage has made at a certification window intersecting
-    `window` that read one, oldest first.
+    """The looks `hyp_id`'s lineage has taken at a certification window intersecting `window`:
+    its certificates that read one, then each recorded read that left no such certificate, at
+    the instant it was first recorded. `own` is the certification about to be recorded, whose
+    own read is its look and not one before it.
 
     A caller asking about many hypotheses at once — `kanso status`, one row each — passes the
     graph `records.links` read once as `linked`, and one `pinned` for every call, which holds
@@ -177,29 +249,70 @@ def looks(
         ).fetchall()
     }
     rows = store.connection.execute(
-        "SELECT hyp_id, hypothesis_sha, strategy_sha, plan_version, created_at, gates"
-        f" FROM certificates WHERE hyp_id IN ({marks}) ORDER BY created_at, rowid",
+        "SELECT hyp_id, hypothesis_sha, strategy_sha, plan_version, nautilus_version, created_at,"
+        f" gates FROM certificates WHERE hyp_id IN ({marks}) ORDER BY created_at, rowid",
         lineage,
     ).fetchall()
     windows: MutableMapping[object, Window | None] = {} if pinned is None else pinned
     prior: list[Look] = []
+
+    def took(pin: object, look: Look) -> None:
+        """Count a look taken under the hypothesis file `pin`, where its window is this one."""
+        seen = window_of(store, pin, windows, declared)
+        if seen is None or intersect(seen, window):
+            prior.append(look)
+
+    counted = {own}
     for row in rows:
-        if read_no_window(gate.get("evidence") or {} for gate in json.loads(str(row["gates"]))):
+        gates = json.loads(str(row["gates"]))
+        if read_no_window(gate.get("evidence") or {} for gate in gates):
             continue
-        seen = window_of(
-            store, row["hypothesis_sha"] or pins.get(str(row["hyp_id"])), windows, declared
+        key = _key(str(row["hyp_id"]), row)
+        counted.add(key)
+        took(
+            key.hypothesis_sha or pins.get(key.hyp_id),
+            _look(key, str(row["created_at"]), _tested_at(gates)),
         )
-        if seen is not None and not _intersect(seen, window):
-            continue
-        prior.append(
-            Look(
-                hyp_id=str(row["hyp_id"]),
-                sha7=str(row["strategy_sha"])[:7],
-                plan_version=int(row["plan_version"]),
-                created_at=str(row["created_at"]),
-            )
-        )
+    for row in store.connection.execute(
+        f"SELECT ts, subject, detail FROM events WHERE kind = ? AND subject IN ({marks})"
+        " ORDER BY event_id",
+        (READ, *lineage),
+    ).fetchall():
+        key = _key(str(row["subject"]), json.loads(str(row["detail"])))
+        if key not in counted:
+            counted.add(key)
+            took(key.hypothesis_sha, _look(key, str(row["ts"]), None))
     return Looks(window=window, lineage=lineage, prior=tuple(prior))
+
+
+def _key(hyp_id: str, held: Any) -> Key:
+    """The certification a certificate's row or a recorded read's detail names."""
+    return Key(
+        hyp_id=hyp_id,
+        strategy_sha=str(held["strategy_sha"]),
+        hypothesis_sha=str(held["hypothesis_sha"]),
+        plan_version=int(held["plan_version"]),
+        nautilus_version=str(held["nautilus_version"]),
+    )
+
+
+def _look(key: Key, at: str, level: float | None) -> Look:
+    return Look(
+        hyp_id=key.hyp_id,
+        sha7=key.strategy_sha[:7],
+        plan_version=key.plan_version,
+        created_at=at,
+        level=level,
+    )
+
+
+def _tested_at(gates: Iterable[Mapping[str, Any]]) -> float | None:
+    """The level a certificate's hold-out test judged at, one where it skipped, or `None` where
+    the certificate names no such test."""
+    for gate in gates:
+        if gate["id"] == HOLDOUT_SKILL:
+            return 1.0 if gate.get("skipped") is not None else float(gate["evidence"]["level"])
+    return None
 
 
 def readings(store: StateStore, hyp_id: str, gate: str) -> tuple[Reading, ...]:
@@ -352,13 +465,14 @@ def _windows(store: StateStore, pin: object) -> Mapping[str, object] | None:
     return windows if isinstance(windows, dict) else None
 
 
-def _intersect(one: Window, other: Window) -> bool:
+def intersect(one: Window, other: Window) -> bool:
     """Whether two closed spans of days share a day."""
     return one[0] <= other[1] and other[0] <= one[1]
 
 
 def read_no_window(evidence: Iterable[Mapping[str, object]]) -> bool:
-    """Whether a certificate whose gates recorded this evidence failed every one on a
-    snapshot that cannot support a claim, so it ran no window and is no look. A certificate
-    names at least one gate."""
-    return all(INADMISSIBLE in recorded for recorded in evidence)
+    """Whether a certificate whose gates recorded this evidence ran no window, and so is no
+    look: every one failed on a snapshot that cannot support a claim, or one says a forecast's
+    window was left unread. A certificate names at least one gate."""
+    found = list(evidence)
+    return all(INADMISSIBLE in each for each in found) or any(UNREAD in each for each in found)

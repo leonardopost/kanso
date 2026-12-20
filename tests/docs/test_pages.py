@@ -530,9 +530,11 @@ def test_the_pages_say_how_hold_out_looks_are_counted_and_that_they_move_no_bar(
     assert "wherever the gate judges, at every look, it judges by the threshold the plan pins" in (
         agents
     )
-    assert "but one struck on a snapshot that cannot support a claim, which read no window" in (
-        agents
-    )
+    assert (
+        "is a look, but one that read no window: one struck on a snapshot that cannot support a "
+        "claim, or a forecast's that a research gate refused. A forecast's recorded read that left "
+        "no certificate is a look too."
+    ) in agents
     # A plan `cert run --sha` makes, none being pinned, is shown the looks at the named card's
     # window (`kanso.certify.plan.plan`), not the best's, so a page saying the planner always
     # counts at the best's window has a reader take that plan's count for the best's looks.
@@ -1747,8 +1749,9 @@ def test_the_concepts_page_states_how_a_forecast_card_is_made_after_screens() ->
         "which can only favour the naive. No model and no operator names it.",
         f"`NAIVE_HISTORY + h` sessions before an origin, {NAIVE_HISTORY} plus the horizon",
         "a copy of any member scores at most nought, and the strongest itself exactly nought",
+        "**A forecast is certified by hand, never at a stall.**",
         "starts no certification child however they fall",
-        "`kanso cert run` refuses a forecast card",
+        "`kanso cert run` is the one command that reads its certification window",
         "The panel holds bars and declared signals, and no quote, print or book",
         "Its slots are the regular session's",
         "not the official closing print",
@@ -1760,6 +1763,51 @@ def test_the_concepts_page_states_how_a_forecast_card_is_made_after_screens() ->
     assert f"persisting at {_listed(persistence)}" in text
     assert f"passed {_listed(laddered)}, where the customary lag alone passed" in text
     assert f"alone passed {_listed(customary)}" in text
+
+
+def test_the_concepts_page_states_a_forecast_s_certification_in_the_order_it_runs() -> None:
+    """What is asked before the certification window is read comes before the read, the read is
+    recorded before it is made, and what each ending leaves is said under the names the code
+    records it by (`kanso.certify.run`, `kanso.certify.looks`)."""
+    from kanso.certify.looks import READ
+    from kanso.certify.run import FORECAST_CERTIFIED
+
+    text = prose(section(page("concepts.md"), "Certification, the plan and the certificate"))
+    told = text[text.index("**A forecast's certification.**") :]
+    told = told[: told.index("**The certificate's `objective` is measured")]
+    ordered = (
+        "1. The card has to have kept its answers",
+        "2. The snapshot the run pinned has to cover the panel",
+        "so load and snapshot that window's data before you begin the run whose card you will",
+        "3. The run's panel is built again",
+        "One differing bit refuses the card",
+        "4. The research gates are judged on the card's stored answers",
+        "**the certification window is not read**",
+        f"5. The read is recorded, as a `{READ}` event, and then the window is read",
+        "6. The plan's other gates judge the window",
+        "A refusal before step 5 exits 2 with nothing of the window read",
+        "the recorded read stands as the look",
+        "The report judges nothing",
+        "It holds no number per session",
+        f"records a `{FORECAST_CERTIFIED}` event and composes nothing",
+    )
+    places = [told.index(said) for said in ordered]
+    assert places == sorted(places)
+
+
+def test_the_concepts_page_states_every_measured_size_of_the_hold_out_test() -> None:
+    """The share of noise the hold-out test passed at each level is the suite's table, which
+    `tests/criteria/test_calibration.py` measures, so a page stating another number fails."""
+    from kanso.criteria.calibration import SIZE_WINDOWS, SIZES
+
+    text = prose(section(page("concepts.md"), "Certification, the plan and the certificate"))
+    share = {level: f"{passed / SIZE_WINDOWS:.1%}" for level, passed in SIZES}
+    assert f"passed {share[0.05]} of {SIZE_WINDOWS:,} windows at a `max_p` of 0.05" in text
+    assert f"and {share[0.01]} over a family of five, judged at 0.01." in text
+    *apart, last = [level for level in share if level not in (0.05, 0.01)]
+    assert share[apart[-1]] == share[last]
+    stated = ", ".join(f"{share[level]} at {level:g}" for level in apart)
+    assert f"The same {SIZE_WINDOWS:,} windows at other levels: {stated} and at {last:g}" in text
 
 
 def test_the_pages_say_a_forecast_card_digests_its_answers_in_two_more_columns() -> None:
@@ -1788,9 +1836,10 @@ def test_no_page_says_a_trial_ran_and_traded() -> None:
     assert said == []
 
 
-def test_the_pages_say_a_forecast_is_runnable_and_certified_by_nothing_in_this_version() -> None:
+def test_the_pages_say_a_forecast_is_runnable_and_certified_by_hand() -> None:
     """`forecast` is among the runnable constructs, `forecast show` has its row, a stall of one
-    certifies nothing, and AGENTS.md states each invariant the forecast path keeps."""
+    certifies nothing and `cert run` alone does, and AGENTS.md states each invariant the forecast
+    path keeps."""
     constructs = page("constructs.md")
     runnable = section(constructs, "The five runnable constructs")
     assert "\n### `forecast`\n" in runnable
@@ -1803,15 +1852,21 @@ def test_the_pages_say_a_forecast_is_runnable_and_certified_by_nothing_in_this_v
         for line in cli.splitlines()
     )
     assert "**A forecast is not certified at a stall.**" in cli
+    assert "`kanso cert run` is what certifies it." in prose(cli)
+    assert "`kanso cert run` alone certifies it, by hand" in prose(runnable)
     agents = prose((ROOT / "AGENTS.md").read_text(encoding="utf-8"))
     for said in (
         "A forecaster's card is held the same way without the engine",
         "A forecast's decision instants are the calendar's scheduled closes",
         "A forecaster places no order and is charged nothing",
-        "A forecaster is carded by the forecast runner (`forecast/runner.py`) alone, never "
-        "through the engine",
+        "a forecaster by the forecast runner (`forecast/runner.py`), and neither is ever run "
+        "through the other's",
+        "refused unless every answer equals the card's stored one bit for bit",
+        "A forecast's certification window is read by `kanso cert run` alone, once none of its "
+        "research gates has refused it, and the read is recorded before it is made",
         "its horizons are averaged with equal weights in units of the strongest naive's loss",
         "A forecaster is never certified at a stall",
+        "`kanso cert run` alone certifies it, and its certificate composes nothing",
         "| `forecast/` | the forecast path:",
     ):
         assert said in agents, said

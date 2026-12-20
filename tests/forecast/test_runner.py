@@ -28,6 +28,7 @@ import pytest
 
 from kanso.criteria import skill
 from kanso.criteria.context import ForecastReading, MovedRunError
+from kanso.criteria.gates.param_plateau import gate as param_plateau
 from kanso.criteria.gates.param_plateau import research as research_plateau
 from kanso.errors import PreconditionError
 from kanso.forecast import naive, reference, runner, targets, wire
@@ -992,3 +993,48 @@ def test_a_moved_card_whose_child_died_is_no_verdict_on_the_move(card: Card) -> 
         moved({"span": 18})
     assert not isinstance(refused.value, MovedRunError)
     assert refused.value.remedy == "research rv_forecast further, or certify a card that runs"
+
+
+def test_a_move_through_any_stream_that_the_forecaster_refuses_kept_nothing(card: Card) -> None:
+    """`param_plateau` over the certification window: each move answered by the stream its caller
+    hands over, the one the forecaster raises at scored as nothing and its reason kept, where an
+    error of the stream itself — a child that died — refuses with the caller's own remedy."""
+
+    def over(source: str) -> Any:
+        def answer(overrides: Any) -> runner.ForecastResult:
+            return runner.stream(
+                card.longer,
+                card.certified,
+                source.encode(),
+                overrides,
+                (card.longer.days[0], card.hyp.windows.certification.end),
+                seed=runner.seed_of(SNAPSHOT, source.encode()),
+            )
+
+        return answer
+
+    streamed = over(ORACLE)({})
+    assert not streamed.crashed, streamed.traceback_tail
+    result = param_plateau.evaluate(
+        context(
+            streamed.run.card(),
+            hyp=card.hyp,
+            construct="forecast",
+            stage="cert",
+            params=PLATEAU,
+            forecast=ForecastReading(streamed.run, card.certified),
+            tunable=runner.tunable(ORACLE.encode(), {}),
+            rerun=runner.moved(over(ORACLE), "look again"),
+        )
+    )
+
+    moves = {(one["field"], one["direction"]): one for one in result.evidence["perturbations"]}
+    assert not result.passed and moves[("span", "up")]["metric"] is None
+    assert moves[("span", "up")]["raised"] == "exception: ValueError: span 22 is past 21"
+    assert moves[("span", "down")]["metric"] == result.evidence["unperturbed"]
+    dying = "import os\n" + ORACLE.replace(
+        "    t = history.origin\n", "    t = history.origin\n    os._exit(0)\n"
+    )
+    with pytest.raises(PreconditionError, match="re-run with span to 18 ended without") as refused:
+        runner.moved(over(dying), "look again")({"span": 18})
+    assert refused.value.remedy == "look again"

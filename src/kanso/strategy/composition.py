@@ -34,6 +34,7 @@ from kanso import __version__
 from kanso.certify import certificate
 from kanso.classify.construct import HostRef
 from kanso.classify.construct import get as construct_for
+from kanso.classify.constructs.forecast import NEVER_COMPOSED
 from kanso.errors import PreconditionError
 from kanso.hyp import HYPOTHESIS_FILE, Registration, moved, scope_of
 from kanso.hyp import show as registration_of
@@ -68,10 +69,13 @@ NO_HOST: Final = "none"
 def compose(ws: Workspace, store: StateStore, hyp_id: str) -> StrategyVersion:
     """Turn this hypothesis's newest passing certificate into a strategy version.
 
-    Appends the version to `strategy.yaml` and indexes it. Refuses a hypothesis with no
-    passing certificate, and returns the version already composed when this subject has been
-    composed before.
+    Appends the version to `strategy.yaml` and indexes it. Refuses a forecast, whether or not it
+    has been certified, and any other hypothesis with no passing certificate, and returns the
+    version already composed when this subject has been composed before.
     """
+    current = _hypothesis(ws, store, hyp_id)
+    if current.forecast is not None:
+        raise PreconditionError(f"{hyp_id}: {NEVER_COMPOSED}", remedy=f"kanso cert show {hyp_id}")
     passed = _certificate(store, hyp_id)
     construct = construct_for(passed.construct.id, ws)
     strategy_id = _strategy_id(construct, passed, hyp_id)
@@ -79,7 +83,6 @@ def compose(ws: Workspace, store: StateStore, hyp_id: str) -> StrategyVersion:
     already = _composed(held, passed, construct)
     if already is not None:
         return already
-    current = _hypothesis(ws, store, hyp_id)
     run = _run_of(store, passed)
     if run is not None:
         _check_scope(store, passed, run, current)
@@ -269,6 +272,7 @@ def _check_host(
 
 def _pins(passed: Certificate) -> Pins:
     """What the version was certified under, copied from the certificate and nowhere else."""
+    assert passed.venue_model is not None  # every subject that composes was charged its fills
     return Pins(
         kanso_version=__version__,
         nautilus_version=passed.nautilus_version,

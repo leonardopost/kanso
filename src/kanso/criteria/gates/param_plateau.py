@@ -55,6 +55,8 @@ plan carries, judges such a strategy rather than refusing every certification of
 of the run that is not the strategy's refuses the certification there, and its re-run of the
 certification window refuses the certification whatever raised, as any run of that window
 that raises does, and leaves no certificate to count the look it took (`kanso.certify.run`).
+A forecast's re-run of either window raises it (`kanso.forecast.runner.moved`), so a forecaster
+that refuses its setting there fails the gate, and the look is on the certificate.
 
 **A forecast moves the same way.** For a forecast hypothesis the objective is its skill
 (`kanso.criteria.skill`), read over the window's answers and the reference they are scored

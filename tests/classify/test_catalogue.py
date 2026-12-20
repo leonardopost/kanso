@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import pytest
 
 from kanso.classify import catalogue, constructs, get
@@ -42,6 +45,18 @@ def test_the_implementation_declares_what_the_item_declares() -> None:
         needs_host, mode, runnable = TAXONOMY[construct_id]
         assert (construct.needs_host, construct.objective_mode) == (needs_host, mode)
         assert construct.runnable is runnable
+
+
+def test_importing_a_shipped_implementation_leaves_constructs_the_function() -> None:
+    """The package of shipped implementations is named as `constructs` is: importing one of its
+    modules first, in a fresh interpreter, leaves `kanso.classify.constructs` the function."""
+    script = (
+        "import kanso.classify.constructs.forecast\n"
+        "import kanso.classify\n"
+        "from kanso.classify import constructs\n"
+        "assert callable(constructs) and callable(kanso.classify.constructs)\n"
+    )
+    subprocess.run([sys.executable, "-c", script], check=True)
 
 
 def test_only_the_filter_and_the_book_declare_parameters() -> None:

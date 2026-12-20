@@ -1850,8 +1850,8 @@ def cards_of(store: StateStore, hyp_id: str) -> list[Card]:
 
 
 NO_VENUE_MODEL: Final = "{}"
-"""What a forecast card's `venue_model` column holds: it fills nothing, so it was charged under
-no venue model, and the column reads back as none."""
+"""What the `venue_model` column of a forecast's card or certificate holds: it fills nothing, so
+it was charged under no venue model, and the column reads back as none."""
 
 _DIGEST: Final[TypeAdapter[Digest]] = TypeAdapter(Digest)
 

@@ -1204,6 +1204,26 @@ def test_a_gate_that_judges_a_forecast_alone_is_never_a_trading_plan_s() -> None
     ]
 
 
+def test_a_card_gate_is_refused_a_plan_as_one_that_judges_a_card() -> None:
+    """Every card gate runs in this version, so a plan that names or excludes one is told which
+    stage it judges at, never that nothing implements it."""
+    named = CertificationPlan.model_validate(
+        plan(
+            gates=[
+                *FORECAST_PLAN["gates"],
+                {"id": "horizon_floor", "stage": "cert", "params": {}, "rationale": "x"},
+            ],
+            excluded=[{"id": "forecast_calibration", "reason": "the card judges it"}],
+        )
+    )
+
+    assert lib.plan_complaints(named.gates, named.excluded, forecasting(), FOLDS, 40) == [
+        "gates.horizon_floor: it judges a card, not a certificate, so a plan cannot name it",
+        "excluded.forecast_calibration: it judges a card, not a certificate, so a plan neither "
+        "names nor excludes it",
+    ]
+
+
 def test_why_a_gate_does_not_judge_a_hypothesis_is_read_off_its_file() -> None:
     items = catalogue()
     forecast, trading = forecasting(), make_hyp()

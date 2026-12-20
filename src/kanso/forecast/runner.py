@@ -12,7 +12,7 @@ window or of the panel streamed is a caller's mistake and is refused as one.
 
 **`stream(panel, reference, source, config, span)`** runs one lock-step stream: `card` calls it,
 and besides `card` only certification may, over a panel it builds to the certification window's
-end — nothing does yet — and no other module names it (`tests/forecast/test_isolation.py`).
+end, and no other module names it (`tests/forecast/test_isolation.py`).
 The span must start at the panel's first session and end inside the panel's reads; the sessions
 up to its last are streamed, and only those are answered.
 
@@ -61,12 +61,12 @@ defect and never the forecaster's, so it is raised rather than recorded.
 
 **`tunable(source, config)`** reads the numeric fields a forecaster's `Config` declares, at the
 values a card with those overrides runs them at, off the file's syntax tree and never by running
-it, for the plateau gates to move; `rerun(request)` is the re-run `research_plateau` moves them
-through — `card` again with the moved `Config`, a crash of the forecaster's own (`exception`,
-`answer`) raised as `MovedRunError`, a move that kept nothing, and any other crash refused as no
-verdict on the move. It answers the research window alone, so it is no re-run for
-`param_plateau`, which scores the certification window: that one streams the certification
-panel, and nothing builds it yet.
+it, for the plateau gates to move; `moved(answer, remedy)` is the re-run they are moved through,
+whatever answers: a crash of the forecaster's own (`exception`, `answer`) is raised as
+`MovedRunError`, a move that kept nothing, and any other crash refused as no verdict on the move.
+`rerun(request)` is that over `card` with the moved `Config`, what `research_plateau` moves a
+card through. It answers the research window alone, so it is no re-run for `param_plateau`, which
+scores the certification window: that one is struck over certification's own stream.
 
 NautilusTrader facts relied on (nautilus_trader 1.231.0): none of the engine's API. This module
 imports `kanso.nautilus.backtest` for its supervision alone — the watch, the descriptors it
@@ -504,15 +504,16 @@ def _number(item: ast.stmt) -> tuple[str, float] | None:
     return item.target.id, float(number) if floats else number
 
 
-def rerun(request: ForecastRequest) -> Callable[[Mapping[str, float]], ForecastRun]:
-    """`research_plateau`'s re-run of a card: the research panel answered again with the moved
-    fields over `request.config`. A move at which the forecaster raised or answered outside the
+def moved(
+    answer: Callable[[Mapping[str, float]], ForecastResult], remedy: str
+) -> Callable[[Mapping[str, float]], ForecastRun]:
+    """A plateau gate's re-run through `answer`, which answers the gate's window again with the
+    fields it is handed moved. A move at which the forecaster raised or answered outside the
     loss's domain raises `MovedRunError`, a move that kept nothing; a child killed or ended
-    short is no verdict on the move, and refuses."""
-    remedy = f"research {request.hyp.id} further, or certify a card that runs"
+    short is no verdict on the move, and refuses. Either names `remedy`."""
 
-    def moved(overrides: Mapping[str, float]) -> ForecastRun:
-        result = card(replace(request, config={**request.config, **overrides}))
+    def again(overrides: Mapping[str, float]) -> ForecastRun:
+        result = answer(overrides)
         if not result.crashed:
             return result.run
         named = ", ".join(f"{name} to {value}" for name, value in overrides.items())
@@ -529,4 +530,13 @@ def rerun(request: ForecastRequest) -> Callable[[Mapping[str, float]], ForecastR
             remedy=remedy,
         )
 
-    return moved
+    return again
+
+
+def rerun(request: ForecastRequest) -> Callable[[Mapping[str, float]], ForecastRun]:
+    """`research_plateau`'s re-run of a card: the research panel answered again with the moved
+    fields over `request.config`."""
+    return moved(
+        lambda overrides: card(replace(request, config={**request.config, **overrides})),
+        f"research {request.hyp.id} further, or certify a card that runs",
+    )

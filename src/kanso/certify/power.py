@@ -28,6 +28,14 @@ period, or that holds one period, has no dispersion to read, and its zero error 
 absence of information, not certainty: stated, it would say the certification window
 resolves an edge of nothing and passes the research estimate for sure.
 
+**A forecast's hold-out test is another test, at another level.** It judges at the plan's `max_p`
+over the size of the family the hypothesis declares, and the window's error is better scaled by
+scored origins than by days, since the last sessions of a window and those beside a missing one
+score none. `holdout_power` states both from the weights the two windows' references give their
+origins: the error of a weighted mean goes as the root of the sum of its squared weights. What it
+says the test resolves is what it detects at most four times in five: it holds the naive fixed,
+where certification chooses the strongest on the window itself.
+
 Nothing here is shown to the planner. A plan is made blind to research's results, and the
 power is computed after it is pinned, for the operator, the way the paper-window note is.
 """
@@ -40,9 +48,12 @@ from math import sqrt
 from statistics import NormalDist
 from typing import Final
 
-from kanso.schemas import CertificationPlan, ParamValue, Power
+import numpy as np
+from numpy.typing import NDArray
 
-__all__ = ["RESOLVES", "TEST", "power", "window_days", "window_params"]
+from kanso.schemas import CertificationPlan, HoldoutPower, ParamValue, Power
+
+__all__ = ["RESOLVES", "TEST", "holdout_power", "power", "window_days", "window_params"]
 
 TEST: Final = 0.05
 """The one-sided size the resolvable edge is stated at."""
@@ -94,6 +105,25 @@ def power(
         standard_error=se,
         resolves=RESOLVES * se,
         **stated,
+    )
+
+
+def holdout_power(
+    research_se: float,
+    research_weights: NDArray[np.float64],
+    weights: NDArray[np.float64],
+    level: float,
+) -> HoldoutPower | None:
+    """What a forecast's certification window resolves, its origins weighing `weights` where
+    research's weighed `research_weights`, and what its hold-out test resolves at `level`;
+    `None` when the research error is zero, which states no dispersion to work from."""
+    if research_se <= 0.0:
+        return None
+    se = research_se * sqrt(float(np.sum(weights**2)) / float(np.sum(research_weights**2)))
+    return HoldoutPower(
+        standard_error=se,
+        resolves=RESOLVES * se,
+        holdout_resolves=(NormalDist().inv_cdf(1 - level) + NormalDist().inv_cdf(POWER)) * se,
     )
 
 

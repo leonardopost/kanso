@@ -1009,7 +1009,7 @@ def _check_forecast_registered(
         return
     digest = targets.digest(target)
     with StateStore(path) as store:
-        found = _registered_forecasts(store, hyp.id)
+        found = registered_forecasts(store, hyp.id)
         ancestors = {
             ancestor
             for parent in hyp.derived_from or ()
@@ -1055,7 +1055,7 @@ def _check_forecast_registered(
         )
 
 
-def _registered_forecasts(
+def registered_forecasts(
     store: StateStore, hyp_id: str
 ) -> dict[str, tuple[ForecastSpec, str | None]]:
     """Every other registered hypothesis's forecast block, under its newest registration, with

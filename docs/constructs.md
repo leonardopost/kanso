@@ -37,7 +37,7 @@ not the refusal are elided as `…`.*
 | `execution` | How a host's orders are worked: order types, passive or aggressive tactics, slicing — implementation shortfall. | a sleeve | relative | classification only |
 | `allocation` | Capital or risk allocation across sleeves: risk parity, regime switching, a strategy of strategies. | the portfolio | relative | classification only |
 | `sleeve_book` | A fixed-weight book of other hypotheses' research bests, measured and certified as one subject. | nothing (its `members`) | absolute | **carded and certified**; composes nothing |
-| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | **carded** in a lane and judged on research data at a stall; not certified in this version, never composed |
+| `forecast` | A forecast of a declared target at declared horizons, scored by its skill against the strongest naive of a library; it places no order. | nothing (its `forecast` block) | absolute | **carded** in a lane, judged on research data at a stall, certified by `kanso cert run` alone, never composed |
 
 Four declarations carry all of that, and each one refuses something.
 
@@ -249,14 +249,14 @@ forecast is certified, never composed` — composing with the remedy `kanso cert
 a forecast ends, and a host run with the remedy of dropping `construct.host`. A file stating a
 `forecast` block that validation admits (`docs/workspace.md`) is classified onto it, and
 `kanso research begin` runs it; `kanso forecast baseline` reads the bar it is scored against
-before any run, and `kanso forecast show` what a card answered (`docs/cli.md`). This version
-certifies none: a stall judges its research gates on research data and reads no certification
-window, and `kanso cert run` refuses a forecast card. An extension may not provide a construct
-that evaluates forecasts (`docs/extensions.md`). A forecast's plan is offered the card and cert
-gates whose library file claims forecasts — `forecasts: also` or `forecasts: only` — as a sleeve
-book's is offered the ones that claim books; a trading hypothesis's plan is offered every card
-and cert gate but the `only` ones, and a plan naming a gate across that line is sent back with
-the complaint.
+before any run, and `kanso forecast show` what a card answered (`docs/cli.md`). `kanso cert run`
+alone certifies it, by hand (`docs/concepts.md`, *A forecast's certification*): a stall judges its
+research gates on research data and reads no certification window. An extension may not provide
+a construct that evaluates forecasts (`docs/extensions.md`). A forecast's plan is offered the
+card and cert gates whose library file claims forecasts — `forecasts: also` or `forecasts: only`
+— as a sleeve book's is offered the ones that claim books; a trading hypothesis's plan is offered
+every card and cert gate but the `only` ones, and a plan naming a gate across that line is sent
+back with the complaint.
 
 ## `sleeve_book`: a book of researched sleeves
 

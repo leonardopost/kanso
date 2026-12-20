@@ -45,6 +45,7 @@ from kanso.schemas import (
     CriteriaItem,
     Hypothesis,
     ModelSpec,
+    PlanInputs,
     RunRecord,
     load_yaml,
     resolve_venue_model,
@@ -1444,6 +1445,64 @@ def test_a_forecast_s_invariants_require_its_hold_out_at_its_family_s_level() ->
     (told,) = [rule for rule in plan_module._invariants(shared)["rules"] if "holdout_skill" in rule]
     assert "the forecast family rv_family of 4, so it judges at max_p / 4" in told
     assert "a max_p under 0.004 would fail every forecaster and is refused" in told
+    assert (
+        "looks_bound is the sum, over the looks already taken at that window, of the level each "
+        "was judged at. The chance that a lineage with no skill passed one of them is at most "
+        "that. A read that left no certificate is a look and adds nothing to the sum, since it "
+        "certified nothing. This plan's look adds max_p over the family's size. Nothing applies "
+        "the sum: a lower max_p at a later look is yours to set"
+    ) in rule
+
+
+def test_a_forecast_s_planner_is_shown_what_its_lineage_s_looks_bound() -> None:
+    """Beside the count, in the half of the call that moves between plans: nought with no look,
+    the sum of the levels they judged at after. A hypothesis that trades makes no hold-out test,
+    so its planner is told of none."""
+    from tests.criteria.builders import make_hyp
+    from tests.criteria.forecasts import make_forecast_hyp
+
+    objective = {"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}}
+    hyp = make_forecast_hyp(objective=objective)
+    inputs = {
+        "hypothesis_sha": "a" * 64,
+        "construct": {"id": "forecast"},
+        "data_availability": {"types": [], "spans": {}},
+        "n_trials": 4,
+    }
+
+    def shown(of: Hypothesis, **taken: Any) -> dict[str, Any]:
+        held = PlanInputs.model_validate({**inputs, **taken})
+        return dict(plan_module._call_inputs(of, held, 4, lambda answer: []).dynamic)
+
+    assert (shown(hyp)["looks"], shown(hyp)["looks_bound"]) == (0, 0.0)
+    assert shown(hyp, looks=2, looks_bound=0.02)["looks_bound"] == 0.02
+    trading = make_hyp()
+    assert "looks_bound" not in shown(trading, looks=2)
+
+
+def test_a_plan_records_what_the_looks_before_it_bound(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Off the same count the looks are: one look whose hold-out test judged at 0.01."""
+    pin = show(ws, store, HYP_ID).hypothesis_sha
+    store.connection.execute(
+        "INSERT INTO certificates (hyp_id, hypothesis_sha, strategy_sha, plan_version,"
+        " nautilus_version, snapshot_id, criteria_version, gates, n_trials, verdict, path,"
+        " created_at) VALUES (?, ?, ?, 1, '1.231.0', 's1', '0.1.0', ?, 1, 'fail', 'p',"
+        " '2026-01-01T00:00:00+00:00')",
+        (
+            HYP_ID,
+            pin,
+            "b" * 64,
+            '[{"id": "holdout_skill", "stage": "cert", "pass": false,'
+            ' "evidence": {"level": 0.01, "p": 0.4}}]',
+        ),
+    )
+    script(ws, certify_plan=[answer()])
+
+    written = plan(ws, store, HYP_ID)
+
+    assert (written.inputs.looks, written.inputs.looks_bound) == (1, 0.01)
 
 
 def test_a_forecast_plan_pinned_without_its_hold_out_is_refused_with_the_way_out() -> None:

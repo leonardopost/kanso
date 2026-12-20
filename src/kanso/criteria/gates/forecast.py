@@ -60,10 +60,10 @@ family shares, the operator's statement of how many questions it asks of one hol
 declared `required_for` every skill objective, so every forecast plan carries it with `max_p`
 set (`kanso.criteria.library.plan_complaints`). Its p is never under a thousandth
 (`calibration.MIN_ATTAINABLE_P`, recorded as `min_attainable_p`), so a `max_p` whose share of the
-family falls under it would pass nothing, and the toolbox refuses such a plan. It judges at that
-level at every look the lineage takes at the window (`kanso.certify.looks`), and copies the look
-into its evidence where its caller counted one; it strikes no bound across the looks. Its size
-is what `kanso.criteria.calibration` states the suite measures, and nothing more.
+family falls under it would pass nothing, and the toolbox refuses such a plan. The bound across
+the lineage's looks at the window is struck, and shown, by `kanso.certify.looks`; this gate judges
+at its level whatever it is. Its size is what `kanso.criteria.calibration` states the suite
+measures, and nothing more.
 """
 
 from __future__ import annotations
@@ -390,18 +390,6 @@ class _HoldoutSkill:
     id: ClassVar[str] = "holdout_skill"
 
     def evaluate(self, ctx: GateContext) -> GateResult:
-        found = self._judge(ctx)
-        if ctx.looks is None:
-            return found
-        counted = {
-            "look": ctx.looks.look,
-            "looks": ctx.looks.looks,
-            "lineage": list(ctx.looks.lineage),
-        }
-        return found.model_copy(update={"evidence": {**found.evidence, **counted}})
-
-    def _judge(self, ctx: GateContext) -> GateResult:
-        """The verdict, or the skip, before the look is copied in."""
         max_p = number(ctx, "max_p")
         if max_p is None:
             return skipped(self.id, "no max_p was chosen, so no hold-out test was made")
