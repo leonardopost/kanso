@@ -61,7 +61,16 @@ from kanso.criteria.quantities import (
     sharpe,
     standard_error,
 )
-from kanso.criteria.run import Adjustment, CardRun, Fill, ForecastRun, FundingPayment, Held, Trade
+from kanso.criteria.run import (
+    Adjustment,
+    CardRun,
+    Fill,
+    ForecastRun,
+    FundingPayment,
+    Held,
+    Sized,
+    Trade,
+)
 
 __all__ = [
     "plan_complaints",
@@ -83,6 +92,7 @@ __all__ = [
     "ForecastRun",
     "FundingPayment",
     "Held",
+    "Sized",
     "Gate",
     "GateContext",
     "Objective",

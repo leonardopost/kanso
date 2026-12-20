@@ -15,6 +15,7 @@ from kanso.criteria.run import (
     ForecastRun,
     FundingPayment,
     Held,
+    Sized,
     Trade,
     midnight_ns,
 )
@@ -330,7 +331,15 @@ def hypotheses(draw: st.DrawFn, classified: bool | None = None) -> Hypothesis:
         data_requirements=required,
         costs=None if override is None else CostsOverride(**override.model_dump()),
         capital=draw(st.none() | POSITIVE),
-        sizing=draw(st.none() | st.builds(Sizing, mode=st.just("full_book"), budget=POSITIVE)),
+        sizing=draw(
+            st.none()
+            | st.builds(
+                Sizing,
+                mode=st.just("full_book"),
+                budget=POSITIVE,
+                cap=st.none() | st.just("room"),
+            )
+        ),
         risk_limits=RiskLimits(
             max_position_pct=draw(POSITIVE),
             max_drawdown_pct=draw(st.floats(min_value=0.1, max_value=100)),
@@ -722,6 +731,21 @@ def card_runs(draw: st.DrawFn) -> CardRun:
                         paid=FINITE,
                         ratio=st.none() | POSITIVE,
                         fills_before=st.integers(min_value=0, max_value=3),
+                    ),
+                    max_size=3,
+                )
+            )
+        ),
+        sized=tuple(
+            draw(
+                st.lists(
+                    st.builds(
+                        Sized,
+                        ts_ns=INSTANTS,
+                        instrument_id=st.just("DEMO.XNAS"),
+                        side=st.sampled_from(("BUY", "SELL")),
+                        base=POSITIVE,
+                        clip=st.booleans(),
                     ),
                     max_size=3,
                 )
