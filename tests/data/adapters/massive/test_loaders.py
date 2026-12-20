@@ -31,7 +31,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
+from kanso.data import commands
 from kanso.data.adapters.massive.client import API_HOST, MassiveClient, Response
 from kanso.data.adapters.massive.entitlement import BARS, PROBE_SPAN, QUOTES, TRADES, settled_end
 from kanso.data.adapters.massive.errors import (
@@ -51,8 +53,10 @@ from kanso.data.adapters.massive.loaders.bars import (
     bars_endpoint,
     build_bar,
     futures_resolution,
+    holds_tail,
     instant,
     numbers,
+    session_day,
     shift,
     tape_window,
     ticks,
@@ -61,18 +65,21 @@ from kanso.data.adapters.massive.loaders.bars import (
 )
 from kanso.data.adapters.massive.loaders.quotes import MassiveQuotesLoader, quotes_endpoint
 from kanso.data.adapters.massive.loaders.trades import MassiveTradesLoader, trades_endpoint
-from kanso.data.loader import DatasetRef, Loader, to_ns, utc_day
-from kanso.data.manifest import shortfall
+from kanso.data.loader import DatasetRef, Loader, NotYetServedError, to_ns, utc_day
+from kanso.data.manifest import answered_empty, manifests, series_subject, shortfall
 from kanso.data.publication import check_delayed
-from kanso.errors import PreconditionError, ValidationError
+from kanso.errors import Exit, PreconditionError, ValidationError
+from kanso.state import StateStore
 from kanso.workspace import Workspace, init
 
 from . import (
+    DELAYED_PLAN,
     FUTURES,
     WARNING,
     Replay,
     bar,
     definition,
+    delayed_answer,
     encoded,
     futures_answer,
     nothing,
@@ -147,13 +154,15 @@ def source(
     last: date = SETTLED,
     cap: int | None = None,
     hole: tuple[date, date] | None = None,
+    vendor: str = "OK",
 ) -> Answer:
     """A vendor serving one daily series from `floor` to `last`, and truncating silently.
 
     `cap` is how it truncates: an answer beginning at the start of what it holds and
     stopping after that many rows, with HTTP 200 and no warning, which is what a range
     straddling the floor was measured to come back as. `hole` is a stretch it serves
-    nothing over, the shape a halted or not-yet-listed instrument has.
+    nothing over, the shape a halted or not-yet-listed instrument has. `vendor` is the
+    status every answer with rows carries: `DELAYED` is a plan whose service stops at `last`.
     """
 
     def answer(url: str, params: Mapping[str, str]) -> Response:
@@ -165,7 +174,7 @@ def source(
             return nothing()
         held = [day for day in days(first, stop) if hole is None or not hole[0] <= day <= hole[1]]
         rows = [bar(day) for day in (held[:cap] if cap else held)]
-        return served_rows(rows) if rows else nothing()
+        return served_rows(rows, vendor=vendor) if rows else nothing()
 
     return answer
 
@@ -1032,6 +1041,482 @@ def test_a_manifest_measures_the_rows_rather_than_the_request() -> None:
     assert len(manifest.checksum) == 64
 
 
+PLAN_DAY = date(2026, 12, 20)
+"""The Sunday the delayed plan's answers were recorded on, after the session of 2026-12-18."""
+
+WALK = "aggs_SOXL_1min_2026-12-17_2026-12-20.json"
+"""The walk the bars loader made for SOXL 1m over 2026-12-18..2026-12-19 on that Sunday."""
+
+REFUSAL = "aggs_SOXL_1min_2026-12-20.json"
+"""The plan refusing a day past its newest, asked alone: the answer measured for 2026-12-18 on
+the evening of 2026-12-19 00:20Z, recorded a day later for 2026-12-20."""
+
+
+def recorded_delayed(url: str, params: Mapping[str, str]) -> Response:
+    """The delayed plan's recorded answer to a request for SOXL minutes, found by its window;
+    a request nothing was recorded for fails the test rather than being answered."""
+    start, end = window_of(url)
+    name = f"aggs_SOXL_1min_{start}.json" if start == end else f"aggs_SOXL_1min_{start}_{end}.json"
+    if "/SOXL/range/1/minute/" not in url or not (DELAYED_PLAN / name).is_file():
+        pytest.fail(f"nothing was recorded for {url}")
+    return delayed_answer(name)
+
+
+def recorded_rows(name: str) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = json.loads((DELAYED_PLAN / name).read_bytes())["results"]
+    return rows
+
+
+def ms(moment: datetime) -> int:
+    return int(moment.timestamp()) * 1_000
+
+
+def walked(url: str) -> list[tuple[date, date]]:
+    return [window_of(url)]
+
+
+def soxl(start: date, end: date) -> dict[str, Any]:
+    return spec(instruments=["SOXL"], venue="ARCX", start=start, end=end)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        WALK,
+        "aggs_SOXL_5min_2026-12-17_2026-12-20.json",
+        "aggs_SOXL_1hour_2026-12-17_2026-12-20.json",
+    ],
+)
+def test_a_stocks_day_ends_at_twenty_hundred_in_new_york_in_winter(name: str) -> None:
+    """Recorded on 2026-12-20 at a minute, five minutes and an hour: each vendor day runs from
+    the overnight bar opened at 02:00Z, 21:00 the evening before in New York, to the bar
+    opened before 01:00Z the next UTC day, so its last hour closes on that next UTC day."""
+    boundary = ms(datetime(2026, 12, 18, 2, tzinfo=UTC))
+    rows = recorded_rows(name)
+    for row in rows:
+        expected = date(2026, 12, 17) if row["t"] < boundary else date(2026, 12, 18)
+        assert session_day(row["t"] * MS) == expected, row["t"]
+    assert utc_day(rows[-1]["t"] * MS) == date(2026, 12, 19)
+
+
+def test_a_stocks_day_ends_at_twenty_hundred_in_new_york_in_summer() -> None:
+    """Recorded on 2026-12-20 for 2026-07-15, before the overnight session: 04:00 to 19:59 New
+    York time, 08:00Z to 23:59Z, so only the last minute closes on the next UTC day."""
+    rows = recorded_rows("aggs_SOXL_1min_2026-07-15.json")
+    assert {session_day(row["t"] * MS) for row in rows} == {date(2026, 7, 15)}
+    assert [utc_day(row["t"] * MS + 60 * NS) for row in rows[-2:]] == [
+        date(2026, 7, 15),
+        date(2026, 7, 16),
+    ]
+
+
+def held(asset_class: str, resolution: str | None) -> Request:
+    return Request(
+        symbol="X",
+        venue=VENUE,
+        ticker="X",
+        asset_class=asset_class,
+        dataset="bars",
+        resolution=resolution,
+        adjusted=False,
+        publication="realtime",
+        publication_rule=None,
+        price_precision=2,
+        size_precision=0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("asset_class", "resolution", "holds"),
+    [
+        ("stocks", "1m", True),
+        ("stocks", "5m", True),
+        ("stocks", "1h", True),
+        ("stocks", "1s", False),
+        ("stocks", "1d", False),
+        ("stocks", "1w", False),
+        ("stocks", None, False),
+        ("options", "1m", False),
+        ("indices", "1m", False),
+        ("futures", "1m", False),
+        ("forex", "1m", False),
+    ],
+)
+def test_only_a_stocks_minutes_and_hours_are_held(
+    asset_class: str, resolution: str | None, holds: bool
+) -> None:
+    """The truncation was measured for a stock's bars of a minute, five minutes and an hour,
+    and the plan it was measured on refuses seconds and ticks; nothing else is held."""
+    assert holds_tail(held(asset_class, resolution)) is holds
+
+
+def test_a_delayed_answer_keeps_the_last_sessions_evening_once_its_day_is_answered_empty() -> None:
+    """Recorded on 2026-12-20: asked through 2026-12-19, the plan answered `DELAYED` with rows
+    to 01:00Z of it, the evening of the session of 2026-12-18, and nothing else. Asked alone,
+    2026-12-19 came back served, empty, so the evening is kept and the span reaches it. The
+    evening of 2026-12-17 on 2026-12-18 goes out with the later rows, asking nothing."""
+    client, replay = client_of(recorded_delayed)
+    loader = MassiveBarsLoader(client=client, as_of=PLAN_DAY)
+    ref = loader.discover(soxl(date(2026, 12, 18), date(2026, 12, 19)))[0]
+
+    points = load_one(loader, ref)
+    manifest = loader.manifest(ref)
+
+    assert ref.span == (date(2026, 12, 18), date(2026, 12, 19))
+    assert (ref.request_params or {})["floor"] == "2024-12-20"
+    days_held = [utc_day(point.ts_event) for point in points]
+    assert (days_held.count(date(2026, 12, 18)), days_held.count(date(2026, 12, 19))) == (4, 5)
+    assert manifest.span == (date(2026, 12, 18), date(2026, 12, 19))
+    walk, alone = (date(2026, 12, 17), date(2026, 12, 20)), (date(2026, 12, 19), date(2026, 12, 19))
+    assert [window_of(item.url) for item in replay.asked] == [
+        (date(2026, 12, 5), date(2026, 12, 19)),
+        (date(1970, 1, 1), date(2026, 12, 19)),
+        walk,
+        alone,
+        walk,
+        alone,
+    ]
+
+
+HELD_DAY = date(2026, 12, 18)
+
+
+def friday_evening(url: str, params: Mapping[str, str]) -> Response:
+    """What the plan answered on 2026-12-19 at 00:20Z, before it had served the session of
+    2026-12-18, built from what it was recorded answering a day later: the recorded walk as far
+    as the end of the session of 2026-12-17, 01:00Z of 2026-12-18, still marked `DELAYED`, and
+    2026-12-18 asked alone refused, as it was measured being then."""
+    start, end = window_of(url)
+    if start == end == HELD_DAY:
+        return delayed_answer(REFUSAL)
+    if (end - start).days > 4:
+        return recorded_delayed(url, params)
+    document = json.loads((DELAYED_PLAN / WALK).read_bytes())
+    cut = ms(datetime(2026, 12, 18, 1, tzinfo=UTC))
+    document["results"] = [row for row in document["results"] if row["t"] < cut]
+    document["resultsCount"] = len(document["results"])
+    return Response(status=200, body=json.dumps(document).encode())
+
+
+def test_a_delayed_answer_holds_the_last_sessions_evening_while_the_source_refuses_its_day() -> (
+    None
+):
+    """The defect this rule exists for: counted by the day each bar closes, the evening of
+    2026-12-17 made 2026-12-18 a served day before its session was, and a sync would have gone
+    on from 2026-12-19. The source refuses 2026-12-18 asked alone, so the evening is held, and
+    the manifest ends on 2026-12-17 with 2026-12-18 a shortfall."""
+    client, replay = client_of(friday_evening)
+    loader = MassiveBarsLoader(client=client, as_of=PLAN_DAY)
+    ref = loader.discover(soxl(date(2026, 12, 17), HELD_DAY))[0]
+    cut = ms(datetime(2026, 12, 18, 1, tzinfo=UTC))
+    closing_on_17 = [
+        row
+        for row in recorded_rows(WALK)
+        if row["t"] < cut and utc_day(row["t"] * MS + 60 * NS) == date(2026, 12, 17)
+    ]
+
+    points = load_one(loader, ref)
+    manifest = loader.manifest(ref)
+
+    assert {utc_day(point.ts_event) for point in points} == {date(2026, 12, 17)}
+    assert len(points) == len(closing_on_17) == 4
+    assert manifest.span == (date(2026, 12, 17), date(2026, 12, 17))
+    assert shortfall(ref.span, manifest.span) == (
+        "served 2026-12-17..2026-12-17 of the requested 2026-12-17..2026-12-18; missing "
+        "2026-12-18 to 2026-12-18 at the end"
+    )
+    assert (HELD_DAY, HELD_DAY) in [window_of(item.url) for item in replay.asked]
+
+
+def test_a_load_of_only_the_held_day_says_the_source_has_not_served_it() -> None:
+    client, _ = client_of(friday_evening)
+    loader = MassiveBarsLoader(client=client, as_of=PLAN_DAY)
+    ref = loader.discover(soxl(date(2026, 12, 17), HELD_DAY))[0]
+    with pytest.raises(NotYetServedError) as caught:
+        load_one(loader, replace(ref, span=(HELD_DAY, HELD_DAY)))
+    assert caught.value.code is Exit.PRECONDITION
+    assert "has not served the session of 2026-12-18 yet" in caught.value.message
+    assert caught.value.remedy == "run the same command again once the source serves 2026-12-18"
+
+
+def summer_evening(url: str, params: Mapping[str, str]) -> Response:
+    """A plan whose newest day was 2026-07-15, built from the day recorded for it: its bars,
+    marked `DELAYED`, and 2026-07-16 asked alone refused as a day past the newest is."""
+    start, end = window_of(url)
+    if start == end == date(2026, 7, 16):
+        return delayed_answer(REFUSAL)
+    if end >= PLAN_DAY - timedelta(days=1):
+        return recorded_delayed(url, params)
+    return served_rows(recorded_rows("aggs_SOXL_1min_2026-07-15.json"), vendor="DELAYED")
+
+
+def test_in_summer_only_the_bar_closing_at_midnight_is_held() -> None:
+    """Under daylight time the last after-hours minute closes at 00:00Z, so one bar is all a
+    UTC day holds of the session before it, and all that is held."""
+    client, _ = client_of(summer_evening)
+    loader = MassiveBarsLoader(client=client, as_of=PLAN_DAY)
+    ref = loader.discover(soxl(date(2026, 7, 15), date(2026, 7, 16)))[0]
+    points = load_one(loader, ref)
+    assert {utc_day(point.ts_event) for point in points} == {date(2026, 7, 15)}
+    assert len(points) == len(recorded_rows("aggs_SOXL_1min_2026-07-15.json")) - 1
+
+
+@pytest.mark.parametrize(
+    ("resolution", "last_day"), [("1d", date(2024, 2, 6)), ("1s", date(2024, 2, 5))]
+)
+def test_a_delayed_answer_no_measurement_covers_is_written_as_served(
+    resolution: str, last_day: date
+) -> None:
+    """A daily bar's or a second's truncation was never measured, so a `DELAYED` answer for one
+    is written as served, its newest day included, and nothing is asked for alone."""
+    loader, replay = bars_loader(source(last=date(2024, 2, 5), vendor="DELAYED"))
+    ref = loader.discover(spec(resolution=resolution, start=date(2024, 2, 1), end=last_day))[0]
+    assert loader.manifest(ref).span == (date(2024, 2, 1), last_day)
+    assert asked_alone(replay) == []
+
+
+@pytest.mark.parametrize(("vendor", "served"), [("DELAYED", 3), ("OK", 4)])
+def test_a_held_evening_goes_out_when_a_later_row_arrives_on_a_later_page(
+    vendor: str, served: int
+) -> None:
+    """A row that opens at 00:00Z is the evening of the session before it. Each goes out once a
+    later row arrives, which may be on the next page; the last goes out where the walk was not
+    marked, and is held where it was and its day asked alone is refused."""
+    first, second, third = date(2024, 2, 1), date(2024, 2, 2), date(2024, 2, 3)
+    page_two = f"{API_HOST}/v2/aggs/ticker/AAPL/range/1/minute/x/y?cursor=2"
+    later = {**bar(second), "t": bar(second)["t"] + 60_000}
+
+    def answer(url: str, params: Mapping[str, str]) -> Response:
+        if "/v3/reference/" in url:
+            return served_rows([definition("AAPL")])
+        if url == page_two:
+            return served_rows([later, bar(third)], vendor=vendor)
+        start, end = asked_window(url, params)
+        if start == end == third:
+            return refused()
+        if start < FLOOR:
+            return served_rows([bar(day) for day in days(FLOOR, SETTLED)])
+        return served_rows([bar(first), bar(second)], next_url=page_two, vendor=vendor)
+
+    loader, replay = bars_loader(answer)
+    ref = loader.discover(spec(start=first, end=third))[0]
+    asked = len(replay.asked)
+    points = load_one(loader, ref)
+    assert len(points) == served
+    assert [utc_day(point.ts_event) for point in points][:3] == [first, second, second]
+    assert len(replay.asked) - asked == (3 if vendor == "DELAYED" else 2), "two pages, and a probe"
+
+
+@pytest.mark.parametrize(("resolution", "kept"), [("1m", SETTLED), ("1d", TODAY)])
+def test_a_load_keeps_no_day_after_the_last_settled_one(resolution: str, kept: date) -> None:
+    """`data sync` asks a window reaching today without discovering one. A daily bar closes the
+    day after its session, so the bound admits today's close, whose session may still be
+    trading on a plan that serves the present: the bound is a day, not an instant."""
+    loader, _ = bars_loader(source(last=TODAY))
+    ref = loader.discover(spec(resolution=resolution, start=date(2024, 3, 1)))[0]
+    reaching = replace(ref, span=(ref.span[0], TODAY + timedelta(days=1)))
+    points = load_one(loader, reaching)
+    assert max(utc_day(point.ts_event) for point in points) == kept
+
+
+def test_a_window_wholly_after_the_last_settled_day_asks_nothing() -> None:
+    loader, replay = bars_loader(source(last=TODAY))
+    ref = loader.discover(spec(start=date(2024, 3, 1)))[0]
+    asked = len(replay.asked)
+    ahead = replace(ref, span=(TODAY, TODAY))
+    assert list(loader.load(ahead, ahead.span)) == []
+    assert len(replay.asked) == asked
+
+
+def bars_spec_file(ws: Workspace, start: date, end: date) -> Path:
+    path = ws.root / "bars.yaml"
+    document = {"loader": MassiveBarsLoader.id, **spec(start=start, end=end)}
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    return path
+
+
+def serving_bars(monkeypatch: pytest.MonkeyPatch, answer: Answer) -> None:
+    """Have every command resolve `massive_bars` to a loader over `answer`."""
+    loader, _ = bars_loader(answer)
+    monkeypatch.setattr(commands, "loader_for", lambda ws, loader_id: loader)
+
+
+BAR_SERIES = series_subject((f"AAPL.{VENUE}", "bar", "1m"))
+
+
+def opened_at(moment: datetime) -> dict[str, Any]:
+    return {**bar(moment.date()), "t": ms(moment)}
+
+
+def evening_plan(newest: date, *, sessions: date | None = None, evening: bool = True) -> Answer:
+    """A delayed plan whose newest day is `newest`, in the shape SOXL's was recorded in.
+
+    Each weekday session through `sessions` (`newest` unless named) serves a bar at 15:00Z
+    and, where `evening`, one opened at 00:30Z the next UTC day, 19:30 in New York, inside its
+    last after-hours hour. A range reaching `newest` is marked `DELAYED`, and a range wholly
+    past it, a day asked alone included, is refused.
+    """
+    last = sessions or newest
+
+    def answer(url: str, params: Mapping[str, str]) -> Response:
+        if "/v3/reference/" in url:
+            return served_rows([definition("AAPL")])
+        start, end = asked_window(url, params)
+        if start > newest:
+            return refused()
+        rows = [
+            row
+            for day in days(max(start, FLOOR), min(end, last))
+            if day.weekday() < 5
+            for row in (
+                [opened_at(datetime(day.year, day.month, day.day, 15, tzinfo=UTC))]
+                + (
+                    [opened_at(datetime(day.year, day.month, day.day, tzinfo=UTC) + EVENING)]
+                    if evening
+                    else []
+                )
+            )
+        ]
+        return served_rows(rows, vendor="DELAYED" if end >= newest else "OK")
+
+    return answer
+
+
+EVENING = timedelta(days=1, minutes=30)
+THU, FRI, SAT = date(2024, 3, 7), date(2024, 3, 8), date(2024, 3, 9)
+
+
+def asked_alone(replay: Replay) -> list[date]:
+    """The days a walk asked for alone, as a held evening's day is."""
+    windows = [window_of(item.url) for item in replay.asked if "/range/" in item.url]
+    return [start for start, end in windows if start == end]
+
+
+@pytest.mark.parametrize(
+    ("newest", "sessions", "evening", "served_to", "alone"),
+    [
+        (THU, None, True, THU, [FRI]),
+        (SAT, FRI, True, SAT, [SAT]),
+        (THU, None, False, THU, []),
+    ],
+)
+def test_an_evening_is_held_only_while_the_day_it_falls_on_is_refused(
+    newest: date, sessions: date | None, evening: bool, served_to: date, alone: list[date]
+) -> None:
+    """Thursday's evening on Friday is held while Friday is refused; Friday's evening on
+    Saturday is kept once the plan answers for Saturday, which has no session; and a session
+    whose last bar closes before midnight UTC leaves nothing to hold or ask about."""
+    loader, replay = bars_loader(evening_plan(newest, sessions=sessions, evening=evening))
+    ref = loader.discover(spec(start=date(2024, 3, 4), end=SAT))[0]
+    assert loader.manifest(ref).span == (date(2024, 3, 4), served_to)
+    assert asked_alone(replay) == alone
+
+
+def test_an_evening_stays_held_when_its_day_is_served_between_the_walk_and_the_question() -> None:
+    """The walk asked past the evening's day, so rows for that day asked alone mean its session
+    was served after the walk answered. Written alone, the evening would end the manifest on a
+    day whose session is missing, and a sync would go on from the day after it; held, the day
+    stays a shortfall, and the next walk writes the evening with its session."""
+    before, after = evening_plan(THU), evening_plan(FRI)
+
+    def answer(url: str, params: Mapping[str, str]) -> Response:
+        if "/v3/reference/" not in url and asked_window(url, params) == (FRI, FRI):
+            return after(url, params)
+        return before(url, params)
+
+    loader, replay = bars_loader(answer)
+    ref = loader.discover(spec(start=date(2024, 3, 4), end=SAT))[0]
+    assert loader.manifest(ref).span == (date(2024, 3, 4), THU)
+    assert asked_alone(replay) == [FRI]
+    with pytest.raises(NotYetServedError):
+        load_one(loader, replace(ref, span=(FRI, FRI)))
+    loader, _ = bars_loader(after)
+    assert loader.manifest(replace(ref, span=(FRI, FRI))).span == (FRI, FRI)
+
+
+def test_a_single_day_answer_that_is_neither_rows_nor_a_refusal_is_probed() -> None:
+    """Asking for a held evening's day alone is a request like any in a walk: an answer that is
+    no answer is established by probing, as a refusal mid-walk is, and nothing is written."""
+    plan = evening_plan(THU)
+    once: set[date] = set()
+
+    def answer(url: str, params: Mapping[str, str]) -> Response:
+        if "/v3/reference/" not in url and asked_window(url, params) == (FRI, FRI) and not once:
+            once.add(FRI)
+            return rejected()
+        return plan(url, params)
+
+    loader, _ = bars_loader(answer)
+    ref = loader.discover(spec(start=date(2024, 3, 4), end=SAT))[0]
+    with pytest.raises(NotEntitledError):
+        load_one(loader, ref)
+    assert once == {FRI}
+
+
+def test_a_sync_asks_again_for_a_held_evening_and_writes_it_once_its_day_is_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sync resumes from the day after the served end, which is the day held. While the plan
+    still refuses it the sync writes nothing, records nothing and goes on to record that it
+    ran, so the next sync asks again; once the plan serves that day the sync writes it."""
+    ws = init(tmp_path / "ws")
+    with StateStore(ws.path("state.db")) as store:
+        store.migrate()
+        serving_bars(monkeypatch, evening_plan(THU))
+        commands.load(
+            ws,
+            store,
+            MassiveBarsLoader.id,
+            bars_spec_file(ws, date(2024, 3, 4), FRI),
+            replace=False,
+        )
+        assert [held.span for held in manifests(ws).values()] == [(date(2024, 3, 4), THU)]
+        passed = commands.sync(ws, store, to=SAT)
+        assert (passed.rows, [item.outcome for item in passed.fetches]) == (0, ["empty"])
+        assert BAR_SERIES not in answered_empty(store)
+        assert [event.detail["to"] for event in store.events(kind=commands.SYNCED)] == [str(SAT)]
+        serving_bars(monkeypatch, evening_plan(FRI))
+        caught_up = commands.sync(ws, store, to=SAT)
+        assert caught_up.rows == 2
+        assert max(held.end for held in manifests(ws).values()) == FRI
+
+
+def test_a_backfill_of_a_held_evening_records_nothing_and_asks_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A series that holds nothing has no served end for a chunk to lie after, yet the held
+    evening is not recorded answered empty: the source gave rows, not an empty answer. So the
+    same backfill asks again, and writes the day once the plan serves it."""
+    ws = init(tmp_path / "ws")
+    with StateStore(ws.path("state.db")) as store:
+        store.migrate()
+        path = bars_spec_file(ws, date(2024, 3, 4), FRI)
+        serving_bars(monkeypatch, evening_plan(THU))
+        first = commands.backfill(ws, store, MassiveBarsLoader.id, path, start=FRI, end=FRI)
+        assert [item.outcome for item in first.fetches] == ["empty"]
+        assert answered_empty(store) == {}
+        serving_bars(monkeypatch, evening_plan(FRI))
+        second = commands.backfill(ws, store, MassiveBarsLoader.id, path, start=FRI, end=FRI)
+        assert [item.outcome for item in second.fetches] == ["written"]
+        assert [held.span for held in manifests(ws).values()] == [(FRI, FRI)]
+
+
+def test_a_load_of_only_a_held_evening_is_refused_naming_the_day_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = init(tmp_path / "ws")
+    with StateStore(ws.path("state.db")) as store:
+        store.migrate()
+        serving_bars(monkeypatch, evening_plan(THU))
+        with pytest.raises(NotYetServedError) as caught:
+            commands.load(
+                ws, store, MassiveBarsLoader.id, bars_spec_file(ws, FRI, FRI), replace=False
+            )
+        assert "has not served the session of 2024-03-08 yet" in caught.value.message
+        assert "history floor" not in caught.value.message
+        assert manifests(ws) == {}
+
+
 def test_a_dataset_that_served_nothing_has_no_manifest() -> None:
     """An empty dataset covers no days, so there is nothing to record about it."""
     loader, _ = bars_loader(source(hole=(date(2024, 2, 10), date(2024, 2, 25))))
@@ -1096,12 +1581,15 @@ def one_tick(day: date) -> Sequence[Mapping[str, Any]]:
     return [tick(day)]
 
 
-def tick_source(make: Rows = one_tick, *, floor: date = FLOOR, last: date = SETTLED) -> Answer:
+def tick_source(
+    make: Rows = one_tick, *, floor: date = FLOOR, last: date = SETTLED, vendor: str = "OK"
+) -> Answer:
     """A tape that carries whatever `make` says for every day it holds.
 
     `make(day)` is the tape published on that day. Asked between two instants, the tape
     serves the rows whose tape instant falls between them, as the source filters on it;
-    asked for days, as a probe asks, it serves those days whole.
+    asked for days, as a probe asks, it serves those days whole. `vendor` is the status
+    every answer with rows carries.
     """
 
     def answer(url: str, params: Mapping[str, str]) -> Response:
@@ -1120,7 +1608,7 @@ def tick_source(make: Rows = one_tick, *, floor: date = FLOOR, last: date = SETT
             or not isinstance(row.get("sip_timestamp"), int)
             or bounds[0] <= row["sip_timestamp"] <= bounds[1]
         ]
-        return served_rows(rows) if rows else nothing()
+        return served_rows(rows, vendor=vendor) if rows else nothing()
 
     return answer
 
@@ -1357,6 +1845,21 @@ def test_a_tick_published_past_the_margin_is_in_neither_chunk(kind: type) -> Non
         for point in load_one(loader, replace(ref, span=(day, day)))
     ]
     assert late["sip_timestamp"] not in held
+
+
+@pytest.mark.parametrize("kind", [MassiveTradesLoader, MassiveQuotesLoader])
+def test_a_delayed_tick_walk_is_written_as_served_its_newest_day_included(kind: type) -> None:
+    """No plan a tick walk's truncation was measured on, since the one measured refuses trades
+    and quotes, so a `DELAYED` tick answer is written as served, as any answer is, and nothing
+    is asked for alone: where it stopped inside its last day, that day is recorded served."""
+    client, replay = client_of(tick_source(vendor="DELAYED"))
+    loader = kind(client=client, as_of=TODAY)
+    ref = loader.discover(tick_spec())[0]
+    asked = len(replay.asked)
+    day = date(2024, 2, 1)
+    points = load_one(loader, replace(ref, span=(day, day)))
+    assert [utc_day(point.ts_event) for point in points] == [day]
+    assert len(replay.asked) - asked == 1
 
 
 def test_a_window_of_only_one_sided_rows_serves_nothing() -> None:

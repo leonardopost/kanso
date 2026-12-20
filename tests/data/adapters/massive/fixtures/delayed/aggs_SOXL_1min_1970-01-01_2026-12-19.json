@@ -1,0 +1,42 @@
+{
+ "ticker": "SOXL",
+ "queryCount": 50000,
+ "resultsCount": 50000,
+ "adjusted": false,
+ "results": [
+  {
+   "v": 88886,
+   "vw": 25.4922,
+   "o": 25.39,
+   "c": 25.48,
+   "h": 26,
+   "l": 25.3,
+   "t": 1734685200000,
+   "n": 1408
+  },
+  {
+   "v": 71999,
+   "vw": 25.4243,
+   "o": 25.48,
+   "c": 25.39,
+   "h": 25.48,
+   "l": 25.39,
+   "t": 1734685260000,
+   "n": 1293
+  },
+  {
+   "v": 57261,
+   "vw": 25.3405,
+   "o": 25.38,
+   "c": 25.28,
+   "h": 25.42,
+   "l": 25.26,
+   "t": 1734685320000,
+   "n": 1366
+  }
+ ],
+ "status": "DELAYED",
+ "request_id": "1765b9abf89b17df665a5dfad55245a7",
+ "count": 50000,
+ "next_url": "https://api.massive.com/v2/aggs/ticker/SOXL/range/1/minute/1741730460000/2026-12-19?cursor=YWRqdXN0ZWQ9ZmFsc2UmbGltaXQ9NTAwMDAmc29ydD1hc2M"
+}

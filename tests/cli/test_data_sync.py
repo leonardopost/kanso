@@ -337,3 +337,68 @@ def test_sync_is_recorded_in_the_event_log(runner: CliRunner, files: Path) -> No
 
     with StateStore(files / "state.db") as store:
         assert store.events(kind="data_synced")
+
+
+EAGER = '''\
+"""A synthetic source whose plain-function `load` refuses, before it returns anything, a window
+reaching past what it has finished serving, as an extension author's loader may."""
+
+from datetime import date
+
+from kanso.data.loader import NotYetServedError
+from kanso.data.loaders.synthetic import SyntheticLoader
+
+PROVIDES = {"loaders": ("eager",)}
+
+FINISHED = date(2024, 1, 8)
+
+
+class Eager:
+    id = "eager"
+
+    def discover(self, spec):
+        return SyntheticLoader().discover(dict(spec, loader="synthetic"))
+
+    def load(self, ref, window):
+        if window[1] > FINISHED:
+            raise NotYetServedError("eager: not served yet", remedy="run it again later")
+        return list(SyntheticLoader().load(ref, window))
+
+    def load_arrow(self, ref, window):
+        return None
+
+    def manifest(self, ref):
+        return SyntheticLoader().manifest(ref)
+
+
+LOADERS = {"eager": Eager()}
+'''
+
+
+@pytest.mark.usefixtures("_leave_the_interpreter_as_found")
+def test_a_loader_that_raises_not_yet_served_before_returning_is_read_as_a_chunk_to_ask_again(
+    runner: CliRunner, files: Path
+) -> None:
+    """`NotYetServedError` from `load` itself, not from the first point of what it returns, is
+    the same answer: that chunk writes and records nothing, every other series is still
+    extended, and the sync is recorded as having run."""
+    from kanso.state import StateStore
+
+    package = files / "kanso_ext" / "eager"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text(EAGER, encoding="utf-8")
+    spec = write_spec(files, "eager.yaml", loader="eager", start="2024-01-02", end="2024-01-08")
+    assert at(runner, files, "data", "load", "--loader", "eager", "--spec", spec).exit_code == 0
+    (files / "bars.csv").write_text(CSV_HEADER + rows(9), encoding="utf-8")
+
+    result = at(runner, files, "data", "sync", "--to", "2024-01-10", "--json")
+
+    assert result.exit_code == Exit.OK, result.stdout
+    document = payload(result)
+    assert sorted((chunk["resolution"], chunk["outcome"]) for chunk in document["chunks"]) == [
+        ("1d", "written"),
+        ("1h", "empty"),
+    ]
+    with StateStore(files / "state.db") as store:
+        assert store.events(kind="data_chunk_empty") == []
+        assert store.events(kind="data_synced")

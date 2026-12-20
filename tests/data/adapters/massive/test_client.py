@@ -54,6 +54,7 @@ from . import (
     bar,
     body,
     definition,
+    delayed_answer,
     encoded,
     next_url_of,
     nothing,
@@ -165,6 +166,40 @@ def test_the_signal_comes_from_the_status_and_the_shape(
     reader, _ = client(lambda url, params: body(payload, status))
 
     assert reader.call("/v2/x").signal is expected
+
+
+@pytest.mark.parametrize(
+    ("vendor", "delayed"), [("DELAYED", True), ("delayed", True), ("OK", False), (None, False)]
+)
+def test_a_call_is_delayed_where_the_source_marked_it_so(vendor: str | None, delayed: bool) -> None:
+    payload: dict[str, Any] = {"results": [{"t": 1}]}
+    if vendor is not None:
+        payload["status"] = vendor
+    reader, _ = client(lambda url, params: body(payload))
+
+    assert reader.call("/v2/x").delayed is delayed
+
+
+def test_delayed_marks_an_answer_that_reaches_the_plans_newest_day_not_the_plan() -> None:
+    """Measured on 2026-12-20 with a plan that serves a session once it has ended: a day
+    behind its newest is answered `OK`, a Saturday at its newest `DELAYED` and empty, and the
+    day past it refused."""
+
+    def answer(url: str, params: Mapping[str, str]) -> Response:
+        day = url.rstrip("/").split("/")[-1]
+        return delayed_answer(f"aggs_SOXL_1min_{day}.json")
+
+    reader, _ = client(answer)
+    asked = {
+        day: reader.call(f"/v2/aggs/ticker/SOXL/range/1/minute/{day}/{day}")
+        for day in ("2026-12-17", "2026-12-19", "2026-12-20")
+    }
+
+    assert [(call.signal, call.delayed) for call in asked.values()] == [
+        (Signal.ROWS, False),
+        (Signal.NO_ROWS, True),
+        (Signal.REFUSED, False),
+    ]
 
 
 def test_the_same_sentence_under_two_transports_is_the_same_signal() -> None:

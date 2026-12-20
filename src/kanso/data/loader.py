@@ -21,6 +21,12 @@ points as they stream, a batch at a time — so a source whose single day is mil
 points is loaded in the memory of a batch rather than of the range. A loader that declares
 none is written as before: one dataset for what a spec names, its points gathered first.
 
+A loader may also raise `NotYetServedError` before it yields a point, where every point its source
+served over a window falls on a day the source has not finished serving. That is not an empty
+answer, since the source gave rows: `kanso data sync` and `backfill` read it as a chunk that
+wrote nothing and record nothing for it, so the next run asks again, and `kanso data load`
+refuses with it, naming the day to wait for.
+
 Two rules bind every loader, including the ones a vendor adapter or a workspace
 extension provides.
 
@@ -66,7 +72,7 @@ from typing import TYPE_CHECKING, ClassVar, Final, Protocol, cast, runtime_check
 
 from kanso.data.manifest import Manifest, Publication, dataset_id
 from kanso.data.publication import check_availability
-from kanso.errors import ValidationError
+from kanso.errors import PreconditionError, ValidationError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from kanso.ext import Extension
@@ -75,6 +81,7 @@ __all__ = [
     "ARROW_BATCH",
     "DatasetRef",
     "Loader",
+    "NotYetServedError",
     "arrow_batches",
     "checked",
     "get_loader",
@@ -92,6 +99,16 @@ disappears, small enough that a decade of ticks never has to fit in memory at on
 NS_PER_DAY: Final = 86_400_000_000_000
 _EPOCH_DAY: Final = date(1970, 1, 1).toordinal()
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+class NotYetServedError(PreconditionError):
+    """A loader's source has served nothing yet of a window that a loader may write.
+
+    Raised before a point is yielded, where every point the source served falls on a day it
+    has not finished serving. The data commands that walk a series in chunks record no empty
+    answer for it, because the source gave none; a load refuses with it, and its remedy names
+    the day to wait for.
+    """
 
 
 @dataclass(frozen=True)
