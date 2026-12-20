@@ -327,6 +327,7 @@ __all__ = [
     "show",
     "subject_run",
     "unpriced",
+    "unprovable",
 ]
 
 CERT_STAGE: Final = "cert"
@@ -1904,6 +1905,19 @@ def _ran(
 # --- what the pinned data supports --------------------------------------------
 
 
+def unprovable(name: str, manifest: Manifest) -> str | None:
+    """Why nothing read off the dataset `name` can support a point-in-time claim, or `None`."""
+    if manifest.publication == "unknown":
+        return f"{name}: nobody declared when its points became public"
+    if manifest.adjusted:
+        return (
+            f"{name}: its prices are vendor-adjusted as of "
+            f"{manifest.as_of or 'the day they were requested'}, so the same request "
+            "returns different numbers after the next corporate action"
+        )
+    return None
+
+
 def _inadmissible(ws: Workspace, snapshot: Snapshot) -> list[str]:
     """Why this snapshot cannot support a point-in-time claim, or nothing when it can."""
     held = manifests(ws)
@@ -1912,14 +1926,8 @@ def _inadmissible(ws: Workspace, snapshot: Snapshot) -> list[str]:
         manifest = held.get(name)
         if manifest is None:
             reasons.append(f"{name}: this workspace no longer describes it")
-        elif manifest.publication == "unknown":
-            reasons.append(f"{name}: nobody declared when its points became public")
-        elif manifest.adjusted:
-            reasons.append(
-                f"{name}: its prices are vendor-adjusted as of "
-                f"{manifest.as_of or 'the day they were requested'}, so the same request "
-                "returns different numbers after the next corporate action"
-            )
+        elif (why := unprovable(name, manifest)) is not None:
+            reasons.append(why)
     if not reasons and not snapshot.reproducible:
         reasons.append(f"{snapshot.snapshot_id[:12]}: the snapshot records itself irreproducible")
     return reasons
@@ -2481,7 +2489,8 @@ def _judge_holdout(
     readings: Sequence[GateResult],
     stated: Power | None,
 ) -> _Judged:
-    """A forecast's certification window read, answered and judged: the one place it is read.
+    """A forecast's certification window read, answered and judged: the one place it is read
+    before the bytes pass, after which `kanso forecast next` reads it too.
 
     The panel runs from the research window's first warmup session to the certification window's
     last and is answered in one stream, whose first answers must be the card's. The gates of the

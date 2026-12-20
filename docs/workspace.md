@@ -150,7 +150,7 @@ that is wrong.
 | declare a `forecast` whose `panel.grid` is no whole number of the hypothesis's `resolution` | 3 · as above; remedy: a grid that is a whole multiple of the resolution, or a resolution that divides the grid |
 | name a market type (`bar`, `quote`, `trade`, `book`) or a type the workspace does not register in `forecast.panel.signals`, or leave `bar` or a signal's type out of `data_requirements` | 3 · as above, naming the type: a signal is a custom series an extension registers, and `data_requirements` names `bar` and every signal's type |
 | forecast an instrument whose market kanso holds no session hours for | 3 · as above; the remedy names, by asset class and venue, each market whose calendar holds hours: `EQUITY on any venue` in this version |
-| declare a forecast's research or certification window, or its warmup sessions before the research window, past the span the calendar holds closures and early closes for (2003-09-10 to 2027-09-06 for US equities) | 3 · as above, naming the span: declare windows inside it, or start the research window later; the forward window is never read and may run past it |
+| declare a forecast's research or certification window, or its warmup sessions before the research window, past the span the calendar holds closures and early closes for (2003-09-10 to 2027-09-06 for US equities) | 3 · as above, naming the span: declare windows inside it, or start the research window later; no research or certification run reads the forward window, and it may run past it |
 | declare a `panel.grid` that does not divide every session from the first warmup session to the certification window's end, or a `decision.before_close` as long as the shortest | 3 · as above, naming the first such session and its length; the remedy names, from the calendar, the longest grid that divides every session the span holds and the shortest session's length, with every length it holds — `30m`, and a lead under `210m`, for US equities' 390 and 210 minutes |
 | declare a forecast's `horizon` shorter than the most calendar days from a session to the session its deepest horizon later, in either window | 3 · as above, naming the two sessions; remedy: the days to write, `horizon: 11d` for five sessions across a Christmas |
 | register a forecast of a target a registered hypothesis already forecasts — the same digest: instrument, quantity, parameters, functional and horizons, and the decision lead where the target reads it — with neither deriving from the other | 3 · at `hyp validate`, `hyp add` and `classify`, naming the registered id; remedy: add it to `derived_from`, so one question is one search, priced once |
@@ -346,6 +346,13 @@ ledger; the strategy-version index; and the queue. It also keeps what an earlier
 wrote and nothing in this one reads: the approvals it recorded, the sessions its node ran, and
 every read of a hypothesis's forward window its stage or replay recorded. No migration drops
 them, so a workspace that recorded them keeps every row.
+
+A forecast given by `kanso forecast next` is an event of kind `forecast_issued`, written before
+the forecast is printed: the bytes, the file they were carded under and the snapshot their seed
+is struck from, the origin and its decision instant, each horizon's session, value and the
+naive's, the label and why, the certificate, the sealed window, the sessions missing or cut short,
+the age of every input, the panel's sha and the runtime. Nothing updates or deletes one, `kanso
+state prune` included, and `kanso forecast issued` is what reads them. It needs no migration.
 
 It is kanso's alone. There is no supported way to edit it and no need to: everything kanso reads in
 it is reachable through a command, and every command that writes it does so through one code path. A

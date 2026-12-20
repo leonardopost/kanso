@@ -759,9 +759,9 @@ def check_forecast(ws: Workspace, hyp: Hypothesis, instruments: Mapping[str, Any
       anything else;
     * the target instrument's market has a calendar holding session hours and its early
       closes, as exact facts, over the warmup sessions before the research window through
-      the certification window's last day — the forward window is open, and a forecast never
-      reads it — and the panel's grid divides every session in that span, a full day's and
-      every early close's, with the decision lead shorter than the shortest;
+      the certification window's last day — the forward window is open, and no research or
+      certification reads it — and the panel's grid divides every session in that span, a full
+      day's and every early close's, with the decision lead shorter than the shortest;
     * `horizon` is at least the largest span, in calendar days, from a session to the session
       the deepest horizon later, within either window, so the embargo it sets covers every
       outcome a research origin reads;

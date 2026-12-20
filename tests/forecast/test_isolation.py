@@ -3,20 +3,23 @@ module of the package.
 
 Two routes reach data past the research window. `kanso.forecast.runner.stream` answers whatever
 span its panel holds, so only the runner's own `card`, which refuses any panel past the research
-window, and certification may name it. `kanso.forecast.panel.build` reads whatever window it is
-handed, so outside certification every call names its window as `kanso.forecast.runner.research`
-of a hypothesis, the research window and nothing else, and no module holds the builder in any
-other way — under another name, as a value, or through `getattr` — from which a call could be
-made that the scan does not read.
+window, certification and the live forecast may name it. `kanso.forecast.panel.build` reads
+whatever window it is handed, so outside those two every call names its window as
+`kanso.forecast.runner.research` of a hypothesis, the research window and nothing else, and no
+module holds the builder in any other way — under another name, as a value, or through `getattr` —
+from which a call could be made that the scan does not read. The live forecast builds past the
+research window too, every time from `kanso.forecast.seal.sealed`, and nothing but its command
+line names it or what it records.
 
 The scan resolves every name a module binds by import — `import a.b`, `import a.b as c`, `from a
 import b`, `from .b import c`, and a star import of the runner, which binds `stream` — and reads
 every name, attribute chain and `getattr` with a literal name off what the module bound. So no
-module may hold the runner, the panel module or a package above them as a value it could read a
-name off out of the scan's sight — bound to another name, handed to a call such as `vars`, read
-by `getattr` with a name that is no literal, or read through a dunder attribute such as
-`__dict__` — nor spell either module's dotted name in a string, as `importlib.import_module` or
-`sys.modules` would take it. Its reading of each spelling is a test below.
+module may hold the runner, the panel module, the live forecast, its seal or a package above them
+as a value it could read a name off out of the scan's sight — bound to another name, handed to a
+call such as `vars`, read by `getattr` with a name that is no literal, or read through a dunder
+attribute such as `__dict__` — nor spell any of those modules' dotted names in a string, as
+`importlib.import_module` or `sys.modules` would take it. Its reading of each spelling is a test
+below.
 
 The scan reads source, and so not what a program builds while it runs: a dotted name assembled
 from parts, or a module reached through an object that is not one of these. Nor does it read
@@ -38,10 +41,16 @@ PACKAGE = Path(kanso.__file__).parent
 STREAM = "kanso.forecast.runner.stream"
 BUILD = "kanso.forecast.panel.build"
 RESEARCH = "kanso.forecast.runner.research"
-STREAMERS = frozenset({"forecast/runner.py", "certify/run.py"})
-"""The modules that may name the stream: the runner's card, and certification."""
+SEALED = "kanso.forecast.seal.sealed"
 CERTIFIER = "certify/run.py"
-"""The one module that may build a panel over a window other than the research window."""
+"""The module that may build a panel over any window."""
+LIVE = "forecast/live.py"
+"""The live forecast: past the research window, from the sealed catalog alone."""
+STREAMERS = frozenset({"forecast/runner.py", CERTIFIER, LIVE})
+"""The modules that may name the stream: the runner's card, certification and the live
+forecast."""
+READERS = {"kanso.forecast.live": "cli/forecast.py", "kanso.forecast.seal": LIVE}
+"""The one module that may name each."""
 
 
 def modules() -> Iterator[tuple[str, str, ast.Module]]:
@@ -120,10 +129,10 @@ def reads(tree: ast.Module, package: str) -> Iterator[tuple[str, ast.AST]]:
                 yield found, node
 
 
-MODULES = frozenset({"kanso", "kanso.forecast", "kanso.forecast.runner", "kanso.forecast.panel"})
-"""The modules a name of the stream or the builder is read off, and the packages above them."""
-NAMED = ("kanso.forecast.runner", "kanso.forecast.panel")
+NAMED = ("kanso.forecast.runner", "kanso.forecast.panel", *READERS)
 """The modules no string may name."""
+MODULES = frozenset({"kanso", "kanso.forecast", *NAMED})
+"""The modules a guarded name is read off, and the packages above them."""
 HARMLESS = frozenset({"__doc__", "__file__", "__name__", "__package__", "__path__", "__version__"})
 """The dunder attributes of a module that are strings or paths, and read no name off it."""
 
@@ -174,18 +183,25 @@ def streams(tree: ast.Module, package: str) -> list[int]:
     return [getattr(node, "lineno", 0) for found, node in reads(tree, package) if found == STREAM]
 
 
-def unconfined_builds(tree: ast.Module, package: str) -> list[int]:
-    """The lines on which the module reaches the panel builder other than by calling it with
-    its window as the runner's research window of a hypothesis."""
+def unconfined_builds(
+    tree: ast.Module,
+    package: str,
+    place: int = 2,
+    keyword: str = "window",
+    source: str = RESEARCH,
+) -> list[int]:
+    """The lines on which the module reaches the panel builder other than by calling it with its
+    argument `keyword`, at `place`, a call of `source` made there: by default, with its window
+    the runner's research window of a hypothesis."""
     bound = bindings(tree, package)
     confined: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and named(node.func, bound) == BUILD:
-            window = node.args[2] if len(node.args) > 2 else None
-            window = next((k.value for k in node.keywords if k.arg == "window"), window)
+            handed = node.args[place] if len(node.args) > place else None
+            handed = next((k.value for k in node.keywords if k.arg == keyword), handed)
             if (
-                isinstance(window, ast.Call)
-                and named(window.func, bound) == RESEARCH
+                isinstance(handed, ast.Call)
+                and named(handed.func, bound) == source
                 and not any(isinstance(arg, ast.Starred) for arg in node.args)
             ):
                 confined.add(id(node.func))
@@ -196,7 +212,7 @@ def unconfined_builds(tree: ast.Module, package: str) -> list[int]:
     ]
 
 
-def test_only_the_runner_and_certification_name_the_stream() -> None:
+def test_only_the_runner_certification_and_the_live_forecast_name_the_stream() -> None:
     scanned = list(modules())
 
     found = {
@@ -217,14 +233,66 @@ def test_no_module_holds_the_runner_or_the_panel_module_where_the_scan_cannot_re
     assert found == {}
 
 
-def test_only_certification_builds_a_panel_over_any_window_but_the_research_window() -> None:
+def test_only_certification_and_the_live_forecast_build_past_the_research_window() -> None:
     found = {
         inside: lines
         for inside, package, tree in modules()
-        if inside != CERTIFIER and (lines := unconfined_builds(tree, package))
+        if inside not in {CERTIFIER, LIVE} and (lines := unconfined_builds(tree, package))
     }
 
     assert found == {}
+
+
+def test_the_live_forecast_builds_every_panel_from_the_sealed_catalog() -> None:
+    """Every build in it is handed a call of `sealed`, and it names neither the catalog module nor
+    the engine's, off which it could open one that answers for the window."""
+    [(package, tree)] = [(package, tree) for inside, package, tree in modules() if inside == LIVE]
+
+    read = {name for name, _ in reads(tree, package)}
+
+    assert BUILD in read
+    assert unconfined_builds(tree, package, 0, "catalog", SEALED) == []
+    assert not [name for name in read if name.startswith(("kanso.data.catalog", "kanso.nautilus"))]
+
+
+@pytest.mark.parametrize("held", READERS)
+def test_one_module_alone_names_it(held: str) -> None:
+    """Nothing of the research loop, the planner, a prompt or certification can start a live
+    forecast, open a sealed catalog or read what was recorded."""
+    found = {
+        inside
+        for inside, package, tree in modules()
+        if any(name == held or name.startswith(f"{held}.") for name, _ in reads(tree, package))
+    }
+
+    assert found == {READERS[held]}
+
+
+def test_the_live_forecast_alone_spells_its_event() -> None:
+    found = {
+        inside
+        for inside, _, tree in modules()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and node.value == "forecast_issued"
+    }
+
+    assert found == {LIVE}
+
+
+def test_every_read_of_the_events_names_its_kind_but_alignment_s() -> None:
+    """A read that names no kind is handed every event, recorded forecasts among them. Alignment
+    makes the one there is, and keeps two kinds of its own (`tests/forecast/test_live.py`)."""
+    found = {
+        inside
+        for inside, _, tree in modules()
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "events"
+        and not any(keyword.arg == "kind" for keyword in node.keywords)
+    }
+
+    assert found == {"research/align.py"}
 
 
 PACKAGE_OF = "kanso.research"
@@ -294,6 +362,41 @@ def test_the_scan_refuses_a_panel_built_over_any_other_window(source: str) -> No
     assert unconfined_builds(ast.parse(source), PACKAGE_OF)
 
 
+FROM_THE_SEAL = (
+    "from kanso.forecast import panel as panels\nfrom kanso.forecast.seal import sealed\n"
+)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "panels.build(sealed(ws, spec, w, d, zone=z), spec, x)\n",
+        "panels.build(catalog=sealed(ws, spec, w, d, zone=z), spec=spec, window=x)\n",
+    ],
+)
+def test_the_scan_passes_a_panel_built_from_the_sealed_catalog(call: str) -> None:
+    tree = ast.parse(FROM_THE_SEAL + call)
+
+    assert unconfined_builds(tree, "kanso.forecast", 0, "catalog", SEALED) == []
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "panels.build(open_catalog(ws), spec, x)\n",
+        "c = sealed(ws, spec, w, d, zone=z)\npanels.build(c, spec, x)\n",
+        "panels.build(*a)\n",
+        "f = panels.build\n",
+        "panels.build(sealed, spec, x)\n",
+        "panels.build(open_catalog(ws), sealed(ws, spec, w, d, zone=z), x)\n",
+    ],
+)
+def test_the_scan_refuses_a_panel_built_from_any_other_catalog(call: str) -> None:
+    tree = ast.parse(FROM_THE_SEAL + call)
+
+    assert unconfined_builds(tree, "kanso.forecast", 0, "catalog", SEALED)
+
+
 @pytest.mark.parametrize(
     "source",
     [
@@ -302,6 +405,10 @@ def test_the_scan_refuses_a_panel_built_over_any_other_window(source: str) -> No
         "import importlib\nimportlib.import_module('kanso.forecast.runner').stream(1)\n",
         "import sys\nsys.modules['kanso.forecast.panel'].build(c, s, w)\n",
         "PATH = 'kanso.forecast.runner:stream'\n",
+        "from kanso.forecast import seal\nf(seal)\n",
+        "from kanso.forecast import live\nf(live)\n",
+        "import importlib\nimportlib.import_module('kanso.forecast.live').issued(ws, store, i)\n",
+        "import importlib\nimportlib.import_module('kanso.forecast.seal').sealed(ws)\n",
         "from kanso.forecast import runner\nvars(runner)['stream'](1)\n",
         "from kanso.forecast import runner\nrunner.__dict__['stream'](1)\n",
         "from kanso.forecast import panel\nname = 'build'\ngetattr(panel, name)(c, s, w)\n",

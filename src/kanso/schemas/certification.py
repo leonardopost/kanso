@@ -92,9 +92,10 @@ class PlanInputs(KansoModel):
     forward_looks: int = Field(default=0, ge=0)
     """How many looks an earlier kanso counted the hypothesis's lineage as having taken at its
     forward window — its stages' and its replays' — when the plan was made. 0 on every plan
-    made since plans held cert gates alone, and this kanso counts none: no command reads the
-    forward window. Kept so a plan pinned before reads as it was; it judges nothing, and no
-    check of a pinned plan reads it."""
+    made since plans held cert gates alone, and this kanso counts none: no research or
+    certification run reads the forward window, `kanso forecast next` hands the sessions held
+    there to a forecaster as history, and no look is counted. Kept so a plan pinned before reads
+    as it was; it judges nothing, and no check of a pinned plan reads it."""
     readings: int = Field(default=0, ge=0)
     """How many readings the search correction had already made of the hypothesis's search
     when the plan was made — one per count of draws it judged at a stall's precheck or on a
