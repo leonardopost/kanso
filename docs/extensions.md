@@ -353,6 +353,14 @@ loader's `load` must yield in `ts_init` order, since nothing is held back to sor
 that goes back is refused (exit 3). A loader that declares nothing is written as before,
 one dataset for what a spec names, gathered whole.
 
+A source can answer a window with rows that fall only on a day it has not finished serving,
+so writing them would record that day served. A loader that can tell raises
+`kanso.data.loader.NotYetServedError` (exit 2), with the day to wait for as its remedy, before
+it yields a point. `kanso data load` refuses with it. `data sync` and `data backfill` write
+nothing for that chunk and record nothing, so the next run asks for it again, which an empty
+answer recorded against the series would stop. `massive_bars` raises it for a stock's minute
+and hour bars on a delayed plan's newest day (`docs/adapters.md`, The Massive adapter).
+
 ### A custom data type
 
 Three market-data types are built in — `bar`, `quote` and `trade` — and everything else is

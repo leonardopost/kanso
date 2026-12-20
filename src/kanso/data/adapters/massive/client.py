@@ -88,6 +88,7 @@ from kanso.schemas.base import KansoModel, NonEmpty
 __all__ = [
     "API_HOST",
     "ANSWERED",
+    "DELAYED",
     "Call",
     "MassiveClient",
     "MassiveConfig",
@@ -139,11 +140,25 @@ million rows of a listing or fifty million ticks: far past any legitimate answer
 of a liquid name's quotes, asked as a chunk asks it, was 43 pages — and a cheap guard
 against a cursor loop."""
 
-OK_STATUS: Final = frozenset({"OK", "DELAYED", "SUCCESS"})
+DELAYED: Final = "DELAYED"
+"""The `status` a plan whose data is delayed answers with where its answer reaches the newest
+day the plan serves: served data, and possibly less of it than was asked for.
+
+Measured on 2026-12-20 with the operator's key, whose plan serves a session's stock minute
+bars only once it has ended: SOXL asked from 2026-12-14 to 2026-12-21 was answered HTTP 200,
+`DELAYED`, with rows ending at the bar opened 2026-12-19 00:59Z — the last of the session of
+2026-12-18 — and no word of the days it left out, while 2026-12-20 asked alone was refused,
+HTTP 403. 2026-12-17 asked alone was answered `OK`, and on 2026-12-19 at 00:20Z the same day
+had been answered `DELAYED` and 2026-12-18 refused: the status marks an answer that reaches
+the plan's newest day, not a plan. A walk of that range asked 2,000 to a page carried it on
+all three pages."""
+
+OK_STATUS: Final = frozenset({"OK", DELAYED, "SUCCESS"})
 """The values of the response's machine-readable `status` field that are not a refusal.
 
 `DELAYED` is one of them: a delayed answer is served data, and how late a point became
-public is a publication question the loader settles, not an entitlement question."""
+public is a publication question the loader settles, not an entitlement question. Where it
+stops is a coverage question, which the loader settles too (`RequestLoader._points`)."""
 
 
 class Signal(StrEnum):
@@ -321,6 +336,12 @@ class Call:
     def answered(self) -> bool:
         """True when the source answered, whatever the answer was."""
         return self.signal in ANSWERED
+
+    @property
+    def delayed(self) -> bool:
+        """True when the source marked this answer `DELAYED`: served, and possibly cut short at
+        the newest day its plan serves, with nothing in the answer saying where."""
+        return (self.vendor_status or "").upper() == DELAYED
 
     def evidence(self) -> dict[str, object]:
         """What this call proves, for a probe to record and an operator to read.

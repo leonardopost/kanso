@@ -64,7 +64,7 @@ from kanso.data import catalog, closures, registry
 from kanso.data import instruments as reference
 from kanso.data import snapshot as snapshots
 from kanso.data.closures import Closed
-from kanso.data.loader import DatasetRef, Loader, loaders
+from kanso.data.loader import DatasetRef, Loader, NotYetServedError, loaders
 from kanso.data.manifest import (
     EMPTY_CHUNK,
     Manifest,
@@ -731,15 +731,21 @@ def _fetch(
     checkpoint that keeps the chunk from being asked twice, and between two served spans it
     is what coverage counts. A chunk after `served_to`, the last day the series serves, is
     the exception both ways: its empty answer is neither read nor recorded, because there
-    it means the source has not published the days yet, and the next run asks again.
+    it means the source has not published the days yet, and the next run asks again. A
+    loader that says so itself, with `NotYetServedError`, is read the same way wherever the
+    chunk lies: the source gave rows rather than an empty answer, so there is nothing to
+    record, and the chunk is asked again.
     """
     chunk = Chunk(*ref.span)
     subject = series_subject((ref.instrument, ref.type, ref.resolution))
     ahead = served_to is not None and chunk.start > served_to
     if not ahead and _already_empty(store, subject, chunk):
         return Fetch(ref.instrument, ref.type, ref.resolution, chunk, outcome="empty")
-    points = iter(loader.load(ref, ref.span))
-    first = next(points, None)
+    try:
+        points = iter(loader.load(ref, ref.span))
+        first = next(points, None)
+    except NotYetServedError:
+        return Fetch(ref.instrument, ref.type, ref.resolution, chunk, outcome="empty")
     if first is None:
         if not ahead:
             store.event(EMPTY_CHUNK, subject, {"start": str(chunk.start), "end": str(chunk.end)})
