@@ -71,6 +71,8 @@ when this table and the commands disagree, or when a command is missing from eit
 | `env detect` | 0 1 2 3 | no | yes | no |
 | `ext show` | 0 1 2 3 | no | no | no |
 | `forecast baseline` | 0 1 2 3 | no | no | yes |
+| `forecast issued` | 0 1 2 3 | no | no | yes |
+| `forecast next` | 0 1 2 3 | no | yes | yes |
 | `forecast show` | 0 1 2 3 | no | no | yes |
 | `hyp add` | 0 1 2 3 | no | yes | yes |
 | `hyp explore` | 0 1 2 3 | yes | yes | yes |
@@ -227,12 +229,16 @@ command reads, builds the research window's panel and strikes the reference once
 storing it and recording its sha on `run_begun` as `reference` — and every card is the forecast
 runner's answers over that panel (`kanso research card`). `kanso cert plan` pins its plan, of the
 cert gates that claim forecasts; a stall judges its research gates on research data and certifies
-nothing, and `kanso cert run` certifies a card by hand (*Certification*, below).
+nothing, and `kanso cert run` certifies a card by hand (*Certification*, below). `kanso forecast
+next` gives a carded forecaster's number for the sessions ahead, labelled certified or unproven,
+and `kanso forecast issued` what each number met.
 
 | command | what it does |
 |---|---|
 | `kanso forecast show ID [--sha S] [--series]` | what a forecast card answered: the newest card of the best's bytes, or of the bytes `--sha` names as any unique prefix, that kept a forecast digest — its `card` (sha7, status, description), its `metric` ± its error and the scored origins it answered, and its digest a horizon a line (`h 1`: skill ± error, the strongest naive and its loss, the calibration p and gap), then `folds` and `years`; `--series` adds every scored origin's date, answers, outcomes and the strongest naive's answers per horizon, read from the card's measurement and its run's reference. `--json` carries `id`, `sha`, `card`, `digest` and, under `--series`, `series`, each `{day, f, y, bar}`. Refuses (exit 2) a hypothesis with no card kept and no `--sha`, bytes no card answered to a digest — a crash, a card refused before it ran, a trading card — and a series no measurement holds; (exit 3) a `--sha` that is not a hex prefix, or names no card of the hypothesis or more than one, as `research show` and `cert run` resolve one, each remedy listing its cards' short shas from `hypotheses/ID/results.tsv` |
 | `kanso forecast baseline ID` | strike the bar a forecaster must beat on the research window and print it: the decision panel and the reference of the hypothesis as it is pinned, built as a run builds them — the panel from the catalog over the research window and the warmup sessions before it, never the certification window, and the reference in the loss of the hypothesis's objective on `[research] folds` spans. Per horizon it prints the strongest naive and its loss, how many origins the window scores and the first and last of them, and every naive eligible there with its loss, lowest first; beside them the sessions the catalog leaves missing, the window's early closes, the snapshot, the target's digest, the `panel_sha` and the reference's sha. Stores nothing. `--json` carries `id`, `objective`, `loss`, `window`, `folds`, `warmup`, `snapshot`, `sessions`, `missing`, `early_closes`, `target`, `panel_sha`, `reference` and `horizons`, each `{h, strongest, loss, n, first, last, members}`. Refuses (exit 2) an id not registered, a hypothesis that states no forecast, one that names no objective, with `kanso classify ID` as the remedy, and one no snapshot covers — on each day its market opened from the first warmup session to the window's last, every `panel.instruments` member's bars at the `resolution`; every `panel.daily` member's 1-DAY bars, each counted on the session it closes and not on the date after it, which it is stamped on, so a New Year between two datasets is no hole; and every signal's series, its type filed under each of the panel's instruments that holds it, or under the target where none does — with `kanso data snapshot` as the remedy, a dataset of unknown publication covering nothing, as it refuses one whose definitions moved since; a panel or reference refusal keeps its own code and remedy. Refuses (exit 3) a pinned block the workspace no longer admits, as `kanso hyp validate` would |
+| `kanso forecast next ID [--sha S]` | run one forecaster on what is held up to the last session to have closed, and give its forecast for each declared horizon: the newest certified bytes, else the best, or the card `--sha` names (`chosen`: `certified_bytes`, `best` or `sha`, never the label of the forecast; `best` names the best card where that is another one). The numbers are under `certified` or under `unproven`, the other `null`, and `why` says what keeps them unproven: no certificate of these bytes, or the newest of them a fail; a pass under another objective, another forecast block or other windows than the file registered now states; bytes carded again since with other answers; a dataset of unknown publication or vendor-adjusted among those it reads; or an input older than at any scored research origin, or one that has published nothing by the origin though research read it. Until its bytes are certified the certification window stands as sessions without data (`sealed`: the window, the sessions withheld, and the sessions since it; `docs/concepts.md`, *The sessions ahead*). Beside them it prints the origin and its decision instant, each horizon's session — the one its outcome is scored on, by the calendar as it stands — and the forecast of the card's strongest naive there, the sessions `missing` and `cut_short` since research, every input's age in sessions with the oldest it was at a scored research origin, and the runtime. No skill is printed beside an answer. For a reader, `UNPROVEN` or `CERTIFIED` heads the output and every line that holds a number begins with the status; a session that had opened when the forecast was first given is marked `(already open)`, one that has opened since `(open now)`, and an early close `(closes HH:MMZ)`; and the `sealed` line says that a forecaster needing a longer run of sessions than have passed since answers by its own fallback. It answers the research window again first and gives nothing unless those are the card's answers bit for bit. It records the forecast before it prints it, and changes no record: the same forecast asked again is the first one, `repeated`, with its first `issued_at`. Loads no data, and counts no look. `--json` carries `id`, `chosen`, `best`, `repeated` and `target` beside the record as it was kept: `strategy_sha`, `hypothesis_sha`, `snapshot_id`, `issued_at`, `origin`, `decided_at`, `certified` and `unproven` (each horizon's `h`, `session`, `opens_at`, `closes_at`, `value`, `naive` and `naive_value`), `why`, `certificate` (`verdict`, `created_at`, `plan_version` and `nautilus_version`, and no number it measured), `sealed` (`start`, `end`, `sessions`, `since`), `missing`, `cut_short`, `inputs` (each `name`, `published_at`, `sessions` and `scored_on`), `panel_sha`, `nautilus_version`, `numpy`, `python` and `platform`. Refuses (exit 2), recording nothing, an id not registered, a hypothesis that states no forecast, is a draft or has ended, or has kept no card; a card run under another objective, another forecast block or other windows than the registered file's; an origin, or the session before it, inside the sealed window, naming those that are and the session to ask again after, or certifying first, which counts a look; an origin, or the session before it, not held whole — no bar of it, naming the newest session it reads a bar of, no bar by its decision, none after it, or stopping further from the close than any scored research session — with `kanso data sync` and, for a day loaded before its source published it whole, `kanso data load --supersedes` among the remedies; a split on file since that window opened that the definition does not schedule; answers that do not reproduce; and an answer that is not finite or is outside the loss's domain, at any horizon. Refuses (exit 3) a `--sha` as `forecast show` does |
+| `kanso forecast issued ID` | every forecast `next` recorded, oldest first, under the label it was given with, and for each horizon its `state`: `open` while the session has not closed; `sealed` while it lies in, or is reached through, a certification window the bytes may not read; `missing` where a session from the origin to it is not held whole or its outcome is not defined; else `known`, with the `outcome`, the forecast's `loss` and the naive's (`naive_loss`), by the arithmetic a card is scored with and `null` where the loss cannot score one. `--json` carries `id` and `issued`, each the record with its `target` and its `outcomes`; `issued` is empty with none. For a reader each record's first line is its `origin`, its label, its bytes, when it was given and why it is unproven, and each horizon's line names the naive and, once known, ends with the outcome, the forecast's loss and the naive's, the lower the better. No mean, skill or count: a handful of sessions certifies nothing. It answers for a hypothesis that has ended and for a card that no longer reproduces, and changes nothing. Refuses (exit 2) an id not registered, and a panel it cannot build, as `next` does |
 
 On the synthetic loader's US equity sessions — 30-minute bars of one instrument from
 2020-12-29, a forecast of tomorrow's realised variance under `skill_qlike`, its research window
@@ -255,6 +261,55 @@ h 1        trailing_mean_250 qlike 0.0834483 · 143 origins 2023-01-03..2023-07-
 `panel` counts the warmup inside the sessions. `h 1` is the bar: `trailing_mean_250` at a
 QLIKE of 0.0834 over 143 origins, the last on 2023-07-28, since the window's last session has
 no next session inside the window to be scored against.
+
+`kanso research begin fc_rv` cards the forecaster `kanso hyp new fc_rv --forecast` wrote, and
+nothing certifies it. With the bars of 2023-08-01 to 2023-11-14 loaded, at 22:00 UTC on
+2023-11-14:
+
+```
+$ kanso forecast next fc_rv
+UNPROVEN   fc_rv@32f7252 (best) · not certified: do not present these numbers as tested
+because    no certificate of these bytes
+origin     2023-11-14, decided 2023-11-14 20:30Z · issued 2023-11-14 22:00Z
+target     DEMO.SIM realised_variance (gap=True, grid=30m, span=day) · mean, scored by qlike
+unproven h 1 2023-11-15 · 0.000256603 · naive trailing_mean_250 0.000271986
+sealed     2023-09-01..2023-10-31 stands as 42 sessions without data · 10 sessions since: a forecaster that needs a longer run of sessions answers by its own fallback until it has them
+```
+
+The certification window held no bars for it: 42 sessions without data, then 10 sessions to the
+origin. Beside the forecast is the research window's bar, `trailing_mean_250`, and its forecast
+at the same origin. Asked again with nothing changed, it gives the first record back and its
+`origin` line ends `· as first given`; asked so at 15:00 UTC on 2023-11-15, its `h 1` line reads
+`unproven h 1 2023-11-15 (open now) · 0.000256603 · …`. Asked at 22:00 UTC on 2023-11-20 with
+that session not loaded, it refuses (exit 2): `DEMO.SIM is not held whole on 2023-11-20: no bar
+of its session (the newest session it reads a bar of is 2023-11-17), and a forecast from an older
+session would pass for today's`, with `kanso data sync` as the remedy. Asked at 22:00 UTC on
+2023-10-31 it refuses (exit 2) before it reads a point: `the last session to close, 2023-10-31,
+and the one before it, 2023-10-30, lie in the certification window 2023-09-01..2023-10-31, which
+fc_rv@32f7252 may not read before it is certified on it`; its remedy is to ask again once
+2023-11-02 has closed, or to certify the bytes with `kanso cert run fc_rv`, which reads the
+certification window and counts a look at it.
+
+Three sessions later, those sessions loaded, it gave another forecast at 22:00 UTC on
+2023-11-17, and `issued` sets the first beside what it met:
+
+```
+$ kanso forecast issued fc_rv
+origin     2023-11-14 · UNPROVEN 32f7252 · issued 2023-11-14 22:00Z · because no certificate of these bytes
+unproven h 1 2023-11-15 · 0.000256603 · naive trailing_mean_250 0.000271986 · outcome 0.000196446 · qlike 0.0327068, the naive's 0.0476281
+origin     2023-11-17 · UNPROVEN 32f7252 · issued 2023-11-17 22:00Z · because no certificate of these bytes
+unproven h 1 2023-11-20 · 0.000245444 · naive trailing_mean_250 0.000271418 · open
+```
+
+A record's first line says why it is unproven, and a known horizon's line ends with the outcome,
+the forecast's loss and the naive's loss: the lower the better. Under a passing certificate the
+first line of `next` reads `CERTIFIED`, names the bytes `(certified bytes)` where it chose them for
+being certified, and says when they passed and under which plan; each line that holds a number
+begins `certified`.
+
+Neither command is for an agent that may run research: a certified forecaster has read its
+certification window, and what `issued` prints is no longer unseen. One call runs one
+hypothesis's forecaster, so five forecast hypotheses are five calls.
 
 ## The daemon and the queue
 

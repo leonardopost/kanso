@@ -51,6 +51,11 @@ from kanso.schemas import (
     Hypothesis,
     InstrumentEntry,
     InstrumentsFile,
+    IssuedCertificate,
+    IssuedForecast,
+    IssuedHorizon,
+    IssuedInput,
+    IssuedSeal,
     ModelsFile,
     ModelSpec,
     NetPerTrade,
@@ -981,6 +986,76 @@ def forecast_reports(
         panel_sha=draw(SHAS),
         reference_sha=draw(SHAS),
         builder=draw(st.integers(1, 9)),
+        numpy=draw(VERSION_STRINGS),
+        python=draw(VERSION_STRINGS),
+        platform=draw(SAFE_TEXT),
+    )
+
+
+@st.composite
+def issued_horizons(draw: st.DrawFn, h: int) -> IssuedHorizon:
+    """One horizon of a forecast given."""
+    return IssuedHorizon(
+        h=h,
+        session=draw(st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1))),
+        opens_at=draw(TIMESTAMPS),
+        closes_at=draw(TIMESTAMPS),
+        value=draw(FINITE),
+        naive=draw(CATALOGUE_IDS),
+        naive_value=draw(st.none() | FINITE),
+    )
+
+
+@st.composite
+def issued_forecasts(draw: st.DrawFn) -> IssuedForecast:
+    """One forecast given: certified on a pass with nothing withheld and no reason not to be, or
+    unproven with its reasons, whatever certificate there is and whatever was withheld."""
+    dates = st.dates(min_value=date(2000, 1, 1), max_value=date(2030, 1, 1))
+    ages = st.none() | st.integers(0, 500)
+    steps = sorted(draw(st.sets(st.integers(1, MAX_HORIZON), min_size=1, max_size=4)))
+    given = [draw(issued_horizons(h)) for h in steps]
+    certified = draw(st.booleans())
+    certificate = IssuedCertificate(
+        verdict="pass" if certified else draw(st.sampled_from(("pass", "fail"))),
+        created_at=draw(TIMESTAMPS),
+        plan_version=draw(st.integers(1, 20)),
+        nautilus_version=draw(VERSION_STRINGS),
+    )
+    return IssuedForecast(
+        strategy_sha=draw(SHAS),
+        hypothesis_sha=draw(SHAS),
+        snapshot_id=draw(SAFE_TEXT),
+        issued_at=draw(TIMESTAMPS),
+        origin=draw(dates),
+        decided_at=draw(TIMESTAMPS),
+        certified=given if certified else None,
+        unproven=None if certified else given,
+        why=[] if certified else draw(st.lists(SAFE_TEXT, min_size=1, max_size=3)),
+        certificate=certificate if certified or draw(st.booleans()) else None,
+        sealed=None
+        if certified or draw(st.booleans())
+        else IssuedSeal(
+            start=draw(dates),
+            end=draw(dates),
+            sessions=draw(st.integers(1, 500)),
+            since=draw(st.integers(1, 500)),
+        ),
+        missing=draw(st.lists(dates, max_size=3)),
+        cut_short=draw(st.lists(dates, max_size=3)),
+        inputs=draw(
+            st.lists(
+                st.builds(
+                    IssuedInput,
+                    name=SAFE_TEXT,
+                    published_at=st.none() | TIMESTAMPS,
+                    sessions=ages,
+                    scored_on=ages,
+                ),
+                max_size=3,
+            )
+        ),
+        panel_sha=draw(SHAS),
+        nautilus_version=draw(VERSION_STRINGS),
         numpy=draw(VERSION_STRINGS),
         python=draw(VERSION_STRINGS),
         platform=draw(SAFE_TEXT),
