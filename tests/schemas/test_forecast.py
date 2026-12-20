@@ -3,6 +3,7 @@ rules and round trips."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
@@ -16,6 +17,8 @@ from kanso.schemas.forecast import (
     Decision,
     Family,
     ForecastSpec,
+    IssuedForecast,
+    IssuedHorizon,
     NaiveItem,
     PanelSpec,
     Quantile,
@@ -325,3 +328,76 @@ def test_a_naive_entry_that_breaks_a_rule_is_refused_by_name(
 ) -> None:
     with pytest.raises(ValidationError, match=message):
         naive(**changes)
+
+
+# --- a forecast given --------------------------------------------------------------------
+
+
+def _relabelled(stored: dict[str, Any]) -> dict[str, Any]:
+    """The same numbers under the other label, and nothing else changed."""
+    return {**stored, "certified": stored["unproven"], "unproven": stored["certified"]}
+
+
+SEAL = {"start": "2023-09-01", "end": "2023-09-28", "sessions": 19, "since": 16}
+ISSUED_BROKEN: list[tuple[str, Callable[[dict[str, Any]], dict[str, Any]], str]] = [
+    ("both labels", lambda s: {**s, "certified": _numbers(s), "unproven": _numbers(s)}, "not both"),
+    ("no label", lambda s: {**s, "certified": None, "unproven": None}, "not both"),
+    ("no number", lambda s: {**s, _label(s): []}, "horizons"),
+    ("a horizon twice", lambda s: {**s, _label(s): [*_numbers(s), _numbers(s)[-1]]}, "horizons"),
+    ("the other label", _relabelled, "why"),
+]
+"""Each way to break a forecast whatever its label was, and the refusal's words."""
+CERTIFIED_BROKEN: list[tuple[str, dict[str, Any], str]] = [
+    ("a reason", {"why": ["no certificate of these bytes"]}, "why"),
+    ("a seal", {"sealed": SEAL}, "sealed"),
+    ("no certificate", {"certificate": None}, "certificate"),
+]
+
+
+def _label(stored: dict[str, Any]) -> str:
+    return "unproven" if stored["certified"] is None else "certified"
+
+
+def _numbers(stored: dict[str, Any]) -> list[dict[str, Any]]:
+    return list(stored[_label(stored)])
+
+
+@given(gen.issued_forecasts())
+def test_a_forecast_s_numbers_sit_under_certified_only_on_an_unqualified_pass(
+    value: IssuedForecast,
+) -> None:
+    """Whatever the forecast: never under both labels or neither, never without a number, never
+    under `unproven` with no reason, and under `certified` with a reason, with a window withheld,
+    without a certificate or on a fail, refused each time."""
+    stored = value.model_dump(mode="json")
+    for what, broken, said in ISSUED_BROKEN:
+        with pytest.raises(ValidationError, match=said):
+            IssuedForecast.model_validate(broken(stored))
+            pytest.fail(f"{what} was admitted")
+    if value.certified is None:
+        with pytest.raises(ValidationError, match="why"):
+            IssuedForecast.model_validate({**stored, "why": []})
+        return
+    failed = {**stored["certificate"], "verdict": "fail"}
+    for what, change, said in [
+        *CERTIFIED_BROKEN,
+        ("a fail", {"certificate": failed}, "certificate"),
+    ]:
+        with pytest.raises(ValidationError, match=said):
+            IssuedForecast.model_validate({**stored, **change})
+            pytest.fail(f"{what} was admitted")
+
+
+def test_a_forecast_given_holds_finite_numbers_alone() -> None:
+    horizon = {
+        "h": 1,
+        "session": "2023-10-23",
+        "opens_at": "2023-10-23T13:30:00Z",
+        "closes_at": "2023-10-23T20:00:00Z",
+        "value": 0.5,
+        "naive": "ewma",
+    }
+    assert IssuedHorizon.model_validate(horizon).naive_value is None
+    for change in ({"value": float("nan")}, {"value": None}, {"naive_value": float("inf")}):
+        with pytest.raises(ValidationError, match="value"):
+            IssuedHorizon.model_validate({**horizon, **change})

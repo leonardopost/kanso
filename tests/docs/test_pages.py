@@ -1752,7 +1752,8 @@ def test_the_concepts_page_states_how_a_forecast_card_is_made_after_screens() ->
         "a copy of any member scores at most nought, and the strongest itself exactly nought",
         "**A forecast is certified by hand, never at a stall.**",
         "starts no certification child however they fall",
-        "`kanso cert run` is the one command that reads its certification window",
+        "`kanso cert run` is the one command that reads its certification window before its "
+        "bytes pass",
         "The panel holds bars and declared signals, and no quote, print or book",
         "Its slots are the regular session's",
         "not the official closing print",
@@ -1863,14 +1864,140 @@ def test_the_pages_say_a_forecast_is_runnable_and_certified_by_hand() -> None:
         "a forecaster by the forecast runner (`forecast/runner.py`), and neither is ever run "
         "through the other's",
         "refused unless every answer equals the card's stored one bit for bit",
-        "A forecast's certification window is read by `kanso cert run` alone, once none of its "
-        "research gates has refused it, and the read is recorded before it is made",
+        "Until a forecaster passes, its certification window is read by `kanso cert run` alone, "
+        "once none of its research gates has refused it, and the read is recorded before it is "
+        "made",
         "its horizons are averaged with equal weights in units of the strongest naive's loss",
         "A forecaster is never certified at a stall",
         "`kanso cert run` alone certifies it, and its certificate composes nothing",
         "| `forecast/` | the forecast path:",
     ):
         assert said in agents, said
+
+
+# -- the sessions ahead -------------------------------------------------------------------
+
+
+def test_the_pages_say_what_the_sessions_ahead_read_and_what_they_record() -> None:
+    """`kanso forecast next` and `issued` read past a research window, so where that is written
+    down — the concepts page, the `state.db` section and AGENTS.md — says in order how the origin
+    is chosen, what the seal withholds and what lifts it, how a number is labelled and that it is
+    recorded and never changed, under the event kind `kanso.forecast.live` writes."""
+    from kanso.forecast.live import ISSUED
+
+    forecast = prose(section(page("concepts.md"), "Forecast"))
+    told = forecast[forecast.index("**The sessions ahead.**") :]
+    ordered = (
+        "Neither is research: no card, gate or prompt reads either, and kanso counts no look",
+        "Its origin is the last session to close by the market's calendar, never the last one the "
+        "catalog holds",
+        "run `kanso data sync` once the source has published the session",
+        "is loaded again with `kanso data load --supersedes`, for every series the forecaster "
+        "reads. It loads nothing itself.",
+        "Its answers on the research window have to be the card's stored ones bit for bit",
+        "**Until a forecaster is certified, its certification window is sessions without data.**",
+        "from just after the market's midnight that opens its first day to the one after its "
+        "last, that one included",
+        "A passing certificate of the same bytes, under the registered objective, forecast block "
+        "and windows, opens it",
+        "A certificate of other bytes opens nothing.",
+        "The sessions between research and certification are read either way.",
+        "and hands to no forecaster",
+        "**A number is `certified` or `unproven`, and `why` says each reason.**",
+        "an instrument that printed nothing at the origin is a session old however late it "
+        "printed the session before",
+        "**Every forecast given is recorded, and none is ever changed**",
+        "It strikes no mean, skill or count: certification is the judge.",
+        "Do not name them as a certification window.",
+    )
+    places = [told.index(said) for said in ordered]
+    assert places == sorted(places)
+    state = prose(section(page("workspace.md"), "`state.db`"))
+    assert f"A forecast given by `kanso forecast next` is an event of kind `{ISSUED}`" in state
+    assert "Nothing updates or deletes one, `kanso state prune` included" in state
+    agents = prose((ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+    for said in (
+        "`kanso forecast next` and `kanso forecast issued` are the only other commands that read "
+        "past a forecaster's research window, and they serve no part of research",
+        "both build their panels from `kanso.forecast.seal`'s catalog",
+        "Only `corporate_action` points are read across it, to check splits, and none reaches a "
+        "forecaster",
+        "Only `cli/forecast.py` names `forecast/live.py`, and no other module reads what it "
+        "records",
+        "`kanso forecast next` holds its forecaster to the same before it gives a number",
+    ):
+        assert said in agents, said
+
+
+def test_the_rows_of_the_sessions_ahead_name_every_key_they_print() -> None:
+    """Every field of the record `next` keeps is named in its row, beside the keys only the
+    command adds, so a field added to the record and not to the page fails here; and the
+    `issued` row names every state and every number a horizon meets by the names `Met` holds."""
+    from dataclasses import fields
+    from typing import get_args
+
+    from kanso.forecast import live
+    from kanso.schemas import (
+        IssuedCertificate,
+        IssuedForecast,
+        IssuedHorizon,
+        IssuedInput,
+        IssuedSeal,
+    )
+
+    lines = page("cli.md").splitlines()
+    ahead = next(
+        line for line in lines if line.startswith("| `kanso forecast next ID [--sha S]` |")
+    )
+    records = (IssuedForecast, IssuedHorizon, IssuedInput, IssuedSeal, IssuedCertificate)
+    named = {name for model in records for name in model.model_fields}
+    assert [name for name in sorted(named) if f"`{name}`" not in ahead] == []
+    for key in ("id", "chosen", "best", "repeated", "target"):
+        assert f"`{key}`" in ahead, key
+    assert "`docs/concepts.md`, *The sessions ahead*" in ahead
+    met = next(line for line in lines if line.startswith("| `kanso forecast issued ID` |"))
+    for state in get_args(live.State):
+        assert f"`{state}`" in met, state
+    for field in fields(live.Met):
+        assert field.name == "h" or f"`{field.name}`" in met, field.name
+
+
+def test_the_cli_page_s_forecast_ahead_counts_its_sessions_on_the_calendar() -> None:
+    """The example is `fc_rv`'s, whose certification window `tests/cli/test_forecast.py` states:
+    the sessions it says were withheld and since are the calendar's, the horizon's session is the
+    one after the origin, and each line that holds a forecast begins with its label."""
+    from tests.cli.test_forecast import FORECAST_FILE
+
+    cli = page("cli.md")
+    shown = cli[cli.index("$ kanso forecast next fc_rv\n") :]
+    shown = shown[: shown.index("```")]
+    sealed = re.search(
+        r"\nsealed {5}(\S+)\.\.(\S+) stands as (\d+) sessions without data · (\d+) sessions since",
+        shown,
+    )
+    origin = re.search(r"\norigin {5}(\S+), decided", shown)
+    ahead = re.search(r"\nunproven h 1 (\S+) · ", shown)
+    assert sealed is not None and origin is not None and ahead is not None
+    start, end, day = (date.fromisoformat(each) for each in (*sealed.group(1, 2), origin[1]))
+    window = FORECAST_FILE["windows"]["certification"]
+    assert (str(start), str(end)) == (window["start"], window["end"])
+
+    def sessions(first: date, last: date) -> list[date]:
+        days = (first + timedelta(days=n) for n in range((last - first).days + 1))
+        return [each for each in days if US_EQUITY.close_at(each) is not None]
+
+    assert int(sealed[3]) == len(sessions(start, end))
+    assert int(sealed[4]) == len(sessions(end + timedelta(days=1), day))
+    assert sessions(day + timedelta(days=1), day + timedelta(days=7))[0] == date.fromisoformat(
+        ahead[1]
+    )
+    assert shown.splitlines()[1].startswith("UNPROVEN   fc_rv@")
+    listed = cli[cli.index("$ kanso forecast issued fc_rv\n") :]
+    listed = listed[: listed.index("```")].splitlines()[1:]
+    assert len(listed) == 4
+    for given, horizon in zip(listed[::2], listed[1::2], strict=True):
+        assert given.startswith("origin ")
+        assert horizon.startswith(f"{given.split()[3].lower()} h 1 ")
 
 
 # -- docs/extensions.md and docs/adapters.md -------------------------------------------
@@ -2515,15 +2642,22 @@ def test_the_pages_say_a_second_exit_past_the_rate_leaves_an_exit_rule_s_owed_ex
     assert "unless the first was an exit rule's, which its host's ask neither" in said
 
 
-def test_the_pages_say_the_forward_window_is_read_by_nothing_and_count_no_look_at_it() -> None:
-    """kanso runs no replay and no stage, so nothing reads a forward window and nothing counts a
-    look at it: the concepts page says so where it once said how looks were counted, the status
-    row and the `state.db` section say no more of them, and the replay section is gone."""
+def test_the_pages_say_no_judge_reads_the_forward_window_and_count_no_look_at_it() -> None:
+    """kanso runs no replay and no stage, so no research or certification run reads a forward
+    window and nothing counts a look at it: the concepts page says so where it once said how looks
+    were counted, and that a forecast's sessions ahead are read there as history, the status row
+    and the `state.db` section say no more of them, and the replay section is gone."""
     concepts = prose(page("concepts.md"))
     cli = prose(page("cli.md"))
     changelog = prose((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
-    assert "**The forward window is read by nothing.**" in concepts
-    assert "kanso runs no stage and no replay, so no command reads them either" in concepts
+    assert "**No judge reads the forward window.**" in concepts
+    assert "**The forward window is read by nothing.**" not in concepts
+    assert (
+        "are read by no research or certification run, and kanso runs no stage and no replay. "
+        "For a forecast, `kanso forecast next` hands the sessions held among them to the "
+        "forecaster as history, and `kanso forecast issued` prints what its forecasts met there. "
+        "kanso counts no look at them."
+    ) in concepts
     assert "a plan's `inputs.forward_looks` is 0" in concepts
     assert "Looks across lineages are not counted." in concepts
     assert "**Looks at the forward window are counted" not in concepts

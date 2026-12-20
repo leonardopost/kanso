@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -22,6 +24,7 @@ from kanso.schemas import (
     Holdout,
     Hypothesis,
     InstrumentsFile,
+    IssuedForecast,
     ModelsFile,
     NetPerTrade,
     PeriodStops,
@@ -142,6 +145,18 @@ def test_a_forecast_s_certificate_round_trips(value: Certificate) -> None:
     if value.forecast is not None:
         stored = value.forecast.model_dump(mode="json")
         assert ForecastReport.model_validate(stored) == back.forecast == value.forecast
+
+
+@given(gen.issued_forecasts())
+def test_an_issued_forecast_round_trips_through_the_json_its_event_holds(
+    value: IssuedForecast,
+) -> None:
+    """Every number reads back exactly, under the one label it was given."""
+    stored = value.model_dump(mode="json")
+    back = IssuedForecast.model_validate(json.loads(json.dumps(stored)))
+    assert back == value == parse_yaml(IssuedForecast, dump_yaml(value))
+    assert (stored["certified"] is None) != (stored["unproven"] is None)
+    assert back.horizons == (value.certified or value.unproven)
 
 
 @given(gen.forecast_reports())

@@ -2,7 +2,7 @@
 
 The parent builds one panel for a window and its warmup prefix, and a forecaster's child is
 handed it one decision instant at a time. `build` reads it from the catalog and nothing else
-reads the catalog for a forecast, so what follows is the whole of what a forecaster can ever
+reads a point a forecaster is handed, so what follows is the whole of what a forecaster can ever
 be told, and when.
 
 **Sessions.** The panel's sessions are the days the target instrument's calendar

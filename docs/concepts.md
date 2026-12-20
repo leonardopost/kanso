@@ -773,14 +773,85 @@ neither, its `unjudged` saying why — the card measured under other `[research]
 another criteria version, which a trading stall's child would have run again, no measurement
 kept, or every reading skipped. `research_plateau` re-runs the forecaster, so a stall leaves it
 to the forecaster's certification and records why. `kanso cert run` is the one command that
-reads its certification window (*A forecast's certification*, below), and no reference struck on
-that window is stored.
+reads its certification window before its bytes pass (*A forecast's certification*, below), and
+no reference struck on that window is stored.
 
 **What it does not do.** The panel holds bars and declared signals, and no quote, print or
 book. Its slots are the regular session's: no pre- or post-market point is a forecaster's. And
 a target is computed off the last regular-session bar's close, not the official closing print;
 a forecaster may read the daily bars, stamped by the decision instant, as an input, and the
 outcome it is scored on stays the bars' own.
+
+**The sessions ahead.** `kanso forecast next` gives a forecaster's number for sessions that have
+not happened, and `kanso forecast issued` sets each number given beside what it met. Neither is
+research: no card, gate or prompt reads either, and kanso counts no look for them.
+
+Its origin is the last session to close by the market's calendar, never the last one the catalog
+holds. That session and the one before it have to be held whole: bars of the target in the
+session, one of them after the decision instant, the last no further from the close than on any
+session research scored, and at the origin a bar by its decision. Where either is not, it refuses
+rather than give a forecast from an older session, which would pass for today's. A session in
+progress is never an origin, so run `kanso data sync` once the source has published the session,
+which a source can do some hours after the close. A day loaded before the source published it
+whole is not fetched again by `data sync`, which resumes after the last day a dataset covers; it
+is loaded again with `kanso data load --supersedes`, for every series the forecaster reads. It
+loads nothing itself.
+
+It runs the newest certified bytes, else the best, or the card `--sha` names. Certified bytes
+come first because research keeps moving the best after a certificate. One stream runs the
+forecaster from the research window's start, behind its warmup, to the origin, under the card's
+seed, loss and folds. Its answers on the research window have to be the card's stored ones bit
+for bit, or nothing is given. An answer at the origin that is not finite, or is outside the
+loss's domain, gives no forecast at any horizon. Beside each horizon's number it gives the session
+it is for and the forecast of the card's strongest naive there: how far the forecaster is from
+doing nothing clever, in the same unit. That session is the one a card's horizon counts, on the
+calendar as it stands when the forecast is given, so a day the exchanges have since closed by
+order is not named, though the schedule a forecaster is handed, published in advance, names it.
+No skill is printed.
+
+**Until a forecaster is certified, its certification window is sessions without data.** No query
+asks for an instant of it, from just after the market's midnight that opens its first day to the
+one after its last, that one included, and a point published after it about one of its days is
+dropped. An origin inside the window, or one whose session before it lies inside, is refused
+before a point is read. A passing certificate of the same bytes, under the registered objective,
+forecast block and windows, opens it, and the full history is used. A later failing certificate
+closes it again, and so does a file registered since with another objective, another forecast
+block or other windows, or a new card of the bytes that answers otherwise than the one certified.
+A certificate of other bytes opens nothing. The sessions between research and certification are
+read either way. Four things cross all the same: the net move of prices over the window; a series
+published after it that was computed partly from its days; its corporate actions, which kanso
+reads to check that the definitions schedule every split among them, and hands to no forecaster;
+and the splits the definitions schedule inside it, which every session's share basis is stated
+by, sealed sessions included, so a forecaster handed `basis` there reads the day a split took
+effect and its ratio. Where the workspace holds no corporate actions there is no split to check.
+The engine may also open a file that straddles an edge.
+
+After a gap, a forecaster that needs a run of sessions answers by its own fallback until it has
+them. kanso sees a finite number and cannot say which it is; `sealed.since` says how many
+sessions there have been since the window, and the `sealed` line says what the count is for.
+
+**A number is `certified` or `unproven`, and `why` says each reason.** It is `certified` only
+when its bytes are, as above, and nothing its panel reads takes the word away: a dataset of
+unknown publication or a vendor-adjusted one, which could support no certificate, or an input
+older at the origin than it ever was at an origin research scored, or one research read that has
+published nothing by the origin. An input's age is counted in sessions: an instrument's bars are
+none old when the session being decided holds one by its decision, and otherwise as old as the
+sessions since the last session that holds any, so an instrument that printed nothing at the
+origin is a session old however late it printed the session before; a daily bar or a signal is
+as old as the sessions from the decision that could first read its newest point. A forecaster is
+handed values without their stamps, so kanso says it. The
+numbers sit under one key, `certified` or `unproven`, and the other is `null`, so a reader that
+asks for a certified number of an unproven forecast gets none.
+
+**Every forecast given is recorded, and none is ever changed**: an event of the store, written
+before the forecast is printed, under the label it was given with. Asked again with nothing
+changed, the first record is given back with the instant it was first given (`repeated`); one
+that differs in anything is a new record beside it, and a certificate since changes no label.
+`kanso forecast issued` sets each beside its outcome and loss, struck by the arithmetic a card is
+scored with and read through the same seal, so a session the bytes may not read is `sealed`. It
+strikes no mean, skill or count: certification is the judge. Sessions whose outcomes you have
+read there, or chosen a forecaster by, are no longer unseen. Do not name them as a certification
+window.
 
 ## Card
 
@@ -2361,9 +2432,10 @@ A forecaster's card is held the same way without the engine. The parent builds i
 panel from the window a card may name and streams it to a catalog-less child one decision
 instant at a time, writing what became public by an origin only after the child has answered
 the origin before it, so no later point is in the child or its pipe when it answers (Forecast,
-above). `kanso cert run` alone reads its certification window, outside any lane. No reference
-struck on that window is stored, and what research is shown of a certificate stays the ids of
-its failing gates.
+above). Until its bytes pass, `kanso cert run` alone reads its certification window, outside
+any lane; after a pass `kanso forecast next` reads it too, and serves no part of research (*The
+sessions ahead*, Forecast above). No reference struck on that window is stored, and what research
+is shown of a certificate stays the ids of its failing gates.
 
 A `warmup` widens only the lower bound of that check. The runner resolves the sessions
 before the window in the parent, puts them on the request as a span, and the child admits
@@ -3986,9 +4058,10 @@ demo_mr             certified    9.986730      4 card(s) · 2 hold-out look(s)
 
 Looks across lineages are not counted.
 
-**The forward window is read by nothing.** The days from a hypothesis's
-`windows.forward.start` on are the one span no research or certification run reads, and kanso
-runs no stage and no replay, so no command reads them either: kanso counts no look at them. A
+**No judge reads the forward window.** The days from a hypothesis's `windows.forward.start` on
+are read by no research or certification run, and kanso runs no stage and no replay. For a
+forecast, `kanso forecast next` hands the sessions held among them to the forecaster as history,
+and `kanso forecast issued` prints what its forecasts met there. kanso counts no look at them. A
 read of a forward window an earlier kanso's stage or replay recorded stays in `state.db`, read
 by nothing; a plan's `inputs.forward_looks` is 0, as on every plan made since plans held cert
 gates alone, and no gate judges the forward window.
