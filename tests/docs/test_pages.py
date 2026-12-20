@@ -1888,9 +1888,10 @@ def test_the_delayed_plan_section_states_the_rule_the_massive_loaders_keep() -> 
     delayed = prose(body[: body.find("\n### ")])
     assert f"marked `status: {DELAYED}`" in delayed
     assert "It ends at 20:00 New York time in both seasons" in delayed
-    assert "Only that hour is held, and only while the source refuses the day it falls on." in (
+    assert "Only that hour is held, and only until the source serves the day it falls on." in (
         delayed
     )
+    assert "so it stays held, and the next load or sync writes it with its session" in delayed
     assert f"it is refused (exit {int(Exit.PRECONDITION)}) with the day to wait for" in delayed
     assert "record no empty answer for it, and ask for it again on the next run" in delayed
     assert "Measured for a stock's minutes and hours alone." in delayed

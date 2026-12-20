@@ -741,8 +741,8 @@ def _fetch(
     ahead = served_to is not None and chunk.start > served_to
     if not ahead and _already_empty(store, subject, chunk):
         return Fetch(ref.instrument, ref.type, ref.resolution, chunk, outcome="empty")
-    points = iter(loader.load(ref, ref.span))
     try:
+        points = iter(loader.load(ref, ref.span))
         first = next(points, None)
     except NotYetServedError:
         return Fetch(ref.instrument, ref.type, ref.resolution, chunk, outcome="empty")

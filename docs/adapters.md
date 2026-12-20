@@ -292,18 +292,22 @@ at 20:00 New York time in both seasons, so the bars closing in a session's last 
 winter, or at its last minute in summer, close on the next UTC day. Those are the only bars a
 UTC day can hold before the session it belongs to has been served. A load holds them back
 until something shows that session was served: a later row in the answer, an answer not
-marked `DELAYED`, or the source answering for that day asked alone. Failing all three, they
-are not written: the manifest ends the day before, and the day held back is a shortfall that
-`data sync`, which goes on from the manifest's end, asks for again. Counted by the day each
+marked `DELAYED`, or the source answering that day asked alone with nothing, as it answers a
+day with no session. Failing all three, they are not written: the manifest ends the day
+before, and the day held back is a shortfall that `data sync`, which goes on from the
+manifest's end, asks for again. The answer reached past that day, so rows for it asked alone
+mean its session was served after the answer: written alone, the evening would end the
+manifest on a day whose session is missing, so it stays held, and the next load or sync
+writes it with its session. Counted by the day each
 bar closes, a load of SOXL's minutes for 2026-12-15 to 2026-12-18 made at that 00:20Z would
 otherwise have held 2026-12-18 served on the strength of the one hour of the session of
 2026-12-17 that falls on it; `data show` would have listed no gap, and no `data sync` would
 have asked for the session of 2026-12-18.
 
-**Only that hour is held, and only while the source refuses the day it falls on.** A day
+**Only that hour is held, and only until the source serves the day it falls on.** A day
 whose last bars closed before midnight UTC, such as an early close or a session traded only in
 regular hours, is never held, and the hour after a Friday's session is kept once the source
-answers for the Saturday it falls on. Where a load's only bars are the ones held, it is
+answers for the Saturday it falls on, with nothing. Where a load's only bars are the ones held, it is
 refused (exit 2) with the day to wait for. `data sync` and `data backfill` write nothing for
 such a chunk, record no empty answer for it, and ask for it again on the next run.
 

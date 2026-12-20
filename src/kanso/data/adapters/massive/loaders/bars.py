@@ -53,10 +53,11 @@ hour in winter, or at its last minute in summer, close on the next UTC day, and 
 only bars a UTC day can hold before the session that day belongs to has been served. Those
 alone are held (`holds_tail`). They are released by anything later in the walk, which shows
 that session was served, or by an answer the source did not mark. Failing both, the day they
-fall on is asked for alone, and they are kept only if the source answers for it. Nothing else
-is held: a daily bar's, an option's, an index's, a second's or a tick's `DELAYED` answer is
-written as served, because only a stock's minutes and hours were measured, and the plan they
-were measured on serves neither seconds nor ticks.
+fall on is asked for alone, and they are kept only if the source answers it with nothing, as it
+answers a day with no session; rows there mean the session was served after the walk, and the
+next walk writes them with it. Nothing else is held: a daily bar's, an option's, an index's, a
+second's or a tick's `DELAYED` answer is written as served, because only a stock's minutes and
+hours were measured, and the plan they were measured on serves neither seconds nor ticks.
 
 `load` asks for nothing after the day `discover` bounds a spec to: the last settled day, moved
 on by the bar's size where a bar closes a day or a week after it opens. That bound is needed
@@ -794,10 +795,11 @@ class RequestLoader:
 
         Where `holds_tail`, the bars that close on a UTC day after the session they belong
         to are held until something shows the session of that day was served: a later row,
-        an answer the source did not mark `DELAYED`, or the source answering for that day
-        alone (`_serves`). Held for want of all three, they are not written. Where nothing
-        else was served either, the walk raises `NotYetServedError` rather than ending empty,
-        since the source gave rows and not an empty answer.
+        an answer the source did not mark `DELAYED`, or the source answering that day asked
+        alone with nothing, as it answers a day with no session (`_sessionless`). Held for
+        want of all three, they are not written. Where nothing else was served either, the
+        walk raises `NotYetServedError` rather than ending empty, since the source gave rows
+        and not an empty answer.
         """
         client = self._open()
         endpoint = self.kind.endpoint(request)
@@ -836,7 +838,7 @@ class RequestLoader:
                     yield point
         if tail_day is None:
             return
-        if not delayed or self._serves(client, request, endpoint, tail_day):
+        if not delayed or self._sessionless(client, request, endpoint, tail_day):
             yield from tail
         elif not written:
             raise NotYetServedError(
@@ -846,19 +848,26 @@ class RequestLoader:
                 remedy=f"run the same command again once the source serves {tail_day}",
             )
 
-    def _serves(
+    def _sessionless(
         self, client: MassiveClient, request: Request, endpoint: Endpoint, day: date
     ) -> bool:
-        """Whether the source answers for `day` asked alone, which a delayed plan refuses
-        until it has reached that day. Only a refusal is a no: rows and an empty answer are
-        both an answer, and anything else is explained as any refusal mid-walk is."""
+        """Whether the source answers `day` asked alone with nothing, as it answers a day it
+        has reached that held no session.
+
+        The walk that held the evening asked past `day`, so had the source served the session
+        of `day` by then, its rows would have released the evening. Rows now mean the session
+        was served after the walk: written alone, the evening would end the manifest on a day
+        whose session is missing, so it stays held and the next walk writes it with its
+        session. A refusal means the source has not reached `day`, and anything else is
+        explained as any refusal mid-walk is.
+        """
         path, params = endpoint.request(request.ticker, (day, day))
         answer = next(client.pages(path, params))
-        if answer.signal is Signal.REFUSED:
-            return False
-        if answer.signal is not Signal.ROWS and answer.signal is not Signal.NO_ROWS:
+        if answer.signal is Signal.NO_ROWS:
+            return True
+        if answer.signal is not Signal.ROWS and answer.signal is not Signal.REFUSED:
             self._explain(client, request, endpoint, (day, day))
-        return True
+        return False
 
     def _explain(
         self,

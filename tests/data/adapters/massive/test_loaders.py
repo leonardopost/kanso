@@ -1150,7 +1150,7 @@ def test_only_a_stocks_minutes_and_hours_are_held(
     assert holds_tail(held(asset_class, resolution)) is holds
 
 
-def test_a_delayed_answer_keeps_the_last_sessions_evening_once_the_source_answers_its_day() -> None:
+def test_a_delayed_answer_keeps_the_last_sessions_evening_once_its_day_is_answered_empty() -> None:
     """Recorded on 2026-12-20: asked through 2026-12-19, the plan answered `DELAYED` with rows
     to 01:00Z of it, the evening of the session of 2026-12-18, and nothing else. Asked alone,
     2026-12-19 came back served, empty, so the evening is kept and the span reaches it. The
@@ -1410,6 +1410,28 @@ def test_an_evening_is_held_only_while_the_day_it_falls_on_is_refused(
     ref = loader.discover(spec(start=date(2024, 3, 4), end=SAT))[0]
     assert loader.manifest(ref).span == (date(2024, 3, 4), served_to)
     assert asked_alone(replay) == alone
+
+
+def test_an_evening_stays_held_when_its_day_is_served_between_the_walk_and_the_question() -> None:
+    """The walk asked past the evening's day, so rows for that day asked alone mean its session
+    was served after the walk answered. Written alone, the evening would end the manifest on a
+    day whose session is missing, and a sync would go on from the day after it; held, the day
+    stays a shortfall, and the next walk writes the evening with its session."""
+    before, after = evening_plan(THU), evening_plan(FRI)
+
+    def answer(url: str, params: Mapping[str, str]) -> Response:
+        if "/v3/reference/" not in url and asked_window(url, params) == (FRI, FRI):
+            return after(url, params)
+        return before(url, params)
+
+    loader, replay = bars_loader(answer)
+    ref = loader.discover(spec(start=date(2024, 3, 4), end=SAT))[0]
+    assert loader.manifest(ref).span == (date(2024, 3, 4), THU)
+    assert asked_alone(replay) == [FRI]
+    with pytest.raises(NotYetServedError):
+        load_one(loader, replace(ref, span=(FRI, FRI)))
+    loader, _ = bars_loader(after)
+    assert loader.manifest(replace(ref, span=(FRI, FRI))).span == (FRI, FRI)
 
 
 def test_a_single_day_answer_that_is_neither_rows_nor_a_refusal_is_probed() -> None:
