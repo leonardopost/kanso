@@ -1890,7 +1890,9 @@ def test_the_pages_say_what_the_sessions_ahead_read_and_what_they_record() -> No
         "Neither is research: no card, gate or prompt reads either, and kanso counts no look",
         "Its origin is the last session to close by the market's calendar, never the last one the "
         "catalog holds",
-        "run `kanso data sync` after the close. It loads nothing itself.",
+        "run `kanso data sync` once the source has published the session",
+        "is loaded again with `kanso data load --supersedes`, for every series the forecaster "
+        "reads. It loads nothing itself.",
         "Its answers on the research window have to be the card's stored ones bit for bit",
         "**Until a forecaster is certified, its certification window is sessions without data.**",
         "from just after the market's midnight that opens its first day to the one after its "
@@ -1901,6 +1903,8 @@ def test_the_pages_say_what_the_sessions_ahead_read_and_what_they_record() -> No
         "The sessions between research and certification are read either way.",
         "and hands to no forecaster",
         "**A number is `certified` or `unproven`, and `why` says each reason.**",
+        "an instrument that printed nothing at the origin is a session old however late it "
+        "printed the session before",
         "**Every forecast given is recorded, and none is ever changed**",
         "It strikes no mean, skill or count: certification is the judge.",
         "Do not name them as a certification window.",
