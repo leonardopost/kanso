@@ -339,12 +339,13 @@ def test_a_hedge_leg_that_closes_past_the_rate_is_refused_and_not_told_to_use_su
     backtest,
 ) -> None:
     """At two a minute the host's entry on its third bar and the overlay's hedge of it take both
-    tokens. Two bars on the bucket is full again, and the host's exit of 10 and its second entry
-    take both, so the leg the overlay answers the second with, which buys its hedge back, finds
-    none. kanso owes only an exit `submit_exit` sized, and an overlay's leg is not one: the leg
-    is refused as `order_rate`, and the refusal does not tell the overlay to close with
-    `submit_exit` — an overlay answers with legs and clips and cannot itself close with it — but
-    to send fewer commands or state the account's figure."""
+    tokens. Two bars on the bucket is full again, and the host's exit of 10 resting at 11.00 and
+    its second entry take both — the exit rests, so the entry is behind no exit at market — and
+    the leg the overlay answers the second with, which buys its hedge back, finds none. kanso
+    owes only an exit `submit_exit` sized, and an overlay's leg is not one: the leg is refused as
+    `order_rate`, and the refusal does not tell the overlay to close with `submit_exit` — an
+    overlay answers with legs and clips and cannot itself close with it — but to send fewer
+    commands or state the account's figure."""
 
     class Unwinds(Host):
         def on_bar(self, bar_: object) -> None:
@@ -354,7 +355,7 @@ def test_a_hedge_leg_that_closes_past_the_rate_is_refused_and_not_told_to_use_su
             if self.bars == 3:
                 self.submit_entry(DEMO, "BUY", qty=100)
             elif self.bars == 5:
-                self.submit_exit(DEMO, qty=10)
+                self.submit_exit(DEMO, qty=10, price=11.0)
                 self.submit_entry(DEMO, "BUY", qty=10)
 
     rated = {"costs": {"commission_bps": 0.0, "slippage_bps": 0.0, "orders_per_minute": 2}}

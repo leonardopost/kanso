@@ -487,7 +487,9 @@ def test_no_order_built_by_hand_opens_while_stopped_whatever_exit_it_is_sent_beh
     list unsent, and LEAD is flattened at its next print. Sent one by one, the exit goes and the
     sale behind it — an exit to `classify` until the first fills — is dropped, since the exit on
     its way already closes what it would. A list of the exit alone goes. Nothing is bought, or
-    sold short, while stopped."""
+    sold short, while stopped. Where the list was dropped, the flatten sent at the head of LEAD's
+    04:03 bar is still on its way in that bar's handler, and `held` reads the long until it
+    fills; from then on the sleeve holds nothing."""
     stamps = ("04:01", "04:02", "04:03", "04:04")
     lead = list(zip((ny(MONDAY, s) for s in stamps), (10.00, 10.60, 10.70, 10.80), strict=True))
     lagg = [(ts, 11.00) for ts, _ in lead]
@@ -504,7 +506,11 @@ def test_no_order_built_by_hand_opens_while_stopped_whatever_exit_it_is_sent_beh
     assert fills(result.run) == [("BUY", 10.00, ny(MONDAY, "04:01")), out]
     assert fills(result.run, LAGG_ID) == []
     after = [row for row in seen if row.ts >= ny(MONDAY, "04:03")]
-    assert after and all((row.lead, row.lagg) == (0.0, 0.0) for row in after)
+    flattening = set() if sent else {(ny(MONDAY, "04:03"), LEAD_ID)}
+    assert after and all(
+        (row.lead, row.lagg) == ((QTY, 0.0) if (row.ts, row.name) in flattening else (0.0, 0.0))
+        for row in after
+    )
 
 
 PAST_FLAT = [
@@ -1244,8 +1250,10 @@ def test_a_flip_in_flight_at_the_hit_fills_and_its_new_leg_is_flattened(tmp_path
     """One name alone is dispatched point by point, so under 10 ms an order sent on a point is
     matched after the sleeve's handler of the next. The flip sent at 04:03 — sell the long, sell
     as much again short — is in flight when 04:04's close stops the week: it fills there, and the
-    short it opens is flattened at the name's next print, 04:05, filling at 04:06. From that fill
-    to the next week the sleeve holds nothing."""
+    short it opens is flattened at the name's next print, 04:05, filling at 04:06. `held` reads
+    what is filled until each order fills: the long through 04:04, the short on 04:05 and in
+    04:06's handler, which runs before the flatten is matched; from the point after that fill to
+    the next week the sleeve holds nothing."""
     stamps = ("04:01", "04:02", "04:03", "04:04", "04:05", "04:06", "04:07")
     closes = (10.00, 10.00, 10.49, 10.60, 10.70, 10.80, 10.90)
     lead = list(zip((ny(MONDAY, s) for s in stamps), closes, strict=True))
@@ -1265,7 +1273,13 @@ def test_a_flip_in_flight_at_the_hit_fills_and_its_new_leg_is_flattened(tmp_path
         ("BUY", 10.80, ny(MONDAY, "04:06")),
     ]
     assert [row.sent for row in seen if row.ts == ny(MONDAY, "04:04")] == [[False]]
-    after = [row for row in seen if row.ts >= ny(MONDAY, "04:06")]
+    assert [row.lead for row in seen if ny(MONDAY, "04:03") <= row.ts <= ny(MONDAY, "04:06")] == [
+        QTY,
+        QTY,
+        -QTY,
+        -QTY,
+    ]
+    after = [row for row in seen if row.ts > ny(MONDAY, "04:06")]
     assert after and all(row.lead == 0.0 for row in after)
 
 
@@ -1400,7 +1414,8 @@ def test_a_print_stops_the_week_and_the_next_quote_flattens_it(tmp_path: Path) -
     """On a feed of quotes, prints and a custom point the target is read at the head of every
     one: bought at 10.01, the ask, the print at 10.60 stops the week; the dividend declared
     after it sends nothing, since the name has not printed since; and the next quote, a new
-    mark, sends the flatten, which sells at its bid."""
+    mark, sends the flatten, which sells at its bid. In that quote's handler the flatten is still
+    on its way, and `held` reads the long until it fills."""
     stamps = [ny(MONDAY, hhmm) for hhmm in ("04:01", "04:02", "04:03", "04:04", "04:05")]
     lead = InstrumentId.from_str(LEAD_ID)
 
@@ -1450,7 +1465,7 @@ def test_a_print_stops_the_week_and_the_next_quote_flattens_it(tmp_path: Path) -
         (stamps[0], "quote", False, 1000.0),
         (stamps[1], "trade", True, 1000.0),
         (stamps[2], "data", True, 1000.0),
-        (stamps[3], "quote", True, 0.0),
+        (stamps[3], "quote", True, 1000.0),
         (stamps[4], "trade", True, 0.0),
     ]
     assert fills(result.run) == [("BUY", 10.01, stamps[0]), ("SELL", 10.49, stamps[3])]
@@ -1538,8 +1553,10 @@ def test_held_is_empty_after_the_last_flatten_and_the_stops_are_the_rule_s(
     moves: list[int], tmp_path: Path
 ) -> None:
     """Over random paths of one name, bought at the first close of each session and sold at its
-    last: in every stopped span the sleeve holds nothing from the flatten's fill on, and the
-    stops it read are the stops the rule makes from the card's own fills and closes."""
+    last: in every stopped span the sleeve holds nothing from the first point after the sale's
+    fill on — on the point that fills it the sale is still on its way in the handler, and `held`
+    reads the long until it fills — and the stops it read are the stops the rule makes from the
+    card's own fills and closes."""
     stamps = ("09:31", "10:00", "12:00", "15:59")
     days = [date(2024, 1, day) for day in (8, 9, 10, 15, 16, 17)]
     closes, price = [], 1000
@@ -1561,11 +1578,9 @@ def test_held_is_empty_after_the_last_flatten_and_the_stops_are_the_rule_s(
     assert _stops(seen) == _recomputed(result.run, lead)
     for row in seen:
         if row.stopped:
-            sold_since = [
-                ts for side, _, ts in fills(result.run) if side == "SELL" and ts <= row.ts
-            ]
+            sold_since = [ts for side, _, ts in fills(result.run) if side == "SELL" and ts < row.ts]
             bought_since = [
-                ts for side, _, ts in fills(result.run) if side == "BUY" and ts <= row.ts
+                ts for side, _, ts in fills(result.run) if side == "BUY" and ts < row.ts
             ]
             if sold_since and max(sold_since) >= max(bought_since, default=0):
                 assert row.lead == 0.0
