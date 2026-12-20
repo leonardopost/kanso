@@ -24,9 +24,10 @@ import yaml
 from kanso.classify import catalogue
 from kanso.config import Config, ResearchConfig, render_config
 from kanso.criteria import catalogue as criteria_catalogue
+from kanso.data.adapters.massive.client import DELAYED
 from kanso.data.closures import US_EQUITY
 from kanso.env.envelope import MIN_DECLARED_MEM_PER_LANE_GB
-from kanso.errors import ValidationError
+from kanso.errors import Exit, ValidationError
 from kanso.hyp.registry import SCOPE
 from kanso.models.wire import REQUEST_TIMEOUT_S
 from kanso.nautilus import clock
@@ -1873,6 +1874,19 @@ def test_the_pages_say_a_forecast_is_runnable_and_certified_by_hand() -> None:
 
 
 # -- docs/extensions.md and docs/adapters.md -------------------------------------------
+
+
+def test_the_delayed_plan_section_states_the_rule_the_massive_loaders_keep() -> None:
+    """The page tells an operator which day an answer marked delayed is served to, what a
+    backfill of a series holding nothing records for the day held back, and what a tick load so
+    marked is refused with; `tests/data/adapters/massive/test_loaders.py` holds the loaders and
+    the commands to it."""
+    delayed = prose(section(page("adapters.md"), "A delayed plan's newest day is served"))
+    assert f"marked `status: {DELAYED}`" in delayed
+    assert "a day is served once the source has served something after it" in delayed
+    assert "records it answered empty as it records any such chunk" in delayed
+    assert f"is refused (exit {int(Exit.PRECONDITION)})" in delayed
+    assert "No day that has not ended is served, delayed or not." in delayed
 
 
 def test_the_provider_is_named_at_the_path_it_imports_from() -> None:

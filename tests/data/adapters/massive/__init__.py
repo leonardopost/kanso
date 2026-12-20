@@ -24,6 +24,12 @@ page, the second fetched from the first's `next_url` exactly as served, and the 
 of a 5-minute aggregate asked with no limit, trimmed to three rows.
 `fixtures/cursor/provenance.json` gives each one's url, status and instant, and says what
 the same cursor answered with the limit re-sent. `recorded` serves one by its file name.
+
+`fixtures/delayed/` holds what a plan that serves a session only once it has ended answered on
+2026-12-20, through kanso's own transport: the three requests the bars loader made to serve
+SOXL 1m over 2026-12-18..2026-12-19 — the last of them marked `DELAYED` and stopping at
+01:00Z of 2026-12-19 without a word — and one day behind the plan's newest (`OK`), a Saturday
+(`DELAYED`, empty) and a day past it (refused). `delayed_answer` serves one by its file name.
 """
 
 from __future__ import annotations
@@ -186,6 +192,18 @@ def recorded(name: str) -> Response:
     return Response(
         status=int(CURSOR_PROVENANCE["files"][name]["status"]), body=(CURSOR / name).read_bytes()
     )
+
+
+DELAYED_PLAN = Path(__file__).parent / "fixtures" / "delayed"
+"""SOXL minute bars as a plan that serves a session only once it has ended answered them on
+2026-12-20, asked by kanso's own bars loader and client; each file's request and instant are
+in `provenance.json` there."""
+
+
+def delayed_answer(name: str) -> Response:
+    """One recorded answer of the delayed plan, its body as served and its status as recorded."""
+    files = json.loads((DELAYED_PLAN / "provenance.json").read_text("utf-8"))["files"]
+    return Response(status=int(files[name]["status"]), body=(DELAYED_PLAN / name).read_bytes())
 
 
 FUTURES = Path(__file__).parent / "fixtures" / "futures"

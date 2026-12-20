@@ -1,0 +1,56 @@
+{
+  "source": "Massive REST API (api.massive.com), the operator's key, whose plan serves stock minute bars from a rolling two-year floor and a session only once it has ended, and refuses trades and quotes",
+  "authentication": "the key in an `Authorization: Bearer` header; no key is in any url or body here",
+  "recorded_with": "kanso's own transport (the engine's HttpClient, nautilus_trader 1.231.0), from the operator's machine, on Sunday 2026-12-20, after the session of Friday 2026-12-18",
+  "measured_without_recording": "a walk of SOXL 1m 2026-12-14..2026-12-21 asked 2,000 to a page, each next_url as served, at 2026-12-20T05:02Z, carried DELAYED on all three of its pages",
+  "files": {
+    "aggs_SOXL_1min_2026-12-05_2026-12-19.json": {
+      "url": "https://api.massive.com/v2/aggs/ticker/SOXL/range/1/minute/2026-12-05/2026-12-19?adjusted=false&limit=50000&sort=asc",
+      "status": 200,
+      "recorded_at": "2026-12-20T05:05:41Z",
+      "body": "trimmed: rows [0, 1, 2, 13797, 13798, 13799] of the 13800 the page carried, in the order served; every other field as served",
+      "asked_by": "kanso's own bars loader: `discover` and `load` of SOXL 1m 2026-12-18..2026-12-19 as of 2026-12-20",
+      "note": "the recent window discover's probe asks on 2026-12-20: served, marked DELAYED, its newest row the bar opened 2026-12-19 00:59Z"
+    },
+    "aggs_SOXL_1min_1970-01-01_2026-12-19.json": {
+      "url": "https://api.massive.com/v2/aggs/ticker/SOXL/range/1/minute/1970-01-01/2026-12-19?adjusted=false&limit=50000&sort=asc",
+      "status": 200,
+      "recorded_at": "2026-12-20T05:05:42Z",
+      "body": "trimmed: rows [0, 1, 2] of the 50000 the page carried, in the order served; every other field, `next_url` included, as served",
+      "asked_by": "kanso's own bars loader: `discover` and `load` of SOXL 1m 2026-12-18..2026-12-19 as of 2026-12-20",
+      "note": "the whole-of-history request the floor is read off: its first row opens 2024-12-20 09:00Z, the plan's rolling two-year floor that day"
+    },
+    "aggs_SOXL_1min_2026-12-17_2026-12-20.json": {
+      "url": "https://api.massive.com/v2/aggs/ticker/SOXL/range/1/minute/2026-12-17/2026-12-20?adjusted=false&limit=50000&sort=asc",
+      "status": 200,
+      "recorded_at": "2026-12-20T05:05:42Z",
+      "body": "trimmed: rows [0, 1, 2, 1318, 1319, 1320, 2130, 2698, 2699, 2700, 2757, 2758, 2759] of the 2760 the page carried, in the order served; every other field as served",
+      "asked_by": "kanso's own bars loader: `discover` and `load` of SOXL 1m 2026-12-18..2026-12-19 as of 2026-12-20",
+      "note": "the walk the bars loader asks to serve 2026-12-18..2026-12-19: marked DELAYED, its rows end at the bar opened 2026-12-19 00:59Z, the last of the session of 2026-12-18, and nothing says 2026-12-20, which the plan refuses asked alone, was left out. The rows kept are the first three, those opened 2026-12-17 23:58Z and 23:59Z and 2026-12-18 00:00Z, 14:30Z, 23:58Z and 23:59Z and 2026-12-19 00:00Z, and the last three"
+    },
+    "aggs_SOXL_1min_2026-12-17.json": {
+      "url": "https://api.massive.com/v2/aggs/ticker/SOXL/range/1/minute/2026-12-17/2026-12-17?adjusted=false&limit=50000&sort=asc",
+      "status": 200,
+      "recorded_at": "2026-12-20T05:05:42Z",
+      "body": "trimmed: rows [0, 1, 2, 1377, 1378, 1379] of the 1380 the page carried, in the order served; every other field as served",
+      "asked_by": "kanso's own client",
+      "note": "a day behind the plan's newest, asked alone: OK, not DELAYED. On 2026-12-19 at 00:20Z the same request had been answered DELAYED, measured by the session that found the defect, so the status marks an answer that reaches the newest day the plan serves, not the plan"
+    },
+    "aggs_SOXL_1min_2026-12-19.json": {
+      "url": "https://api.massive.com/v2/aggs/ticker/SOXL/range/1/minute/2026-12-19/2026-12-19?adjusted=false&limit=50000&sort=asc",
+      "status": 200,
+      "recorded_at": "2026-12-20T05:05:43Z",
+      "body": "verbatim",
+      "asked_by": "kanso's own client",
+      "note": "a Saturday, asked alone: marked DELAYED, and no rows"
+    },
+    "aggs_SOXL_1min_2026-12-20.json": {
+      "url": "https://api.massive.com/v2/aggs/ticker/SOXL/range/1/minute/2026-12-20/2026-12-20?adjusted=false&limit=50000&sort=asc",
+      "status": 403,
+      "recorded_at": "2026-12-20T05:07:19Z",
+      "body": "verbatim",
+      "asked_by": "kanso's own client",
+      "note": "a day past the newest the plan serves, asked alone: refused. Asked a second earlier, inside the same minute as the five requests before it, it had been throttled (HTTP 429), and was asked again 96 s later"
+    }
+  }
+}

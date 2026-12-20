@@ -6,7 +6,7 @@ a class's symbol maps to, the spec an operator writes, the entitlement gate `dis
 runs, the request `load` sends and the served span the manifest records are all the same
 work, and only the endpoint, the row and the point built from it differ.
 
-Four vendor facts shape this module, each measured rather than assumed.
+Six vendor facts shape this module, each measured rather than assumed.
 
 **The aggregate timestamp is the window's start, in milliseconds.** The REST aggregate
 row carries `t`, the Unix millisecond instant the aggregation window opened, while the
@@ -41,6 +41,26 @@ dropped. Nothing here reads a short answer as a complete one: `discover` clamps 
 dataset's span to the floor it measured, and the manifest records the span the points
 actually covered, so the difference between asked and served is visible rather than
 smoothed away.
+
+**A range reaching past a delayed plan's newest day succeeds, silently truncated, marked
+`DELAYED`.** A plan that serves a session only once it has ended answers a range running
+past the newest day it serves with HTTP 200, the status `DELAYED` and rows that stop where
+its service stops, and says nothing of the rest; a range wholly past it is refused, HTTP 403
+(`client.DELAYED`, measured on 2026-12-20). Nothing in the answer names the instant it stops
+at, and a UTC day is not a vendor day — the evening of one session and the overnight hours
+of the next share a UTC day — so where a walk is marked `DELAYED` the UTC day of the newest
+row it served is not kept: a day counts as served once the source has served something
+after it. Days before it are whole, the manifest records what is left, and the day held
+back is a shortfall the next `data sync` asks for again. A bar walk holds back that one day,
+which is a few thousand bars at most; a tick walk cannot, since a day of quotes is millions
+of points written as they stream, so a tick walk marked `DELAYED` that served nothing past
+its last day is refused instead, and its write leaves nothing. That reading of the ticks is
+the aggregates' carried over unmeasured: the plan it was measured on serves no ticks.
+
+Nothing here keeps a day that has not ended, delayed or not: `load` stops at the last
+settled day, as `discover` does, because `data sync` asks a window reaching today without
+discovering one, and a day in progress loaded as far as it had got would be recorded as
+served and never asked for again.
 
 **A futures contract is asked for exactly as its instrument id spells it, at
 `/futures/v1/aggs`.** The vendor serves futures aggregates there and nowhere else — the
@@ -93,6 +113,7 @@ from kanso.data.adapters.massive.entitlement import (
     probe,
     raise_if_blocked,
     settled_end,
+    today_utc,
 )
 from kanso.data.adapters.massive.errors import NON_FATAL, MalformedRequestError, TransportError
 from kanso.data.loader import DatasetRef, arrow_batches, checked, manifest_for, to_ns, utc_day
@@ -613,9 +634,14 @@ class RequestLoader:
         backfill would otherwise pay for both on every chunk. A refusal that arrives
         anyway is not read as an absence — it is probed, and the outcome it establishes is
         what fails.
+
+        Nothing after the last settled day is asked for: the bound `discover` puts on a
+        spec, put here again because `data sync` asks a window reaching today without
+        discovering one, and a day in progress is not a day served.
         """
         request = Request.of(ref)
-        span = ref.window(window)
+        latest = settled_end(self.as_of or today_utc()) + shift(request.resolution)
+        span = ref.window((window[0], min(window[1], latest)))
         if span is None:
             return iter(())
         points = self._points(request, span)
@@ -724,6 +750,13 @@ class RequestLoader:
 
         A bar is asked a window of days widened by its resolution; a tick is asked the tape
         instants `tape_window` names, which reach `TAPE_MARGIN` past the span and no further.
+
+        A walk the source marks `DELAYED` may stop short at the newest day its plan serves
+        and says nothing of where, so the UTC day of its newest row is never counted served:
+        a day is whole once a row after it has arrived. Bars are held back a day for that —
+        each day's bars go out once a later row arrives, and the newest day's only where the
+        walk was not marked. Ticks stream as they arrive, so a marked tick walk whose newest
+        row falls inside the span is refused once it ends, which leaves its write nothing.
         """
         client = self._open()
         endpoint = self.kind.endpoint(request)
@@ -735,13 +768,38 @@ class RequestLoader:
         else:
             asked = span
             path, params = endpoint.between(request.ticker, tape_window(span))
+        delayed = False
+        newest: date | None = None
+        held: list[Any] = []
         for page in client.pages(path, params):
             if page.signal is not Signal.ROWS and page.signal is not Signal.NO_ROWS:
                 self._explain(client, request, endpoint, asked)
+            delayed = delayed or page.delayed
             for row in page.rows:
                 point = built(self.kind, request, row)
-                if point is not None and span[0] <= utc_day(point.ts_event) <= span[1]:
+                if point is None:
+                    continue
+                day = utc_day(point.ts_event)
+                if newest is None or day > newest:
+                    yield from held
+                    held, newest = [], day
+                if not span[0] <= day <= span[1]:
+                    continue
+                if self.kind.aggregated:
+                    held.append(point)
+                else:
                     yield point
+        if not delayed:
+            yield from held
+        elif not self.kind.aggregated and newest is not None and span[0] <= newest <= span[1]:
+            raise PreconditionError(
+                f"massive: {self.kind.dataset} for {request.ticker} over {span[0]}..{span[1]}: "
+                f"the source marked its answer delayed and served nothing after {newest}, so "
+                f"its plan may not have served all of {newest} yet; a day of ticks is written "
+                "as it streams and cannot be held back as a day of bars is",
+                remedy=f"once the source serves {newest + timedelta(days=1)}, run the same "
+                "`kanso data load`, `backfill` or `sync` again",
+            )
 
     def _explain(
         self,
