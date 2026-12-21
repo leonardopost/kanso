@@ -123,7 +123,10 @@ class SizingError(ValidationError):
 
 SIZING_BUDGET: Final = "sizing_budget"
 SIZING_ROOM: Final = "sizing_room"
-"""The configuration fields a sizing rule sets, on a sleeve and on an attached construct."""
+"""The configuration fields a sizing rule sets, on a sleeve and on an attached construct: the
+budget, and beside it where the rule states `cap: room` the flag. On an attached construct they
+are the parameters composition sets and no construct declares, so its parameter check passes
+them over (`kanso.classify.construct.Attached.compose`)."""
 
 
 def config_fields(sizing: Sizing | None) -> dict[str, float | bool]:

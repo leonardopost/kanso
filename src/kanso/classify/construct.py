@@ -44,6 +44,7 @@ from typing import ClassVar, Final, Protocol, TypeVar, cast
 
 from kanso import ext
 from kanso.errors import KansoError, PreconditionError, ValidationError
+from kanso.nautilus.sizing import SIZING_BUDGET, SIZING_ROOM
 from kanso.schemas import (
     AttachedRef,
     ConstructItem,
@@ -60,13 +61,6 @@ from kanso.workspace import Workspace
 
 PORTFOLIO: Final = "portfolio"
 """The host a construct names when it attaches to the book rather than to one sleeve."""
-
-SIZING_BUDGET: Final = "sizing_budget"
-"""The one parameter composition sets on an attached construct and no construct declares:
-its own budget under a `sizing` rule, which its config takes (`KansoModifierConfig`) and
-which research and certification already hand it the same way."""
-SIZING_ROOM: Final = "sizing_room"
-"""Set beside `SIZING_BUDGET` the same way, where the construct's rule states `cap: room`."""
 
 SLEEVE: Final = "sleeve"
 """The construct a sleeve component records."""
