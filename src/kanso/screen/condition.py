@@ -14,7 +14,9 @@ clock's zone on which the follower has a point, and in each of them two marks ar
    follower's market opened by the calendar on file (`kanso.data.closures`), checked only inside
    the span the calendar holds and not at all with none on file; an invalid one is counted
    `unfilled` and scored nowhere. Its
-   return is the change of log price, in basis points.
+   return is the change of log price, in basis points, both ends in the shares in force at the
+   window's end (`kanso.screen.sessions`): a period across a split's ex-date returns what a
+   holder made through it, and never the split, and so does the hold it is set against.
 2. **The decision, as of the latency before the entry.** The signal is read as of the entry's
    instant less `latency_ms` (`kanso.screen.signals`): the newest point published by then, never
    one after, and none before the window opened. The state is `when` where the favoured
@@ -127,12 +129,15 @@ CIRCULAR: Final = (
 
 @dataclass(frozen=True)
 class Mark:
-    """One instant of a follower: its price, and the touch where it shows one."""
+    """One instant of a follower: its price, and the touch where it shows one, in the shares in
+    force at the window's end, and what they were divided by to be quoted so (`restated`), one
+    where they are as printed."""
 
     t: int
     price: float
     bid: float | None = None
     ask: float | None = None
+    restated: float = 1.0
 
 
 Marks = tuple[Mark, Mark]
@@ -736,6 +741,7 @@ def _round_trip(
         price=np.asarray([entry.price, exit_.price], dtype=np.float64),
         bid=np.asarray([entry.bid, exit_.bid], dtype=np.float64) if touched else None,
         ask=np.asarray([entry.ask, exit_.ask], dtype=np.float64) if touched else None,
+        restated=np.asarray([entry.restated, exit_.restated], dtype=np.float64),
     )
     move = direction * BP * float(np.log(exit_.price) - np.log(entry.price))
     gross = taker_gross(screen, follower, {follower: series}, entry.t, exit_.t, direction, move)
@@ -844,12 +850,14 @@ def _moves(entries: Sequence[Mark], exits: Sequence[Mark]) -> np.ndarray:
 def _fills(
     hurdles: Hurdles, name: str, marks: Sequence[Mark], touched: bool
 ) -> tuple[np.ndarray, np.ndarray]:
-    """One taker buy and one taker sell at each mark, crossing the touch a quoted leg shows."""
-    price = np.asarray([mark.price for mark in marks], dtype=np.float64)
+    """One taker buy and one taker sell at each mark, crossing the touch a quoted leg shows,
+    struck at the price as printed: the touch is restated with it, so what it crosses is not."""
+    restated = np.asarray([mark.restated for mark in marks], dtype=np.float64)
+    price = np.asarray([mark.price for mark in marks], dtype=np.float64) * restated
     if not touched:
         return hurdles.fills(name, price, None, None)
-    bid = np.asarray([mark.bid for mark in marks], dtype=np.float64)
-    ask = np.asarray([mark.ask for mark in marks], dtype=np.float64)
+    bid = np.asarray([mark.bid for mark in marks], dtype=np.float64) * restated
+    ask = np.asarray([mark.ask for mark in marks], dtype=np.float64) * restated
     return hurdles.fills(name, price, bid, ask)
 
 
@@ -959,9 +967,12 @@ def _held(test: ConditionTest) -> int:
 
 
 def _mark(leg: Series, at: int) -> Mark:
+    restated = 1.0 if leg.restated is None else float(leg.restated[at])
     if leg.bid is None or leg.ask is None:
-        return Mark(int(leg.ts[at]), float(leg.price[at]))
-    return Mark(int(leg.ts[at]), float(leg.price[at]), float(leg.bid[at]), float(leg.ask[at]))
+        return Mark(int(leg.ts[at]), float(leg.price[at]), restated=restated)
+    return Mark(
+        int(leg.ts[at]), float(leg.price[at]), float(leg.bid[at]), float(leg.ask[at]), restated
+    )
 
 
 def _month_end(day: date) -> date:

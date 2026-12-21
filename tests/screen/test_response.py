@@ -272,6 +272,33 @@ def test_per_share_commission_and_sale_fees_are_the_runner_s_own_arithmetic() ->
     )
 
 
+def test_a_split_leg_pays_its_per_share_charges_and_its_ticks_at_the_price_as_printed() -> None:
+    """Bought at 100 before a four-for-one and sold at 25 after it, read as 25 and 25 in the
+    shares held at the window's end: the fill before the split paid its per-share charges on
+    a hundred-dollar share, and is struck there."""
+    spec = screen(MOVE)
+    costs = CostsOverride(
+        commission_bps=1.0,
+        commission_per_share=0.005,
+        slippage_bps=0.0,
+        slippage_ticks=1.0,
+        spread="fixed_bps",
+        fixed_bps=0.0,
+        sell_fee_per_share=0.0002,
+    )
+    model = resolve_venue_model("XNAS", hypothesis_costs=costs, quotes_available=False)
+    hurdles = Hurdles(spec, {"XNAS": model}, {"b": "XNAS"}, {"b": 1.0}, {"b": 0.01})
+    ts = np.asarray([S, 2 * S], dtype=np.int64)
+    read = Series(ts=ts, price=np.asarray([25.0, 25.0]), restated=np.asarray([4.0, 1.0]))
+    printed = Series(ts=ts, price=np.asarray([100.0, 25.0]))
+
+    struck = hurdles.round_trip("b", 1, {"b": read}, S, 2 * S, {})
+
+    assert struck == pytest.approx(hurdles.round_trip("b", 1, {"b": printed}, S, 2 * S, {}))
+    unsplit = Series(ts=ts, price=np.asarray([25.0, 25.0]))
+    assert struck < hurdles.round_trip("b", 1, {"b": unsplit}, S, 2 * S, {})
+
+
 def test_a_cell_is_named_by_its_trigger_follower_and_horizon() -> None:
     spec = screen({"leg": "a", "move_bp": [10.0, 20.0], "within": "1s"}, horizons=["5s", "1m"])
     measure = spec.measures[0]

@@ -12,11 +12,13 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time, timedelta
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
+from nautilus_trader.persistence.catalog.parquet import ParquetDataCatalog
 
 from kanso.data.closures import US_EQUITY
 from kanso.errors import PreconditionError
@@ -25,9 +27,10 @@ from kanso.schemas.venue import CostsOverride, resolve_venue_model
 from kanso.screen import condition, hurdle, nulls, signals
 from kanso.screen.condition import Mark
 from kanso.screen.hurdle import Hurdles
-from kanso.screen.run import Context, _folds
-from kanso.screen.sessions import Series, days
-from tests.nautilus.backtest.conftest import instrument, perpetual
+from kanso.screen.run import Context, _folds, _measure
+from kanso.screen.sessions import Series, days, definitions
+from tests.nautilus.backtest.conftest import catalog, instrument, perpetual
+from tests.screen.conftest import bars
 from tests.screen.test_nulls import rejected
 
 NEW_YORK = ZoneInfo("America/New_York")
@@ -1707,3 +1710,84 @@ def test_every_cell_of_a_circular_family_reads_its_own_weights_residualised(
         assert cell.mean == pytest.approx(float(np.mean(values)), rel=1e-9)
         assert cell.se == pytest.approx(se, rel=1e-9), cell.key
         assert cell.t == pytest.approx(float(np.mean(values)) / se, rel=1e-9), cell.key
+
+
+def test_a_follower_that_split_is_measured_as_the_same_follower_never_split(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AAA printed a four-for-one split mid-window and its definition schedules it; BBB is the
+    same path in the shares held at the window's end, never split. Read through the session
+    reader, open to open against the hold, the two are one follower: read as printed, AAA's
+    period across the ex-date is a 75% loss, and so is its hold's."""
+    sessions = trading()
+    ex_date = sessions[30]
+    rng = np.random.default_rng(7)
+    level, cents, price = {}, {}, 10_000
+    for day in sessions:
+        opened = round(price * math.exp(rng.normal() * 20 / 1e4))
+        price = round(opened * math.exp(rng.normal() * 50 / 1e4))
+        cents[day] = (opened, price)
+        level[day] = float(rng.choice([-1.0, 1.0]))
+
+    def rows(scale: int) -> list[tuple[int, int]]:
+        found = []
+        for day, (opened, closed) in cents.items():
+            times = scale if day < ex_date else 1
+            found += [(at(day, 9, 31), opened * times), (at(day, 16), closed * times)]
+        return found
+
+    info = {"timezone": "America/New_York", "splits": [{"ex_date": str(ex_date), "ratio": 4.0}]}
+    held_points = [*bars("AAA", rows(4)), *bars("BBB", rows(1))]
+    defined = [instrument("AAA", info=info), instrument("BBB"), instrument("QQQ")]
+    store = ParquetDataCatalog(str(catalog(tmp_path, held_points, defined)))
+    test = {**TEST, "entry": "open", "exit": "open", "against": None}
+    spec = screen({"up": test}, payoff="long_flat", followers="ab", benchmark="hold")
+    measure = spec.measures[0]
+    assert isinstance(measure, Condition)
+    points = daily(level)
+
+    def asof(catalog: Any, screen_: Screen, wanted: Mapping[str, np.ndarray], window: Any) -> Any:
+        ts = np.asarray([point[0] for point in points], dtype=np.int64)
+        values = np.asarray([point[1] for point in points], dtype=np.float64)
+        return {
+            name: signals.join([(0, 2**62, ts, values, ts)], instants)
+            for name, instants in wanted.items()
+        }
+
+    monkeypatch.setattr("kanso.screen.condition.signals.asof", asof)
+    held = definitions(store, spec)
+    context = Context(
+        screen=spec,
+        sha="a" * 64,
+        snapshot_id="b" * 64,
+        draws=999,
+        folds=2,
+        stamps={},
+        betas={},
+        slopes={},
+        window=WINDOW,
+        definitions=held,
+    )
+    hurdles = Hurdles(
+        spec,
+        {"XNAS": MODEL},
+        {"a": "XNAS", "b": "XNAS"},
+        {"a": 1.0, "b": 1.0},
+        {"a": 0.01, "b": 0.01},
+    )
+
+    split, never = _measure(cast(Any, None), context, WINDOW, store, held, hurdles)
+
+    assert split.params["follower"] == "a" and never.params["follower"] == "b"
+    assert split.condition is not None and never.condition is not None
+    assert split.condition.hold is not None and never.condition.hold is not None
+    one, other = split.condition.hold, never.condition.hold
+    assert one.sharpe_hold == pytest.approx(other.sharpe_hold)
+    assert one.sharpe == pytest.approx(other.sharpe)
+    assert one.difference == pytest.approx(other.difference)
+    assert split.mean == pytest.approx(never.mean)
+    assert split.condition.drift_bp_day == pytest.approx(never.condition.drift_bp_day)
+    assert split.response is not None and never.response is not None
+    assert split.response.gross_bp == pytest.approx(never.response.gross_bp)
+    assert split.response.hurdle_bp == pytest.approx(never.response.hurdle_bp)
+    assert abs(split.condition.drift_bp_day) < 100, "no session lost 75%"
