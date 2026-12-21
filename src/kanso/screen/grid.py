@@ -39,6 +39,15 @@ def asof(series: Series, times: np.ndarray, values: np.ndarray | None = None) ->
     return out
 
 
+def printed(series: Series, times: np.ndarray) -> np.ndarray:
+    """The price as printed as of each instant: what a fill there pays its per-share charges
+    and its ticks at, where `asof` reads it in the shares in force at the window's end."""
+    prices = asof(series, times)
+    if series.restated is None:
+        return prices
+    return np.asarray(prices * asof(series, times, series.restated))
+
+
 def live(
     legs: Sequence[str], series: Mapping[str, Series], span: tuple[int, int], overlap: bool
 ) -> tuple[int, int] | None:
