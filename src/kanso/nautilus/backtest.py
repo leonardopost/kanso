@@ -155,7 +155,7 @@ from nautilus_trader.model.data import (
 )
 
 from kanso.criteria import Adjustment, CardRun, Fill, FundingPayment, Trade
-from kanso.criteria.run import NS_PER_DAY, NS_PER_SECOND, Held, day_of, midnight_ns
+from kanso.criteria.run import NS_PER_DAY, NS_PER_SECOND, Held, Sized, day_of, midnight_ns
 from kanso.errors import KansoError, PreconditionError, ValidationError
 from kanso.nautilus import splits
 from kanso.nautilus.costs import (
@@ -456,9 +456,11 @@ class RunRequest:
 
     `sleeve_budget` is what the sleeve sizes every order to under a `sizing` rule — its
     own hypothesis's for a sleeve card, its host's for an attached construct's — and zero
-    is free sizing. An attached construct's own budget travels in its `params` as
-    `sizing_budget`. `grains` are the bar grains to load, the sleeve's first; empty means
-    the hypothesis's own. An overlay researched at a finer grain than its host names both
+    is free sizing; `sleeve_room` is whether that rule states `cap: room`, so each entry is
+    the smaller of the budget and the room the limits leave. An attached construct's own
+    budget travels in its `params` as `sizing_budget`, and its cap as `sizing_room`.
+    `grains` are the bar grains to load, the sleeve's first; empty means the hypothesis's
+    own. An overlay researched at a finer grain than its host names both
     (`grains_of`),
     for the combined run and the host-alone run alike. Every grain loaded reaches the
     venue whether or not the sleeve subscribes it, and the exchange matches against the
@@ -494,6 +496,7 @@ class RunRequest:
     overrides: Mapping[str, float] = field(default_factory=dict)
     grains: tuple[str, ...] = ()
     sleeve_budget: float = 0.0
+    sleeve_room: bool = False
     prefix: tuple[date, date] | None = None
     version_source: str | None = None
     version_hyp: str | None = None
@@ -691,8 +694,9 @@ def benchmark(request: RunRequest) -> RunRequest:
 
     Everything the subject's request pins is kept — the hypothesis, the window and its
     warmup prefix, the snapshot, the venue model, the capital, the return period, the
-    grains and the sizing budget — and only the strategy is replaced, by the sleeve kanso
-    ships, with no attached construct, no override and no budget of wall time or memory.
+    grains, and the sizing budget and its cap — and only the strategy is replaced, by the
+    sleeve kanso ships, with no attached construct, no override and no budget of wall time or
+    memory.
     So the hold is produced by this runner and nowhere else: its costs, its splits, its
     book and whatever the runner applies to a run in future are the subject's own
     arithmetic rather than a second one written for a benchmark.
@@ -1494,6 +1498,7 @@ def _sleeve(request: RunRequest) -> tuple[Any, Any]:
             else (scope.series, scope.flag, tuple(scope.always)),
             capital=request.capital,
             sizing_budget=request.sleeve_budget,
+            sizing_room=request.sleeve_room,
             max_position_pct=hyp.limits().max_position_pct,
             max_drawdown_pct=hyp.limits().max_drawdown_pct,
             max_leverage=hyp.limits().max_leverage,
@@ -1731,7 +1736,14 @@ def execute_chunked(
             engine.clear_data()
         if ran:
             engine.end()
-        card = _extract(request, engine, marks, strategy._target_record())
+        card = _extract(
+            request,
+            engine,
+            marks,
+            strategy._target_record(),
+            strategy._sized_record(),
+            strategy._clip_record(),
+        )
         intents = _intents(strategy)
         commands = strategy._command_tally.summary()
     finally:
@@ -2699,11 +2711,19 @@ def increments_of(instruments: Iterable[Any]) -> dict[str, float]:
 
 
 def _extract(
-    request: RunRequest, engine: Any, marks: Marks, period_stops: PeriodStops | None = None
+    request: RunRequest,
+    engine: Any,
+    marks: Marks,
+    period_stops: PeriodStops | None = None,
+    sized: tuple[Sized, ...] = (),
+    clips: frozenset[str] = frozenset(),
 ) -> CardRun:
     """The one measured object: returns, equity, trades and fills with costs applied, and
     the book policy applied once at each period end; with what the sleeve's period target did
-    over the run, as its harness recorded it (`period_stops`), carried as it was handed."""
+    over the run and the bases a `cap: room` rule sized its entries to, as its harness
+    recorded them (`period_stops`, `sized`), carried as they were handed, and each fill of an
+    order the harness kept as an overlay's clip — its client order id in `clips` — marked as
+    one (`Fill.clip`)."""
     model = VenueModel.model_validate(dict(request.venue_model))
     cache = engine.cache
     multipliers = multipliers_of(cache.instruments())
@@ -2721,6 +2741,7 @@ def _extract(
             limit_at(cache.order(event.client_order_id), event.trade_id),
             touched=marks.struck(event),
             priced_ns=marks.priced(event),
+            clip=str(event.client_order_id) in clips,
         )
         for event in events
     )
@@ -2749,6 +2770,7 @@ def _extract(
         funding=curve.funding,
         period_stops=period_stops,
         adjustments=adjustments,
+        sized=sized,
     )
 
 
@@ -2898,6 +2920,7 @@ def _fill(
     *,
     touched: bool = False,
     priced_ns: int | None = None,
+    clip: bool = False,
 ) -> Fill:
     """One execution, with the cost this venue model charges it, applied once.
 
@@ -2911,7 +2934,8 @@ def _fill(
     `slippage_bps`, since its price carries the spread. Under a dated spread `half` is its
     row's at the instant its price was struck at, `priced_ns` (`Marks.priced`). The increment,
     the limit, whether it was touched and that instant are recorded on the fill, so a model
-    re-applied to it charges the same.
+    re-applied to it charges the same; so is whether an overlay's clip made it (`clip`), which
+    charges nothing differently.
     """
     from nautilus_trader.model.enums import LiquiditySide, order_side_to_str
 
@@ -2953,6 +2977,7 @@ def _fill(
         limit=limit,
         touched=touched,
         price_ts_ns=priced_ns,
+        clip=clip,
     )
 
 

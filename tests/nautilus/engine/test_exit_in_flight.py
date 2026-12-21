@@ -209,12 +209,14 @@ def test_an_entry_behind_an_exit_the_venue_refuses_is_dropped_and_the_long_is_no
 
 @pytest.mark.parametrize("latency_ms", LATENCIES)
 @pytest.mark.parametrize("rule", sorted(RACES))
+@pytest.mark.parametrize("room", [False, True])
 def test_under_a_sizing_rule_an_entry_behind_an_exit_the_venue_refuses_is_dropped(
-    tmp_path: Path, rule: str, latency_ms: int
+    tmp_path: Path, rule: str, latency_ms: int, room: bool
 ) -> None:
     """The same race under a sizing rule: the long is the budget, and the entry behind its exit
     is dropped before it is checked or sized, where read as flat it was sized to the budget
-    again and filled, holding twice the budget."""
+    again and filled, holding twice the budget. Under `cap: room` too, whose room reads the exit
+    as gone: the dropped entry leaves no base recorded beside the first one's."""
     points = RACES[rule](latency_ms)
 
     result, notes, _ = run(
@@ -224,6 +226,7 @@ def test_under_a_sizing_rule_an_entry_behind_an_exit_the_venue_refuses_is_droppe
         rule,
         latency_ms,
         sleeve_budget=10_000.0,
+        sleeve_room=room,
     )
 
     long = notes[2][2]
@@ -238,6 +241,7 @@ def test_under_a_sizing_rule_an_entry_behind_an_exit_the_venue_refuses_is_droppe
     ]
     assert [side for _, _, side, _, _, _ in result.intents] == ["BUY", "SELL"]
     assert result.commands is not None and result.commands.refused_submits == 0
+    assert [item.side for item in result.run.sized] == (["BUY"] if room else [])
 
 
 @pytest.mark.parametrize("latency_ms", [0, *LATENCIES])

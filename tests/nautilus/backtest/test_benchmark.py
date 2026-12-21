@@ -44,6 +44,7 @@ def test_the_benchmark_keeps_everything_the_subject_pins_but_the_strategy(reques
         period="1d",
         grains=("1d",),
         sleeve_budget=5_000.0,
+        sleeve_room=True,
         prefix=(date(2023, 12, 27), date(2023, 12, 31)),
         version_source="certificates/demo_mr/0123456.py",
     )
@@ -71,6 +72,7 @@ def test_the_benchmark_keeps_everything_the_subject_pins_but_the_strategy(reques
         subject.grains,
         subject.sleeve_budget,
     )
+    assert held.sleeve_room is subject.sleeve_room is True
 
 
 def test_the_hold_buys_the_first_leg_once_and_never_sells(tmp_path: Path, request_for) -> None:
@@ -91,6 +93,23 @@ def test_the_hold_buys_the_first_leg_once_and_never_sells(tmp_path: Path, reques
     # The whole room the risk limits leave: max_position_pct of the book, less the round trip.
     assert entry.qty * entry.px <= CAPITAL * 0.20
     assert entry.qty * entry.px > CAPITAL * 0.19
+
+
+def test_a_capped_hold_buys_the_room_rather_than_the_budget(tmp_path: Path, request_for) -> None:
+    """The hold names no size, so under `cap: room` its one entry is the smaller of the budget
+    and the room, as the strategy's is: on a capital whose `max_position_pct` leaves less than
+    the budget it buys that room, where the same budget without the cap buys the whole of it."""
+    store = catalog(tmp_path / "hold", [*bars(RESEARCH), *bars(CERTIFICATION)], [instrument()])
+    budget = CAPITAL * 0.30
+
+    def bought(room: bool) -> float:
+        fills = run(benchmark(request_for(sleeve_budget=budget, sleeve_room=room)), store).run.fills
+        assert {fill.side for fill in fills} == {"BUY"}
+        return sum(fill.qty * fill.px for fill in fills)
+
+    capped = bought(True)
+    assert CAPITAL * 0.19 < capped <= CAPITAL * 0.20, "max_position_pct of the capital"
+    assert bought(False) > CAPITAL * 0.29, "the whole budget, past the room"
 
 
 def test_a_warmed_hold_buys_on_the_window_s_first_print(tmp_path: Path, request_for) -> None:

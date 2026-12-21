@@ -44,6 +44,7 @@ from typing import ClassVar, Final, Protocol, TypeVar, cast
 
 from kanso import ext
 from kanso.errors import KansoError, PreconditionError, ValidationError
+from kanso.nautilus.sizing import SIZING_BUDGET, SIZING_ROOM
 from kanso.schemas import (
     AttachedRef,
     ConstructItem,
@@ -60,11 +61,6 @@ from kanso.workspace import Workspace
 
 PORTFOLIO: Final = "portfolio"
 """The host a construct names when it attaches to the book rather than to one sleeve."""
-
-SIZING_BUDGET: Final = "sizing_budget"
-"""The one parameter composition sets on an attached construct and no construct declares:
-its own budget under a `sizing` rule, which its config takes (`KansoModifierConfig`) and
-which research and certification already hand it the same way."""
 
 SLEEVE: Final = "sleeve"
 """The construct a sleeve component records."""
@@ -407,7 +403,9 @@ class Attached(Base):
         pins: Pins,
         created_at: datetime | None = None,
     ) -> StrategyVersion:
-        self.check_params({k: v for k, v in (params or {}).items() if k != SIZING_BUDGET})
+        self.check_params(
+            {k: v for k, v in (params or {}).items() if k not in (SIZING_BUDGET, SIZING_ROOM)}
+        )
         if strategy is None:
             raise PreconditionError(
                 f"strategy: a {self.id} composes onto its host's latest version, and no host "

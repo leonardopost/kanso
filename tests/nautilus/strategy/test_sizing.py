@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import pytest
+from nautilus_trader.model.data import Bar
 from nautilus_trader.model.enums import OrderSide
 from nautilus_trader.model.objects import Quantity
 
+from kanso.criteria.gates import _base
 from kanso.nautilus.hooks import OVERLAY
 from kanso.nautilus.sizing import (
     BUDGET_BELOW_LOT,
@@ -24,7 +26,7 @@ from kanso.nautilus.strategy import (
     KansoStrategy,
 )
 
-from .conftest import DEMO, HEDGE, flat, intents
+from .conftest import DEEP, DEMO, HEDGE, LATENCY_NS, MINUTE_NS, bar, flat, intents
 from .test_sleeve import config
 
 BUDGET = 30_000.0
@@ -295,6 +297,194 @@ def test_without_a_rule_held_is_the_sleeve_s_own_position(backtest) -> None:
 
     assert run.strategy.seen == [100.0]
     assert not run.strategy.sized
+
+
+def moved(to: float) -> list[object]:
+    """DEMO at 10.00 for five bars and at `to` after them, so the sixth bar's exit books a move."""
+    return [bar(DEMO, index, 10.0 if index < 5 else to, DEEP) for index in range(20)]
+
+
+class Again(Enters):
+    """Enters on the third bar, exits on the sixth and enters again on the eighth."""
+
+    def after(self, bars: int) -> None:
+        if bars == 6:
+            self.submit_exit(DEMO)
+        if bars == 8:
+            self.seen.append(self.balance)
+            self.seen.append(self.submit_entry(DEMO, "BUY"))
+
+
+@pytest.mark.parametrize(
+    ("budget", "leverage", "to", "first", "left", "again"),
+    [
+        # 9,990 bought at 10.00 and sold at 5.00 leave 50,050; 19,960 at 5.00 is 99,800,
+        # twice what the balance funds at a ceiling of one
+        (100_000.0, 1.0, 5.0, 9_990.0, 50_050.0, 19_960.0),
+        # 19,980 bought at 10.00 and sold at 4.00 leave -19,880; 49,875 at 4.00 is bought
+        # on a balance below zero
+        (200_000.0, 2.0, 4.0, 19_980.0, -19_880.0, 49_875.0),
+    ],
+    ids=["past_max_leverage", "below_zero"],
+)
+def test_a_full_book_entry_after_a_loss_is_the_whole_budget_however_little_is_left(
+    backtest, budget, leverage, to, first, left, again
+) -> None:
+    """`hyp validate` holds the budget to the ceilings on the capital, once; at run time no
+    sized entry reads them, nor the balance, so the second entry is the whole budget again."""
+    limits = {"max_leverage": leverage, "max_position_pct": leverage * 100.0}
+    run = backtest(
+        Again(sized(universe=("DEMO.XNAS",), sizing_budget=budget, **limits)), data=moved(to)
+    )
+
+    assert intents(run) == [
+        ("DEMO.XNAS", "BUY", first),
+        ("DEMO.XNAS", "SELL", first),
+        ("DEMO.XNAS", "BUY", again),
+    ]
+    assert run.strategy.seen[1] == pytest.approx(left)
+    assert again * to > leverage * max(left, 0.0), "more than the room an unsized entry takes"
+
+
+@pytest.mark.parametrize(
+    ("budget", "leverage", "to", "first", "left", "again", "base"),
+    [
+        # the 50,050 the loss left funds 9,990 at 5.00, where the budget alone bought 19,960
+        (100_000.0, 1.0, 5.0, 9_990.0, 50_050.0, 9_990.0, 50_050.0),
+        # a balance below zero leaves no room, so nothing is bought
+        (200_000.0, 2.0, 4.0, 19_980.0, -19_880.0, None, None),
+        # a balance above the capital reads the capital, so the budget is bought whole
+        (100_000.0, 1.0, 20.0, 9_990.0, 199_900.0, 4_997.0, 100_000.0),
+    ],
+    ids=["cut_to_the_balance", "nothing_below_zero", "the_budget_above_the_capital"],
+)
+def test_under_cap_room_an_entry_is_the_smaller_of_the_budget_and_the_room(
+    backtest, budget, leverage, to, first, left, again, base
+) -> None:
+    """`cap: room` answers what a full book is once the book has shrunk: the whole of what
+    the limits leave on the smaller of the capital and the balance, and the base each entry
+    was sized to is recorded for `position_size`."""
+    limits = {"max_leverage": leverage, "max_position_pct": leverage * 100.0}
+    rule = sized(universe=("DEMO.XNAS",), sizing_budget=budget, sizing_room=True, **limits)
+    run = backtest(Again(rule), data=moved(to))
+
+    expected = [("DEMO.XNAS", "BUY", first), ("DEMO.XNAS", "SELL", first)]
+    assert intents(run) == expected + ([] if again is None else [("DEMO.XNAS", "BUY", again)])
+    assert run.strategy.seen[1] == pytest.approx(left)
+    if again is None:
+        assert run.strategy.seen[2] is None
+    recorded = [(item.side, item.base, item.clip) for item in run.strategy._sized_record()]
+    assert recorded == [("BUY", budget, False)] + ([] if base is None else [("BUY", base, False)])
+
+
+def test_under_cap_room_a_base_is_stamped_on_the_clock_its_fills_are(backtest) -> None:
+    """A base carries the instant the point it was sized on was delivered — the clock the
+    fills are stamped on — never that point's own time. The second entry is sized on a HEDGE
+    bar for the minute that closed at 0:01 and published at 0:08:30, after the first entry
+    filled; stamped at 0:01 its 50,050 would read as the first entry's base, and the first
+    entry's 99,900 as twice what it was sized to."""
+
+    class Late(Enters):
+        def on_bar(self, bar_: object) -> None:
+            if str(bar_.bar_type.instrument_id) == "HEDGE.XNAS":  # type: ignore[attr-defined]
+                self.seen.append(self.submit_entry(DEMO, "BUY"))
+                return
+            super().on_bar(bar_)
+
+        def after(self, bars: int) -> None:
+            if bars == 6:
+                self.submit_exit(DEMO)
+
+    closed = bar(HEDGE, 0, 20.0, DEEP)
+    published = 8 * MINUTE_NS + MINUTE_NS // 2
+    late = Bar(
+        closed.bar_type,
+        closed.open,
+        closed.high,
+        closed.low,
+        closed.close,
+        closed.volume,
+        ts_event=closed.ts_event,
+        ts_init=published,
+    )
+    rule = sized(sizing_budget=100_000.0, sizing_room=True)
+    run = backtest(Late(rule), data=[*moved(5.0), late], instruments=(DEMO, HEDGE))
+
+    bought = [("DEMO.XNAS", "BUY", 9_990.0)]
+    assert intents(run) == [*bought, ("DEMO.XNAS", "SELL", 9_990.0), *bought]
+    records = run.strategy._sized_record()
+    first = 3 * MINUTE_NS + LATENCY_NS
+    assert [(item.ts_ns, item.base) for item in records] == [
+        (first, 100_000.0),
+        (published, 50_050.0),
+    ]
+    fills = sorted(
+        int(order.ts_last) for order in run.engine.cache.orders() if order.side == OrderSide.BUY
+    )
+    assert fills == [first, published]
+    entries = [(ts, "DEMO.XNAS", "BUY", 0.0) for ts in fills]
+    assert [_base(records, entry, 100_000.0) for entry in entries] == [100_000.0, 50_050.0]
+
+
+def test_under_cap_room_a_capital_below_the_budget_over_the_limits_cuts_the_first_entry(
+    backtest,
+) -> None:
+    """The room is read on the capital the run is handed. A 30,000 budget under a
+    `max_position_pct` of 50 is within the limits on 60,000 of capital; run on 30,000, the
+    first entry is sized to the 15,000 the limit leaves on it, not to the budget."""
+    rule = sized(sizing_budget=30_000.0, sizing_room=True, capital=30_000.0, max_position_pct=50.0)
+    run = backtest(Enters(rule), data=two_names(), instruments=(DEMO, HEDGE))
+
+    assert [item.base for item in run.strategy._sized_record()] == [15_000.0]
+    assert intents(run) == [("DEMO.XNAS", "BUY", 1_498.0)], "floor(15,000 / 10.01)"
+
+
+def test_without_the_cap_no_base_is_recorded(backtest) -> None:
+    run = backtest(Enters(sized()), data=two_names(), instruments=(DEMO, HEDGE))
+
+    assert run.strategy._sized_record() == ()
+
+
+def test_under_cap_room_a_room_below_one_lot_places_nothing_and_refuses_nothing(
+    backtest,
+) -> None:
+    """The budget buys one share of a 60,000 name; the 50,050 a loss left buys none, which is
+    no room rather than a budget below one lot."""
+
+    class Elsewhere(Again):
+        def after(self, bars: int) -> None:
+            if bars == 6:
+                self.submit_exit(DEMO)
+            if bars == 8:
+                self.seen.append(self.submit_entry(HEDGE, "BUY"))
+
+    data = [*moved(5.0), *flat(HEDGE, close=60_000.0, volume=DEEP)]
+    rule = sized(sizing_budget=100_000.0, sizing_room=True)
+    run = backtest(Elsewhere(rule), data=data, instruments=(DEMO, HEDGE))
+
+    assert intents(run) == [("DEMO.XNAS", "BUY", 9_990.0), ("DEMO.XNAS", "SELL", 9_990.0)]
+    assert run.strategy.seen[1] is None
+
+
+def test_under_cap_room_a_budget_below_one_lot_is_still_refused(backtest) -> None:
+    """The budget buys no share of a 150,000 name, and neither do the 50,050 a loss left: the
+    budget is below one lot whatever the room, and is refused as it is without the cap, rather
+    than read as a room that leaves nothing."""
+
+    class Elsewhere(Again):
+        def after(self, bars: int) -> None:
+            if bars == 6:
+                self.submit_exit(DEMO)
+            if bars == 8:
+                self.submit_entry(HEDGE, "BUY")
+
+    data = [*moved(5.0), *flat(HEDGE, close=150_000.0, volume=DEEP)]
+    rule = sized(sizing_budget=100_000.0, sizing_room=True)
+    with pytest.raises(SizingError) as failure:
+        backtest(Elsewhere(rule), data=data, instruments=(DEMO, HEDGE))
+
+    assert failure.value.refusal.rule == BUDGET_BELOW_LOT
+    assert "a budget of 100000 at 150000 floors to no whole lot" in failure.value.refusal.why
 
 
 def test_an_exit_while_the_entry_is_still_in_flight_places_nothing(backtest) -> None:
