@@ -1736,7 +1736,14 @@ def execute_chunked(
             engine.clear_data()
         if ran:
             engine.end()
-        card = _extract(request, engine, marks, strategy._target_record(), strategy._sized_record())
+        card = _extract(
+            request,
+            engine,
+            marks,
+            strategy._target_record(),
+            strategy._sized_record(),
+            strategy._clip_record(),
+        )
         intents = _intents(strategy)
         commands = strategy._command_tally.summary()
     finally:
@@ -2709,11 +2716,14 @@ def _extract(
     marks: Marks,
     period_stops: PeriodStops | None = None,
     sized: tuple[Sized, ...] = (),
+    clips: frozenset[str] = frozenset(),
 ) -> CardRun:
     """The one measured object: returns, equity, trades and fills with costs applied, and
     the book policy applied once at each period end; with what the sleeve's period target did
     over the run and the bases a `cap: room` rule sized its entries to, as its harness
-    recorded them (`period_stops`, `sized`), carried as they were handed."""
+    recorded them (`period_stops`, `sized`), carried as they were handed, and each fill of an
+    order the harness kept as an overlay's clip — its client order id in `clips` — marked as
+    one (`Fill.clip`)."""
     model = VenueModel.model_validate(dict(request.venue_model))
     cache = engine.cache
     multipliers = multipliers_of(cache.instruments())
@@ -2731,6 +2741,7 @@ def _extract(
             limit_at(cache.order(event.client_order_id), event.trade_id),
             touched=marks.struck(event),
             priced_ns=marks.priced(event),
+            clip=str(event.client_order_id) in clips,
         )
         for event in events
     )
@@ -2909,6 +2920,7 @@ def _fill(
     *,
     touched: bool = False,
     priced_ns: int | None = None,
+    clip: bool = False,
 ) -> Fill:
     """One execution, with the cost this venue model charges it, applied once.
 
@@ -2922,7 +2934,8 @@ def _fill(
     `slippage_bps`, since its price carries the spread. Under a dated spread `half` is its
     row's at the instant its price was struck at, `priced_ns` (`Marks.priced`). The increment,
     the limit, whether it was touched and that instant are recorded on the fill, so a model
-    re-applied to it charges the same.
+    re-applied to it charges the same; so is whether an overlay's clip made it (`clip`), which
+    charges nothing differently.
     """
     from nautilus_trader.model.enums import LiquiditySide, order_side_to_str
 
@@ -2964,6 +2977,7 @@ def _fill(
         limit=limit,
         touched=touched,
         price_ts_ns=priced_ns,
+        clip=clip,
     )
 
 

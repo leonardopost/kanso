@@ -973,7 +973,11 @@ is stored as it was before the field, and a run stored before runs kept them rea
 that carries none, which the fill path cannot replay (`intraday_drawdown`, What a card must
 satisfy, below). A holding whose mark was under zero at an end — a future's can be — says so
 (`below_zero`), since its notional is an absolute; every other holding is stored as it was,
-and one stored before holdings said so reads as at or above zero.
+and one stored before holdings said so reads as at or above zero. A run a `cap: room` rule
+sized keeps the base of every entry and clip it sized as `sized` — the instant, the
+instrument, the side and the base, and `clip` where it was an overlay's clip — and a fill an
+attached overlay's clip made says so (`clip`); every other run and fill is stored as it was,
+and one stored before runs kept them reads as a run with no base and a fill of the host's own.
 
 Under another kanso, `compute` is that kanso's objective on the same run, and a release can
 compute an objective differently: 0.17.0 made an objective's error the error of its mean,
@@ -2006,14 +2010,18 @@ could never validate. `position_size` stays as the backstop, and under the rule 
 **entry fills** as a share of the base each was sized to — the budget, or under `cap: room`
 the base the run recorded for it — gathered per order, because the venue fills a
 market order past a quarter of the bar's volume as two events — rather than period-end
-marks, which a leveraged leg drifts through between two closes. `position_size` under a
-`sizing` rule and `trading_hours` count a position from its fills alone and apply no split the
-venue applied to it: across a split that adds shares, a sale of the restated shares runs the
-count past zero and reads as opening the other side, an order of it counting as an entry
-wherever it leaves the count further from zero than it found it, and across one that takes
-shares away the sale reads as closing part of the position; either way a position reads as
-held to the window's close. A
-flip is `submit_exit(old)` then `submit_entry(new, side)` in the same handler: the exit in
+marks, which a leveraged leg drifts through between two closes. A sized overlay's entries are
+the fills the run marks as its clips', not the run's orders less the host-alone run's: under
+the host's own `cap: room` the host's entries are sized on a balance the overlay's profit
+moves and a gross its clips add to, so they are not the orders the host placed alone. A run
+recorded before fills said so, when no host could be capped, is still read by that
+difference. `position_size` under a `sizing` rule and `trading_hours` count a position from
+its fills alone and apply no split the venue applied to it: across a split that adds shares,
+a sale of the restated shares runs the count past zero and reads as opening the other side,
+an order of it counting as an entry wherever it leaves the count further from zero than it
+found it, and across one that takes shares away the sale reads as closing part of the
+position; either way a position reads as held to the window's close. A flip is
+`submit_exit(old)` then `submit_entry(new, side)` in the same handler: the exit in
 flight nets the old leg to nothing before the new one sizes, so one leg at a time needs no
 leverage. A sized overlay (`docs/constructs.md`) names `Clip(instrument, side)` and the harness
 sizes it to the overlay's own budget; the host's own share and the overlay's clips are told

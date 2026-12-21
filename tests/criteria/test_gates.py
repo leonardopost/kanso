@@ -2057,11 +2057,59 @@ def test_position_size_refuses_a_half_sized_entry_under_sizing() -> None:
     assert result.evidence["smallest_pct"] == 50.0
 
 
-def test_position_size_subtracts_the_host_s_fills_for_an_attached_construct() -> None:
+def test_position_size_reads_an_attached_construct_s_entries_off_its_clip_fills() -> None:
+    host = (_fill(START, "BUY", 99.0, 100.0), _fill(START + timedelta(days=2), "SELL", 99.0, 100.0))
+    own = (replace(_fill(START + timedelta(days=1), "BUY", 49.0, 100.0, "HEDGE"), clip=True),)
+    result = position_size.evaluate(
+        filled(*host, *own, budget=5_000.0, host=host, params={"min_pct": 98.0, "max_pct": 100.0})
+    )
+
+    assert result.passed, result.evidence
+    assert result.evidence["n_entries"] == 1
+
+
+def test_a_run_recorded_before_fills_said_so_is_read_as_its_orders_less_the_host_s() -> None:
+    """Fills marked no clip before a host could be capped, and an uncapped host places the
+    same orders beside the overlay as alone, so what is left of the run's is the overlay's."""
     host = (_fill(START, "BUY", 99.0, 100.0), _fill(START + timedelta(days=2), "SELL", 99.0, 100.0))
     own = (_fill(START + timedelta(days=1), "BUY", 49.0, 100.0, "HEDGE"),)
     result = position_size.evaluate(
         filled(*host, *own, budget=5_000.0, host=host, params={"min_pct": 98.0, "max_pct": 100.0})
+    )
+
+    assert result.passed, result.evidence
+    assert result.evidence["n_entries"] == 1
+
+
+def test_a_host_entry_sized_otherwise_beside_the_overlay_is_never_the_overlay_s() -> None:
+    """Under the host's `cap: room` its re-entry is sized on a balance the clip's profit moved,
+    so it is 3,263 shares beside the overlay and 3,229 alone: read as the run's orders less the
+    host's it would be judged against the overlay's 10,000 budget, at 293%. Read off the clip
+    fills it is not the overlay's, and the one clip is judged alone."""
+    later = START + timedelta(days=2)
+    alone = (
+        _fill(START, "BUY", 2_997.0, 10.0),
+        _fill(START + timedelta(days=1), "SELL", 2_997.0, 9.0),
+        _fill(later, "BUY", 3_229.0, 9.0),
+    )
+    clip = replace(_fill(START, "BUY", 499.0, 20.0, "HEDGE"), clip=True)
+    beside = (*alone[:2], clip, _fill(later, "BUY", 3_263.0, 9.0))
+    band = {"min_pct": 95.0, "max_pct": 100.0}
+
+    result = position_size.evaluate(filled(*beside, host=alone, params=band))
+
+    assert result.passed, result.evidence
+    assert (result.evidence["n_entries"], result.evidence["largest_pct"]) == (1, 99.8)
+
+
+def test_a_clip_the_host_alone_placed_too_is_not_the_candidate_s() -> None:
+    """A host version that already carries a sized overlay places its clips alone as well;
+    those are subtracted by identity, and the candidate's own clip is what is judged."""
+    held = replace(_fill(START, "BUY", 30.0, 100.0, "HEDGE"), clip=True)
+    own = replace(_fill(START + timedelta(days=1), "BUY", 49.0, 100.0, "OTHER"), clip=True)
+
+    result = position_size.evaluate(
+        filled(held, own, budget=5_000.0, host=(held,), params={"min_pct": 98.0, "max_pct": 100.0})
     )
 
     assert result.passed, result.evidence

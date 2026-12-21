@@ -309,6 +309,20 @@ def test_whether_a_fill_rested_survives_the_round_trip() -> None:
     assert decoded == run
 
 
+def test_a_fill_says_an_overlay_s_clip_made_it_only_where_one_did() -> None:
+    """Every other fill is stored as it was before fills said so, and one stored so reads as
+    the host's own."""
+    clipped = replace(a_fill(2), clip=True)
+    run = a_run(fills=(a_fill(1), clipped))
+
+    payload = encode_run(run)
+
+    assert [recorded.get("clip") for recorded in payload["fills"]] == [None, True]
+    assert "clip" not in encode_run(a_run())["fills"][0]
+    assert decode_run(payload) == run
+    assert run.between(0, 8).fills == (a_fill(1), clipped)
+
+
 def test_a_fill_recorded_before_fills_said_whether_they_rested_reads_as_a_taker_s() -> None:
     payload = encode_run(a_run())
     for recorded in payload["fills"]:

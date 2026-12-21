@@ -644,6 +644,7 @@ def fills(draw: st.DrawFn) -> Fill:
         tick=draw(NON_NEGATIVE),
         limit=draw(st.none() | FINITE),
         touched=draw(st.booleans()),
+        clip=draw(st.booleans()),
     )
 
 

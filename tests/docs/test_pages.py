@@ -1769,6 +1769,25 @@ def test_the_pages_say_what_cap_room_sizes_and_what_a_file_without_it_keeps() ->
     )
 
 
+def test_the_pages_say_a_run_keeps_its_bases_and_its_clip_fills_and_the_gate_reads_them() -> None:
+    """A capped run keeps the base of every entry and clip (`sized`) and marks each clip's fill
+    (`clip`), and `position_size` reads a sized overlay's entries off those fills
+    (`tests/criteria/test_codec.py`, `tests/nautilus/backtest/test_clip_fills.py`): the
+    measurement and the `research show` row list both keys, and the gate's paragraph says why
+    the host-alone run is not subtracted from the overlay's."""
+    concepts = prose(page("concepts.md"))
+    assert "A run a `cap: room` rule sized keeps the base of every entry and clip it sized" in (
+        concepts
+    )
+    assert "a fill an attached overlay's clip made says so (`clip`)" in concepts
+    assert "a run with no base and a fill of the host's own" in concepts
+    assert "A sized overlay's entries are the fills the run marks as its clips'" in concepts
+    assert "so they are not the orders the host placed alone" in concepts
+    cli = prose(page("cli.md"))
+    assert "`sized` — `ts_ns`, `instrument_id`, `side` and `base` each, and `clip: true`" in cli
+    assert "a fill an attached overlay's clip made carrying `clip: true`" in cli
+
+
 def test_the_floor_check_and_the_hold_say_what_cap_room_changes_of_them() -> None:
     """The floor check was said to be of every entry under any rule, and the hold to buy the
     whole budget under any `sizing` rule; without `cap` the check is of the first entry alone,

@@ -128,6 +128,12 @@ class Fill:
     charged, and on every fill recorded before the field was kept: no row was read at an
     instant, so none was kept, and `None` is not the fill's own `ts_ns`, which under a latency
     is not the instant its price was struck at.
+
+    `clip` is whether the order that filled was an attached overlay's clip, as the harness's
+    clip ledger kept it (`kanso.nautilus.strategy.KansoStrategy._clip_record`), rather than the
+    host's own: what `position_size` reads an overlay's entries off, since under `cap: room` the
+    host's own orders are sized on a balance and a gross the overlay moves, so they are not the
+    orders the host placed alone. A fill recorded before the field was kept reads as not one.
     """
 
     ts_ns: int
@@ -142,6 +148,7 @@ class Fill:
     limit: float | None = None
     touched: bool = False
     price_ts_ns: int | None = None
+    clip: bool = False
 
     @property
     def notional(self) -> float:

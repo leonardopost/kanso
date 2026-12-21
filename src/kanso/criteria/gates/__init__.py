@@ -432,8 +432,15 @@ class _PositionSize:
         A period-end mark is the wrong basis here — a leveraged leg drifts through any
         band between two closes — so the judgement is on what the harness actually
         placed. Fills are gathered per order first, because the venue fills a market
-        order past a quarter of the bar's volume as two events; for an attached construct
-        the host's orders are subtracted by identity and the remainder are the candidate's.
+        order past a quarter of the bar's volume as two events. For an attached construct,
+        whose orders under a sizing rule are all clips, the candidate's are the fills the run
+        marks as a clip's (`Fill.clip`), less any clip order the host-alone run placed too, by
+        identity: never the run's orders less the host's, because under the host's own
+        `cap: room` its entries are sized on a balance the overlay's profit moves and a gross
+        its clips add to, so they are not the orders the host placed alone and would be read
+        as the candidate's. A run that marks no clip placed none, or was recorded before fills
+        said so, when no host was capped: there the run's orders less the host's, by identity,
+        are the candidate's.
 
         The base is the budget, unless the rule states `cap: room`: each entry was then
         sized to the smaller of the budget and the room the limits left, which the run
@@ -444,14 +451,16 @@ class _PositionSize:
         sizing = ctx.hyp.sizing
         assert sizing is not None  # the caller checks this first
         budget = sizing.budget
-        orders = _orders(ctx.run.fills)
-        if ctx.host_run is not None:
-            hosts = _orders(ctx.host_run.fills)
-            orders = [order for order in orders if order not in hosts]
-        entries = _entries(orders)
+        clip = ctx.host_run is not None
+        fills = ctx.run.fills
+        hosts = () if ctx.host_run is None else ctx.host_run.fills
+        if clip and any(fill.clip for fill in fills):
+            fills = tuple(fill for fill in fills if fill.clip)
+            hosts = tuple(fill for fill in hosts if fill.clip)
+        alone = _orders(hosts)
+        entries = _entries([order for order in _orders(fills) if order not in alone])
         if not entries:
             return skipped(self.id, "no entry was filled, so nothing was sized")
-        clip = ctx.host_run is not None
         sized = [item for item in ctx.run.sized if item.clip == clip]
         bases = [_base(sized, entry, budget) for entry in entries]
         shares = [

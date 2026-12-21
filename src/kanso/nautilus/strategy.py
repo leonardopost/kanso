@@ -3800,6 +3800,16 @@ class KansoStrategy(Strategy):  # type: ignore[misc]
         records it (`kanso.criteria.run.CardRun.sized`); empty without the cap."""
         return tuple(self._sized_to)
 
+    def _clip_record(self) -> frozenset[str]:
+        """The client order id of every clip an overlay of this sleeve sent, as the clip ledger
+        keeps them (`_clip_order`; one dropped unsent is forgotten and filled nothing): what the
+        runner marks a fill as a clip's by (`kanso.criteria.run.Fill.clip`)."""
+        return frozenset(
+            str(order.client_order_id)  # type: ignore[attr-defined]
+            for orders in self._clip_orders.values()
+            for order in orders
+        )
+
     def _sized_exit(
         self,
         instrument: object,
