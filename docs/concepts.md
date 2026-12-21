@@ -369,7 +369,10 @@ times a day. The 30 bp cells fire too rarely to meet the verdict's one event a d
 **It reads what a card reads.** Every leg is read through the runner's own reader
 (`kanso.nautilus.backtest.market_points`), at its grain, the points of one instant in the order a
 card gets them, one session at a time, clamped to the window. Every instant is a `ts_init`: a
-lead a screen finds is a lead in what was public.
+lead a screen finds is a lead in what was public. A name whose definition schedules a split is read in the
+shares held at the window's end, every price printed before a split divided by its ratio, so no
+measure reads the split as a move, and its fills pay their per-share charges at the price they
+were printed at (`docs/workspace.md`, `screens/<id>/`).
 
 **Two estimators.** On a grid, the realised correlation of returns sampled at the clock's step —
 returns are not demeaned, because a session's mean return is noise and taking it out of a few
@@ -2023,7 +2026,10 @@ found it, and across one that takes shares away the sale reads as closing part o
 position; either way a position reads as held to the window's close. A flip is
 `submit_exit(old)` then `submit_entry(new, side)` in the same handler: the exit in
 flight nets the old leg to nothing before the new one sizes, so one leg at a time needs no
-leverage. A sized overlay (`docs/constructs.md`) names `Clip(instrument, side)` and the harness
+leverage, while `self.held(id)` reads the old leg as held until its exit fills and an entry
+that would grow it meanwhile is dropped; a flip into another name whose exit the venue refuses
+holds both names (`docs/workspace.md`).
+A sized overlay (`docs/constructs.md`) names `Clip(instrument, side)` and the harness
 sizes it to the overlay's own budget; the host's own share and the overlay's clips are told
 apart by a ledger over the clip orders, so `self.held(id)` and `ctx.book` are the host's and
 `ctx.clips` the overlay's, even in one name. A refused card places no order and is not a

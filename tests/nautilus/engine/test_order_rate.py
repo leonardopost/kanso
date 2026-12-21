@@ -1128,7 +1128,9 @@ def test_an_entry_behind_an_owed_exit_is_dropped_and_counted_before_it_is_sized_
     goes on — before it is sized by the room or funded: it holds no token for it, or a cancel
     waits, so the entry is dropped and counted, every order of the bracket, the card running
     on, and never refused as `unfunded_order` or sized to nothing. Unheld, the exit went on the
-    third quote, and each is sent."""
+    third quote, and each is sent, but for a buy in the name it left sent on that quote: that
+    would grow the long the exit at market is still on its way to close, and is dropped
+    uncounted (`_behind_exit`)."""
     rest, when, rates = BEHIND_AN_OWED_EXIT_ON[behind]
     source = (
         EXITED_THEN.replace(b"REST", rest.encode())
@@ -1144,7 +1146,9 @@ def test_an_entry_behind_an_owed_exit_is_dropped_and_counted_before_it_is_sized_
     resting = {"pass": [], STOP_LIMIT_AT_5: ["STOP_LIMIT"], RESTING_AT_20: ["LIMIT"]}[rest]
     rested = [(at(2), demo, "SELL", kind) for kind in resting]
     dropped = 3 if built == "bracket" else 1
-    assert len(unrated.intents) == 2 + len(rested) + dropped
+    unsent = built == "requote" and when == 3
+    assert len(unrated.intents) == 2 + len(rested) + (0 if unsent else dropped)
+    assert unrated.commands is not None and unrated.commands.refused_submits == 0
     for per_minute, per_cancel, exited_at in rates:
         model = rated(source, per_minute, per_cancel=per_cancel).venue_model
         held = card(replace(request, venue_model=model), groups, (SYMBOL, OTHER))

@@ -620,9 +620,24 @@ floored onto the instrument's lot — a `qty` the limits leave whole is submitte
 its notional divided back by the price — read on the smaller
 of the capital and the balance the sleeve has left, so an account that has lost money cannot
 borrow to keep its size, and one that has made money does not grow past its capital — and the
-limits and `self.held(id)` are read with the sleeve's own unfilled market
-orders applied, so the same flip fits at leverage one either way: the exit in flight frees
-the room the entry takes, and the venue settles both at one price, the exit first.
+limits are read with the sleeve's own unfilled market orders applied, so the same flip fits at
+leverage one either way: the exit in flight frees the room the entry takes, and the venue
+settles both at one price, the exit first. **A position is held until its exit has filled:**
+`self.held(id)` applies only the unfilled market orders that add to the position, so an exit at
+market on its way to the venue, or the rest of one the venue filled in part, counts once it has
+filled, and a sleeve whose exit is refused never reads itself flat while it still holds what
+the exit left. An order that would grow a position such an exit is still on its way to close is
+dropped unsent — `submit_entry`'s before it is sized, answering `None`, one built by hand
+before it is funded, an overlay's leg or clip once it is built, a list whose first order is one
+whole — and the card runs on, as an entry past `costs.orders_per_minute` is, though it is not
+counted: sent, it was sized on the room the exit frees, and wherever the venue refused that
+exit — for want of a quote in force, or on a print outside the quote that ended it — it doubled
+the position, since nothing asks for a refused exit again. The second leg of a flip sells, or
+buys, where its exit does, so it is never behind it and goes. **A rotation whose exit the venue
+refuses holds both names.** An entry in another name is behind no exit of its own and goes,
+sized on the room the exit frees, so `submit_exit(old)` then `submit_entry(new, side)` whose
+exit the venue refuses leaves the sleeve holding both until it exits one — under
+`max_leverage: 1`, up to twice the book.
 `modify_order` is neither cut nor refused for a sleeve run alone: kanso hands the modify to
 the engine's own unchanged, and an entry grown or re-priced by it is held to no ceiling.
 What goes past kanso's sends — a command or a fill sent on the message bus, an event applied to
@@ -707,9 +722,10 @@ quantity: measured on 2026-10-18 at 0 and at 20 ms, on a long of 1,000, a sale o
 one-triggers-other with a sale of 300, both emulated, sold 1,400 — a short of 400 — where the
 same pair held by the venue sold 1,000. Neither list can be sent under a `sizing` rule, which
 denies a researched strategy `submit_order_list`. An attached exit rule closes through the same market exit.
-`self.held(id)` applies the sleeve's market orders in flight and no limit or stop order, so
-a sleeve whose exit rests at the ask reads the whole position there until the exit fills; an
-exit sized from it is cut to what the working ones leave.
+`self.held(id)` applies the sleeve's market orders in flight that add to the position and no
+limit or stop order, so a sleeve whose exit rests at the ask, or whose exit at market has not
+filled, reads what it still holds until the exit fills; an exit sized from it is cut to what
+the working ones leave.
 `self.balance` is what the sleeve's account is worth at that moment — the capital, less what
 its fills paid and were charged, plus its positions marked at the last print — the number the
 equity curve strikes at each period end, and one a strategy may size from. Where a held name
@@ -1172,7 +1188,8 @@ past flat. Exits within what is left go, and the handlers run, so
 indicators keep warming. A flatten still due when the next week opens goes at the name's first
 print or quote there, and fills in the new week, whose anchor is struck before it. The strategy
 reads whether its week is stopped from `self.period_stopped`, and its position from
-`self.held`, never from a flag of its own, since the harness may have flattened it; what the
+`self.held`, never from a flag of its own, since the harness may have flattened it — `held`
+reading what a flatten is still on its way to close until it has filled; what the
 harness keeps of the rule is denied to it (`strategy_integrity`). The rule adds no charge: a
 flatten is a fill like any other, charged once by the runner. It is the same code on a card
 and a certificate, and each records what it did as `period_stops` — every week traded
@@ -1966,8 +1983,10 @@ name, which cancels nothing of a market order there either. On a level-two book 
 deeper than the book keeps its rest open, partly filled, and nothing fills it later:
 `cancel_order` and `cancel_orders` leave it there — the venue would have rejected that cancel,
 since it looks for the order among those resting on its book — and `cancel_all_orders` cancels
-it, as the engine's cancel of the name cancels every order open in it. A cancel the sleeve
-itself sends right behind a
+it, as the engine's cancel of the name cancels every order open in it. Until it does, the rest
+of an exit so left is an exit at market that has not filled: the position it would close reads
+as held, and an order that would grow it is dropped. A cancel the sleeve itself sends right
+behind a
 modify of an order the venue already holds is not held back, as an exit at market's is: the
 backtest lands the modify first and fills it if it is marketable. Zero, the
 default, configures no latency model at all, so a venue model that states none is built
@@ -2027,10 +2046,12 @@ waits for its tokens or an exit owed for want of a token waits for one (below). 
   measured on the entries the rate let through. Whether an order built by hand opens is read against the
   position the sleeve holds once its market orders in flight have filled and the exits the rate
   owes it at market have gone — owed for want of a token, or behind a cancel of its own order
-  on the closing side that the rate deferred — as `held` reads it: an exit owed at a price is a
-  limit, and is no more read as filling than a limit resting, an exit owed for part of the
-  position takes that part, and an exit owed at market behind a cancel in flight or an order on
-  its way, with or without a rate, is read as `held` reads it, not as gone. So **the second leg
+  on the closing side that the rate deferred — the position kanso sizes an entry on, which reads
+  an exit at market in flight as gone where `self.held(id)` holds the position until it has
+  filled: an exit owed at a price is a limit, and is no more read as filling than a limit
+  resting, an exit owed for part of the position takes that part, and an exit owed at market
+  behind a cancel in flight or an order on its way, with or without a rate, is not read as
+  gone. So **the second leg
   of a flip** — `submit_exit` and then `submit_entry` on the other side, in one handler, behind
   an exit at market or at a price, whether the exit took the last token or was owed — is an
   entry, dropped and counted rather than owed as an exit and forgotten once the exit has left
@@ -2376,6 +2397,36 @@ so a series stamped at its close needs a span that says so: one-minute bars stam
 close read a US regular session as `span: "09:31-16:01"`, the 09:31 bar its first and the 16:00
 bar its last, where `"09:30-16:00"` would read the pre-market 09:30 bar and drop the closing
 one. A condition's open and close are those two bars.
+
+**A split name is read in the shares held at the window's end.** The catalog keeps each price
+as it was published, in the share count of the instant it was printed at, so a leg whose
+instrument's definition schedules a split (`override.info.splits`, the split schedule under
+`instruments.yaml` below) holds two counts either side of its ex-date. A screen divides every
+price, bid and ask of such a leg printed before a split that takes effect by the window's end by
+that split's ratio — the product of them where several — so every leg is the series a vendor
+calls split-adjusted, and a price printed after the last of them is read as printed. A split is
+dated by the instant its point was printed at, its `ts_event`, so an eve's bar stamped at the
+midnight that opens the ex-date is the old count's however late it was published. In each
+measure:
+
+- `condition`: a period across the ex-date — `close → close`, `open → open`, `close → open` —
+  returns what a holder made through it and never the split, and so does the hold
+  `benchmark: hold` sets the positions against.
+- `lead_lag`, `response` and `catch_up` take their returns inside one session, and a session
+  can hold an ex-date only when its hours cross the listing's own midnight — under `overlap`, a
+  US listing's post-market falls in the next UTC day — and is read in one count there too. A
+  spread's hedge fitted on log levels across sessions and a catch-up's beta are fitted on the
+  restated series, so a split moves neither; a basket, a spread and a gap are levels of the
+  restated legs.
+- The hurdle strikes each fill at the price as printed: a per-share commission or fee and a tick
+  of slippage are fractions of the price a fill actually pays, so a fill before the split pays
+  them on the share it would have bought then. A charge in basis points, and half a spread read
+  off the leg's own quotes, are the same in either count.
+
+A split the definition does not declare is read as a move, as it is by a card. Results recorded
+before kanso read splits so are wrong for any instrument that split inside their window; the
+measure library's version a result is keyed by digests the code that measures, so running the
+screen again records a new result beside the old one.
 
 ## `models.yaml`
 
@@ -2762,6 +2813,10 @@ SOXS's one-for-five of 2011-02-24: a week whose low was a pre-split print of 10.
 638 shares bought after the split at 53.51, valued them at 10.19 and read a ratio of -55.39%;
 in one count the low is 50.95 and the ratio 68.92%. `corporate_actions` plays no part in it,
 and in nothing else at run time.
+
+A screen reads a split name the same way across its window: every price in the shares held at
+the window's end, so a return or a fit is never taken between two counts, and every fill's
+charges struck at the price it was printed at (`screens/<id>/` above).
 
 The schedule is applied by the simulated venue rather than by a strategy, and no researched
 `strategy.py` can read it: it names every split of the instrument's life, including ones

@@ -394,3 +394,18 @@ def test_the_screen_template_s_condition_example_follows_catalog_legs_alone() ->
     assert "miners" in found["groups"]["follow"] and "miners" in found["derived"]
     with pytest.raises(ValidationError, match="'miners' is a derived leg"):
         screen({**example, "followers": "follow"})
+
+
+def test_the_program_tells_the_strategy_its_position_is_held_until_its_exit_has_filled() -> None:
+    """The loop's strategy reads `program.md`, not the harness: it is told that `held` reads
+    what it still holds until its exit at market fills, and that an entry behind that exit is
+    dropped and answered `None` (`tests/nautilus/engine/test_exit_in_flight.py`)."""
+    bullet = re.sub(
+        r"\s+", " ", line_with(template("program.md"), "- An exit never goes past flat")
+    )
+
+    assert "`self.held(id)` reads what you still hold until your exit at market has filled" in (
+        bullet
+    )
+    assert "is dropped unsent and uncounted — `submit_entry` returns `None`" in bullet
+    assert "The second leg of a flip, on the exit's own side, goes." in bullet

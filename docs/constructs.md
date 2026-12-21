@@ -121,8 +121,10 @@ overlay's own grain — the host's grain when they match, or a finer grain the o
 hypothesis declares — after every handler of that cohort and never while a market order
 of the sleeve is unfilled, and answers legs only (`scale` is ignored). A clipper that fires
 while the host is sitting in a name therefore does not wait for the next host buy, and a
-leg it asked for at one instant is filled before it is asked again. The shipped `on_data`
-is silence, so an overlay that only scales at entry is unchanged. On the data clock
+leg it asked for at one instant is filled before it is asked again. A leg or clip that would
+grow a position an exit at market is still on its way to close is dropped unsent, as an entry
+is (`docs/workspace.md`). The shipped `on_data` is silence, so an overlay that only scales at
+entry is unchanged. On the data clock
 `ctx.qty` is 0, `ctx.side` is empty and `ctx.instrument_id` is the last name of the
 cohort; `ctx.prices` is the last print of every name at the finest grain loaded, which is
 what an order fills against. `ctx.book` is the host sleeve's own signed position per name

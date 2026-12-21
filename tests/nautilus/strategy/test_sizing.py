@@ -111,6 +111,9 @@ def test_a_second_instrument_while_one_is_held_is_refused_and_named(backtest) ->
 
 
 def test_a_flip_is_an_exit_then_an_entry_in_one_handler_at_leverage_one(backtest) -> None:
+    """The exit in flight nets the old leg to nothing before the entry sizes, while `held`
+    reads the old leg until its exit fills."""
+
     class Flips(Enters):
         def after(self, bars: int) -> None:
             if bars == 6:
@@ -125,7 +128,7 @@ def test_a_flip_is_an_exit_then_an_entry_in_one_handler_at_leverage_one(backtest
         ("DEMO.XNAS", "SELL", DEMO_SHARES),
         ("HEDGE.XNAS", "BUY", HEDGE_SHARES),
     ]
-    assert run.strategy.seen[1] == 0.0, "the exit in flight nets the old leg to nothing"
+    assert run.strategy.seen[1] == DEMO_SHARES, "held reads the old leg until its exit fills"
     held = {str(p.instrument_id): float(p.signed_qty) for p in run.engine.cache.positions_open()}
     assert held == {"HEDGE.XNAS": HEDGE_SHARES}
     assert len({i.ts_event for i in run.strategy.intents[1:]}) == 1
