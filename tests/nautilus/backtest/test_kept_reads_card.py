@@ -6,9 +6,10 @@ consult runs on every point it holds a position. So `held` answers a kept read i
 balance marks the open positions it kept and makes no settling pass with nothing to fold,
 a name no split was applied to is priced without a ratio, and an exit consult nothing is
 attached to builds no context. Each card here is run twice: as the harness runs it, and with
-those reads made as kanso 0.20.0 made them (`AFRESH`) — and every balance and holding the
-sleeve read, every fill, every period end and every intent must agree to the last bit. The
-suite's own check (`tests/conftest.py`) reads every kept read again beside it as well.
+those reads made afresh (`AFRESH`) — `held` from scratch, the rest as kanso 0.20.0 made them —
+and every balance and holding the sleeve read, every fill, every period end and every intent
+must agree to the last bit. The suite's own check (`tests/conftest.py`) reads every kept read
+again beside it as well.
 """
 
 from __future__ import annotations
@@ -121,14 +122,15 @@ from kanso.nautilus.strategy import _name_of
 
 
 class Strategy(Strategy):
-    """The same sleeve, its reads made as kanso 0.20.0 made them: `held` through
-    `_own_intended`, the balance from a settling pass and the cache's list on every read, a
-    price divided by its split ratios whether or not there are any, and an exit consult that
-    builds its context and asks `before_exit` whatever is attached."""
+    """The same sleeve, its reads made afresh: `held` through `_own_held`, the read it makes
+    from scratch, and as kanso 0.20.0 made them the balance from a settling pass and the
+    cache's list on every read, a price divided by its split ratios whether or not there are
+    any, and an exit consult that builds its context and asks `before_exit` whatever is
+    attached."""
 
     def held(self, instrument_id):
         key = _name_of(instrument_id) if type(instrument_id) is InstrumentId else str(instrument_id)
-        return self._own_intended(key)
+        return self._own_held(key)
 
     @property
     def balance(self):
@@ -508,13 +510,16 @@ def test_an_exit_consult_nothing_is_attached_to_asks_no_exit_rule_and_books_the_
     alone = card(hyp, groups, SLEEVE, tmp_path / "alone.txt", ruled=False)
     assert asked == []
     ruled = card(hyp, groups, SLEEVE, tmp_path / "ruled.txt", ruled=True)
-    assert len(asked) > 50
+    assert len(asked) > 30
     assert_the_same(alone, ruled)
     assert len(alone[0].run.trades) > 5
 
 
 def test_a_sleeve_that_binds_a_context_read_is_consulted_as_before() -> None:
-    """Only a sleeve that reads its context through the base's own methods skips building it."""
+    """Only a sleeve that reads its context through the base's own methods skips building it.
+    `held` is not one of those reads: the context hands an exit rule the position kanso sizes
+    on (`_own_intended`), which reads an exit at market in flight as gone, so a sleeve that
+    binds `held` alone reads its context through the base's own methods."""
 
     class Plain(KansoStrategy):
         pass
@@ -523,12 +528,17 @@ def test_a_sleeve_that_binds_a_context_read_is_consulted_as_before() -> None:
         def held(self, instrument_id: object) -> float:
             return 0.0
 
-    class Below(Holds):
+    class Intends(Plain):
+        def _own_intended(self, key: str) -> float:
+            return 0.0
+
+    class Below(Intends):
         pass
 
     assert _kept_plain(KansoStrategy)
     assert _kept_plain(Plain)
-    assert not _kept_plain(Holds)
+    assert _kept_plain(Holds)
+    assert not _kept_plain(Intends)
     assert not _kept_plain(Below)
     assert not _kept_plain(object)
 
@@ -602,7 +612,7 @@ def test_held_names_an_id_by_the_table_kept_with_the_universe_or_afresh(
     )
     ids = sleeve.universe
     assert sleeve._kept_names == {instrument_id: str(instrument_id) for instrument_id in ids}
-    sleeve._kept_intended.update({NAMES[0]: 5.0, NAMES[1]: -2.0, "ELSE.XNAS": 1.5})
+    sleeve._kept_held.update({NAMES[0]: 5.0, NAMES[1]: -2.0, "ELSE.XNAS": 1.5})
     assert sleeve.held(ids[0]) == 5.0
     assert sleeve.held(InstrumentId.from_str(NAMES[1])) == -2.0
     assert sleeve.held(InstrumentId.from_str("ELSE.XNAS")) == 1.5

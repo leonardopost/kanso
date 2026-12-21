@@ -1348,6 +1348,25 @@ def test_the_workspace_page_states_the_fixed_spread_a_bar_only_hypothesis_needs(
     assert "`fixed_bps`" in section(text, "What the workspace refuses")
 
 
+def test_the_pages_say_a_position_is_held_until_its_exit_has_filled() -> None:
+    """`held` counts an exit at market once it has filled, an order behind one is dropped, and a
+    rotation whose exit the venue refuses holds both names
+    (`tests/nautilus/engine/test_exit_in_flight.py`)."""
+    workspace = prose(page("workspace.md"))
+    assert "**A position is held until its exit has filled:**" in workspace
+    assert "`self.held(id)` applies only the unfilled market orders that add to the position" in (
+        workspace
+    )
+    assert "The second leg of a flip sells, or buys, where its exit does" in workspace
+    assert "**A rotation whose exit the venue refuses holds both names.**" in workspace
+    assert "an exit at market in flight as gone where `self.held(id)` holds the position" in (
+        workspace
+    )
+    assert "the rest of an exit so left is an exit at market that has not filled" in workspace
+    concepts = prose(page("concepts.md"))
+    assert "a flip into another name whose exit the venue refuses holds both names" in concepts
+
+
 def test_the_workspace_page_says_an_exit_counts_the_exits_still_working() -> None:
     """`submit_exit` sizes against what the working exits leave, a cancel in flight among
     them under a latency (`tests/nautilus/backtest/test_exit_flat.py`)."""

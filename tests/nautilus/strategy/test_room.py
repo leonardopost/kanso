@@ -70,7 +70,8 @@ def test_an_unsized_entry_takes_the_room_the_limits_leave(backtest) -> None:
 
 
 def test_an_unsized_flip_is_an_exit_then_an_entry_in_one_handler_at_leverage_one(backtest) -> None:
-    """The exit in flight frees the room; read on the venue alone it would not, for a bar."""
+    """The exit in flight frees the room; read on the venue alone it would not, for a bar.
+    `held` reads the old leg until its exit fills, and the entry in the other name still goes."""
 
     class Flips(Enters):
         def after(self, bars: int) -> None:
@@ -86,7 +87,7 @@ def test_an_unsized_flip_is_an_exit_then_an_entry_in_one_handler_at_leverage_one
         ("DEMO.XNAS", "SELL", DEMO_SHARES),
         ("HEDGE.XNAS", "BUY", HEDGE_SHARES),
     ]
-    assert run.strategy.seen[1] == 0.0, "the exit in flight nets the old leg to nothing"
+    assert run.strategy.seen[1] == DEMO_SHARES, "held reads the old leg until its exit fills"
     assert run.strategy.seen[2] is not None, "the entry was submitted, not refused for room"
     held = {str(p.instrument_id): float(p.signed_qty) for p in run.engine.cache.positions_open()}
     assert held == {"HEDGE.XNAS": HEDGE_SHARES}

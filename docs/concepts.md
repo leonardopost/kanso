@@ -1999,7 +1999,10 @@ shares away the sale reads as closing part of the position; either way a positio
 held to the window's close. A
 flip is `submit_exit(old)` then `submit_entry(new, side)` in the same handler: the exit in
 flight nets the old leg to nothing before the new one sizes, so one leg at a time needs no
-leverage. A sized overlay (`docs/constructs.md`) names `Clip(instrument, side)` and the harness
+leverage, while `self.held(id)` reads the old leg as held until its exit fills and an entry
+that would grow it meanwhile is dropped; a flip into another name whose exit the venue refuses
+holds both names (`docs/workspace.md`).
+A sized overlay (`docs/constructs.md`) names `Clip(instrument, side)` and the harness
 sizes it to the overlay's own budget; the host's own share and the overlay's clips are told
 apart by a ledger over the clip orders, so `self.held(id)` and `ctx.book` are the host's and
 `ctx.clips` the overlay's, even in one name. A refused card places no order and is not a
