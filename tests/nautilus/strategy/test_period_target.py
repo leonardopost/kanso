@@ -1584,3 +1584,5 @@ def test_held_is_empty_after_the_last_flatten_and_the_stops_are_the_rule_s(
             ]
             if sold_since and max(sold_since) >= max(bought_since, default=0):
                 assert row.lead == 0.0
+            elif ("SELL", row.ts) in {(side, ts) for side, _, ts in fills(result.run)}:
+                assert row.lead == QTY
