@@ -1200,7 +1200,8 @@ the target's weekday, and the objective's weeks are then the target's where no p
 between a window's first UTC midnight and the target's opening: on US equities an opening on a
 Sunday no later than 21:00, when the night session opens the week, whose UTC midnight is the
 Saturday evening; or, on a feed with no overnight point, one on a Monday no later than 04:00,
-where a feed that carries the night leaves the Sunday evening's between the cuts. A later Monday opening leaves that morning's
+where a feed that carries the night leaves the Sunday evening's between the cuts. A later Monday
+opening leaves that morning's
 points between the two cuts, and an opening on Tuesday to Saturday the evening before's
 post-market, so each such week is scored across two of the objective's. `cost_stress` and
 `cost_scenario` re-price the recorded fills and keep the path, so a scenario's number keeps the
@@ -3895,7 +3896,9 @@ window holds a point published on its evening, which a window opening at UTC mid
 on the evening before a day it trades — US equities from 21:00 New York, first on Sunday
 2026-12-06 for Monday 2026-12-07 — every point and every fill from that opening on is the next
 day's session's, so a week fed 23 hours a day holds five sessions, not six, and a night fill is
-moved to the same time of another session's own night, or dropped where that session had none. A
+moved to the same time of another session's own night, or dropped where that session had none. None
+opens on the eve of a day the market is closed, and one does on a holiday's own evening where the
+next day trades: NYSE Arca's published rule, under which no holiday had fallen by 2026-12-22. A
 run that reads bars of a day or longer keeps every point on its New York date instead, since a
 daily bar stamped at 21:00 is its own date's. Every offset `k` from `h` to `S − h` is one draw, `h`
 the longest closed trade's hold in sessions plus one, so no draw overlaps its own original, and there are `D = S − 2h + 1` draws and no

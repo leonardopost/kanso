@@ -40,6 +40,7 @@ from kanso.nautilus.strategy import KansoConfig, KansoStrategy, refuse_own_bar_r
 from kanso.research import driver
 from kanso.research.explore import Seed
 from kanso.schemas import CostsOverride, Hypothesis
+from kanso.schemas.screen import hours_minutes
 from tests.cli.test_doctor import CHECKS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1931,6 +1932,23 @@ def test_the_workspace_page_names_every_field_a_forecast_refuses_and_its_warmup(
     assert f"at least {NAIVE_HISTORY} sessions" in paragraph
     assert f"{NAIVE_HISTORY + 5} at horizons to five" in paragraph
     assert f"warmup: {{sessions: {NAIVE_HISTORY + 5}}}" in paragraph
+
+
+def test_the_pages_state_what_kanso_does_not_model_of_a_night_session() -> None:
+    """Three limits beside what they limit: no order type is refused by hour
+    (`tests/nautilus/backtest/test_window.py` fills one), no daily span crosses midnight, and the
+    calendar keeps the exchange's published holiday rule, which nothing has measured."""
+    workspace, concepts = prose(page("workspace.md")), prose(page("concepts.md"))
+    assert "kanso's venue holds no rule on order types by hour." in workspace
+    assert "so no screen reads a night session, 21:00 to 04:00 New York, as one" in workspace
+    assert "under which no holiday had fallen by 2026-12-22" in concepts
+
+    with pytest.raises(ValidationError, match="does not close after it opens on one day"):
+        hours_minutes("21:00-04:00")
+    assert (hours_minutes("21:00-24:00"), hours_minutes("00:00-04:00")) == ((1260, 1440), (0, 240))
+    monday = date(2027, 1, 18)
+    assert US_EQUITY.closed(monday) and US_EQUITY.night_before(monday) is None
+    assert US_EQUITY.night_before(date(2027, 1, 19)) == datetime(2027, 1, 18, 21, tzinfo=NEW_YORK)
 
 
 # -- a forecast lane ---------------------------------------------------------------------

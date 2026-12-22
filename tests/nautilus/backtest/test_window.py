@@ -7,7 +7,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from nautilus_trader.model.data import Bar
 from nautilus_trader.model.enums import BarAggregation
+from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.errors import PreconditionError
 from kanso.nautilus.backtest import (
@@ -26,11 +28,13 @@ from .conftest import (
     CERTIFICATION,
     INSTRUMENT,
     RESEARCH,
+    SECOND_NS,
     bars,
     catalog,
     hypothesis,
     instrument,
     perpetual,
+    second_bar_type,
     second_bars,
 )
 
@@ -302,6 +306,32 @@ def test_a_run_fed_below_a_day_is_handed_its_market_s_nights_by_the_evening(
             for evening in (date(2026, 12, 6), date(2026, 12, 7), date(2026, 12, 8))
         }
     }
+
+
+def test_a_market_order_sent_in_the_night_is_filled_as_one_sent_by_day_is(
+    tmp_path: Path, request_for
+) -> None:
+    """The venue holds no rule on order types by hour, as `docs/workspace.md` says: NYSE Arca
+    takes no market order overnight, and the sleeve's fills at 22:00 New York on a Monday."""
+    evening = datetime(2026, 12, 7, 22, tzinfo=ZoneInfo("America/New_York"))
+    start = int(evening.timestamp()) * SECOND_NS
+    printed = [
+        Bar(
+            second_bar_type(),
+            *(Price(level, 2) for level in (20.0, 20.25, 19.75, 20.0)),
+            Quantity.from_int(10_000),
+            ts_event=start + step * SECOND_NS,
+            ts_init=start + step * SECOND_NS,
+        )
+        for step in range(1, 7)
+    ]
+    hyp = over_the_nights(resolution="1s").hyp
+    store = catalog(tmp_path / "night", printed, [instrument()])
+
+    result = run(request_for(NIGHTS, hypothesis_=hyp), store)
+
+    assert [order_type for *_, order_type, _price in result.intents] == ["MARKET", "MARKET"]
+    assert [(fill.ts_ns - start) // SECOND_NS for fill in result.run.fills] == [1, 4]
 
 
 @pytest.mark.parametrize(
