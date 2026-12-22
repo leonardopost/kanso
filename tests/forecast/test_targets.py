@@ -20,6 +20,7 @@ from __future__ import annotations
 import math
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import date, timedelta
 from itertools import product
 from pathlib import Path
@@ -32,9 +33,9 @@ from hypothesis import strategies as st
 
 from kanso.errors import PreconditionError, ValidationError
 from kanso.forecast import targets
-from kanso.forecast.targets import HIGH, NO_STAMP, Bars, Outcomes, Signal, Target
+from kanso.forecast.targets import HIGH, NO_STAMP, Bars, Extended, Outcomes, Signal, Target
 from kanso.schemas.forecast import ForecastSpec, QuantityItem
-from tests.forecast.panels import MINUTE, cut, panel
+from tests.forecast.panels import DAY, EVENING, MINUTE, cut, outside, panel
 
 HAND_ROWS: list[list[tuple[float, float, float, float] | None]] = [
     [
@@ -71,6 +72,24 @@ HAND_ROWS: list[list[tuple[float, float, float, float] | None]] = [
     ],
 ]
 HAND = panel(HAND_ROWS)
+HOUR = 60 * MINUTE
+AROUND = outside(
+    HAND,
+    [
+        (int(HAND.opens[0]) - HOUR, (100, 110, 100, 101)),
+        (int(HAND.closes[0]) + 1, (98, 99, 84, 98)),
+        (int(HAND.opens[0]) + EVENING, (98, 99, 97, 98)),
+        (int(HAND.opens[0]) + EVENING + 1, (98, 120, 98, 99)),
+        (int(HAND.opens[1]), (99, 101, 90, 100)),
+        (int(HAND.closes[2]) + HOUR, (93, 94, 80, 90)),
+        (int(HAND.opens[3]) - HOUR, (90, 99, 90, 90)),
+    ],
+)
+"""The hand panel with bars outside its sessions: before session 0's open to 110; after its close
+to 84, and to 97 at the very end of its trade date; one nanosecond later, so session 1's, to 120,
+and one stamped at session 1's open to 90; after session 2's close to 80; before session 3's open
+to 99. Its trade dates run H 110, L 84; H 120, L 90; H 104, L 80; and session 3's, whose end the
+panel does not reach."""
 LAST = HAND.opens + 30 * MINUTE
 """Every hand session's last bar is stamped at its close."""
 FIRST = HAND.opens + 5 * MINUTE
@@ -94,7 +113,12 @@ def spec(
             "functional": functional,
             "horizons": list(horizons),
             "decision": {"before_close": lead},
-            "panel": {"grid": grid, "instruments": ["AAA.XNAS"], "signals": list(signals)},
+            "panel": {
+                "grid": grid,
+                "instruments": ["AAA.XNAS"],
+                "extended": ["AAA.XNAS"] if params.get("hours") == "all" else [],
+                "signals": list(signals),
+            },
         }
     )
 
@@ -286,6 +310,96 @@ def test_the_range_and_its_partial_read_highs_and_lows_alone() -> None:
     seen = [(103, 98), (106, 100), (104, 93), (92, 88)]
     assert result.partial is not None
     assert_values(result.partial, [LN(h / low) ** 2 / PARKINSON * 30 / 20 for h, low in seen])
+
+
+def test_a_range_of_all_hours_reads_the_trade_date_and_its_partial_what_has_printed() -> None:
+    """A bar at the very end of a trade date is its own, one a nanosecond later the next one's.
+    The last session's trade date ends past the panel's reads, so no value of it is defined."""
+    item = target("range", {"hours": "all"})
+    result = targets.compute(item, AROUND)
+    ranges = [LN(h / low) ** 2 / PARKINSON for h, low in ((110, 84), (120, 90), (104, 80))]
+
+    assert_values(result.y, [[ranges[1], ranges[2]], [ranges[2], NAN], [NAN] * 2, [NAN] * 2])
+    ends = HAND.opens + EVENING
+    assert result.stamps.tolist() == [
+        [ends[1], ends[2]],
+        [ends[2], NO_STAMP],
+        [NO_STAMP] * 2,
+        [NO_STAMP] * 2,
+    ]
+    assert_values(targets.day_values(item, AROUND), [*ranges, NAN])
+    seen = [(110, 98), (120, 90), (104, 93), (99, 88)]
+    assert result.partial is not None
+    assert_values(result.partial, [LN(h / low) ** 2 / PARKINSON * 30 / 20 for h, low in seen])
+
+
+@pytest.mark.parametrize("start", ["origin_close", "decision_price"])
+@pytest.mark.parametrize("direction", ["down", "up"])
+def test_a_path_of_all_hours_reads_every_bar_after_its_base_to_the_trade_date_s_end(
+    start: str, direction: str
+) -> None:
+    """The evening after the origin's close is on the path from either base, the origin's morning
+    on neither, and each event is stamped at the end of its last trade date."""
+    down = direction == "down"
+    item = target(
+        "path_event",
+        {"direction": direction, "threshold": 0.1, "from": start, "hours": "all"},
+        horizons=(1, 2),
+        functional="probability",
+    )
+    base = [98.5, 104.0] if start == "origin_close" else [99.0, 104.0]
+    # Every bar after the base: session 0's evening to 84, session 1's trade date 120 and 90,
+    # session 2's 104 and 80; after session 0's decision its last slots run 100 and 85.
+    reached = [[84, 80], [80]] if down else [[120, 120], [107 if down else 104]]
+    if not down and start == "decision_price":
+        reached[1] = [107]  # session 1's slots after its decision reach 107
+    path = targets.excursion(item, AROUND)
+
+    assert_values(path.y[0], [LN(level / base[0]) for level in reached[0]])
+    assert_values(path.y[1, :1], [LN(level / base[1]) for level in reached[1]])
+    assert np.isnan(path.y[1, 1]) and np.isnan(path.y[2:]).all()
+    event = targets.compute(item, AROUND)
+    hit = [
+        [level <= 0.9 * b if down else level >= 1.1 * b for level in row]
+        for row, b in zip(reached, base, strict=True)
+    ]
+    assert_values(event.y[0], [float(each) for each in hit[0]])
+    assert event.y[1, 0] == float(hit[1][0])
+    ends = HAND.opens + EVENING
+    assert event.stamps[:2].tolist() == [[ends[1], ends[2]], [ends[2], NO_STAMP]]
+
+
+def test_a_target_of_regular_hours_reads_no_bar_outside_them() -> None:
+    for name, params, functional in (
+        ("range", {}, "mean"),
+        ("path_event", {"direction": "up", "threshold": 0.01}, "probability"),
+        ("realised_variance", {"grid": "5m", "gap": True, "span": "day"}, "mean"),
+    ):
+        item = target(name, params, functional=functional)
+        plain, around = targets.compute(item, HAND), targets.compute(item, AROUND)
+        np.testing.assert_array_equal(plain.y, around.y)
+        np.testing.assert_array_equal(plain.stamps, around.stamps)
+    np.testing.assert_array_equal(targets.scale(HAND), targets.scale(AROUND))
+
+
+def test_all_hours_are_refused_where_the_panel_hands_no_bar_outside_the_sessions() -> None:
+    with pytest.raises(ValidationError, match="does not name it") as refused:
+        targets.resolve(
+            ForecastSpec.model_validate(
+                {
+                    **spec("range", {}).model_dump(mode="json"),
+                    "target": {
+                        "instrument": "AAA.XNAS",
+                        "quantity": "range",
+                        "params": {"hours": "all"},
+                    },
+                }
+            )
+        )
+    assert refused.value.remedy == "add AAA.XNAS to forecast.panel.extended"
+    with pytest.raises(ValidationError, match="hands none of the target") as asked:
+        targets.measure("range", {"hours": "all"}, (1,), HAND, {}, grid="5m")
+    assert "forecast.panel.extended" in str(asked.value.remedy)
 
 
 def test_a_path_event_from_the_origin_close_reads_the_sessions_ahead() -> None:
@@ -650,6 +764,33 @@ def test_bars_that_break_a_statement_are_refused(change: dict[str, Any], message
         Bars(**fields)
 
 
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"ends": HAND.closes}, "ends after its session's close and before the next open"),
+        ({"ends": HAND.opens + DAY}, "ends after its session's close and before the next open"),
+        ({"ends": HAND.closes[1:] + 1}, "ends after its session's close"),
+        ({"stamps": HAND.opens[:1] - 1}, "one stamp and one"),
+        ({"stamps": np.array([5, 4])}, "in ts_init order"),
+        ({"ohlcv": np.full((2, 5), NAN)}, "each bar holds its five numbers"),
+        ({"stamps": HAND.opens[:2] + 1}, "a bar of a regular session"),
+        ({"stamps": HAND.closes[:2]}, "a bar of a regular session"),
+        ({"stamps": HAND.closes[2:] + 1}, "stamped after through"),
+    ],
+)
+def test_bars_outside_the_sessions_that_break_a_statement_are_refused(
+    change: dict[str, Any], message: str
+) -> None:
+    whole: dict[str, Any] = {
+        "ohlcv": np.ones((2, 5)),
+        "stamps": HAND.opens[:2] - 1,
+        "ends": HAND.opens + EVENING,
+    }
+    replace(HAND, extended=Extended(**whole))
+    with pytest.raises(ValueError, match=message):
+        replace(HAND, extended=Extended(**{**whole, **change}))
+
+
 def test_bars_whose_slots_disagree_with_their_stamps_are_refused() -> None:
     def broken(edit: Any) -> None:
         ohlcv, stamps = HAND.ohlcv.copy(), HAND.stamps.copy()
@@ -755,6 +896,43 @@ def test_two_spellings_of_one_question_share_a_digest_and_no_other_change_does()
     )
 
 
+@pytest.mark.parametrize(
+    ("quantity", "params", "functional", "sha"),
+    [
+        ("range", {}, "mean", "7f6597c233a4bd3dff14078d07d229b895f4dd0731c754698fad3dc2e2785d60"),
+        (
+            "path_event",
+            {"direction": "up", "threshold": 0.1},
+            "probability",
+            "51c991b1707243c42112fa7f75a2b5f2dc75705c38a932fc4d87e56aa70d9e38",
+        ),
+        (
+            "path_event",
+            {"direction": "down", "threshold": 0.05, "from": "decision_price"},
+            "probability",
+            "d6eaf6a778650ec59b1267972382021fe90f35194f13d81665bc36f072e26be0",
+        ),
+        (
+            "realised_variance",
+            {"grid": "30m", "gap": True, "span": "day"},
+            "mean",
+            "a1dc61eb35a087047cc260b5661c2e26f94bbef664a08272ca7056c6714dd830",
+        ),
+    ],
+)
+def test_a_target_digested_before_hours_could_be_stated_keeps_its_digest(
+    quantity: str, params: dict[str, Any], functional: str, sha: str
+) -> None:
+    """The digests are those of kanso at 69ff270b, before a path event or a range took `hours`:
+    a stored reference is found by them. Regular hours, stated or not, are that question, and all
+    hours another."""
+    assert targets.digest(target(quantity, params, functional=functional)) == sha
+    if quantity != "realised_variance":
+        stated = target(quantity, {**params, "hours": "regular"}, functional=functional)
+        every = target(quantity, {**params, "hours": "all"}, functional=functional)
+        assert targets.digest(stated) == sha != targets.digest(every)
+
+
 def test_two_leads_are_two_questions_exactly_where_an_outcome_reads_the_decision() -> None:
     """A decision price, or a signal read as of the decision, moves with the lead, so the digest
     tells the leads apart; a lead that moves only what a forecaster may read leaves the question
@@ -777,7 +955,7 @@ def test_the_digest_shares_a_lead_only_where_the_outcomes_do_not_move_with_it() 
     """Every shipped quantity, under every value its parameters take on HAND, decided ten and
     twenty minutes before the close: where the digest is one, so is every outcome, and each kind
     of target whose digest splits on the lead moves an outcome under some parameters."""
-    early = panel(HAND_ROWS, lead=20 * MINUTE)
+    early = replace(panel(HAND_ROWS, lead=20 * MINUTE), extended=AROUND.extended)
     split: dict[tuple[str, object], bool] = {}
     for item in targets.catalogue().values():
         for params in admitted_params(item):
@@ -791,7 +969,7 @@ def test_the_digest_shares_a_lead_only_where_the_outcomes_do_not_move_with_it() 
                 target(item.id, params, lead="20m", **kwargs),
             )
             moved = not np.array_equal(
-                targets.compute(ten, HAND, signal_as_of(HAND)).y,
+                targets.compute(ten, AROUND, signal_as_of(AROUND)).y,
                 targets.compute(twenty, early, signal_as_of(early)).y,
                 equal_nan=True,
             )
@@ -822,7 +1000,7 @@ def test_every_shipped_entry_declares_what_its_arithmetic_does() -> None:
             resolved = target(item.id, params, **kwargs)
             assert resolved.support in item.support, (item.id, params)
             reached.add(resolved.support)
-            outcomes = targets.compute(resolved, HAND, signal_as_of(HAND))
+            outcomes = targets.compute(resolved, AROUND, signal_as_of(AROUND))
             assert (outcomes.partial is not None) == item.partial, (item.id, params)
             if item.additive and params["span"] == "through":
                 day = targets.compute(
@@ -833,6 +1011,17 @@ def test_every_shipped_entry_declares_what_its_arithmetic_does() -> None:
                     outcomes.y, np.cumsum(day.y, axis=1), rtol=1e-13, atol=0, equal_nan=True
                 )
         assert reached == set(item.support), item.id
+
+
+def test_an_entry_that_declares_no_parameter_admits_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    bare = targets.catalogue()["range"].model_copy(
+        update={"params": {}, "choices": {}, "defaults": {}}
+    )
+    monkeypatch.setattr(targets, "catalogue", lambda: {"range": bare})
+    assert target("range", {}).params == {}
+    with pytest.raises(ValidationError, match="grid is not a parameter of range") as refused:
+        target("range", {"grid": "5m"})
+    assert refused.value.remedy == "state none"
 
 
 def test_a_support_the_entry_does_not_declare_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -854,7 +1043,7 @@ def test_a_support_the_entry_does_not_declare_is_refused(monkeypatch: pytest.Mon
             "'variance' is not a quantity this version computes",
             "name one of gap, log_return, path_event, range, realised_variance, signal",
         ),
-        ("range", {"grid": "5m"}, "mean", "grid is not a parameter of range", "state none"),
+        ("range", {"grid": "5m"}, "mean", "grid is not a parameter of range", "state only hours"),
         (
             "gap",
             {"power": 1, "span": "day"},
@@ -1004,7 +1193,19 @@ def random_bars(draw: st.DrawFn, sessions: tuple[int, int] = (2, 7)) -> Bars:
         rows.append(row)
         offsets.append([draw(st.integers(0, 5 * MINUTE - 1)) for _ in range(length)])
     leads = [draw(st.integers(1, length - 1)) * 5 * MINUTE for length in lengths]
-    return panel(rows, lengths=lengths, offsets=offsets, lead=leads)
+    bars = panel(rows, lengths=lengths, offsets=offsets, lead=leads)
+    ends = int(bars.opens[-1]) + EVENING
+    bars = replace(bars, through=draw(st.sampled_from([bars.through, ends - 1, ends])))
+    printed = []
+    for s in range(count):
+        close, ends, following = (
+            int(at) for at in (bars.closes[s], bars.opens[s] + EVENING, bars.opens[s] + DAY)
+        )
+        for stamp in (close + 1, ends, ends + 1, following):
+            if stamp <= bars.through and draw(st.booleans()):
+                level = 100.0 * math.exp(draw(st.sampled_from([-0.06, -0.01, 0.0, 0.03, 0.07])))
+                printed.append((stamp, (level, level * 1.01, level * 0.99, level)))
+    return outside(bars, printed)
 
 
 @st.composite
@@ -1032,11 +1233,28 @@ def cut_signal(read: Signal, bars: Bars, instant: int) -> Signal:
 
 
 def cut_instant(bars: Bars, data: st.DataObject) -> int:
-    """An instant at, or a nanosecond either side of, an open, a decision, a close or a stamp."""
+    """An instant the bars are read to, at, or a nanosecond either side of, an open, a decision, a
+    close, the end of a trade date or a stamp."""
     instants = sorted(
-        {*bars.opens, *bars.decisions, *bars.closes, *bars.stamps[bars.stamps != NO_STAMP]}
+        {
+            *bars.opens,
+            *bars.decisions,
+            *bars.closes,
+            *bars.stamps[bars.stamps != NO_STAMP],
+            *(() if bars.extended is None else (*bars.extended.ends, *bars.extended.stamps)),
+        }
     )
-    return int(data.draw(st.sampled_from(instants))) + data.draw(st.sampled_from([-1, 0, 1]))
+    instant = int(data.draw(st.sampled_from(instants))) + data.draw(st.sampled_from([-1, 0, 1]))
+    return min(instant, bars.through)
+
+
+def settles(params: dict[str, Any], bars: Bars) -> np.ndarray:
+    """When the last point an outcome of a session reads is public: its close, or the end of its
+    trade date."""
+    if params.get("hours") != "all":
+        return bars.closes
+    assert bars.extended is not None
+    return bars.extended.ends
 
 
 FROMS = ["origin_close", "decision_price"]
@@ -1050,10 +1268,11 @@ QUANTITIES = st.sampled_from(
         ("log_return", {"span": s, "from": f}, "mean")
         for s, f in product(["day", "through"], ["origin_close", "decision_price"])
     ]
-    + [("gap", {"power": 1}, "mean"), ("gap", {"power": 2}, "mean"), ("range", {}, "mean")]
+    + [("gap", {"power": 1}, "mean"), ("gap", {"power": 2}, "mean")]
+    + [("range", {"hours": hours}, "mean") for hours in ("regular", "all")]
     + [
-        ("path_event", {"direction": d, "threshold": t, "from": f}, "probability")
-        for d, t, f in product(["down", "up"], [0.01, 0.05], ["origin_close", "decision_price"])
+        ("path_event", {"direction": d, "threshold": t, "from": f, "hours": w}, "probability")
+        for d, t, f, w in product(["down", "up"], [0.01, 0.05], FROMS, ["regular", "all"])
     ]
     + [("signal", {"name": SIGNAL[0], "field": SIGNAL[1], "support": "real"}, "mean")]
 )
@@ -1083,10 +1302,10 @@ def test_a_panel_cut_at_any_instant_agrees_with_the_whole_where_it_holds_what_it
         last = np.arange(bars.sessions) + h
         closed = np.zeros(bars.sessions, dtype=bool)
         inside = last < bars.sessions
-        closed[inside] = bars.closes[last[inside]] <= instant
+        closed[inside] = settles(params, bars)[last[inside]] <= instant
         expect = closed & ~np.isnan(whole.y[:, column])
         assert not np.isnan(held.y[expect, column]).any()
-        assert (whole.stamps[expect, column] <= bars.closes[last[expect]]).all()
+        assert (whole.stamps[expect, column] <= settles(params, bars)[last[expect]]).all()
     if whole.partial is not None:
         assert held.partial is not None
         decided = bars.decisions <= instant
@@ -1108,7 +1327,7 @@ def test_the_scale_over_a_panel_cut_at_any_instant_agrees_with_the_whole_where_d
 
 
 @settings(max_examples=150)
-@given(random_bars(), st.sampled_from(DAILY), st.data())
+@given(random_bars(), st.sampled_from([*DAILY, ("range", {"hours": "all"})]), st.data())
 def test_a_day_value_over_a_panel_cut_after_its_session_closed_is_the_whole_s(
     bars: Bars, quantity: tuple[str, dict[str, Any]], data: st.DataObject
 ) -> None:
@@ -1116,7 +1335,7 @@ def test_a_day_value_over_a_panel_cut_after_its_session_closed_is_the_whole_s(
     item = target(*quantity, horizons=(1, 2, 3))
     instant = cut_instant(bars, data)
     whole, held = targets.day_values(item, bars), targets.day_values(item, cut(bars, instant))
-    closed = bars.closes <= instant
+    closed = settles(quantity[1], bars) <= instant
     np.testing.assert_array_equal(held[closed], whole[closed])
     shown = ~np.isnan(held)
     np.testing.assert_array_equal(held[shown], whole[shown])

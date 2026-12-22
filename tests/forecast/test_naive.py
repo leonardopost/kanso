@@ -29,7 +29,7 @@ from kanso.forecast.losses import LOSSES
 from kanso.forecast.naive import Inputs
 from kanso.forecast.targets import SCALE_SESSIONS, Bars, Target
 from kanso.schemas.forecast import NaiveItem
-from tests.forecast.panels import cut
+from tests.forecast.panels import cut, outside
 from tests.forecast.test_targets import (
     SIGNAL,
     cut_instant,
@@ -57,8 +57,22 @@ CASES: list[tuple[str, dict[str, Any], Any]] = [
     ("path_event", {"direction": "up", "threshold": 0.01, "from": "decision_price"}, "probability"),
     ("signal", {"name": SIGNAL[0], "field": SIGNAL[1], "support": "real"}, "mean"),
     ("signal", {"name": SIGNAL[0], "field": SIGNAL[1], "support": "binary"}, "probability"),
+    ("range", {"hours": "all"}, "mean"),
+    ("path_event", {"direction": "up", "threshold": 0.04, "hours": "all"}, "probability"),
 ]
 """A target of every shape, functional and support the library tells apart."""
+
+
+def around(bars: Bars) -> Bars:
+    """`bars` with one bar ending at each open and one just after each close, at the price of the
+    session's last bar and wider than the session."""
+    printed = []
+    for opened, closed, day in zip(bars.opens, bars.closes, bars.ohlcv, strict=True):
+        level = float(day[np.isfinite(day[:, 3]), 3][-1])
+        for stamp in (int(opened), int(closed) + 1):
+            if stamp <= bars.through:
+                printed.append((stamp, (level, level * 1.03, level * 0.97, level)))
+    return outside(bars, printed)
 
 
 def case_target(index: int) -> Target:
@@ -149,7 +163,7 @@ def test_the_history_every_member_needs_is_held_by_naive_history() -> None:
 def test_naive_history_and_the_horizon_define_every_member_and_one_session_fewer_does_not() -> None:
     from tests.forecast.test_reference import walk
 
-    bars = walk(naive.NAIVE_HISTORY + max(HORIZONS) + 2)
+    bars = around(walk(naive.NAIVE_HISTORY + max(HORIZONS) + 2))
     rng = np.random.default_rng(5)
     signal = targets.Signal(rng.integers(0, 2, bars.sessions).astype(float), bars.opens + 1)
     assert int(np.argmax(np.isfinite(targets.scale(bars)))) == SCALE_SESSIONS + 1
@@ -304,6 +318,8 @@ def test_each_target_s_shape_says_which_history_its_members_read() -> None:
         "outcome",
         "outcome",
         "outcome",
+        "outcome",
+        "day",
         "outcome",
     ]
 
@@ -693,8 +709,10 @@ def test_every_member_s_forecast_before_a_cut_is_the_same_over_the_panel_cut_the
 def test_a_long_panel_defines_every_offered_member_and_only_after_its_history_fills() -> None:
     from tests.forecast.test_parity import fixture, panel
 
-    bars = panel(fixture(count=60))
-    for index in range(len(CASES) - 2):
+    bars = around(panel(fixture(count=60)))
+    for index, (quantity, _, _) in enumerate(CASES):
+        if quantity == "signal":
+            continue
         tg = case_target(index)
         items = [shrunk(item, 8, 4) for item in CATALOGUE.values()]
         found = naive.forecasts(naive.inputs(tg, bars, targets.compute(tg, bars)), items)
@@ -734,7 +752,7 @@ def test_a_member_moves_with_exactly_the_inputs_it_declares(index: int) -> None:
     from tests.forecast.test_parity import fixture, panel
 
     rng = np.random.default_rng(index)
-    bars = panel(fixture(count=40))
+    bars = around(panel(fixture(count=40)))
     tg = case_target(index)
     signal = targets.Signal(rng.integers(0, 2, bars.sessions).astype(float), bars.decisions.copy())
     read = naive.inputs(tg, bars, targets.compute(tg, bars, {SIGNAL: signal}))

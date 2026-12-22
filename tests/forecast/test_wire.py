@@ -22,6 +22,7 @@ from kanso.forecast.targets import NO_STAMP
 from kanso.forecast.wire import (
     HEAD,
     LENGTH,
+    VERSION,
     FeedError,
     Header,
     Known,
@@ -56,9 +57,11 @@ def same_row(one: Row, other: Row) -> None:
             assert mine.first == theirs.first
             assert mine.ohlcv.tobytes() == theirs.ohlcv.tobytes()
             assert mine.stamps.tobytes() == theirs.stamps.tobytes()
-    for name, prints in one.daily.items():
-        assert prints.ohlcv.tobytes() == other.daily[name].ohlcv.tobytes()
-        assert prints.stamps.tobytes() == other.daily[name].stamps.tobytes()
+    for mine_of, theirs_of in ((one.daily, other.daily), (one.extended, other.extended)):
+        assert list(mine_of) == list(theirs_of)
+        for name, prints in mine_of.items():
+            assert prints.ohlcv.tobytes() == theirs_of[name].ohlcv.tobytes()
+            assert prints.stamps.tobytes() == theirs_of[name].stamps.tobytes()
     assert dict(one.basis) == dict(other.basis)
     assert one.signal_values.tobytes() == other.signal_values.tobytes()
     assert one.signal_stamps.tobytes() == other.signal_stamps.tobytes()
@@ -98,7 +101,7 @@ def test_a_row_holds_what_became_public_by_its_decision_and_was_not_sent_before(
                 assert tail.ohlcv.tobytes() == bars.ohlcv[t - 1, tail.first :].tobytes()
                 assert tail.first == len(sent[t - 1].today[name].stamps)
             assert np.all(tail.stamps[tail.stamps != NO_STAMP] > previous)
-        for prints in row.daily.values():
+        for prints in (*row.daily.values(), *row.extended.values()):
             assert np.all((prints.stamps > previous) & (prints.stamps <= row.decision))
         assert np.all((row.known.stamps > previous) & (row.known.stamps <= row.decision))
         assert np.all(row.signal_stamps <= row.decision)
@@ -114,6 +117,14 @@ def test_a_row_holds_what_became_public_by_its_decision_and_was_not_sent_before(
     daily = week_panel.daily["BBB.XNAS"]
     sent_daily = np.concatenate([row.daily["BBB.XNAS"].stamps for row in sent])
     assert sent_daily.tolist() == daily.stamps[: daily.seen[-1]].tolist()
+    outside = week_panel.bars[feeds.TARGET].extended
+    assert outside is not None and all(list(row.extended) == [feeds.TARGET] for row in sent)
+    stamps = np.concatenate([row.extended[feeds.TARGET].stamps for row in sent])
+    known_by = outside.stamps <= sent[-1].decision
+    assert stamps.tolist() == outside.stamps[known_by].tolist()
+    assert known_by.sum() == len(outside.stamps) - 1, "the last evening's first bar is public later"
+    values = np.concatenate([row.extended[feeds.TARGET].ohlcv for row in sent])
+    assert values.tobytes() == outside.ohlcv[known_by].tobytes()
 
 
 def test_a_header_reads_back_and_refuses_what_this_version_did_not_write() -> None:
@@ -121,12 +132,14 @@ def test_a_header_reads_back_and_refuses_what_this_version_did_not_write() -> No
     body = json.loads(head.encode())
     assert Header.decode(head.encode()) == head
     for broken, wanted in (
-        ({**body, "version": 99}, "is not format 1"),
+        ({**body, "version": 99}, f"is not format {VERSION}"),
         ({**body, "spare": 1}, r"holds what this version does not read: \['spare'\]"),
         ({key: value for key, value in body.items() if key != "seed"}, "does not decode"),
         ({**body, "first": "not a date"}, "does not decode"),
         ({**body, "target": "Y"}, "its target is unread"),
         ({**body, "end": body["start"]}, "states no span"),
+        ({**body, "extended": ["Y"]}, "outside the sessions are of no instrument it names"),
+        ({**body, "extended": ["X"], "evening": 0}, "trade dates end inside a session"),
         ({**body, "horizons": []}, "states no span"),
         ({**body, "horizons": [0]}, r"horizons \[0\] are not strictly increasing whole sessions"),
         ({**body, "horizons": [1, 1]}, r"horizons \[1, 1\] are not strictly increasing"),
@@ -169,6 +182,8 @@ def test_any_header_reads_back_as_it_was_written(
         grid="1m",
         target=names[0],
         instruments=tuple(names),
+        extended=tuple(names[:1]),
+        evening=181,
         daily=tuple(names[1:]),
         signals=tuple((name, "field") for name in names),
         naives=tuple(names),
@@ -192,6 +207,10 @@ def row_of(head: Header, rng: np.random.Generator, known: int, daily: int) -> Ro
         schedule=rng.integers(0, 10**18, size=(head.ahead, 3)),
         tail={name: slots(1, head.width - 1) for name in head.instruments},
         today={name: slots(0, 1) for name in head.instruments},
+        extended={
+            name: Prints(rng.normal(size=(known, 5)), rng.integers(0, 10**18, size=known))
+            for name in head.extended
+        },
         daily={
             name: Prints(rng.normal(size=(daily, 5)), rng.integers(0, 10**18, size=daily))
             for name in head.daily
@@ -222,6 +241,8 @@ WIDE = Header(
     grid="1m",
     target="A",
     instruments=("A", "B"),
+    extended=("B",),
+    evening=300,
     daily=("B", "C"),
     signals=(("s", "x"), ("s", "y")),
     naives=("n1", "n2", "n3"),
@@ -286,6 +307,10 @@ def test_a_row_that_is_not_laid_out_as_its_header_says_is_refused() -> None:
                 row, daily={**row.daily, "C": Prints(np.zeros((1, 4)), np.zeros(1, dtype=np.int64))}
             ),
             "C's daily bars are shaped",
+        ),
+        (
+            replace(row, extended={"B": Prints(np.zeros((1, 4)), np.zeros(1, dtype=np.int64))}),
+            "B's extended bars are shaped",
         ),
         (
             replace(row, known=replace(row.known, values=np.zeros(5))),

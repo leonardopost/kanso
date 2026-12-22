@@ -20,6 +20,7 @@ from tests.forecast import feeds
 from tests.screen.conftest import TAPE_ID, tape_type
 
 RV = {"grid": "30m", "gap": True, "span": "day"}
+ALL = {"hours": "all"}
 
 
 @pytest.fixture(scope="module")
@@ -56,6 +57,19 @@ def test_at_every_origin_the_history_is_the_panel_cut_at_its_decision(week_panel
         assert stamps.tolist() == daily.stamps[: daily.seen[t]].tolist()
         assert ohlcv.tobytes() == daily.ohlcv[: daily.seen[t]].tobytes()
         assert np.all(stamps <= decision)
+        outside = target.extended
+        assert outside is not None
+        stamps, ohlcv = read.extended(feeds.TARGET)
+        seen = int(np.sum(outside.stamps <= decision))
+        assert stamps.tolist() == outside.stamps[:seen].tolist()
+        assert ohlcv.tobytes() == outside.ohlcv[:seen].tobytes()
+        whole = targets.measure("range", ALL, head.horizons, target, {}, grid="30m")
+        for column, h in enumerate(head.horizons):
+            origins, values, partial = read.quantity("range", ALL, h)
+            known = (whole.stamps[:, column] != NO_STAMP) & (whole.stamps[:, column] <= decision)
+            assert origins.tolist() == np.flatnonzero(known).tolist()
+            assert values.tobytes() == whole.y[known, column].tobytes()
+            assert whole.partial is not None and partial == whole.partial[t]
         level = week_panel.signals[(TAPE_ID, "level")]
         assert read.signal(TAPE_ID, "level").tolist() == level.values[: t + 1].tolist()
         for column, h in enumerate(head.horizons):
@@ -103,6 +117,7 @@ def test_what_a_forecaster_reads_is_read_only(week_panel: Panel) -> None:
         read.bars(feeds.TARGET),
         read.today(feeds.TARGET),
         read.daily("BBB.XNAS")[1],
+        read.extended(feeds.TARGET)[1],
         read.signal(TAPE_ID, "level"),
         read.known(1)[1],
         read.scale(),
@@ -120,6 +135,7 @@ def test_a_name_the_panel_does_not_hold_is_refused_naming_what_it_holds(week_pan
     for call, wanted in (
         (lambda: read.bars("ZZZ"), "ZZZ is no instrument of the panel"),
         (lambda: read.daily("AAA.XNAS"), "AAA.XNAS is no daily instrument"),
+        (lambda: read.extended("BBB.XNAS"), "BBB.XNAS is no instrument of the panel's extended"),
         (lambda: read.basis("ZZZ"), "ZZZ is no instrument of the panel"),
         (lambda: read.signal(TAPE_ID, "nothing"), "is no signal of the panel"),
         (lambda: read.known(3), "h = 3 is no declared horizon"),

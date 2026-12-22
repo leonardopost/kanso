@@ -73,6 +73,7 @@ def ny(day: date, clock: str) -> int:
 def spec(
     *,
     instruments: Sequence[str] = ("AAA.XNAS",),
+    extended: Sequence[str] = (),
     daily: Sequence[str] = (),
     signals: Sequence[str] = (),
     grid: str = "30m",
@@ -93,6 +94,7 @@ def spec(
             "panel": {
                 "grid": grid,
                 "instruments": list(instruments),
+                "extended": list(extended),
                 "daily": list(daily),
                 "signals": list(signals),
             },
@@ -161,6 +163,15 @@ def week(symbol: str = "AAA", days: Iterable[date] = SESSIONS, **kwargs: Any) ->
     return found
 
 
+def outside_bars(symbol: str, day: date, cents: int = 9_000) -> list[Any]:
+    """`symbol`'s 30m bars outside `day`'s session: the trade date's first, the one that ends at
+    the open, the one that opens at the close and the one that ends with the trade date, 20:00."""
+    closing = US_EQUITY.close_at(day)
+    assert closing is not None
+    clocks = ("04:00", "09:00", f"{closing:%H:%M}", "19:30")
+    return [bar(symbol, ny(day, clock), cents + 7 * n) for n, clock in enumerate(clocks)]
+
+
 def daily_bar(symbol: str, day: date, cents: int, late: int = 0) -> Any:
     """`symbol`'s 1-DAY bar of session `day`, stamped at the New York midnight after it."""
     return bar(
@@ -191,6 +202,12 @@ def same(one: Panel, other: Panel) -> None:
     for name, placed in one.bars.items():
         assert placed.ohlcv.tobytes() == other.bars[name].ohlcv.tobytes()
         assert placed.stamps.tobytes() == other.bars[name].stamps.tobytes()
+        outside, theirs = placed.extended, other.bars[name].extended
+        assert (outside is None) == (theirs is None)
+        if outside is not None and theirs is not None:
+            assert outside.ohlcv.tobytes() == theirs.ohlcv.tobytes()
+            assert outside.stamps.tobytes() == theirs.stamps.tobytes()
+            assert outside.ends.tobytes() == theirs.ends.tobytes()
     for name, kept in one.daily.items():
         assert kept.ohlcv.tobytes() == other.daily[name].ohlcv.tobytes()
         assert (kept.stamps.tolist(), kept.seen.tolist()) == (
@@ -489,6 +506,223 @@ def test_overnight_trading_on_a_closed_day_is_read_and_placed_nowhere(tmp_path: 
     found = made(store(tmp_path / "overnight", [*week(), *overnight]))
 
     same(found, plain)
+
+
+# --- bars outside the sessions ---------------------------------------------------------
+
+
+def all_hours(**kwargs: Any) -> ForecastSpec:
+    """A forecast of AAA's range over whole trade dates, its bars outside the sessions kept."""
+    stated = spec(extended=["AAA.XNAS"], **kwargs).model_dump(mode="json")
+    stated["target"] |= {"quantity": "range", "params": {"hours": "all"}}
+    return ForecastSpec.model_validate(stated)
+
+
+def test_the_bars_outside_the_sessions_are_kept_as_they_printed(tmp_path: Path) -> None:
+    """Every bar no session holds, in `ts_init` order: the pre-market's, the one that ends at the
+    open, the evening's from each close, an early close's from 13:00, and a closed day's. A
+    regular bar published after the close is one, and a pre-market bar published in the session
+    is the slot's its `ts_init` falls in. The panel's first trade date begins at 20:00 New York
+    on the evening before, and its last ends as the reads do, its last bar public after them."""
+    eve = date(2024, 11, 20)
+    before = [bar("AAA", ny(eve, clock), 8_000) for clock in ("18:30", "19:00", "19:30")]
+    night = [bar("AAA", ny(eve, "21:00"), 8_100)]
+    holiday = [bar("AAA", ny(THANKSGIVING, "17:00"), 8_200)]
+    late = bar("AAA", ny(date(2024, 11, 26), "15:30"), 8_300, late=5 * MINUTE)
+    slotted = bar("AAA", ny(date(2024, 11, 27), "09:00"), 12_000, late=5 * MINUTE)
+    kept = [each for day in SESSIONS for each in outside_bars("AAA", day)]
+    regular = [each for each in week() if each.ts_event != late.ts_event]
+    kept = [each for each in kept if each.ts_event != slotted.ts_event]
+    points = [*regular, *before, *night, *holiday, late, slotted, *kept]
+
+    found = made(store(tmp_path, points), spec(extended=["AAA.XNAS"]))
+    plain = made(store(tmp_path / "plain", [*regular, late, slotted]))
+
+    outside = found.bars["AAA.XNAS"].extended
+    assert outside is not None and plain.bars["AAA.XNAS"].extended is None
+    expected = sorted([*night, *holiday, late, *kept[:-1]], key=lambda each: each.ts_init)
+    assert outside.stamps.tolist() == [each.ts_init for each in expected]
+    assert outside.ohlcv.tolist() == [
+        [float(each.open), float(each.high), float(each.low), float(each.close), 100.0]
+        for each in expected
+    ]
+    assert outside.ends.tolist() == [ny(day, "20:00") for day in SESSIONS]
+    assert kept[-1].ts_init == ny(SESSIONS[-1], "20:00") > found.span[1]
+    early = SESSIONS.index(EARLY)
+    assert (
+        ny(EARLY, "13:30") in outside.stamps[outside.stamps > found.bars["AAA.XNAS"].closes[early]]
+    )
+    # The sessions are what they are without the key: the slotted bar in the first slot it fell in.
+    assert found.bars["AAA.XNAS"].ohlcv.tobytes() == plain.bars["AAA.XNAS"].ohlcv.tobytes()
+    assert found.bars["AAA.XNAS"].stamps.tobytes() == plain.bars["AAA.XNAS"].stamps.tobytes()
+    assert found.bars["AAA.XNAS"].ohlcv[SESSIONS.index(date(2024, 11, 27)), 0, 1] == 120.05
+    assert found.missing.tolist() == plain.missing.tolist() and not found.clipped.any()
+
+
+def test_a_panel_whose_first_session_follows_a_closed_day_keeps_all_its_reads_hold(
+    tmp_path: Path,
+) -> None:
+    # The session after Thanksgiving is the panel's first, and the evening before it, a closed
+    # day's, is its own trade date's from the first instant read, 19:00 New York.
+    evening = bar("AAA", ny(THANKSGIVING, "19:00"), 9_000)
+    points = [*week(), evening]
+
+    found = made(
+        store(tmp_path, points), spec(extended=["AAA.XNAS"]), window=(EARLY, WINDOW[1]), warmup=0
+    )
+
+    outside = found.bars["AAA.XNAS"].extended
+    assert outside is not None and outside.stamps.tolist() == [evening.ts_init]
+
+
+def test_a_bar_outside_the_sessions_is_stated_in_the_panel_s_shares(tmp_path: Path) -> None:
+    """By the instant it printed, as a session's bars are: the evening before a split's date is
+    in the old count, and its first pre-market bar in the new."""
+    before = bar("AAA", ny(date(2024, 11, 29), "17:00"), 10_000, volume=100)
+    after = bar("AAA", ny(SPLIT, "04:00"), 2_500, volume=400)
+
+    found = made(
+        store(tmp_path, [*split_points(), before, after], split_definitions()),
+        spec(extended=["AAA.XNAS"]),
+    )
+
+    outside = found.bars["AAA.XNAS"].extended
+    assert outside is not None
+    assert outside.ohlcv[:, [0, 4]].tolist() == [[100.0, 100.0], [100.0, 100.0]]
+
+
+def gappy(gone: Sequence[tuple[date, str]], days: Sequence[date] = SESSIONS) -> list[Any]:
+    """AAA's sessions and its bars outside them, without the ones opening where `gone` says."""
+    lost = {ny(day, clock) + 30 * MINUTE for day, clock in gone}
+    return [
+        *week(days=days),
+        *(b for day in days for b in outside_bars("AAA", day) if b.ts_event not in lost),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("gone", "clipped"),
+    [
+        ([], []),
+        # One bar of a stretch is enough: the market traded in it.
+        ([(date(2024, 11, 26), "04:00"), (date(2024, 11, 26), "16:00")], []),
+        ([(date(2024, 11, 26), "04:00"), (date(2024, 11, 26), "09:00")], [date(2024, 11, 26)]),
+        ([(date(2024, 11, 26), "16:00"), (date(2024, 11, 26), "19:30")], [date(2024, 11, 26)]),
+        ([(EARLY, "13:00"), (EARLY, "19:30")], [EARLY]),
+        # The reads end inside the last session's evening, so nothing is said of it.
+        ([(date(2024, 12, 3), "16:00"), (date(2024, 12, 3), "19:30")], []),
+        ([(date(2024, 12, 3), "04:00"), (date(2024, 12, 3), "09:00")], [date(2024, 12, 3)]),
+    ],
+)
+def test_a_trade_date_with_a_stretch_the_store_holds_no_bar_of_is_missing_for_all_hours_alone(
+    tmp_path: Path, gone: list[tuple[date, str]], clipped: list[date]
+) -> None:
+    catalog = store(tmp_path, gappy(gone))
+
+    found = made(catalog, all_hours())
+    regular = made(catalog, spec(extended=["AAA.XNAS"]))
+
+    assert list(found.missing_days) == clipped
+    assert [day for day, cut in zip(SESSIONS, found.clipped, strict=True) if cut] == clipped
+    assert not regular.missing.any() and not regular.clipped.any()
+    bars = found.bars["AAA.XNAS"]
+    assert np.all(np.any(bars.stamps != NO_STAMP, axis=1)), "a clipped session keeps its bars"
+
+
+def test_a_trade_date_from_the_first_night_on_holds_the_night_before_it(tmp_path: Path) -> None:
+    """2026-12-07 is the first session a night opens for, on the Sunday evening before it: a
+    store without that night's bars holds part of the trade date, and Friday's needs none."""
+    days = [date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 7), date(2026, 12, 8)]
+    window = (days[1], days[-1])
+    nights = {day: bar("AAA", ny(day - timedelta(days=1), "21:00"), 9_100) for day in days[2:]}
+    for held, clipped in (
+        ([], days[2:]),
+        ([days[2]], [days[3]]),
+        ([days[2], days[3]], []),
+    ):
+        root = tmp_path / str(len(held))
+        catalog = store(root, [*gappy([], days), *(nights[day] for day in held)])
+
+        found = made(catalog, all_hours(), window=window, warmup=1)
+
+        assert list(found.missing_days) == clipped
+        outcomes = compute(resolve(all_hours()), found.bars["AAA.XNAS"])
+        # The night's low is its session's, where the store holds it.
+        assert outcomes.stamps[1, 0] == ny(days[2], "20:00")
+
+
+def test_a_clipped_session_with_no_regular_bar_is_missing_and_not_clipped(tmp_path: Path) -> None:
+    gone = date(2024, 11, 26)
+    days = [day for day in SESSIONS if day != gone]
+
+    found = made(store(tmp_path, gappy([], days)), all_hours())
+
+    assert found.missing_days == (gone,) and not found.clipped.any()
+
+
+def test_an_instrument_named_outside_the_sessions_that_holds_no_such_bar_is_refused(
+    tmp_path: Path,
+) -> None:
+    both = spec(instruments=["AAA.XNAS", "BBB.XNAS"], extended=["AAA.XNAS", "BBB.XNAS"])
+    points = [*week(), *week("BBB"), *outside_bars("AAA", SESSIONS[2])]
+
+    with pytest.raises(
+        PreconditionError,
+        match="BBB.XNAS: forecast.panel.extended names it, and the store holds no bar of it "
+        "outside regular hours from 2024-11-21 to 2024-12-03",
+    ) as refused:
+        made(store(tmp_path, points), both)
+    assert "load BBB.XNAS's bars of the whole day" in str(refused.value.remedy)
+
+
+@pytest.mark.parametrize(
+    ("clock", "of"), [("19:30", "2024-11-26"), ("21:00", "2024-11-27"), ("04:00", "2024-11-26")]
+)
+def test_a_target_price_at_or_below_zero_outside_the_sessions_is_refused_by_its_trade_date(
+    tmp_path: Path, clock: str, of: str
+) -> None:
+    zero = bar("AAA", ny(date(2024, 11, 26), clock), 5)
+
+    with pytest.raises(PreconditionError, match=f"AAA.XNAS: a bar of {of} states a price at or"):
+        made(store(tmp_path, [*week(), zero]), spec(extended=["AAA.XNAS"]))
+
+
+def test_a_market_without_hours_outside_its_session_keeps_no_bar_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flat = replace(US_EQUITY, extended=None)
+    monkeypatch.setattr(panels, "calendar_of", lambda definition: flat)
+    catalog = store(tmp_path, gappy([]))
+
+    assert made(catalog).days == tuple(SESSIONS)
+    with pytest.raises(
+        ValidationError, match="holds no hours outside the regular session for AAA.XNAS's market"
+    ):
+        made(catalog, spec(extended=["AAA.XNAS"]))
+
+
+def test_a_panel_that_names_nothing_outside_the_sessions_keeps_its_address(tmp_path: Path) -> None:
+    """The addresses are those kanso at 69ff270b struck of the same stores, before the key: a
+    reference and a card are found by them. Naming an instrument there is another panel, and one
+    price of a bar it keeps another again."""
+    plain = store(tmp_path / "plain", gappy([]))
+    assert made(plain).sha == "41e2a917299186e9dbd4b4d65296e097883ec3f6e3b56c75eeb1bab8a103cf1f"
+    dailies = [daily_bar("BBB", day, 5_000) for day in SESSIONS]
+    both = store(tmp_path / "both", [*week(), *week("BBB"), *dailies], split_definitions())
+    assert (
+        made(both, spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["BBB.XNAS"])).sha
+        == "a836f28f42ae24dd3dd0fc7b92d61386fb4f6cf9c03baaa71d3119a3826156b4"
+    )
+    stated = made(plain, spec(extended=["AAA.XNAS"]))
+    points = gappy([(EARLY, "19:30")])
+    moved = made(
+        store(tmp_path / "moved", [*points, bar("AAA", ny(EARLY, "19:30"), 9_999)]),
+        spec(extended=["AAA.XNAS"]),
+    )
+    assert len({made(plain).sha, stated.sha, moved.sha}) == 3
+    held, other = stated.bars["AAA.XNAS"].extended, moved.bars["AAA.XNAS"].extended
+    assert held is not None and other is not None
+    assert held.stamps.tolist() == other.stamps.tolist()
 
 
 def test_an_early_close_whose_afternoon_carries_a_tenth_of_the_volume_is_refused(
@@ -838,17 +1072,24 @@ def test_a_split_of_any_panel_instrument_is_checked_however_many_carry_actions(
 
 
 SPLIT_DAYS = (date(2024, 11, 26), EARLY, SPLIT, date(2024, 12, 10))
-PREFIXED = spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["AAA.XNAS"], signals=[TAPE_ID])
+PREFIXED = spec(
+    instruments=["AAA.XNAS", "BBB.XNAS"],
+    extended=["BBB.XNAS", "AAA.XNAS"],
+    daily=["AAA.XNAS"],
+    signals=[TAPE_ID],
+)
 
 
 @pytest.fixture(scope="module")
 def split_stores(tmp_path_factory: pytest.TempPathFactory, tape_cls: type) -> dict[date, Any]:
     """A store for each day AAA splits on: a Tuesday, the early close, the window's last Monday
-    and a day after the window; BBB beside it, AAA's daily bars and a signal."""
+    and a day after the window; BBB beside it, bars of both outside the sessions, AAA's daily bars
+    and a signal."""
+    around = [p for day in SESSIONS for name in ("AAA", "BBB") for p in outside_bars(name, day)]
     rows = [(ny(day, "11:07"), float(n) / 3, n) for n, day in enumerate(SESSIONS)]
     found = {}
     for ex in SPLIT_DAYS:
-        points = [*split_points(ex), *week("BBB"), *tape(tape_cls, "AAA.XNAS", rows)]
+        points = [*split_points(ex), *week("BBB"), *around, *tape(tape_cls, "AAA.XNAS", rows)]
         found[ex] = store(tmp_path_factory.mktemp("split"), points, split_definitions(ex))
     return found
 
@@ -870,6 +1111,11 @@ def test_the_rows_a_panel_holds_are_the_same_however_late_its_window_ends(
         other = whole.bars[name]
         for field in ("opens", "closes", "decisions", "stamps", "ohlcv"):
             assert getattr(placed, field).tobytes() == getattr(other, field)[:rows].tobytes()
+        outside, further = placed.extended, other.extended
+        assert outside is not None and further is not None
+        assert outside.ends.tobytes() == further.ends[:rows].tobytes()
+        assert outside.stamps.tobytes() == further.stamps[: len(outside.stamps)].tobytes()
+        assert outside.ohlcv.tobytes() == further.ohlcv[: len(outside.stamps)].tobytes()
     daily, later = part.daily["AAA.XNAS"], whole.daily["AAA.XNAS"]
     held = len(daily.stamps)
     assert daily.seen.tobytes() == later.seen[:rows].tobytes()
@@ -967,7 +1213,8 @@ def test_a_signal_that_is_no_registered_custom_type_is_refused(
 
 @pytest.fixture(scope="module")
 def chunked(tmp_path_factory: pytest.TempPathFactory, tape_cls: type) -> Any:
-    """Two instruments of 5m bars with fractional volumes, a split, daily bars and a signal."""
+    """Two instruments of 5m bars with fractional volumes, a split, bars outside the sessions,
+    daily bars and a signal."""
     days = [day for day in SESSIONS if day < SPLIT]
     points = week(days=days, resolution="5m", volume=1_234_567, size_precision=6)
     points += [
@@ -978,12 +1225,22 @@ def chunked(tmp_path_factory: pytest.TempPathFactory, tape_cls: type) -> Any:
     ]
     points += week("BBB", resolution="5m", volume=7_654_321, size_precision=6)
     points += [daily_bar("BBB", day, 5_000) for day in SESSIONS]
+    points += [
+        bar("AAA", ny(day, clock), 9_000 + n, resolution="5m", volume=7, size_precision=6)
+        for n, day in enumerate(SESSIONS)
+        for clock in ("04:00", "07:05", "09:25", "16:00", "17:30", "19:50")
+    ]
     rows = [(ny(day, "11:07"), float(n) / 3, n) for n, day in enumerate(SESSIONS)]
     points += tape(tape_cls, "AAA.XNAS", rows)
     return store(tmp_path_factory.mktemp("chunked"), points, split_definitions())
 
 
-CHUNKED = spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["BBB.XNAS"], signals=[TAPE_ID])
+CHUNKED = spec(
+    instruments=["AAA.XNAS", "BBB.XNAS"],
+    extended=["AAA.XNAS"],
+    daily=["BBB.XNAS"],
+    signals=[TAPE_ID],
+)
 
 
 @settings(max_examples=12)

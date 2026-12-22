@@ -2261,6 +2261,25 @@ def test_a_forecast_whose_target_grid_is_no_whole_number_of_slots_is_refused(
     assert failure.remedy == "state a grid that is a whole multiple of forecast.panel.grid"
 
 
+def test_a_target_of_all_hours_needs_its_bars_outside_the_sessions(held: Workspace) -> None:
+    """Admitted where the panel names it in `extended`, and refused with the remedy where not."""
+    target = {**FORECAST_TARGET, "quantity": "range", "params": {"hours": "all"}}
+    panel = FORECAST["forecast"]["panel"]
+
+    failure = refused(held, forecast({"target": target}))
+    named = accepted(
+        held,
+        forecast({"target": target, "panel": {**panel, "extended": [target["instrument"]]}}),
+    )
+
+    assert failure.message == (
+        f"forecast.target.params.hours: all reads {target['instrument']}'s bars outside regular "
+        "hours, and forecast.panel.extended does not name it"
+    )
+    assert failure.remedy == f"add {target['instrument']} to forecast.panel.extended"
+    assert named.forecast is not None and named.forecast.panel.extended == [target["instrument"]]
+
+
 def test_a_mean_of_a_binary_target_is_refused(held: Workspace) -> None:
     """Only a probability scores a binary target, and nothing else admits one, so the remedy
     names the probability."""

@@ -443,6 +443,7 @@ def test_a_calendar_without_hours_times_no_close() -> None:
     assert dict(saturdays.early_closes) == {}
     assert saturdays.close_at(date(2024, 3, 4)) is None
     assert saturdays.nights is None and saturdays.night_before(date(2024, 3, 4)) is None
+    assert saturdays.extended is None
     assert saturdays.ordered == frozenset() and saturdays.close_in_advance(date(2024, 3, 4)) is None
 
 
@@ -470,6 +471,25 @@ def test_every_measured_trade_date_opened_where_the_calendar_opens_it() -> None:
     assert (len(rows), len(nights)) == (25, 11)
     assert {int(row["night"]) for row in nights} == {420}
     assert closures.US_EQUITY.nights == (date.fromisoformat(nights[0]["trade_date"]), time(21))
+
+
+def test_the_hours_around_the_regular_ones_are_those_a_whole_trade_date_was_measured_at() -> None:
+    """A date with no night before it began at the first of `extended` and held at most a bar a
+    minute to the second; a night adds its own bars to as many."""
+    rows = blocks_of(NIGHTS)["measured"]
+    calendar = closures.US_EQUITY
+
+    assert calendar.extended is not None and calendar.hours is not None
+    starts, ends = calendar.extended
+    begun = {datetime.fromisoformat(row["first_bar"]).time() for row in rows if row["night"] == "0"}
+    held = max(int(row["bars"]) - int(row["night"]) for row in rows)
+    assert begun == {starts}
+    assert held == (ends.hour - starts.hour) * 60 and ends.minute == starts.minute == 0
+    assert starts < calendar.hours[0] < calendar.hours[1] < ends
+    (early,) = (
+        row for row in rows if date.fromisoformat(row["trade_date"]) in calendar.early_closes
+    )
+    assert int(early["bars"]) == (17 - starts.hour) * 60
 
 
 def test_an_evening_the_source_printed_nothing_on_opens_no_night() -> None:

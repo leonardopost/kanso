@@ -138,8 +138,10 @@ class Calendar:
     closed, or closed early, by a decision of their own outside the standing rule the rest
     follow, which no calendar published ahead of them named. `nights` is the first day a night
     session opened before and the reading one opens at, in the zone, on the evening before each
-    day the market trades from then on; a market that keeps none states none. A calendar pickles
-    and copies whole, so it crosses to a child process as it stands.
+    day the market trades from then on; a market that keeps none states none. `extended` is when
+    a day's trading starts, its night aside, and ends, in the zone, regular hours inside it; a
+    market kanso holds no such hours for states none. A calendar pickles and copies whole, so it
+    crosses to a child process as it stands.
     """
 
     authority: str
@@ -152,6 +154,7 @@ class Calendar:
     early_closes: Mapping[date, time] = field(default_factory=dict, hash=False)
     ordered: frozenset[date] = frozenset()
     nights: tuple[date, time] | None = None
+    extended: tuple[time, time] | None = None
 
     def closed(self, day: date) -> bool:
         """Whether the market was closed on `day`; never outside the span on file."""
@@ -280,6 +283,11 @@ rule: the day after Christmas 2003, closed early, and the days closed by order."
 US_EQUITY_NIGHTS: Final = (date(2026, 12, 7), time(21))
 """The first day a US equity night session opened before, and its opening on the New York clock."""
 
+US_EQUITY_EXTENDED: Final = (time(4), time(20))
+"""When a US equity's day of trading starts, its night aside, and ends, on the New York clock. An
+early close ends sooner: on 2026-11-27, closed at 13:00, the last minute bar measured ended at
+17:00, so 20:00 bounds that evening too and nothing prints in between."""
+
 US_EQUITY: Final = Calendar(
     authority=(
         "the US equity exchanges' published holidays and early closes, which every one of "
@@ -302,6 +310,7 @@ US_EQUITY: Final = Calendar(
     },
     ordered=US_EQUITY_ORDERED,
     nights=US_EQUITY_NIGHTS,
+    extended=US_EQUITY_EXTENDED,
 )
 
 CALENDARS: Final[dict[tuple[str, str], Calendar]] = {("EQUITY", ANY): US_EQUITY}

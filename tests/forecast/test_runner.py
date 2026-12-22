@@ -37,9 +37,11 @@ from kanso.forecast.reference import Reference
 from kanso.forecast.targets import NO_STAMP, Bars, Signal
 from kanso.nautilus import backtest
 from kanso.schemas import Hypothesis
+from kanso.schemas.forecast import ForecastSpec
 from tests.criteria.builders import context
 from tests.criteria.forecasts import make_forecast_hyp
 from tests.forecast.panels import MINUTE, panel
+from tests.forecast.test_naive import around
 from tests.forecast.test_reference import HISTORY, RV, made
 
 TARGET = RV.target.instrument
@@ -117,6 +119,14 @@ def panel_of(bars: Bars, sha: str = "5" * 64) -> Panel:
     )
     printed = Signal(np.arange(count, dtype=np.float64), (bars.opens + MINUTE).astype(np.int64))
     return replace(made(bars, HISTORY), daily={TARGET: daily}, signals={SIGNAL: printed}, sha=sha)
+
+
+def range_of_all_hours() -> ForecastSpec:
+    """The forecast of the target's range over whole trade dates."""
+    stated = RV.model_dump(mode="json")
+    stated["target"] |= {"quantity": "range", "params": {"hours": "all"}}
+    stated["panel"]["extended"] = [TARGET]
+    return ForecastSpec.model_validate(stated)
 
 
 def hypothesis(research: tuple[date, date], certification: tuple[date, date]) -> Hypothesis:
@@ -264,12 +274,57 @@ def test_no_row_holds_a_point_past_the_decision_of_an_origin_the_child_has_not_a
     assert all(row.signal_stamps[0] != NO_STAMP for row, _ in rows)
 
 
+def test_a_card_of_whole_trade_dates_hands_the_bars_outside_the_sessions_as_they_printed(
+    card: Card,
+) -> None:
+    """The forecaster answers how many bars outside the sessions it holds and what its own
+    arithmetic makes of the last trade date it knows whole: both as the parent's panel cut at
+    its decision instant gives them. The window's last two origins and the one whose session
+    after next has not ended its trade date are unscored."""
+    bars = around(card.panel.bars[TARGET])
+    asked = range_of_all_hours()
+    panel_ = replace(card.panel, bars={TARGET: bars})
+    built = reference.build(panel_, asked, loss="qlike", folds=3)
+    source = textwrap.dedent(
+        """
+        def forecast(history, state, config):
+            stamps, ohlcv = history.extended("AAA.XNAS")
+            _, ranges, partial = history.quantity("range", {"hours": "all"}, 1)
+            assert stamps.max(initial=0) <= history.decision_ns and len(stamps) == len(ohlcv)
+            return [1.0 + len(stamps), 1.0 + (ranges[-1] if len(ranges) else 0.0)]
+        """
+    )
+    result = runner.card(
+        request(
+            card,
+            source,
+            hyp=card.hyp.model_copy(update={"forecast": asked}),
+            panel=panel_,
+            reference=built,
+        )
+    )
+
+    assert not result.crashed, result.reason
+    outside = bars.extended
+    assert outside is not None
+    counts = np.searchsorted(outside.stamps, bars.decisions, side="right")
+    assert result.run.forecasts[:, 0].tolist() == (1.0 + counts).tolist()
+    values = targets.day_values(targets.resolve(asked), bars)
+    # At origin t the last trade date known whole is session t − 1's, from the origin that has
+    # one before it to be an outcome of.
+    assert result.run.forecasts[2:, 1].tolist() == (1.0 + values[1:-1]).astype(np.float32).tolist()
+    assert result.run.scored == tuple(HISTORY <= t < SESSIONS - 3 for t in range(SESSIONS))
+    regular = reference.build(card.panel, RV, loss="qlike", folds=3)
+    assert sum(regular.scored) == sum(built.scored) + 1 and regular.sha != built.sha
+
+
 def latest(row: wire.Row) -> int:
     """The latest stamp of any point a row carries."""
     stamps = [
         *(slots.stamps for slots in row.today.values()),
         *(slots.stamps for slots in row.tail.values()),
         *(prints.stamps for prints in row.daily.values()),
+        *(prints.stamps for prints in row.extended.values()),
         row.signal_stamps,
         row.known.stamps,
     ]
@@ -760,9 +815,10 @@ def test_the_stream_ends_when_the_answer_pipe_ends_before_the_answer_it_waits_fo
             pytest.fail("an ended pipe is not polled")
 
     header = wire.Header.decode(
-        b'{"version": 1, "first": "2024-01-02", "last": "2024-01-03", "start": 0, "end": 1,'
+        b'{"version": 2, "first": "2024-01-02", "last": "2024-01-03", "start": 0, "end": 1,'
         b' "horizons": [1], "slot": 1, "width": 1, "grid": "1m", "target": "X",'
-        b' "instruments": ["X"], "daily": [], "signals": [], "naives": [], "seed": 0,'
+        b' "instruments": ["X"], "extended": [], "evening": 0, "daily": [], "signals": [],'
+        b' "naives": [], "seed": 0,'
         b' "config": {}}'
     )
 

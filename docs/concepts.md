@@ -698,7 +698,10 @@ as a card of a strategy does. Prices are stated in the share basis of the panel'
 and a split rescales only the points stamped at or after it; the factor that restates a stored
 price into a session's shares is handed over at that session's decision instant, and reads only
 the splits taking effect by then. So what a forecaster was handed at an origin never changes
-with the window's end, or with a split the window's last day has not reached.
+with the window's end, or with a split the window's last day has not reached. An instrument the
+block names in `panel.extended` keeps its bars outside the sessions too, as they printed and off
+the slot grid, and each is handed over at the first decision at or after its `ts_init`, as a daily
+bar is.
 
 **Lock-step.** A card's forecaster runs in a child with no catalog and no workspace, in an
 empty directory outside it, importing no engine. The parent writes the child the forecaster's
@@ -713,7 +716,10 @@ runner refuses any other window, or a panel that reads past it.
 **Targets and functionals.** The target is one quantity of the catalogue (`kanso.forecast.
 targets`) on one universe instrument — a session's realised variance, a log return over a
 span, a path event — and its outcome at horizon `h` is computed by kanso's own arithmetic from
-the target's bars, stamped at the instant the last point it reads became public. The functional
+the target's bars, stamped at the instant the last point it reads became public: the session's
+close, or, for a high or low over the whole trade date (`hours: all`), 20:00 New York on its date,
+so an origin's forecaster knows the outcomes of the trade dates ended by its decision and no part
+of today's. The functional
 is what of the outcome's law the answer reports, and the loss is the objective's: a skill
 objective's `applies` names the functionals its loss is consistent for and the target supports
 it is defined on, so naming the objective names a loss that rewards reporting the functional
@@ -780,7 +786,9 @@ reads its certification window before its bytes pass (*A forecast's certificatio
 no reference struck on that window is stored.
 
 **What it does not do.** The panel holds bars and declared signals, and no quote, print or
-book. Its slots are the regular session's: no pre- or post-market point is a forecaster's. And
+book. Its slots are the regular session's. A bar outside regular hours is a forecaster's only
+where `panel.extended` names its instrument, and an outcome's only where the target states
+`hours: all`; what those hours cannot say, `docs/workspace.md` lists beside the keys. And
 a target is computed off the last regular-session bar's close, not the official closing print;
 a forecaster may read the daily bars, stamped by the decision instant, as an input, and the
 outcome it is scored on stays the bars' own.
@@ -790,15 +798,16 @@ not happened, and `kanso forecast issued` sets each number given beside what it 
 research: no card, gate or prompt reads either, and kanso counts no look for them.
 
 Its origin is the last session to close by the market's calendar, never the last one the catalog
-holds. That session and the one before it have to be held whole: bars of the target in the
-session, one of them after the decision instant, the last no further from the close than on any
-session research scored, and at the origin a bar by its decision. Where either is not, it refuses
-rather than give a forecast from an older session, which would pass for today's. A session in
-progress is never an origin, so run `kanso data sync` once the source has published the session,
-which a source can do some hours after the close. A day loaded before the source published it
-whole is not fetched again by `data sync`, which resumes after the last day a dataset covers; it
-is loaded again with `kanso data load --supersedes`, for every series the forecaster reads. It
-loads nothing itself.
+holds. That session and the one before it have to be held whole: bars of the target in the session,
+one of them after the decision instant, the last no further from the close than on any session
+research scored, and at the origin a bar by its decision; and, for a target of whole trade dates, a
+bar in each stretch its market trades outside regular hours, the origin's own evening aside, which
+is still to print. Where either is not, it refuses rather than give a forecast from an older
+session, which would pass for today's. A session in progress is never an origin, so run `kanso data
+sync` once the source has published the session, which a source can do some hours after the close. A
+day loaded before the source published it whole is not fetched again by `data sync`, which resumes
+after the last day a dataset covers; it is loaded again with `kanso data load --supersedes`, for
+every series the forecaster reads. It loads nothing itself.
 
 It runs the newest certified bytes, else the best, or the card `--sha` names. Certified bytes
 come first because research keeps moving the best after a certificate. One stream runs the
@@ -840,8 +849,9 @@ older at the origin than it ever was at an origin research scored, or one resear
 published nothing by the origin. An input's age is counted in sessions: an instrument's bars are
 none old when the session being decided holds one by its decision, and otherwise as old as the
 sessions since the last session that holds any, so an instrument that printed nothing at the
-origin is a session old however late it printed the session before; a daily bar or a signal is
-as old as the sessions from the decision that could first read its newest point. A forecaster is
+origin is a session old however late it printed the session before; a daily bar, a signal or, as an
+input of its own, an instrument's bars outside regular hours are as old as the sessions from the
+decision that could first read their newest point. A forecaster is
 handed values without their stamps, so kanso says it. The
 numbers sit under one key, `certified` or `unproven`, and the other is `null`, so a reader that
 asks for a certified number of an unproven forecast gets none.
