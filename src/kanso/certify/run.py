@@ -2110,7 +2110,8 @@ def _session_prices(subject: Subject, keys: Sequence[PriceKey]) -> SessionPrices
     `ts_event` kept for the dated row a fill struck at it pays. A point of the prefix a warmed
     subject is fed is folded into no session; one published on the evening before the window's
     first New York date, which the window delivers, is that evening's own date's session, the
-    date before the first (`Fold`). A bar is read at its close and a print at its price; a quote
+    date before the first (`Fold`), but for a point of a night session, which is the session's it
+    runs into (`backtest.nights_of`). A bar is read at its close and a print at its price; a quote
     keeps its bid and ask. The split schedules are those of the definitions the window was
     resolved with, which the moved trades are restated by and which nothing a gate is handed
     carries otherwise.
@@ -2124,7 +2125,12 @@ def _session_prices(subject: Subject, keys: Sequence[PriceKey]) -> SessionPrices
 
     request = _request(subject, subject.certification)
     instruments, chunks = backtest.window_chunks(request, subject.catalog)
-    fold = Fold(keys, subject.certification, backtest.schedules_of(instruments))
+    fold = Fold(
+        keys,
+        subject.certification,
+        backtest.schedules_of(instruments),
+        backtest.nights_of(request, instruments),
+    )
     for chunk in chunks:
         for group in chunk:
             for point in group:

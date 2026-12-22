@@ -2,17 +2,37 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from nautilus_trader.model.enums import BarAggregation
 
 from kanso.errors import PreconditionError
-from kanso.nautilus.backtest import execute, grains_of, run, run_subprocess, stage_of, window_data
+from kanso.nautilus.backtest import (
+    RunRequest,
+    execute,
+    grains_of,
+    nights_of,
+    run,
+    run_subprocess,
+    stage_of,
+    window_data,
+)
 from kanso.schemas import Hypothesis
 
-from .conftest import CERTIFICATION, RESEARCH, bars, catalog, hypothesis, instrument, second_bars
+from .conftest import (
+    CERTIFICATION,
+    INSTRUMENT,
+    RESEARCH,
+    bars,
+    catalog,
+    hypothesis,
+    instrument,
+    perpetual,
+    second_bars,
+)
 
 
 def test_the_two_windows_a_run_may_name(hyp: Hypothesis) -> None:
@@ -228,3 +248,70 @@ def test_prints_sharing_instants_are_read_in_file_order_however_the_window_is_re
         assert len(chunks) == 5, "an hour a read: a little over four hours of prints"
     assert whole == in_file
     assert streamed == in_file
+
+
+NIGHTS = (date(2026, 12, 4), date(2026, 12, 9))
+"""A Friday to a Wednesday: the first US equity night session opened on the Sunday between."""
+
+
+def over_the_nights(**changes: object) -> RunRequest:
+    """A request for a window the first nights fall in, at the resolution stated."""
+    hyp = hypothesis().model_copy(
+        update={
+            "windows": hypothesis().windows.model_copy(
+                update={
+                    "research": hypothesis().windows.research.model_copy(
+                        update={"start": NIGHTS[0], "end": NIGHTS[1]}
+                    )
+                }
+            ),
+            **changes,
+        }
+    )
+    return RunRequest(
+        hyp=hyp,
+        strategy_source=b"",
+        window=NIGHTS,
+        snapshot_id="20260101-000000",
+        venue_model={},
+        capital=1.0,
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"resolution": "1m"},
+        {"resolution": "tick", "data_requirements": ["quote", "trade"]},
+        {"resolution": "tick", "data_requirements": ["bar", "quote"], "bar_resolution": "1m"},
+    ],
+    ids=["bars", "ticks", "ticks beside bars"],
+)
+def test_a_run_fed_below_a_day_is_handed_its_market_s_nights_by_the_evening(
+    changes: dict[str, object],
+) -> None:
+    """Monday's night opened on Sunday; Friday's is before the first; a coin keeps none."""
+    new_york = ZoneInfo("America/New_York")
+
+    found = nights_of(over_the_nights(**changes), [instrument(), perpetual()])
+
+    assert found == {
+        INSTRUMENT: {
+            evening: int(datetime(*evening.timetuple()[:3], 21, tzinfo=new_york).timestamp())
+            * 1_000_000_000
+            for evening in (date(2026, 12, 6), date(2026, 12, 7), date(2026, 12, 8))
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {},
+        {"resolution": "tick", "data_requirements": ["bar", "quote"], "bar_resolution": "1d"},
+    ],
+    ids=["daily bars", "ticks beside daily bars"],
+)
+def test_a_run_that_reads_a_daily_bar_keeps_no_nights(changes: dict[str, object]) -> None:
+    """A daily bar is stamped at the instant a night opens and is its own date's."""
+    assert nights_of(over_the_nights(**changes), [instrument()]) == {}

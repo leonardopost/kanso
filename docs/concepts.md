@@ -3886,8 +3886,14 @@ its `ts_init`, never the one it refers to, and every fill at the instant it fill
 are the New York dates on which a price point of any of the subject's instruments was published
 in the window, `S` of them — a daily bar published at the New York midnight that ends its day is
 the date that midnight opens, and the date before the window's first is among them where the
-window holds a point published on its evening, which a window opening at UTC midnight delivers;
-every offset `k` from `h` to `S − h` is one draw, `h` the longest closed trade's hold in sessions
+window holds a point published on its evening, which a window opening at UTC midnight delivers.
+**A night session belongs to the session it runs into**: where an instrument's market opens one
+on the evening before a day it trades — US equities from 21:00 New York, first on Sunday
+2026-12-06 for Monday 2026-12-07 — every point and every fill from that opening on is the next
+day's session's, so a week fed 23 hours a day holds five sessions, not six, and a night fill is
+moved to the same time of another session's own night, or dropped where that session had none. A
+run that reads bars of a day or longer keeps every point on its New York date instead, since a
+daily bar stamped at 21:00 is its own date's. Every offset `k` from `h` to `S − h` is one draw, `h` the longest closed trade's hold in sessions
 plus one, so no draw overlaps its own original, and there are `D = S − 2h + 1` draws and no
 random number. Each fill moves to session `(i + k) mod S` at the New York time of day it filled
 at, and is struck at its instrument's last reading published at or before that time on that
@@ -3949,7 +3955,9 @@ trades a draw dropped for crossing the window's end or landing where no price wa
 an equity's leg on a weekend a round-the-clock name of the universe printed on, or a leg of a
 series published on another clock than New York's moved across a change of
 clocks: a coin's daily bar at 00:00 UTC is 19:00 New York in winter and 20:00 in summer, so a
-winter fill at 19:00 finds no reading at or before it on a summer session),
+winter fill at 19:00 finds no reading at or before it on a summer session; or a fill struck at a
+US equity's daily bar of a date to 2026-12-04, stamped at New York midnight, moved to a session
+from 2026-12-07, whose bar is stamped at 21:00 and is not yet published at that time of day),
 `min_attainable_p`, `p`, `max_p`, `sessions` and `min_offset` and `max_offset`. A failure on a
 missing price records its `reason`, with `unpriced`, the instruments the window holds no price
 of, or `observed_dropped`, how many of the subject's trades could not be priced at their own

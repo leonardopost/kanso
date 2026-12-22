@@ -901,18 +901,22 @@ def _primary_days(
     a bar is stamped at its close, so the bar of 20:00 EDT and the bars of 19:00 to 20:00 EST
     are stamped on the next UTC date. They are their own evening's, and add no session to the
     date they are stamped in: not to a Saturday or a holiday, and not to a weekday whose own
-    session holds nothing at or before `end`. A market with no calendar on file is dated on the
-    UTC clock the same way, so every UTC day it printed on is a session, weekends included, and
-    a bar stamped at 00:00 UTC is the day's before. Outside the span a calendar is on file for
-    (US equities: 2003-09-10 to 2027-09-06) its closures answer open, as they do for coverage,
-    and its zone still dates every point.
+    session holds nothing at or before `end`. A night session's evening, from 21:00, is dated to
+    the evening the same way, which is a day counted on its own points or a closed one: the night
+    adds no session, and the session it runs into, counted on the UTC day its own date opens on,
+    holds the whole of it. A market with no calendar on file is dated on the UTC clock the same
+    way, so every UTC day it printed on is a session, weekends included, and a bar stamped at
+    00:00 UTC is the day's before. Outside the span a calendar is on file for (US equities:
+    2003-09-10 to 2027-09-06) its closures answer open, as they do for coverage, and its zone
+    still dates every point.
 
     A bar of a day or longer is the only point of what it covers and is stamped at its
     window's close — a US equity's daily bar at the next New York midnight, 04:00 or 05:00
-    UTC — so a Friday's daily bar lands on Saturday and the day before a weekday holiday's on
-    the holiday. Every UTC day that holds one is a session, each bar on a date of its own,
-    and neither zone nor calendar is read: the UTC day it is stamped on is the one the
-    prefix opens on to deliver that bar and not the one before it.
+    UTC, and from 2026-12-07 at 21:00 New York on its own date, 01:00 or 02:00 UTC — so a
+    Friday's daily bar lands on Saturday and the day before a weekday holiday's on the holiday.
+    Every UTC day that holds one is a session, each bar on a date of its own, and neither zone nor
+    calendar is read: the UTC day it is stamped on is the one the prefix opens on to deliver that
+    bar and not the one before it.
 
     Bars are read as the window reads them (`market_points`), a bar an instant. Quotes and
     prints are not: only their sessions are wanted, and a name's quotes over twice the
@@ -2702,6 +2706,36 @@ def schedules_of(instruments: Iterable[Any]) -> dict[str, tuple[splits.Split, ..
     """Each resolved definition's split schedule, by instrument id: what a trade's ledger and a
     split's adjustment are matched against (`_trades`, `_adjusted`)."""
     return {str(instrument.id): splits.schedule_of(instrument) for instrument in instruments}
+
+
+def nights_of(request: RunRequest, instruments: Iterable[Any]) -> dict[str, dict[date, int]]:
+    """The instant each night session over the request's window opened, by the date of the evening
+    it opened on, for each resolved definition whose market keeps them: what a night's points and
+    fills are dated to the session after it by (`kanso.criteria.timing.session_at`). None for a
+    request that reads a bar of a day or longer, which is the whole of its session however late
+    in the evening it is stamped."""
+    from kanso.data.closures import calendar_of
+
+    if any(
+        is_duration(size) and parse_duration(size, "resolution") >= timedelta(days=1)
+        for size in _bar_sizes(request)
+    ):
+        return {}
+    first, last = request.window
+    days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+    found: dict[str, dict[date, int]] = {}
+    for instrument in instruments:
+        calendar = calendar_of(instrument)
+        if calendar is None:
+            continue
+        opened = {
+            day - timedelta(days=1): int(at.timestamp()) * NS_PER_SECOND
+            for day in days
+            if (at := calendar.night_before(day)) is not None
+        }
+        if opened:
+            found[str(instrument.id)] = opened
+    return found
 
 
 def increments_of(instruments: Iterable[Any]) -> dict[str, float]:

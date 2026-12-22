@@ -33,6 +33,17 @@ the end of the window is dropped from that draw and counted, and so is one with 
 is held for on the session it lands on. At offset 0 the same arithmetic drops a trade whose own
 instants hold no price, which the gate fails rather than judging the rest.
 
+**A night belongs to the session it runs into.** Where an instrument's market opens a night
+session on the evening before a day it trades (`kanso.data.closures.Calendar.night_before`), an
+instant from that opening on is the next day's session's, and its time of day is counted back from
+that day's midnight, so it is less than zero (`session_at`): a US equity's Sunday 21:00 is three
+hours before Monday's midnight, a week holds five sessions and not six, and one session holds both
+sides of a night's midnight. So a night fill is moved to a session's own night, struck at what
+that night had published by then — never at the last close before the pause, nor at a price of the
+morning after — and is dropped where the session it lands on had none. A run on bars of a day or
+longer keeps each point on its own date: a daily bar is a whole session however late on its date
+it is stamped, and is no part of the night that opens then.
+
 **A moved fill is struck where the market printed, at the size its trade opened at.** Its price
 is the last reading of its instrument published at or before the moved instant on that same
 session — a bar's close where the window holds the instrument's bars, else a print, else the
@@ -120,6 +131,7 @@ __all__ = [
     "Draw",
     "Fold",
     "Leg",
+    "Nights",
     "Placed",
     "PriceKey",
     "Reading",
@@ -130,6 +142,7 @@ __all__ = [
     "offsets",
     "place",
     "runner_bps_per_trade",
+    "session_at",
     "struck_in",
     "wall_of",
 ]
@@ -150,8 +163,12 @@ SOURCES: Final = (BAR, PRINT, QUOTE)
 window holds any, else its prints, else the touch of its quotes."""
 
 PriceKey = tuple[str, int]
-"""An instrument id and a New York wall-clock time of day, in nanoseconds past the midnight that
-opens its session, in `[0, DAY_NS)`: where a fill is moved to on every session."""
+"""An instrument id and a New York wall-clock time of day, in nanoseconds past midnight, in
+`[0, DAY_NS)`: what a fill is moved to on every session. A reading is held under the time of day
+its session counts it at, which for a night's evening is a day less (`session_at`)."""
+
+Nights = Mapping[date, int]
+"""The instant the night session of the day after each evening opened, by the evening's date."""
 
 
 @lru_cache(maxsize=1 << 16)
@@ -173,10 +190,21 @@ def wall_of(ts_ns: int) -> tuple[date, int]:
     return day, opened + rest
 
 
+def session_at(ts_ns: int, nights: Nights | None = None) -> tuple[date, int]:
+    """The session an instant belongs to on a name whose market opens `nights`, and its time of
+    day there: `wall_of`, but for an instant from the opening of a night on, which is the next
+    date's session's, at a time of day a day earlier and so less than zero."""
+    day, wall = wall_of(ts_ns)
+    opened = nights.get(day) if nights else None
+    if opened is None or ts_ns < opened:
+        return day, wall
+    return day + timedelta(days=1), wall - DAY_NS
+
+
 def instant_at(day: date, wall_ns: int) -> int:
     """The instant the New York clock reads `wall_ns` past the midnight that opens `day`: the
-    inverse of `wall_of`, read in wall-clock time, so 15:30 is 15:30 on a day a change of
-    clocks makes 23 or 25 hours long."""
+    inverse of `wall_of`, and of `session_at` where it is less than zero, read in wall-clock
+    time, so 15:30 is 15:30 on a day a change of clocks makes 23 or 25 hours long."""
     seconds, rest = divmod(wall_ns, NS_PER_SECOND)
     local = datetime.combine(day, time(), tzinfo=NEW_YORK) + timedelta(seconds=seconds)
     return int(local.timestamp()) * NS_PER_SECOND + rest
@@ -222,7 +250,8 @@ class SessionPrices:
     session alone; `quotes` is the instrument's last quote published at or before it, from that
     session or any before it in the window, absent for an instrument the window holds no quote
     of. `schedules` are the splits each instrument's definition carries, which the window's
-    definitions hand certification and nothing else does.
+    definitions hand certification and nothing else does, and `nights` the nights each
+    instrument's market opened, by which its fills are placed as its points were.
     """
 
     sessions: tuple[date, ...]
@@ -230,6 +259,7 @@ class SessionPrices:
     marks: Mapping[PriceKey, tuple[Reading | None, ...]] = field(default_factory=dict)
     quotes: Mapping[PriceKey, tuple[Reading | None, ...]] = field(default_factory=dict)
     schedules: Mapping[str, tuple[Split, ...]] = field(default_factory=dict)
+    nights: Mapping[str, Nights] = field(default_factory=dict)
 
 
 class Fold:
@@ -241,7 +271,8 @@ class Fold:
     one after its last, and a point published outside it belongs to no session: a warmup
     prefix's. The evening before the window's first New York date is inside it — a window opening
     at UTC midnight delivers it — so a point published then is that evening's own date's
-    session, the date before the first, as the run that traded on it had it.
+    session, the date before the first, as the run that traded on it had it — but for a name
+    `nights` holds, whose points from a night's opening on are the next date's (`session_at`).
 
     Each point lands in the stretch of its session that ends at the first key at or after it,
     and the stretch keeps the latest point it was handed, so the readings are right whatever
@@ -256,15 +287,22 @@ class Fold:
         keys: Iterable[PriceKey],
         window: tuple[date, date],
         schedules: Mapping[str, tuple[Split, ...]] | None = None,
+        nights: Mapping[str, Nights] | None = None,
     ) -> None:
         self.window = window
         self.schedules = dict(schedules or {})
+        self.nights = dict(nights or {})
         self._opens = midnight_ns(window[0])
         self._closes = midnight_ns(window[1]) + DAY_NS
         walls: dict[str, set[int]] = {}
         for instrument, wall in keys:
-            walls.setdefault(instrument, set()).add(wall)
-        self._walls = {name: sorted(held) for name, held in walls.items()}
+            held = walls.setdefault(instrument, set())
+            held.add(wall)
+            if any(
+                wall_of(opened)[1] <= wall for opened in self.nights.get(instrument, {}).values()
+            ):
+                held.add(wall - DAY_NS)  # the same reading on a night is the next session's
+        self._walls = {name: sorted(times) for name, times in walls.items()}
         self._sessions: set[date] = set()
         self._kinds: dict[str, set[str]] = {}
         self._slots: dict[tuple[str, str], dict[date, list[Reading | None]]] = {}
@@ -283,7 +321,7 @@ class Fold:
         and `ask`, and `event_ns` the instant it refers to, where it was published later."""
         if not self._opens <= ts_ns < self._closes:
             return
-        day, _ = wall_of(ts_ns)
+        day, _ = session_at(ts_ns, self.nights.get(instrument))
         self._sessions.add(day)
         self._kinds.setdefault(instrument, set()).add(kind)
         walls = self._walls.get(instrument)
@@ -326,7 +364,9 @@ class Fold:
                 marks.update(self._read(name, kind, walls, sessions, carried=False))
             if QUOTE in self._kinds.get(name, ()):
                 quotes.update(self._read(name, QUOTE, walls, sessions, carried=True))
-        return SessionPrices(sessions, source, marks, quotes, dict(self.schedules))
+        return SessionPrices(
+            sessions, source, marks, quotes, dict(self.schedules), dict(self.nights)
+        )
 
     def _read(
         self, name: str, kind: str, walls: Sequence[int], sessions: Sequence[date], *, carried: bool
@@ -434,7 +474,7 @@ def place(
     opening_side = fills[0].side
     legs: list[Leg] = []
     for fill in fills:
-        day, wall = wall_of(fill.ts_ns)
+        day, wall = session_at(fill.ts_ns, prices.nights.get(fill.instrument_id))
         session = index.get(day)
         if session is None:
             return Placed((), 0, 0, 0.0)
