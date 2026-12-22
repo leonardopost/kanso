@@ -628,7 +628,8 @@ def test_a_dated_row_from_research_s_last_day_is_admissible(ws: Workspace) -> No
         (
             {"spread": "dated"},
             "costs.dated: required when spread is dated",
-            "{instrument, from, pre, open, rth, post, n_sessions, n_open}",
+            "{instrument, from, pre, open, rth, post, n_sessions, n_open}, with overnight and "
+            "n_overnight where a night session was measured",
         ),
         (
             _dated(("DEMO", "2024-01-01", 9.0), ("DEMO", "2023-01-01", 90.0)),
@@ -675,6 +676,112 @@ def test_a_dated_spread_that_would_charge_a_traded_name_nothing_or_out_of_order_
 
     assert said in failure.message
     assert remedy in (failure.remedy or "")
+
+
+# -- the night session ---------------------------------------------------------
+
+
+def nightly(research_ends: str, night: float | None = None, **changes: Any) -> dict[str, Any]:
+    """A dated spread over windows that reach the night session, research ending on this day. DEMO
+    keeps the US equity calendar, whose first night session opened for 2026-12-07."""
+    costs = _dated(("DEMO", "2023-01-01", 9.0))
+    if night is not None:
+        costs["dated"][0].update({"overnight": night, "n_overnight": 7})
+    return document(
+        costs=costs,
+        windows={
+            "research": {"start": "2024-01-02", "end": research_ends},
+            "certification": {"start": "2027-01-04", "end": "2027-05-28"},
+            "forward": {"start": "2027-06-01"},
+        },
+        **changes,
+    )
+
+
+def test_an_overnight_width_measured_after_research_ends_is_refused(ws: Workspace) -> None:
+    """Research that ends before the market's first night session holds no night to measure one
+    on; research that reaches the first may state it."""
+    failure = refused(ws, nightly("2026-12-06", 30.0))
+
+    assert failure.message == (
+        "costs.dated: DEMO's row from 2023-01-01 states an overnight width, and its market "
+        "opened its first night session for 2026-12-07, after the research window's last day, "
+        "2026-12-06: it was measured on nights research may not look at"
+    )
+    assert "drop overnight and n_overnight from DEMO's rows" in (failure.remedy or "")
+    admitted = hyp.admit(ws, write_hypothesis(ws, nightly("2026-12-07", 30.0)))
+    assert admitted.hyp.costs.dated[0].overnight == 30.0
+    assert admitted.warnings == ()
+
+
+def test_an_overnight_width_on_a_market_with_no_night_on_file_is_admissible(ws: Workspace) -> None:
+    """A coin's market keeps no calendar here: kanso knows no first night to hold the width to,
+    and none to warn of where a row states no width."""
+    write_instruments(ws, "PERP")
+    traded = configured(ws, currency="USDT")
+    for night in (30.0, None):
+        doc = nightly("2024-12-31", night)
+        doc["costs"]["dated"][0]["instrument"] = "PERP"
+        doc.update(universe=["PERP"], data_requirements=["bar", "funding"])
+
+        admitted = hyp.admit(traded, write_hypothesis(traded, doc))
+
+        assert admitted.hyp.costs.dated[0].overnight == night
+        assert admitted.warnings == ()
+
+
+@pytest.mark.parametrize(
+    ("research_ends", "said"),
+    [
+        ("2026-12-11", "state overnight and n_overnight, measured on nights inside the research"),
+        ("2026-12-04", "no width can be stated while research ends 2026-12-04, before the first"),
+    ],
+)
+def test_a_night_session_the_table_states_no_width_for_is_named(
+    ws: Workspace, research_ends: str, said: str
+) -> None:
+    (warning,) = hyp.admit(ws, write_hypothesis(ws, nightly(research_ends))).warnings
+
+    assert warning.startswith(
+        "costs.dated: DEMO states no overnight width, and the windows reach the night session, "
+        "from 21:00 New York on the evening before 2026-12-07: a fill from 20:00 to 04:00 is "
+        "charged the larger of pre and post"
+    )
+    assert said in warning
+    assert 'params: {session: "04:00-20:00", tz: America/New_York}' in warning
+
+
+def hours(session: str, tz: str = "America/New_York") -> dict[str, Any]:
+    return {
+        "required_constraints": [{"id": "trading_hours", "params": {"session": session, "tz": tz}}]
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "warned"),
+    [
+        (hours("04:00-20:00"), 0),
+        (hours("09:30-16:00"), 0),
+        (hours("04:00-20:01"), 1),
+        (hours("03:59-20:00"), 1),
+        (hours("09:00-17:00", "UTC"), 1),
+        ({"resolution": "1d", "horizon": "2d"}, 0),
+    ],
+    ids=["extended", "regular", "past 20:00", "before 04:00", "another zone", "daily bars"],
+)
+def test_a_sleeve_that_cannot_fill_at_night_is_not_warned_of_it(
+    ws: Workspace, changes: dict[str, Any], warned: int
+) -> None:
+    """The remedy the warning names silences it, as does a daily bar, which trades no night."""
+    warnings = hyp.admit(ws, write_hypothesis(ws, nightly("2026-12-11", **changes))).warnings
+
+    assert len([each for each in warnings if "no overnight width" in each]) == warned
+
+
+def test_windows_that_end_before_the_first_night_are_told_nothing(ws: Workspace) -> None:
+    admitted = hyp.admit(ws, write_hypothesis(ws, document(costs=nightly("2024-12-31")["costs"])))
+
+    assert admitted.warnings == ()
 
 
 def test_a_dated_spread_is_held_as_far_back_as_a_warmup_reaches(ws: Workspace) -> None:
@@ -3456,6 +3563,26 @@ def test_every_window_opening_on_the_target_s_weekday_is_admissible(ws: Workspac
     late = {**windows, "forward": {"start": "2025-06-03"}}
     failure = refused(weekly, document(windows=late, period_target=WEEKLY))
     assert failure.message.startswith("windows.forward.start: 2025-06-03 is a Tue")
+
+
+def test_a_week_opening_with_the_night_session_is_held_to_windows_that_open_on_a_sunday(
+    ws: Workspace,
+) -> None:
+    """`Sun 21:00` is where a feed that carries the night session opens its week, and a window's
+    UTC midnight meets it only from a Sunday."""
+    nightly_week = {**WEEKLY, "opens": "Sun 21:00"}
+    windows = {
+        "research": {"start": "2024-01-07", "end": "2024-12-27"},
+        "certification": {"start": "2025-01-05", "end": "2025-05-30"},
+        "forward": {"start": "2025-06-01"},
+    }
+    weekly = configured(ws, return_period="1w")
+
+    held = accepted(weekly, document(windows=windows, period_target=nightly_week)).period_target
+    assert (held.weekday, held.minute) == (6, 21 * 60)
+    mondays = {**windows, "certification": {"start": "2025-01-06", "end": "2025-05-30"}}
+    failure = refused(weekly, document(windows=mondays, period_target=nightly_week))
+    assert failure.remedy == "start windows.certification on a Sun"
 
 
 def test_a_return_period_that_is_no_whole_week_reads_no_weekday(ws: Workspace) -> None:

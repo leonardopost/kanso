@@ -308,7 +308,8 @@ and a week, so it meets every change of clocks the zone's rules make in a year."
 class PeriodTarget(KansoModel):
     """A return a sleeve stops for the rest of its week on reaching.
 
-    The week opens at the weekday and New York wall time `opens` names — `"Mon 04:00"` — and
+    The week opens at the weekday and New York wall time `opens` names — `"Mon 04:00"`, or
+    `"Sun 21:00"` where the feed carries a US equity's night session, whose week opens then — and
     runs to the same reading a week on, so daylight saving moves it with the market; the
     weeks are absolute, never cut from a window's start. At every point the harness hands a
     sleeve it reads the sleeve's `balance` against the equity the runner struck at the
@@ -352,9 +353,9 @@ class PeriodTarget(KansoModel):
             raise RemedyError(
                 f"tz: {self.tz!r} is not {NEW_YORK_ZONE}; a run's return periods "
                 "are cut from a UTC midnight, which meets a week's opening only where no point "
-                "falls between them, as on US equities fed from 04:00 to 20:00 New York, with "
-                "no overnight point, for a week opening on a Sunday, or on a Monday no later "
-                "than 04:00",
+                "falls between them, as on US equities for a week opening on a Sunday no later "
+                "than 21:00, when the night session opens, or, on a feed with no overnight "
+                "point, on a Monday no later than 04:00",
                 remedy=f"set period_target.tz to {NEW_YORK_ZONE}",
             )
         if _OPENS.fullmatch(self.opens) is None:

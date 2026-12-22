@@ -8,7 +8,7 @@ expectation from either would prove only that the two agree with themselves.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -620,7 +620,7 @@ _PARTS_AT = {
 _WIDTH = {"pre": 300.0, "open": 60.0, "rth": 20.0, "post": 400.0}
 
 
-def _row(name: str, day: str, scale: float = 1.0) -> DatedSpread:
+def _row(name: str, day: str, scale: float = 1.0, night: float | None = None) -> DatedSpread:
     return DatedSpread.model_validate(
         {
             "instrument": name,
@@ -628,6 +628,8 @@ def _row(name: str, day: str, scale: float = 1.0) -> DatedSpread:
             **{part: width * scale for part, width in _WIDTH.items()},
             "n_sessions": 5,
             "n_open": 25,
+            "overnight": night,
+            "n_overnight": None if night is None else 7,
         }
     )
 
@@ -681,6 +683,58 @@ def test_a_daily_bar_stamped_at_the_next_new_york_midnight_pays_the_overnight_wi
     assert dated_half_spread(rows, "A.X", at) == pytest.approx(
         max(_WIDTH["pre"], _WIDTH["post"]) / 2.0 / 10_000.0
     )
+
+
+@given(
+    day=st.dates(min_value=date(2008, 1, 1), max_value=date(2027, 12, 31)),
+    stamp=st.sampled_from(sorted(_PARTS_AT)),
+    night=st.floats(min_value=0.0, max_value=5_000.0),
+)
+def test_an_overnight_width_prices_the_night_and_no_other_part(
+    day: date, stamp: str, night: float
+) -> None:
+    """A row that states one pays it before 04:00 and from 20:00, however it stands to `pre` and
+    `post`, and pays every other part what the row pays without it; the reserve is the width of
+    the part it is asked at, and with no instant the largest of them all, the night's among them."""
+    plain, stated = (_row("A.X", "2000-01-01"),), (_row("A.X", "2000-01-01", night=night),)
+    at = _stamp(day, stamp)
+
+    if _PARTS_AT[stamp] == "overnight":
+        assert dated_half_spread(stated, "A.X", at) == pytest.approx(night / 2.0 / 10_000.0)
+        assert dated_reserve_bps(stated, "A.X", at) == night
+    else:
+        assert dated_half_spread(stated, "A.X", at) == dated_half_spread(plain, "A.X", at)
+        assert dated_reserve_bps(stated, "A.X", at) == dated_reserve_bps(plain, "A.X", at)
+    assert dated_reserve_bps(stated) == max(400.0, night)
+
+
+def test_a_night_session_s_row_is_read_on_the_evening_s_own_date() -> None:
+    """The night of Monday 2026-12-07 opened at 21:00 on the Sunday: its evening reads the row in
+    force on the Sunday and its morning the Monday's, each at the night's width. A row from the
+    Monday charges the Sunday evening nothing, so one is stated from the evening's date."""
+    sunday, monday = date(2026, 12, 6), date(2026, 12, 7)
+    rows = (_row("A.X", "2026-01-01", night=30.0), _row("A.X", "2026-12-07", night=50.0))
+
+    assert dated_half_spread(rows, "A.X", _stamp(sunday, "21:01")) == pytest.approx(0.0015)
+    assert dated_half_spread(rows, "A.X", _stamp(monday, "00:00")) == pytest.approx(0.0015)
+    assert dated_half_spread(rows, "A.X", _stamp(monday, "00:01")) == pytest.approx(0.0025)
+    assert dated_half_spread(rows[1:], "A.X", _stamp(sunday, "21:01")) == 0.0
+
+
+def test_a_daily_bar_s_close_pays_an_overnight_width_a_row_states() -> None:
+    """A daily bar is stamped at 21:00 on its own date from 2026-12-07 and at the New York
+    midnight after it before, both overnight instants: a fill at its close pays the night's width
+    where the row states one, which no daily close was measured at, so a sleeve of daily bars
+    leaves it unstated."""
+    rows = (_row("A.X", "2026-01-01", night=900.0),)
+    friday, monday = date(2026, 12, 4), date(2026, 12, 7)
+
+    for at, day in (
+        (_stamp(friday + timedelta(days=1), "00:00"), friday),
+        (_stamp(monday, "21:00"), monday),
+    ):
+        assert dated_part(at) == ("overnight", day)
+        assert dated_half_spread(rows, "A.X", at) == pytest.approx(900.0 / 2.0 / 10_000.0)
 
 
 def test_a_row_is_in_force_from_its_first_new_york_day_and_none_before_the_first() -> None:

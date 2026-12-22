@@ -858,9 +858,13 @@ after a Friday, the holiday after the day before one — and adds no session to 
 weekday whose own session has not begun. A point dated to a day the calendar marks closed adds nothing, whatever a source
 holds there. A bar of a day or longer is the only point of what it covers, so every UTC
 day that holds one is a session and neither zone nor calendar is read: a US equity's daily
-bar is stamped at the next New York midnight, 04:00 or 05:00 UTC, so a Friday's lands on
+bar is stamped at the next New York midnight, 04:00 or 05:00 UTC, and from 2026-12-07 at 21:00
+New York on its own date, 01:00 or 02:00 UTC, so a Friday's lands on
 Saturday and the day before a holiday's on the holiday, and each counts there, one bar a
-session. The instruments are taken together, so a day counts when any of them is counted
+session. A night session adds no session to the count: its evening, from 21:00, is dated to a day
+counted on its own hours or to a closed one, and its morning to the day it runs into, and since
+that session is fed from its 00:00 UTC, 19:00 or 20:00 New York the evening before, its night is
+fed whole. The instruments are taken together, so a day counts when any of them is counted
 on it: a coin's weekend is a session of a universe that holds an equity beside it. A
 market with no calendar on file — a coin's, a perpetual's — keeps UTC's days, so every UTC
 day it printed on is a session, weekends included, and below a bar of a day a point stamped
@@ -1221,8 +1225,9 @@ What the rule does not do, said here so a card is read as it ran:
 
 `kanso hyp validate` refuses (exit 3) a missing key, a zone other than `America/New_York` — a
 run's return periods are cut from a UTC midnight, which meets a week's opening only where no
-point falls between them, as on US equities fed from 04:00 to 20:00 New York, with no overnight
-point, for a week opening on a Sunday, or on a Monday no later than 04:00 — an `opens` that is
+point falls between them, as on US equities for a week opening on a Sunday no later than 21:00,
+when the night session opens, or, on a feed with no overnight point, on a Monday no later than
+04:00 — an `opens` that is
 not a weekday's three letters and `HH:MM`, or that a change of clocks skips or repeats on a date
 of the windows, the open forward window's first year standing for the rest of it, and a
 `target_bp` at or below zero; the key beside `book.reset: monthly`, whose transfer can fall
@@ -1232,10 +1237,13 @@ flattened at its first stopped week and never bought again, or with `book` in
 `[research] return_period` of whole weeks, a window that opens on another weekday, since the
 objective's weeks would then be cut across the target's. On the target's weekday they are the
 target's only where no point falls between the window's first UTC midnight and the opening,
-which the check cannot read: on US equities fed from 04:00 to 20:00 New York, with no overnight
-point, an opening on a Sunday, or on a Monday no later than 04:00, meets it, and one later that
-Monday, or on Tuesday to Saturday — whose evening before trades past the UTC midnight — scores a
-week's points across two of the objective's. An attached construct states its host's
+which the check cannot read. On US equities fed through the night session, from Sunday
+2026-12-06, state `opens: "Sun 21:00"`, when the week's first session opens, and start each
+window on a Sunday: its UTC midnight is the Saturday evening and nothing trades before the
+opening. `Mon 04:00` meets it only on a feed with no overnight point, since the Sunday night's
+come between the two cuts and count toward the week before. An opening later on the Monday, or on
+Tuesday to Saturday — whose evening before trades past the UTC midnight — scores a week's points
+across two of the objective's on any feed. An attached construct states its host's
 `period_target` exactly, as it does its `book`. kanso never writes the key into your file, and the classifying model reads it with
 the rest of the file; a candidate `kanso hyp explore` drafts is a
 file the model writes whole, which can drop the parent's key or change it, and nothing compares
@@ -1448,13 +1456,18 @@ costs:
   - {instrument: DEMO.SIM, from: 2024-01-01, pre: 20, open: 8, rth: 2, post: 30, n_sessions: 5, n_open: 25}
 ```
 
+A row may state one more width, for the night session: `overnight`, with `n_overnight`, the night
+sessions it was measured on, both or neither (exit 3 on one alone).
+
 A fill pays half of one width of one row, as it pays half of `fixed_bps`, plus `slippage_bps`
 where its price does not carry the spread (above): the latest row of its instrument whose
 `from` is on or before the New York date of the instant its price was struck at, and of that
 row the part of the session that instant is in — the minute the point covers, a bar being
 stamped at its close, so `pre` is 04:00 to 09:30 (the bar stamped 09:30 among them), `open`
 the bars stamped 09:31 to 09:35, `rth` the rest of regular hours to the bar stamped 16:00,
-`post` to 20:00, and before 04:00 or after 20:00 the larger of `pre` and `post`. The instant is
+`post` to 20:00, and before 04:00 or after 20:00 the row's `overnight` where it states one, else
+the larger of `pre` and `post`. The date is the calendar's, so a night session's evening reads the
+row in force on that evening, a Sunday's on the Sunday. The instant is
 the price's, never the fill's, and the venue says which it was: the stamp of the fill's name's
 last point the venue had applied when it filled — a bar's close, never the instant a bar
 published late was published at, or a print's own stamp, read as a bar's is, a nanosecond
@@ -1468,11 +1481,21 @@ has applied so far. Each recorded fill keeps that instant as `price_ts_ns`. The 
 in force, so a certification window past the table pays the table's last year,
 which no measurement past it moved. No calendar of early closes is read: a fill between an
 early close and 16:00 pays `rth`. A daily bar is stamped at the
-next New York midnight, so a fill at its close reads as overnight on its session's date and
+next New York midnight, or from 2026-12-07 at 21:00 on its own date, so a fill at its close reads
+as overnight on its session's date and pays `overnight` where the row states it: leave it out of a
+table for a sleeve of daily bars, whose closes no night was measured at. Without it such a fill
 pays the larger of `pre` and `post`, which is less than `rth` where a row states its `rth`
 wider than both; no rule holds a row's parts to an order and `kanso hyp validate` compares
 none, so a name whose row states its `rth` wider than both is under-charged at a daily close,
 fill and reserve alike.
+
+`kanso hyp validate` refuses (exit 3) an `overnight` width of a name whose market opened its first
+night session after research's last day, 2026-12-07 for US equities: the nights it was measured on
+are ones research may not look at. It warns, naming the name, where the research or certification
+window reaches a night session at a resolution below a day and the name's newest row states no
+`overnight`: the larger of `pre` and `post` stands in for a width nobody measured. State one, or
+keep the strategy out of the night with a `trading_hours` constraint inside `04:00-20:00` New
+York, which discards a card that fills there.
 
 The rows are each a year's median, in force from that year's first day, so a strategy that read
 one would know a width the market had not shown yet. They are stated in the hypothesis's own
@@ -2774,7 +2797,11 @@ listing. The split holds from the first instant after the midnight that opens th
 there. That one instant falls between the old share count's last point and the new count's
 first for every grain at once: after the 20:00 close of a session's minute bars, and after
 the daily bar kanso stamps at the following midnight, because a bar is stamped at its close
-and that bar is the session before's. Without `info.timezone` the ex-date is a UTC day, as
+and that bar is the session before's. The night session of the ex-date opens before that midnight,
+at 21:00 on the eve, and puts no print there: a split halts its name from the end of the
+post-market until 08:00 on the ex-date or later (NYSE Arca's rule for the names listed on it and
+its sister exchanges, from 2026-12-06; no other listing exchange's was read, and no split has been
+measured under it). Without `info.timezone` the ex-date is a UTC day, as
 it was before the key existed, and that is wrong for any listing whose session runs past
 UTC midnight — in winter 19:00 New York is already the next UTC day, so the split lands
 inside a post-market and rescales a position that session bought at a price the split

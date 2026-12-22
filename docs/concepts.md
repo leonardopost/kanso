@@ -1197,9 +1197,10 @@ outside the quote in force, and one NVDA print of a single share took a card's b
 to −54 bp of its book. On bars it reads each bar's close. The target's weeks are New York's, not
 the return periods. Under a `return_period` of whole weeks `hyp validate` holds each window to
 the target's weekday, and the objective's weeks are then the target's where no point falls
-between a window's first UTC midnight and the target's opening: on US equities fed from 04:00 to
-20:00 New York, with no overnight point, an opening on a Sunday, or on a Monday no later than
-04:00, whose UTC midnight is a weekend evening. A later Monday opening leaves that morning's
+between a window's first UTC midnight and the target's opening: on US equities an opening on a
+Sunday no later than 21:00, when the night session opens the week, whose UTC midnight is the
+Saturday evening; or, on a feed with no overnight point, one on a Monday no later than 04:00,
+where a feed that carries the night leaves the Sunday evening's between the cuts. A later Monday opening leaves that morning's
 points between the two cuts, and an opening on Tuesday to Saturday the evening before's
 post-market, so each such week is scored across two of the objective's. `cost_stress` and
 `cost_scenario` re-price the recorded fills and keep the path, so a scenario's number keeps the
@@ -3029,7 +3030,8 @@ nothing and no multiple moves it.
 **A dated spread is read at the instant a fill's price was struck at.** Under `spread: dated`
 (`docs/workspace.md`) a fill not struck at the touch pays half the width of the row its
 instrument had in force on the New York date of its price, for the part of the session that
-price covers: `pre`, `open` (the bars stamped 09:31 to 09:35), `rth` and `post`, read off the
+price covers: `pre`, `open` (the bars stamped 09:31 to 09:35), `rth`, `post`, and overnight the
+row's own `overnight` where it states one, else the larger of `pre` and `post`, read off the
 New York clock a nanosecond before the price's stamp (`kanso.nautilus.clock.session_of`), so
 the open is a cost window inside regular hours and a strategy's `self.session` keeps its four
 segments. Which price a fill took is the venue's to say, and it is read off the venue: kanso's
@@ -3144,7 +3146,9 @@ size. Of one-minute bars, the bar stamped 09:30 is the pre-market's last, minute
 stamped 09:31 is the first regular bar, minute 570; the one stamped 16:00 is the last regular
 bar, minute 959. A quote or a print stamped at 09:30:00 exactly reads as the instant before
 the open, and a daily bar stamped at the next New York midnight as minute 1439 of its
-session's date. `data_time` is the reference time of the point being handled, so a point
+session's date — or, from 2026-12-07, a US equity's stamped at 21:00 on that date, as minute 1259
+of it. A night session's evening is `overnight` on the evening's own date, a Sunday's on the
+Sunday, though it trades for the next day's session. `data_time` is the reference time of the point being handled, so a point
 published after it reads the minute it describes and not the one its handler runs in: a close
 stamped 16:00 and published at 16:15 reads `rth`, minute 959, and an order sent on it goes in
 during the post-market. Daylight saving moves the segments with the market, and no calendar
@@ -3893,8 +3897,8 @@ on the evening before a day it trades — US equities from 21:00 New York, first
 day's session's, so a week fed 23 hours a day holds five sessions, not six, and a night fill is
 moved to the same time of another session's own night, or dropped where that session had none. A
 run that reads bars of a day or longer keeps every point on its New York date instead, since a
-daily bar stamped at 21:00 is its own date's. Every offset `k` from `h` to `S − h` is one draw, `h` the longest closed trade's hold in sessions
-plus one, so no draw overlaps its own original, and there are `D = S − 2h + 1` draws and no
+daily bar stamped at 21:00 is its own date's. Every offset `k` from `h` to `S − h` is one draw, `h`
+the longest closed trade's hold in sessions plus one, so no draw overlaps its own original, and there are `D = S − 2h + 1` draws and no
 random number. Each fill moves to session `(i + k) mod S` at the New York time of day it filled
 at, and is struck at its instrument's last reading published at or before that time on that
 session — a bar's close where the window holds the instrument's bars, else a print, else the
