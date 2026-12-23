@@ -1,0 +1,58 @@
+# The US equity market's night session, as 1m bars measured it and as NYSE Arca published it.
+#
+# [measured]: read on 2026-12-22 from SOXL's 1m aggregates, as Massive's REST API served them
+# (GET /v2/aggs/ticker/SOXL/range/1/minute/A/B?adjusted=false) and a catalog kept them, by trade
+# date: the bars opened from 21:00 New York on the evening before a date to 19:59 on it. `bars`
+# counts them, `first_bar` is when the first of them opened, on the New York clock, and `night`
+# counts those opened before 04:00. The catalog held 2026-12-21 less its last 61 minutes; the
+# source served that date whole, 1,380 bars. The same source was asked four spans of
+# 20:00 to 04:00 New York that day, and its answers are [probed]: `night` counts the bars opened
+# in the span before its inclusive end.
+#
+# [published]: the examples in NYSE's "Extended Hours Trading FAQ" (November 2026), under "Will
+# extended-hours trading be available on holidays?", and the first night, from NYSE Arca's
+# Regulatory Memo RM-26-08 of 2026-11-10. `resumes` is when the first night session after the
+# holiday opens, New York time, and `trades` the day it runs into. The memo states the rule: the
+# exchange concludes its late session the evening before a holiday and opens the next night
+# session at 21:00 on the evening of the holiday. No holiday had fallen under it when this was
+# written.
+[measured]
+trade_date,first_bar,bars,night
+2026-11-16,2026-11-16T04:00,960,0
+2026-11-17,2026-11-17T04:00,960,0
+2026-11-18,2026-11-18T04:00,960,0
+2026-11-19,2026-11-19T04:00,960,0
+2026-11-20,2026-11-20T04:00,960,0
+2026-11-23,2026-11-23T04:00,960,0
+2026-11-24,2026-11-24T04:00,960,0
+2026-11-25,2026-11-25T04:00,960,0
+2026-11-27,2026-11-27T04:00,780,0
+2026-11-30,2026-11-30T04:00,960,0
+2026-12-01,2026-12-01T04:00,960,0
+2026-12-02,2026-12-02T04:00,960,0
+2026-12-03,2026-12-03T04:00,960,0
+2026-12-04,2026-12-04T04:00,960,0
+2026-12-07,2026-12-06T21:00,1380,420
+2026-12-08,2026-12-07T21:00,1380,420
+2026-12-09,2026-12-08T21:00,1380,420
+2026-12-10,2026-12-09T21:00,1380,420
+2026-12-11,2026-12-10T21:00,1380,420
+2026-12-14,2026-12-13T21:00,1380,420
+2026-12-15,2026-12-14T21:00,1380,420
+2026-12-16,2026-12-15T21:00,1380,420
+2026-12-17,2026-12-16T21:00,1380,420
+2026-12-18,2026-12-17T21:00,1380,420
+2026-12-21,2026-12-20T21:00,1319,420
+
+[probed]
+evening,night
+2026-11-17,0
+2026-12-06,420
+2026-12-10,420
+2026-12-18,0
+
+[published]
+holiday,resumes,trades
+2026-12-25,2026-12-27T21:00,2026-12-28
+2027-01-01,2027-01-03T21:00,2027-01-04
+2027-01-18,2027-01-18T21:00,2027-01-19

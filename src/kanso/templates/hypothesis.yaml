@@ -30,8 +30,9 @@ data_requirements: [bar]           # bar|quote|trade|book|<any registered custom
 #     - {instrument: DEMO.SIM, from: 2024-01-01, pre: 20, open: 8, rth: 2, post: 30, n_sessions: 5, n_open: 25}
                                    # widths in bp of the mid, by instrument and the day each row is in force from, the last
                                    # for ever after; a fill pays half its row's width for the part of the New York session
-                                   # its price's bar covers (pre, open = the bars stamped 09:31-09:35, rth, post; the larger
-                                   # of pre and post overnight). Each name asked for bar, quote or trade needs a row in
+                                   # its price's bar covers (pre, open = the bars stamped 09:31-09:35, rth, post; overnight,
+                                   # an `overnight` width stated with `n_overnight`, the nights it was measured on, else
+                                   # the larger of pre and post). Each name asked for bar, quote or trade needs a row in
                                    # force on the day before the research window's first day (00:00 UTC is the New York
                                    # evening before), and before any warmup's sessions, and no row may start after the
                                    # research window's last day, or it is refused (exit 3). The rows never reach strategy.py;
@@ -132,7 +133,8 @@ windows:                           # dates YYYY-MM-DD; certification.start ≥ r
 #                                  # `best`. Every key is required and none has a default
 #   period: week                   # the one period built
 #   opens: "Mon 04:00"             # the weekday and New York wall time each week opens at; daylight saving moves it with
-#                                  # the market, and no change of clocks may skip or repeat it on a date of the windows
+#                                  # the market, and no change of clocks may skip or repeat it on a date of the windows;
+#                                  # "Sun 21:00" where the feed carries a US equity's night session, windows on a Sunday
 #   tz: America/New_York           # the one zone built
 #   target_bp: 1000                # once the week's P&L reaches it, in bp of `of`, the harness cancels the sleeve's orders,
 #                                  # flattens each name it holds at that name's next print or quote, and drops every entry

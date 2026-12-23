@@ -43,14 +43,18 @@ off the minute that point covers (`kanso.nautilus.clock.session_of`, the instant
 before its stamp, so a print stamped on a part's first instant reads as the part before it):
 `pre`, `rth` and `post` as the clock reads them, `open` for the bars stamped 09:31 to 09:35,
 which cover 09:30 to 09:35 — a cost window inside regular hours, so the clock's segments, and a
-strategy's `self.session`, keep their four values — and the larger of `pre` and `post`
-overnight. The last row of an instrument stays in force, so a window past the table is charged
-its last year. No calendar of early closes is read: a fill between an early close and 16:00 is
-charged `rth`. A fill with no row in force is charged no spread, which `Hypothesis` refuses for
-every name the hypothesis trades on the New York date its research window's first instant falls
-on, and on the date a warmup reaches at the latest, and `RunRequest` on the date of the first
-instant it delivers. What a sleeve reserves for a dated spread when it sizes is
-`dated_reserve_bps`, which reads no date.
+strategy's `self.session`, keep their four values — and overnight, before 04:00 and from 20:00,
+the row's `overnight` where it states one and the larger of `pre` and `post` where it does not.
+A daily bar's close is one of those instants, stamped at New York midnight or, from 2026-12-07,
+at 21:00, so a fill at it pays the overnight width too. A night session's row is read on the New
+York date of its price like any other's: a Sunday evening's on the Sunday. The last row of an
+instrument stays in force, so a window past the table is charged its last year. No calendar of
+early closes is read: a fill between an early close and 16:00 is charged `rth`. A fill with no
+row in force is charged no spread, which `Hypothesis` refuses for every name the hypothesis
+trades on the New York date its research window's first instant falls on, and on the date a
+warmup reaches at the latest, and `RunRequest` on the date of the first instant it delivers.
+What a sleeve reserves for a dated spread when it sizes is `dated_reserve_bps`, which reads no
+date.
 
 A perpetual's funding is the third charge, and the only one that is neither a fill cost nor
 a period-end policy: at each settlement the holder pays the realised rate on the notional it
@@ -153,9 +157,10 @@ def dated_part(price_ts_ns: int) -> tuple[str, date]:
 
 
 def _width(row: DatedSpread, part: str) -> float:
-    """A row's full width for a part of the session; overnight, the larger of its two ends."""
+    """A row's full width for a part of the session; overnight, the one it states for a night
+    session, else the larger of its two ends."""
     if part == OVERNIGHT:
-        return max(row.pre, row.post)
+        return max(row.pre, row.post) if row.overnight is None else row.overnight
     return float(getattr(row, part))
 
 
@@ -187,7 +192,7 @@ def dated_reserve_bps(
     `rth` width reserved."""
     held = [row for row in rows if instrument is None or row.instrument == instrument]
     if instrument is None or at_ns is None:
-        return max((_width(row, part) for row in held for part in PARTS), default=0.0)
+        return max((_width(row, part) for row in held for part in (*PARTS, OVERNIGHT)), default=0.0)
     part, _ = dated_part(at_ns)
     return max((_width(row, part) for row in held), default=0.0)
 

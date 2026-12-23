@@ -129,6 +129,18 @@ def test_a_price_printed_at_the_midnight_is_restated_and_one_printed_after_is_no
     assert restating((split,), midnight - 1, midnight) == 1.0
 
 
+def test_an_eve_s_daily_bar_stamped_as_the_night_opens_is_still_in_the_old_count() -> None:
+    """From 2026-12-07 the eve's daily bar is stamped at 21:00 New York, not at the midnight: it
+    falls before the split either way, and is restated for a reader past it."""
+    from kanso.nautilus.splits import restating
+
+    split = Split(ex_date=date(2026, 12, 15), ratio=0.1, zone="America/New_York")
+    evening = split.effective_ns - 1 - 3 * 3_600 * 1_000_000_000
+
+    assert restating((split,), evening, split.effective_ns) == 0.1
+    assert restating((split,), evening, split.effective_ns - 1) == 1.0
+
+
 def test_a_schedule_that_is_not_a_list_is_refused() -> None:
     with pytest.raises(ValidationError, match="is dict, and a split schedule is a list"):
         schedule({KEY: entry()}, WHO)

@@ -17,7 +17,11 @@ ended — which is also the first instant it could be known, so a real-time bar 
 hand a strategy the whole session's high, low and close at that session's first tick.
 
 Because the close is the reference time, a daily bar's close falls on the UTC day after
-the one its window opened in, and spans in kanso are stated in UTC days of `ts_event`.
+the one its window opened in, and spans in kanso are stated in UTC days of `ts_event`. A
+stock's day opened at midnight New York to trade date 2026-12-04 and opens at 21:00 the
+evening before from 2026-12-07 (measured 2026-12-22,
+`tests/data/adapters/massive/fixtures/daily_stamps.json`), so its daily bar is stamped at the
+midnight after its date and then at 21:00 on its date: the same UTC day either way.
 The vendor is therefore asked over a window widened by the resolution at both ends, and
 the rows are kept by the day their close falls in — so the days a spec asks for are the
 days it gets, and no bar is lost at a chunk boundary.

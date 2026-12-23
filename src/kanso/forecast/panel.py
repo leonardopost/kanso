@@ -77,8 +77,9 @@ kanso of none, and nothing is refused.
 
 **Daily bars and signals, as of each decision.** A `panel.daily` instrument's 1-DAY bars are
 kept with their `ts_init` and, for each session, how many of them were public by its decision
-instant (`Daily.seen`): a US equity's daily bar is stamped at the next New York midnight, so
-at `τ_t` the last seen is session `t−1`'s. A declared signal is a custom type, and each of its
+instant (`Daily.seen`): a US equity's daily bar is stamped at the next New York midnight, and
+from 2026-12-07 at 21:00 on its own date, both after its close, so at `τ_t` the last seen is
+session `t−1`'s. A declared signal is a custom type, and each of its
 numeric fields is read as of every decision instant — the field of the point with the largest
 `ts_init` at or before it, of several at one instant the last the catalog hands over, and none
 before the first such point — through `kanso.nautilus.backtest._custom_points`, the reader a

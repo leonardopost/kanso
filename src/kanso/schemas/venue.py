@@ -144,17 +144,24 @@ PARTS: Final = ("pre", "open", "rth", "post")
 COUNTS: Final = ("n_sessions", "n_open")
 """The sizes of the sample a dated row was measured on."""
 
+NIGHT: Final = ("overnight", "n_overnight")
+"""The width a dated row may state for a night session, and how many nights it was measured on:
+stated together or not at all, and left out of what a row that states neither dumps."""
+
 
 class DatedSpread(KansoModel):
     """One row of a dated spread table: the full widths, in basis points of the mid, one
     instrument's fills pay from `from` on, by the part of the New York session the fill's price
     was struck in — `pre` from 04:00, `open` for the bars covering 09:30 to 09:35, `rth` for the
     rest of regular hours to 16:00, `post` to 20:00 — and how many sessions and how many marks
-    of the open the widths were measured on. A fill pays half its row's width, as it pays half
-    of `fixed_bps`. A width is a finite number, zero or more, and each count at least one; a row
-    that breaks either is refused naming the row and what to state. It dumps `from` under its
-    own name, second after the instrument, and as a date written out, so a model that carries
-    the table records and digests as text whatever pydantic dumps an alias by."""
+    of the open the widths were measured on. A row may state `overnight` too, the width before
+    04:00 and from 20:00, with `n_overnight`, the night sessions it was measured on; one that
+    states neither is charged the larger of `pre` and `post` there, and dumps neither key, so it
+    records and digests as it did before the keys existed. A fill pays half its row's width, as
+    it pays half of `fixed_bps`. A width is a finite number, zero or more, and each count at
+    least one; a row that breaks either is refused naming the row and what to state. It dumps
+    `from` under its own name, second after the instrument, and as a date written out, so a model
+    that carries the table records and digests as text whatever pydantic dumps an alias by."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -166,10 +173,23 @@ class DatedSpread(KansoModel):
     post: float
     n_sessions: int
     n_open: int
+    overnight: float | None = None
+    n_overnight: int | None = None
 
     @model_validator(mode="after")
     def _measured(self) -> DatedSpread:
-        for part in PARTS:
+        width_key, count_key = NIGHT
+        if (self.overnight is None) != (self.n_overnight is None):
+            stated, missing = NIGHT if self.n_overnight is None else NIGHT[::-1]
+            raise RemedyError(
+                f"{stated}: stated without {missing} in {self.instrument}'s row from "
+                f"{self.from_}; a night session's width is stated with the nights it was "
+                "measured on",
+                remedy=f"state {missing} beside {stated}, or drop {stated}: a row that states "
+                "neither charges the larger of pre and post overnight",
+            )
+        night = self.overnight is not None
+        for part in (*PARTS, width_key) if night else PARTS:
             width = float(getattr(self, part))
             if not math.isfinite(width) or width < 0:
                 raise RemedyError(
@@ -178,12 +198,12 @@ class DatedSpread(KansoModel):
                     remedy=f"state {part} of {self.instrument}'s row from {self.from_} as the "
                     "full width measured, in bp of the mid",
                 )
-        for count in COUNTS:
+        for count in (*COUNTS, count_key) if night else COUNTS:
             if getattr(self, count) < 1:
                 raise RemedyError(
                     f"{count}: {getattr(self, count)} in {self.instrument}'s row from "
                     f"{self.from_}; a row is measured on at least one session and one mark of "
-                    "the open",
+                    "the open, and its overnight width on at least one night",
                     remedy=f"state {count} of {self.instrument}'s row from {self.from_} as the "
                     "count its widths were measured on",
                 )
@@ -195,6 +215,9 @@ class DatedSpread(KansoModel):
         dumped.pop("from_", None)
         dumped.pop("from", None)
         instrument = dumped.pop("instrument")
+        for key in NIGHT:
+            if dumped.get(key) is None:
+                dumped.pop(key, None)
         return {"instrument": instrument, "from": self.from_.isoformat(), **dumped}
 
 
@@ -225,7 +248,8 @@ def check_dated_paired(spread: str | None, rows: Sequence[DatedSpread] | None) -
         raise RemedyError(
             "costs.dated: required when spread is dated, and it states no row",
             remedy="state the widths under costs.dated, one row per instrument and year: "
-            "{instrument, from, pre, open, rth, post, n_sessions, n_open}",
+            "{instrument, from, pre, open, rth, post, n_sessions, n_open}, with overnight and "
+            "n_overnight where a night session was measured",
         )
     if rows is not None and spread != "dated":
         raise RemedyError(

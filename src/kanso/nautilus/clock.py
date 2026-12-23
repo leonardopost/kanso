@@ -1,15 +1,18 @@
 """The New York clock: which part of a US session an instant is in, and which week.
 
-A US equity trades from 04:00 to 20:00 New York time, and what a point means — whether an
-entry is in regular hours, which part of the session a bar covers — is read off the New York
-wall clock, which daylight saving moves against UTC twice a year. The harness reads a point's
+A US equity trades from 04:00 to 20:00 New York time and, from Sunday 2026-12-06, from 21:00 to
+04:00 before each day it trades (`kanso.data.closures.US_EQUITY_NIGHTS`), and what a point means —
+whether an entry is in regular hours, which part of the session a bar covers — is read off the New
+York wall clock, which daylight saving moves against UTC twice a year. The harness reads a point's
 segment and minute here and only here, so every sleeve reads one clock. The clock reads two
 instants: the one it is handed (`segment_of`) and the minute a point covers (`session_of`).
 The two part at the bars stamped 09:30 and 16:00: a sleeve reads the first as `pre` and the
 second as `rth`, the minutes they cover, where the instants themselves are `rth` and `post`.
 
 **Segments.** Regular hours (`rth`) run from 09:30 to 16:00, the pre-market (`pre`) from
-04:00 and the post-market (`post`) to 20:00; anything else is `overnight`. No calendar is
+04:00 and the post-market (`post`) to 20:00; anything else is `overnight`, the night session
+among it. The day is the calendar's, never the session's a night runs into: 21:30 on a Sunday is
+`overnight` on that Sunday. No calendar is
 read: a day the market was closed has segments like any other (`kanso.data.closures` holds
 closed days and early closes and is not consulted here), and a day that closed early is
 `rth` to 16:00 all the same.
@@ -22,7 +25,8 @@ whatever its size. Of one-minute bars, the bar stamped 09:30:00 covers the minut
 570 of its day; the bar stamped 16:00:00 is the last regular one, minute 959, and the one
 stamped 20:00:00 the last of the post-market, minute 1199. A quote or a print stamped at
 09:30:00.000 exactly is read the same way, as the instant before the open. A daily bar
-stamped at the next New York midnight reads as minute 1439 of its own session's date. The
+stamped at the next New York midnight reads as minute 1439 of its own session's date, and one
+stamped at 21:00 on its date, as a US equity's is from 2026-12-07, as minute 1259 of it. The
 date is the New York date of the instant read, so an evening point that UTC stamps on the
 next date keeps its session's.
 
@@ -48,11 +52,14 @@ the periods a run's returns are cut into are not these weeks. The runner cuts th
 (`RunRequest.bounds` in `kanso.nautilus.backtest`), so a `1w` period of a window that opens
 on a Monday starts at 00:00 UTC, which is the Sunday evening in New York: eight hours before
 that Monday's 04:00 under daylight saving and nine without it. The two are the same weeks only
-where no point falls between the two cuts: on US equities fed from 04:00 to 20:00 New York,
-with no `overnight` point, for that opening and any other on a Monday no later than 04:00 or on
-a Sunday, but not for one later that Monday, whose morning's points come between, nor for one
-on Tuesday to Saturday, whose evening before holds post-market points past the UTC midnight; a
-feed that carries `overnight` points puts the Sunday evening's between them too. `hyp validate`
+where no point falls between the two cuts. On US equities fed through the night session that is
+an opening on a Sunday no later than 21:00, under windows that open on a Sunday: their UTC
+midnight is the Saturday evening, and the market opens next at 21:00 on the Sunday. A Monday's
+is not one there, since the Sunday evening's points come after its UTC midnight and before it.
+Fed from 04:00 to 20:00 alone, with no `overnight` point, it is any opening on a Sunday, or on a
+Monday no later than 04:00, but not one later that Monday, whose morning's points come between.
+One on Tuesday to Saturday is none on either feed: the evening before holds post-market points
+past the UTC midnight. `hyp validate`
 holds the windows to the target's weekday under a return period of whole weeks, which is as far
 as a check that reads no point can go.
 

@@ -18,7 +18,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from kanso.criteria.run import midnight_ns
-from kanso.data.closures import US_EQUITY_CLOSURES, closed_days
+from kanso.data.closures import US_EQUITY, US_EQUITY_CLOSURES, closed_days
 from kanso.errors import ValidationError
 from kanso.nautilus import clock, strategy
 from kanso.nautilus.backtest import RunRequest
@@ -169,6 +169,17 @@ def test_an_evening_point_keeps_its_session_s_date_and_a_daily_bar_its_last_minu
     at the next New York midnight, and covers its session's last minute."""
     assert session_of(utc(WINTER, 25, 30)) == Session("overnight", WINTER, 1229)
     assert session_of(new_york(WINTER + timedelta(days=1), 0)) == Session("overnight", WINTER, 1439)
+
+
+def test_a_night_s_evening_and_a_daily_bar_stamped_at_its_opening_are_their_own_date_s() -> None:
+    """From 2026-12-07 a US equity's daily bar is stamped at 21:00 on its own date, where the next
+    day's night session opens: it covers 20:59 of its session's date. An evening point is read on
+    the calendar's date, the Sunday's for Monday's night, never on the session's it runs into."""
+    monday = date(2026, 12, 7)
+    assert session_of(new_york(monday, 21)) == Session("overnight", monday, 1259)
+    sunday = monday - timedelta(days=1)
+    assert session_of(new_york(sunday, 21, 30)) == Session("overnight", sunday, 1289)
+    assert session_of(new_york(monday, 3, 30)) == Session("overnight", monday, 209)
 
 
 # --- weeks ---------------------------------------------------------------------------
@@ -396,6 +407,45 @@ def test_the_runner_cuts_its_weekly_periods_from_a_utc_midnight_not_from_this_cl
     assert "the periods a run's returns are cut into are not these weeks" in stated
     assert (
         "eight hours before that Monday's 04:00 under daylight saving and nine without it"
+    ) in stated
+
+
+def test_a_week_opening_with_the_night_session_meets_the_runner_s_cut_as_a_monday_does_not() -> (
+    None
+):
+    """Over every week the calendar holds nights for, on either side of a change of clocks:
+    Sunday's 21:30 is the new week's under a Sunday 21:00 opening and the old one's under Monday
+    04:00. A window opening on the Sunday cuts its weekly periods at that UTC midnight, the
+    Saturday evening, and the market is shut from there to 21:00, so the periods are the target's
+    weeks. A window opening on the Monday cuts at the Sunday evening, before the night opens, so
+    under a Monday 04:00 opening seven hours of trading fall between the two cuts."""
+
+    def trades(ts_ns: int) -> bool:
+        day, minute = segment_of(ts_ns)[1], minute_of(ts_ns)
+        if minute < FOUR_AM:
+            return US_EQUITY.night_before(day) is not None
+        if minute >= 21 * 60:
+            return US_EQUITY.night_before(day + timedelta(days=1)) is not None
+        return minute < 20 * 60 and not US_EQUITY.closed(day)
+
+    first = date(2026, 12, 6)
+    sundays = [first + timedelta(weeks=n) for n in range((US_EQUITY.last - first).days // 7 + 1)]
+    assert len(sundays) == 40
+    half = 30 * 60 * NS
+    for sunday in sundays:
+        monday = sunday + timedelta(days=1)
+        evening, dawn = new_york(sunday, 21), new_york(monday, 4)
+        assert week_opening(evening + half, SUNDAY, minute=21 * 60)[0] == evening
+        assert week_opening(evening + half, MONDAY, minute=FOUR_AM)[1] == dawn
+        shut = range(midnight_ns(sunday), evening, half)
+        assert not any(trades(ts) for ts in shut), sunday
+        opened = [ts for ts in range(midnight_ns(monday), dawn, half) if trades(ts)]
+        assert len(opened) == (0 if US_EQUITY.closed(monday) else 14), sunday
+
+    stated = " ".join((clock.__doc__ or "").split())
+    assert (
+        "On US equities fed through the night session that is an opening on a Sunday no later "
+        "than 21:00, under windows that open on a Sunday"
     ) in stated
 
 

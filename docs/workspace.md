@@ -858,9 +858,13 @@ after a Friday, the holiday after the day before one — and adds no session to 
 weekday whose own session has not begun. A point dated to a day the calendar marks closed adds nothing, whatever a source
 holds there. A bar of a day or longer is the only point of what it covers, so every UTC
 day that holds one is a session and neither zone nor calendar is read: a US equity's daily
-bar is stamped at the next New York midnight, 04:00 or 05:00 UTC, so a Friday's lands on
+bar is stamped at the next New York midnight, 04:00 or 05:00 UTC, and from 2026-12-07 at 21:00
+New York on its own date, 01:00 or 02:00 UTC, so a Friday's lands on
 Saturday and the day before a holiday's on the holiday, and each counts there, one bar a
-session. The instruments are taken together, so a day counts when any of them is counted
+session. A night session adds no session to the count: its evening, from 21:00, is dated to a day
+counted on its own hours or to a closed one, and its morning to the day it runs into, and since
+that session is fed from its 00:00 UTC, 19:00 or 20:00 New York the evening before, its night is
+fed whole. The instruments are taken together, so a day counts when any of them is counted
 on it: a coin's weekend is a session of a universe that holds an equity beside it. A
 market with no calendar on file — a coin's, a perpetual's — keeps UTC's days, so every UTC
 day it printed on is a session, weekends included, and below a bar of a day a point stamped
@@ -1221,8 +1225,9 @@ What the rule does not do, said here so a card is read as it ran:
 
 `kanso hyp validate` refuses (exit 3) a missing key, a zone other than `America/New_York` — a
 run's return periods are cut from a UTC midnight, which meets a week's opening only where no
-point falls between them, as on US equities fed from 04:00 to 20:00 New York, with no overnight
-point, for a week opening on a Sunday, or on a Monday no later than 04:00 — an `opens` that is
+point falls between them, as on US equities for a week opening on a Sunday no later than 21:00,
+when the night session opens, or, on a feed with no overnight point, on a Monday no later than
+04:00 — an `opens` that is
 not a weekday's three letters and `HH:MM`, or that a change of clocks skips or repeats on a date
 of the windows, the open forward window's first year standing for the rest of it, and a
 `target_bp` at or below zero; the key beside `book.reset: monthly`, whose transfer can fall
@@ -1232,10 +1237,13 @@ flattened at its first stopped week and never bought again, or with `book` in
 `[research] return_period` of whole weeks, a window that opens on another weekday, since the
 objective's weeks would then be cut across the target's. On the target's weekday they are the
 target's only where no point falls between the window's first UTC midnight and the opening,
-which the check cannot read: on US equities fed from 04:00 to 20:00 New York, with no overnight
-point, an opening on a Sunday, or on a Monday no later than 04:00, meets it, and one later that
-Monday, or on Tuesday to Saturday — whose evening before trades past the UTC midnight — scores a
-week's points across two of the objective's. An attached construct states its host's
+which the check cannot read. On US equities fed through the night session, from Sunday
+2026-12-06, state `opens: "Sun 21:00"`, when the week's first session opens, and start each
+window on a Sunday: its UTC midnight is the Saturday evening and nothing trades before the
+opening. `Mon 04:00` meets it only on a feed with no overnight point, since the Sunday night's
+come between the two cuts and count toward the week before. An opening later on the Monday, or on
+Tuesday to Saturday — whose evening before trades past the UTC midnight — scores a week's points
+across two of the objective's on any feed. An attached construct states its host's
 `period_target` exactly, as it does its `book`. kanso never writes the key into your file, and the classifying model reads it with
 the rest of the file; a candidate `kanso hyp explore` drafts is a
 file the model writes whole, which can drop the parent's key or change it, and nothing compares
@@ -1448,13 +1456,18 @@ costs:
   - {instrument: DEMO.SIM, from: 2024-01-01, pre: 20, open: 8, rth: 2, post: 30, n_sessions: 5, n_open: 25}
 ```
 
+A row may state one more width, for the night session: `overnight`, with `n_overnight`, the night
+sessions it was measured on, both or neither (exit 3 on one alone).
+
 A fill pays half of one width of one row, as it pays half of `fixed_bps`, plus `slippage_bps`
 where its price does not carry the spread (above): the latest row of its instrument whose
 `from` is on or before the New York date of the instant its price was struck at, and of that
 row the part of the session that instant is in — the minute the point covers, a bar being
 stamped at its close, so `pre` is 04:00 to 09:30 (the bar stamped 09:30 among them), `open`
 the bars stamped 09:31 to 09:35, `rth` the rest of regular hours to the bar stamped 16:00,
-`post` to 20:00, and before 04:00 or after 20:00 the larger of `pre` and `post`. The instant is
+`post` to 20:00, and before 04:00 or after 20:00 the row's `overnight` where it states one, else
+the larger of `pre` and `post`. The date is the calendar's, so a night session's evening reads the
+row in force on that evening, a Sunday's on the Sunday. The instant is
 the price's, never the fill's, and the venue says which it was: the stamp of the fill's name's
 last point the venue had applied when it filled — a bar's close, never the instant a bar
 published late was published at, or a print's own stamp, read as a bar's is, a nanosecond
@@ -1468,11 +1481,25 @@ has applied so far. Each recorded fill keeps that instant as `price_ts_ns`. The 
 in force, so a certification window past the table pays the table's last year,
 which no measurement past it moved. No calendar of early closes is read: a fill between an
 early close and 16:00 pays `rth`. A daily bar is stamped at the
-next New York midnight, so a fill at its close reads as overnight on its session's date and
+next New York midnight, or from 2026-12-07 at 21:00 on its own date, so a fill at its close reads
+as overnight on its session's date and pays `overnight` where the row states it: leave it out of a
+table for a sleeve of daily bars, whose closes no night was measured at. Without it such a fill
 pays the larger of `pre` and `post`, which is less than `rth` where a row states its `rth`
 wider than both; no rule holds a row's parts to an order and `kanso hyp validate` compares
 none, so a name whose row states its `rth` wider than both is under-charged at a daily close,
 fill and reserve alike.
+
+`kanso hyp validate` refuses (exit 3) an `overnight` width of a name whose market opened its first
+night session after research's last day, 2026-12-07 for US equities: the nights it was measured on
+are ones research may not look at. It warns, naming the name, where the research or certification
+window reaches a night session at a resolution below a day and the name's newest row states no
+`overnight`: the larger of `pre` and `post` stands in for a width nobody measured. State one, or
+keep the strategy out of the night with a `trading_hours` constraint inside `04:00-20:00` New
+York, which discards a card that fills there.
+
+kanso's venue holds no rule on order types by hour. NYSE Arca takes no market order overnight or
+before 09:30, and a market order a strategy sends at 22:00 New York is filled on a card as one
+sent at noon is, so a card can hold a night fill the exchange would not have given.
 
 The rows are each a year's median, in force from that year's first day, so a strategy that read
 one would know a width the market had not shown yet. They are stated in the hypothesis's own
@@ -2303,7 +2330,7 @@ researches. A free screen states `window` instead, and may state `costs` per ven
 | `derived` | name → exactly one of `basket` (weights over legs), `spread` (`long`, `short`, `hedge: fixed` with `beta`, or `hedge: ols` with `fit: window` or `fit: first_fold`) or `gap` (`a`, `b`: one asset on two venues) |
 | `groups` | name → a list of legs and derived legs, for a measure to name at once |
 | `signals` | name → `{type, field, instrument}`: one numeric field of a registered custom type, read as a series filed under `instrument` — a file loaded by `csv_parquet` is filed under its entry's instrument and venue. The type must be registered once the workspace's extensions are imported (an unknown one is refused with the remedy `kanso ext show`), and the field one of its own annotated fields, `float`, `int` or `bool` — never `ts_event`, `ts_init` or `instrument_id`; a market type is a leg, not a signal. A signal is read as of an instant, by `ts_init` and never ahead, from the window's first midnight: only points filed under its instrument, never a market-wide one. It shares the namespace of legs, derived legs and groups, joins the data plan, the pin and the embargo as a leg's series does, and in a bound screen is filed under an instrument of the hypothesis's universe at a type the hypothesis requires (exit 3 otherwise) |
-| `clock` | `grid`, the step a `grid` estimator samples on, and `hours`: `overlap`, or `{tz, span}` in a named time zone so daylight saving moves it |
+| `clock` | `grid`, the step a `grid` estimator samples on, and `hours`: `overlap`, or `{tz, span}` in a named time zone so daylight saving moves it. A span closes after it opens on one day (exit 3 otherwise), so no screen reads a night session, 21:00 to 04:00 New York, as one: `21:00-24:00` and `00:00-04:00` are two |
 | `measures` | each one of the measure library's: `lead_lag` (`from`, `to`, `estimator: grid` or `hy`, `lags`), `response` (`trigger`, `followers`, `side: with` or `against`, `horizons`, `latency_ms`) or `catch_up` (`leader`, a leg or derived leg; `followers`, never the leader alone; `within`, the trailing span the gap is measured over; `fit: window` or `first_fold` and `beta_over`, where and at what return span the follower's response to its leader is fitted; `enter_bp`, the gap and implied move that open a position; `close`, the share of the entry gap at which it has caught up, each at least 0 and under 1; `stop`, the multiple of it at which it has failed, each over 1; `max_hold`, the safety cap; `latency_ms`) or `condition` (`tests`, name → `{signal, when, against, entry, exit, hold, side}`: a declared signal; `when`, exactly one of `gt`, `ge`, `lt`, `le`, `eq`, `ne` and a number, the favoured state; `against`, under a contrast only, a comparison no number meets together with `when`, or `rest`; `entry` and `exit`, `open` or `close`, the session's first or last point, a period running from the previous session's when they are not `open → close`; `hold`, `while` or `{sessions: k}`; `side`, `long` or `short`, the position the favoured state takes. Then `followers`, a leg or a group of catalog legs, never a derived one; `payoff: contrast` or `long_flat`; `null_by: sign_flip` with `block`, at least every fixed hold, or `circular`, which takes every shift and refuses a `block`; `demean`, a list of `weekday`, `month`, `third_friday_week`, `pre_holiday` and `{turn_of_month: [last, first]}`, `[]` for the window's mean alone; `controls`, declared 0/1 signals, `[]` for none, each read as of the period's exit — the session's open or close, as the test exits — so a point every session, its `ts_init` at or before that exit and its `ts_event` on the session's date in the clock's zone, which a table stamped at midnight UTC on its date is not west of Greenwich; `latency_ms`, how long before the entry the decision is made; and, optional, `mde_power`, and `benchmark: hold`, under `circular` only (exit 3 under `sign_flip`), which sets every cell's positions against buying its follower and keeping it as well and has a verdict judge the cell by that (`condition.hold` below). The null's key is `null_by` and never `null`, which YAML reads as a key that is no value, and a file spelling it so is refused by that key's place (exit 3). Each cell is `condition/<test>/<follower>/<null_by>`, and two measures making one key are refused, so one set of tests can be measured once under each null) |
 | `verdict` | optional, never defaulted: `alpha` (family-wise, over a measure's cells), `min_sessions`, and for a cell that trades — `response` or `catch_up` — `min_margin_bp` (gross per event less the hurdle) and `min_events_per_day`, both stated whatever the measures; an `alpha` below 2^(1 − `min_sessions`), the smallest p that many sessions can give, is refused (exit 3). A `condition` cell trades too, and is judged on its positions' margin and events a day, and on its `mean`, which must be above zero: its p ranks |t| and so is two-sided, and its `mean` is positive when the effect is on the side the test declares, so a cell whose p clears `alpha` with its `mean` at or under zero fails, `mean … bp is against the declared side` — over a hold of several sessions a round trip's gross is mostly the follower's drift, so the margin alone does not catch it; a cell of a measure that declares `benchmark: hold` is judged by the hold in place of its contrast's p and mean, and needs its `condition.hold.p` and `p_above_hold` both at or under `alpha`, failing as `p … against random timing above alpha …` or `p … that its Sharpe … beats the hold's … above alpha …`; its null's own floor refuses an `alpha` below 2^(1 − J) over the J blocks of `block` sessions in `min_sessions`, or under `circular` below 1/`min_sessions`, the floor of a family of `min_sessions` sessions — the fewest a cell is judged on, so the worst case: a family holding more has a lower one |
 | `costs` | a free screen's, per venue, in the `costs` shape `hypothesis.yaml` takes: what its hurdles are struck under, as the last layer over the workspace's venue model; a bound screen is charged its hypothesis's. A `latency_ms` here is ignored: a response's latency is its measure's `latency_ms`, which `kanso screen draft` carries into the hypothesis. An `orders_per_minute` prices nothing a screen measures, and `kanso screen draft` carries it into the hypothesis as stated. A `spread: dated` here, or on a bound screen's hypothesis, is refused (exit 3): a hurdle strikes no fill, so there is no instant to read a row at, and the remedy is a flat `fixed_bps`. A bound screen refused because a traded leg read as `bar` or `trade` has no width under `spread: quotes` is told to state `fixed_bps` under `costs.<MIC>`, a block a bound screen may not carry; its width belongs in its hypothesis's `costs` or under `venues.<MIC>.costs` in `portfolio.yaml` |
@@ -2774,7 +2801,11 @@ listing. The split holds from the first instant after the midnight that opens th
 there. That one instant falls between the old share count's last point and the new count's
 first for every grain at once: after the 20:00 close of a session's minute bars, and after
 the daily bar kanso stamps at the following midnight, because a bar is stamped at its close
-and that bar is the session before's. Without `info.timezone` the ex-date is a UTC day, as
+and that bar is the session before's. The night session of the ex-date opens before that midnight,
+at 21:00 on the eve, and puts no print there: a split halts its name from the end of the
+post-market until 08:00 on the ex-date or later (NYSE Arca's rule for the names listed on it and
+its sister exchanges, from 2026-12-06; no other listing exchange's was read, and no split has been
+measured under it). Without `info.timezone` the ex-date is a UTC day, as
 it was before the key existed, and that is wrong for any listing whose session runs past
 UTC midnight — in winter 19:00 New York is already the next UTC day, so the split lands
 inside a post-market and rescales a position that session bought at a price the split

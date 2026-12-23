@@ -15,6 +15,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from nautilus_trader.model.data import Bar, BarSpecification, BarType
+from nautilus_trader.model.enums import AggregationSource, BarAggregation, PriceType
+from nautilus_trader.model.identifiers import InstrumentId
+from nautilus_trader.model.objects import Price, Quantity
 
 from kanso.criteria import Fill
 from kanso.criteria.run import NS_PER_DAY, day_of, midnight_ns
@@ -340,6 +344,66 @@ def test_outside_the_span_on_file_every_day_reads_open_and_the_zone_still_dates_
     assert warmup_prefix(warmed(3, resolution="1m"), (opens, opens), store) == (first, last)
     with pytest.raises(PreconditionError, match="the catalog holds 3 in"):
         warmup_prefix(warmed(4, resolution="1m"), (opens, opens), store)
+
+
+def hourly(stamps: Sequence[int], size: BarAggregation = BarAggregation.HOUR) -> list[object]:
+    """One flat bar of `size` stamped and published at each instant."""
+    made = BarType(
+        InstrumentId.from_str(INSTRUMENT),
+        BarSpecification(1, size, PriceType.LAST),
+        AggregationSource.EXTERNAL,
+    )
+    px, volume = Price.from_str("10.00"), Quantity.from_int(100)
+    return [Bar(made, px, px, px, px, volume, at, at) for at in sorted(stamps)]
+
+
+def test_a_night_session_s_evening_is_no_session_and_its_whole_night_is_delivered(
+    tmp_path: Path,
+) -> None:
+    """From Sunday 2026-12-06 a US equity prints from 21:00 New York for the next day's session.
+    The evening is dated to the Sunday, a closed day, or to a weekday its own hours already
+    count, so six weekdays are six sessions and a seventh is not there; and a session is
+    delivered from the UTC midnight before its night opens, on either side of a change of clocks,
+    so a prefix that begins on it holds the night whole."""
+    days = [date(2026, 11, 30) + timedelta(days=n) for n in range(5)] + [date(2026, 12, 7)]
+    stamps = [evening(day, hour, 0) for day in days for hour in range(5, 21)]
+    sunday, monday = date(2026, 12, 6), date(2026, 12, 7)
+    night = [evening(sunday, hour, 0) for hour in (22, 23)]
+    night += [evening(monday, hour, 0) for hour in range(5)]
+    store = catalog(tmp_path / "night", hourly([*stamps, *night]), [instrument()])
+    opens = monday + timedelta(days=1)
+
+    assert warmup_prefix(warmed(6, resolution="1h"), (opens, opens), store) == (days[0], monday)
+    with pytest.raises(PreconditionError, match="the catalog holds 6 in"):
+        warmup_prefix(warmed(7, resolution="1h"), (opens, opens), store)
+    assert warmup_prefix(warmed(1, resolution="1h"), (opens, opens), store) == (monday, monday)
+    for day in (monday, date(2027, 6, 7)):
+        opened = US_EQUITY.night_before(day)
+        assert opened is not None and int(opened.timestamp()) * SECOND_NS > midnight_ns(day)
+
+
+def test_a_daily_bar_counts_one_session_at_either_of_its_stamps(tmp_path: Path) -> None:
+    """A US equity's daily bar is stamped at the New York midnight after its date to 2026-12-04
+    and at 21:00 on its own date from 2026-12-07
+    (`tests/data/adapters/massive/fixtures/daily_stamps.json`). Both are on the next UTC day,
+    so each bar is one session of its own across the change, a Friday's on Saturday's date."""
+    before = [date(2026, 12, day) for day in (2, 3, 4)]
+    after = [date(2026, 12, day) for day in (7, 8, 9, 10, 11)]
+    stamps = [evening(day + timedelta(days=1), 0, 0) for day in before]
+    stamps += [evening(day, 21, 0) for day in after]
+    store = catalog(tmp_path / "daily", hourly(stamps, BarAggregation.DAY), [instrument()])
+    opens = date(2026, 12, 14)
+
+    assert warmup_prefix(warmed(8), (opens, opens), store) == (
+        date(2026, 12, 3),
+        date(2026, 12, 12),
+    )
+    assert warmup_prefix(warmed(5), (opens, opens), store) == (
+        date(2026, 12, 8),
+        date(2026, 12, 12),
+    )
+    with pytest.raises(PreconditionError, match="the catalog holds 8 in"):
+        warmup_prefix(warmed(9), (opens, opens), store)
 
 
 def perpetual_bars(first: date, last: date, resolution: str) -> list[object]:

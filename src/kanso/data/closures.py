@@ -11,7 +11,8 @@ the clock of the zone its calendar is kept in, and counts a day only when the ca
 it open (`kanso.nautilus.backtest.warmup_prefix`), so a closed day adds nothing to what a
 strategy is warmed on, whatever is dated to it. A bar of a day or longer is counted on the
 UTC day it is stamped, without this module: it is the only point of what it covers, and a US
-equity's Friday daily bar is stamped at the next New York midnight, on Saturday's UTC date.
+equity's Friday daily bar is stamped on Saturday's UTC date, at the New York midnight that ends
+the Friday or, since the night session (below), at 21:00 on it.
 
 **Held here because nothing kanso depends on holds them.** A market's closures are its
 exchanges' published holidays and, when something extraordinary happens, days closed by
@@ -56,6 +57,16 @@ requests that measured it, the sessions no 1m series was held for, and the publi
 a calendar that holds no hours, so a decision timed off a close is refused there rather than
 guessed.
 
+**A night session is one too.** From Sunday 2026-12-06 US exchanges trade from 21:00 New York to
+04:00, and a night belongs to the day it runs into: the tape dates what trades from 21:00 to
+midnight by the next calendar day. `night_before` gives the instant a day's night opened, on the
+evening before it, for every day the market trades from the first, 2026-12-07. A day the market
+does not open has none, so none opens on a Friday evening or on the eve of a holiday, and one
+does on a holiday's own evening where the next day trades. The eleven nights to 2026-12-21 are
+measured, from SOXL's 1m bars; the holiday rule is NYSE Arca's published one, and no holiday had
+fallen under it when it was written here.
+`tests/data/catalog/fixtures/us_equity_night_sessions.txt` is the record of both.
+
 **What was known ahead of a day.** The closures by order and 2003-12-26's early close are the
 exchanges' own decisions outside the standing rule both lists follow (`Calendar.ordered`), so
 no calendar published ahead named them: the exchanges announced 2018-12-05's closure on
@@ -78,7 +89,8 @@ it.
 
 **A calendar is kept in the market's own dates; coverage counts UTC days.** `zone` names
 where a calendar's days run from midnight to midnight: New York for US equities. A US
-session, 04:00 to 20:00 there, falls inside its own UTC date except for the evening's end —
+session, 04:00 to 20:00 there, and the night before it from 21:00, fall inside the session's own
+UTC date except for the evening's end —
 the last hour in winter, the last minute's close in summer — which is why a Friday's
 post-market is stamped on Saturday. So a UTC day is closed when the market's day of the
 same date was: what the evening tail of a trading day carries into the next UTC date
@@ -96,7 +108,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
@@ -124,8 +136,10 @@ class Calendar:
     days it closed sooner, each with its close; a calendar without hours times no close.
     `ordered` holds the days among `closures` and `early_closes` the market's exchanges
     closed, or closed early, by a decision of their own outside the standing rule the rest
-    follow, which no calendar published ahead of them named. A calendar pickles and copies
-    whole, so it crosses to a child process as it stands.
+    follow, which no calendar published ahead of them named. `nights` is the first day a night
+    session opened before and the reading one opens at, in the zone, on the evening before each
+    day the market trades from then on; a market that keeps none states none. A calendar pickles
+    and copies whole, so it crosses to a child process as it stands.
     """
 
     authority: str
@@ -137,6 +151,7 @@ class Calendar:
     hours: tuple[time, time] | None = None
     early_closes: Mapping[date, time] = field(default_factory=dict, hash=False)
     ordered: frozenset[date] = frozenset()
+    nights: tuple[date, time] | None = None
 
     def closed(self, day: date) -> bool:
         """Whether the market was closed on `day`; never outside the span on file."""
@@ -171,6 +186,14 @@ class Calendar:
             self.hours[1] if day in self.ordered else self.early_closes.get(day, self.hours[1])
         )
         return datetime.combine(day, closing, tzinfo=ZoneInfo(self.zone))
+
+    def night_before(self, day: date) -> datetime | None:
+        """The instant `day`'s night session opened, on the evening before it, in the calendar's
+        zone. `None` on a day the market did not open, before its first night, outside the span
+        on file, and on a calendar that keeps none."""
+        if self.nights is None or not self.nights[0] <= day <= self.last or self.closed(day):
+            return None
+        return datetime.combine(day - timedelta(days=1), self.nights[1], tzinfo=ZoneInfo(self.zone))
 
 
 US_EQUITY_CLOSURES: Final[dict[int, str]] = {
@@ -254,6 +277,9 @@ US_EQUITY_ORDERED: Final = frozenset(
 """The closures and the early close the US equity exchanges decided outside their standing
 rule: the day after Christmas 2003, closed early, and the days closed by order."""
 
+US_EQUITY_NIGHTS: Final = (date(2026, 12, 7), time(21))
+"""The first day a US equity night session opened before, and its opening on the New York clock."""
+
 US_EQUITY: Final = Calendar(
     authority=(
         "the US equity exchanges' published holidays and early closes, which every one of "
@@ -275,6 +301,7 @@ US_EQUITY: Final = Calendar(
         for day in days.split()
     },
     ordered=US_EQUITY_ORDERED,
+    nights=US_EQUITY_NIGHTS,
 )
 
 CALENDARS: Final[dict[tuple[str, str], Calendar]] = {("EQUITY", ANY): US_EQUITY}

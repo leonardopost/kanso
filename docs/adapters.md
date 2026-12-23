@@ -257,9 +257,21 @@ UTC day after the one its window opened in. `start` and `end` are UTC days of `t
 here as everywhere, so one range means the same days whichever transport serves it — which
 is what lets a `backfill` over the bulk path and a `sync` over the request path extend one
 series rather than interleave two conventions in it. The day's anchor has been measured for US
-stocks alone: the `us_stocks_sip` day opens at midnight New York, 05:00Z in winter and 04:00Z
-in summer. A daily bar of any other class is stamped by the same rule, one resolution after
-whatever instant the vendor wrote, and that class's anchor has not been measured.
+stocks and stock options. A stock's day opened at midnight New York, 05:00Z in winter and 04:00Z
+in summer, up to trade date 2026-12-04, and from 2026-12-07 it opens at 21:00 New York the
+evening before, when the night session does: measured on 2026-12-22 over the request path, SOXL's
+bar of Monday 2026-12-07 opened at 02:00Z that day. kanso therefore stamps a stock's daily bar at
+the New York midnight after its date up to 2026-12-04, and at 21:00 New York on its own date from
+2026-12-07, which are the UTC day after it alike. An option's day still opened at midnight New
+York on 2026-12-21. A daily bar of any other class is stamped by the same rule, one resolution
+after whatever instant the vendor wrote, and that class's anchor has not been measured.
+
+A stock's daily bar mixes two days. Its open, high, low and close are the regular session's; its
+volume is the whole trade date's, pre-market, post-market and night among it. Over SOXL's 25
+trade dates from 2026-11-16 to 2026-12-21 the one-minute bars of a date went below its daily low
+on 14 and above its daily high on 16, by more than half a cent, before the night session began as
+after it. So a daily bar cannot say whether an order resting outside regular hours would have
+filled: load the minutes for that.
 
 Two things do *not* follow from that, and both are yours to keep straight.
 

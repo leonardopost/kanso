@@ -38,7 +38,10 @@ document is parsed. Everything else needs the workspace, and that is this module
   declaration or a `venues.<MIC>` entry states is refused, naming the venue (the table's own
   rules are the file's, `kanso.schemas.Hypothesis`), and under a warmup the catalog resolves,
   a traded name with no row in force on the New York date of the first instant its sessions
-  deliver is refused too (`_check_dated_warmup`); a universe spanning two account
+  deliver is refused too (`_check_dated_warmup`), and so is an `overnight` width of a name
+  whose market opened its first night session after the research window's last day
+  (`_check_dated_nights`), while a name fed below a day through a night session its rows state
+  no width for is admitted with a warning (`_unmeasured_nights`); a universe spanning two account
   currencies would have a leg priced at a rate nothing in the workspace records, so it is
   refused — and so, for the same reason, is an instrument that settles in a currency other
   than its venue's account currency;
@@ -63,8 +66,9 @@ document is parsed. Everything else needs the workspace, and that is this module
 * under a `[research] return_period` of whole weeks, a `period_target` week opens on the
   weekday every window does, so the objective's weeks are cut on the target's weekday — the
   same weeks only where no point falls between a window's first UTC midnight and the
-  target's opening, which on US equities fed from 04:00 to 20:00 New York, with no overnight
-  point, is an opening on a Sunday, or on a Monday no later than 04:00;
+  target's opening, which on US equities is an opening on a Sunday no later than 21:00, when
+  the night session opens, or, on a feed with no overnight point, on a Monday no later than
+  04:00;
 * when classification has been written, its construct is in the catalogue, its host is
   present exactly when the construct needs one and names a certified strategy, its
   parameters are ones that construct declares with values inside the sets it declares
@@ -111,7 +115,7 @@ import posixpath
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from hashlib import sha256
 from pathlib import Path
 from stat import S_ISREG
@@ -157,6 +161,7 @@ from kanso.schemas import (
 from kanso.schemas.duration import TICK_RESOLUTIONS, is_duration, parse_duration, render_duration
 from kanso.schemas.forecast import ForecastSpec
 from kanso.schemas.hypothesis import WEEKDAYS
+from kanso.schemas.screen import hours_minutes
 from kanso.schemas.venue import (
     DEFAULT_ACCOUNT,
     DEFAULT_CURRENCY,
@@ -259,6 +264,7 @@ def admit(ws: Workspace, path: Path, source: bytes | None = None) -> Admitted:
     _check_benchmark(hyp)
     _check_period_target(ws, hyp)
     _check_dated_warmup(ws, hyp)
+    _check_dated_nights(hyp, instruments)
     _check_book(hyp, models)
     _check_print_through(hyp, models)
     check_tick_costs(ws, hyp, models)
@@ -312,6 +318,35 @@ def _check_dated_warmup(ws: Workspace, hyp: Hypothesis) -> None:
             "charged no spread",
             remedy=f"state a row from {day} or earlier for {', '.join(uncovered)}",
         )
+
+
+def _nights(definition: Any) -> tuple[date, time] | None:
+    """The first day a night session opened before on an instrument's market, and the time of the
+    evening it opens at; none where the market keeps none on file."""
+    found = calendar_of(definition)
+    return None if found is None else found.nights
+
+
+def _check_dated_nights(hyp: Hypothesis, instruments: Mapping[str, Any]) -> None:
+    """No row states a width for a night session its market had yet to open when research ends.
+
+    A row's sample is not in the file, and a row in force within research that was measured past
+    it is admitted for that reason (`kanso.schemas.Hypothesis`). An `overnight` width is the one
+    the file can tell: with no night inside research, the nights it was measured on are the
+    embargo's or the certification window's, and the reserve a sleeve sizes with would hand
+    research a width measured where it may not look."""
+    ends = hyp.windows.research.end
+    for row in (None if hyp.costs is None else hyp.costs.dated) or ():
+        nights = _nights(instruments[row.instrument])
+        if row.overnight is not None and nights is not None and ends < nights[0]:
+            raise ValidationError(
+                f"costs.dated: {row.instrument}'s row from {row.from_} states an overnight width, "
+                f"and its market opened its first night session for {nights[0]}, after the "
+                f"research window's last day, {ends}: it was measured on nights research may not "
+                "look at",
+                remedy=f"drop overnight and n_overnight from {row.instrument}'s rows: a fill "
+                "there pays the larger of pre and post until research reaches a night session",
+            )
 
 
 def _check_derived_from(ws: Workspace, hyp: Hypothesis) -> None:
@@ -517,13 +552,14 @@ def _check_period_target(ws: Workspace, hyp: Hypothesis) -> None:
     window, and the target cuts New York weeks at its own opening, so the two can meet only
     when the window opens on that weekday; a window opening on another day would score each
     week across two target weeks. On that weekday they are the same weeks only where no point
-    falls between the two cuts, and the check reads no point: on US equities fed from 04:00
-    to 20:00 New York on weekdays, with no `overnight` point (`kanso.nautilus.clock`), whose
-    Sunday evening would come between the cuts too, that holds of an opening on a Sunday, or
-    on a Monday no later than 04:00 — the UTC midnight is a weekend evening — and of none later
-    that Monday, whose morning's points come between, nor of one on Tuesday to Saturday,
-    whose evening before holds the post-market minutes from 19:00 under standard time, and the
-    bar stamped 20:00 under daylight saving, after the UTC midnight. The remedy names the
+    falls between the two cuts, and the check reads no point. On US equities fed through the
+    night session that holds of an opening on a Sunday no later than 21:00, when that session
+    opens: a Sunday window's UTC midnight is the Saturday evening (`kanso.nautilus.clock`). It
+    holds of an opening on a Monday no later than 04:00 only on a feed with no `overnight` point,
+    as the Sunday evening's come between the cuts; of none later that Monday, whose morning's
+    points do; nor of one on Tuesday to Saturday, whose evening before holds the post-market
+    minutes from 19:00 under standard time, and the bar stamped 20:00 under daylight saving, after
+    the UTC midnight. The remedy names the
     windows, not another opening. The rest of the key's rules are the file's own
     (`kanso.schemas.Hypothesis`).
     """
@@ -1399,7 +1435,8 @@ def cost_warnings(
     (`_left_on_touch`) is told which names those are and why: `touch` credits its resting
     limits with no queue ahead of them. A rule a layer states, `touch` included, is the
     operator's and draws no word. And a spread read from quotes with no width over a name
-    asked for neither quote nor book is named (`_unpriced`).
+    asked for neither quote nor book is named (`_unpriced`), as is a name whose windows reach a
+    night session its dated rows state no width for (`_unmeasured_nights`).
     """
     warnings: list[str] = []
     unscheduled = sorted(
@@ -1423,7 +1460,64 @@ def cost_warnings(
     unpriced = _unpriced(hyp, models, instruments)
     if unpriced:
         warnings.append(unpriced)
+    nights = _unmeasured_nights(hyp, instruments)
+    if nights:
+        warnings.append(nights)
     return tuple(warnings)
+
+
+def _unmeasured_nights(hyp: Hypothesis, instruments: Mapping[str, Any]) -> str | None:
+    """A dated table whose newest row of a name states no `overnight` width, over windows that
+    reach a night session of that name's market at a resolution below a day: a fill there pays
+    the larger of `pre` and `post`, which no night was measured for. It is a warning, not a
+    refusal, because the file cannot say whether the strategy trades at night; a `trading_hours`
+    constraint inside 04:00 to 20:00 says it does not, and draws no word. A bar of a day or
+    longer is stamped in the evening and trades no night, so its sleeve is told nothing."""
+    rows = {row.instrument: row for row in (hyp.costs.dated if hyp.costs else None) or ()}
+    daily = is_duration(hyp.resolution) and parse_duration(
+        hyp.resolution, "resolution"
+    ) >= timedelta(days=1)
+    if not rows or daily or _keeps_to_the_day(hyp):
+        return None
+    ends = hyp.windows.certification.end
+    opened = {
+        name: nights
+        for name, row in rows.items()
+        if row.overnight is None
+        and (nights := _nights(instruments[name])) is not None
+        and nights[0] <= ends
+    }
+    if not opened:
+        return None
+    first, evening = min(opened.values())
+    measurable = hyp.windows.research.end >= first
+    states = "states" if len(opened) == 1 else "state"
+    return (
+        f"costs.dated: {', '.join(opened)} {states} no overnight width, and the windows reach "
+        f"the night session, from {evening:%H:%M} New York on the evening before {first}: a fill "
+        "from 20:00 to 04:00 is charged the larger of pre and post, which no night was measured "
+        "for; "
+        + (
+            "state overnight and n_overnight, measured on nights inside the research window, or "
+            if measurable
+            else f"no width can be stated while research ends {hyp.windows.research.end}, before "
+            "the first of them; "
+        )
+        + "keep the strategy out of the night with required_constraints: [{id: trading_hours, "
+        'params: {session: "04:00-20:00", tz: America/New_York}}]'
+    )
+
+
+def _keeps_to_the_day(hyp: Hypothesis) -> bool:
+    """Whether a `trading_hours` constraint discards every fill outside 04:00 to 20:00 New York."""
+    for gate in hyp.card_gates:
+        session = gate.params.get("session")
+        if gate.id != "trading_hours" or gate.params.get("tz") != "America/New_York":
+            continue
+        if isinstance(session, str):
+            opens, closes = hours_minutes(session)
+            return opens >= 4 * 60 and closes <= 20 * 60
+    return False
 
 
 def _left_on_touch(ws: Workspace, hyp: Hypothesis, models: Mapping[str, VenueModel]) -> list[str]:
