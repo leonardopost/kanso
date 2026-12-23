@@ -21,6 +21,7 @@ from typer.testing import CliRunner
 from kanso import hyp, rerun
 from kanso.certify import certificate, child
 from kanso.certify import run as run_module
+from kanso.criteria.gates.overfit_probability import gate as overfit_probability
 from kanso.errors import Exit, PreconditionError, ValidationError
 from kanso.forecast import panel as panels
 from kanso.research import driver, forecasting, loop, records, scheduler
@@ -40,6 +41,7 @@ from tests.cli.test_forecast import (
     added,
     sessions,
 )
+from tests.criteria.builders import build_run, context
 from tests.criteria.forecasts import make_forecast_hyp
 from tests.params import pairs
 
@@ -409,6 +411,45 @@ def deflated(min_probability: float) -> dict[str, Any]:
         "rationale": "the search correction a skill objective is priced by from card two",
     }
     return {**PLAN, "gates": [correction, *PLAN["gates"]]}
+
+
+def test_a_forecast_s_selection_is_priced_on_the_blocks_its_cards_answered(
+    lane: tuple[Workspace, StateStore],
+) -> None:
+    """`overfit_probability` reaches a forecast's cards through the reader certification hands it:
+    a row for each program, its skill on every block of the scored origins, and the shortfall its
+    plan sets read or not beside the share by ranks alone."""
+    ws, store = lane
+    (ws.root / "hypotheses" / FORECAST_ID / "strategy.py").write_bytes(BLEND)
+    run = loop.begin(ws, store, FORECAST_ID)
+    for scale in (b"1.01", b"0.99"):
+        scaled = BLEND.replace(b"/ len(MEMBERS)", b"/ len(MEMBERS) * " + scale)
+        card(ws, store, scaled, "scale the blend")
+    cards = records.cards_of(store, FORECAST_ID)
+    assert len({made.strategy_sha for made in cards}) == 3
+
+    for half in (2, 4):
+        found = records.trial_folds(store, FORECAST_ID, cards[0].strategy_sha, 2 * half)
+        assert found is not None
+        rows = {
+            tuple(measured.fold_values(2 * half))
+            for measured in (records.measurement_of(store, made) for made in cards)
+            if measured is not None
+        }
+        assert set(found.values) == rows and len(found.values) == 3
+        result = overfit_probability.evaluate(
+            context(
+                build_run((1.0,) * 8),
+                hyp=loop.setup_of(ws, store, run).hyp,
+                stage="cert",
+                params={"half_blocks": half, "max_pbo": 0.25, "max_shortfall": 0.1},
+                trial_folds=lambda _blocks, found=found: found,
+            )
+        )
+        assert result.skipped is None and result.evidence["rows"] == 3
+        assert result.evidence["max_shortfall"] == 0.1
+        assert isinstance(result.evidence["shortfall_read"], bool)
+        assert result.evidence["pbo"] <= result.evidence["ranked_pbo"]
 
 
 @pytest.mark.parametrize("searched", [False, True], ids=["seed alone", "after the baseline"])

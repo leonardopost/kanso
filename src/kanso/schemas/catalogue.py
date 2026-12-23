@@ -205,6 +205,12 @@ class CriteriaItem(KansoModel):
     one it declares is set, since a gate given half its rule judges nothing and a gate that
     judges nothing passes (`kanso.criteria.library.check_params`).
 
+    `forecast_params` names the parameters that mean something only where the gate judges a
+    forecast, because they read a value against the zero of a skill, the strongest naive
+    forecast, which no trading objective has. A forecast's plan sets them with the rest, a trading
+    hypothesis's may not name them, and each planner is shown its own
+    (`kanso.criteria.library.params_for`).
+
     `reads: research` is a cert gate's claim that what it judges is the research window's
     runs, the card measurements the store keeps and the trial counts, and never the
     certification window: so it can be judged before that window is read, and a stall whose
@@ -234,6 +240,7 @@ class CriteriaItem(KansoModel):
     deflates: list[CatalogueId] | None = None
     required_for: list[CatalogueId] | None = None
     together: bool | None = None
+    forecast_params: list[str] | None = None
     reads: Literal["research"] | None = None
     books: bool | None = None
     forecasts: Forecasts | None = None
@@ -272,6 +279,14 @@ class CriteriaItem(KansoModel):
                 "together: a gate required for an objective is carried with every parameter "
                 "set, so it declares its parameters together"
             )
+        if self.forecast_params is not None and self.forecasts != "also":
+            raise ValueError(
+                "forecast_params: only a gate offered to forecasts beside trading hypotheses "
+                "(forecasts: also) has parameters for forecasts alone"
+            )
+        unknown = sorted(set(self.forecast_params or ()) - set(self.params))
+        if unknown:
+            raise ValueError(f"forecast_params: {', '.join(unknown)} is not a declared param")
         if self.reads is not None and self.stage != "cert":
             raise ValueError(
                 "reads: only a cert gate is judged before the certification window is read; a "
@@ -304,6 +319,8 @@ class CriteriaItem(KansoModel):
             raise ValueError("required_for: only a gate guards an objective")
         if self.together is not None:
             raise ValueError("together: only a gate's parameters are named together")
+        if self.forecast_params is not None:
+            raise ValueError("forecast_params: only a gate has parameters for forecasts alone")
         if self.reads is not None:
             raise ValueError("reads: only a gate judges a window; an objective is measured on one")
         if self.books is not None:

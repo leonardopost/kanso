@@ -3829,7 +3829,8 @@ period scores zero, as a fold does. For each of the `C(S, S/2)` ways of choosing
 blocks, the row with the best mean over that half — the first, where two tie — is the one the
 search would have picked; its mean over the other half is ranked among every row's, ties at
 their midrank, and the split is overfit when that rank `r` puts `r / (N + 1)` at or below a
-half. The estimate is the share of splits that are overfit, held to `max_pbo`. It deviates from
+half — and, for a forecast whose plan sets `max_shortfall`, when the pick also falls that far short
+of the median trial, below. The estimate is the share of splits that are overfit, held to `max_pbo`. It deviates from
 the authors in one respect: a half's value is the mean of its blocks' values, kanso's own metric
 arithmetic, rather than the statistic recomputed over the half's concatenated periods. Its
 evidence states the estimate and the ceiling, the blocks and splits, the rows and which is the
@@ -3852,7 +3853,7 @@ whose plan carries the gate pays it in the lane and again in the child when it p
 refuses in the lane starts no child, so the child's run of the research window is spared —
 which is why the lane judges it rather than leaving it to the child as it leaves the plateau.
 `half_blocks` sets its own block count: `[research] folds` is unchanged by it. It is the planner's to include, from 2 to 8 `half_blocks` and
-`max_pbo` from 0 to 0.25, and it carries no `deflates`: it complements the correction and
+`max_pbo` from 0 to 0.25 — for a forecast, with `max_shortfall` from 0 to 0.1 — and it carries no `deflates`: it complements the correction and
 never replaces it.
 
 It prices the selection, not the edge. Measured on seeded synthetic matrices, forty to a cell
@@ -3883,8 +3884,8 @@ trials  drawn               half_blocks 2   half_blocks 4   half_blocks 8
 ```
 
 A value every trial adds to every block moves no rank, so trials that all share one edge score
-what noise scores, draw for draw, whatever the edge: a search of near-copies of one idea is
-refused as often as noise is. Noise passed 0.5 in 16 to 27 of forty at every
+what noise scores, draw for draw, whatever the edge: by ranks alone a search of near-copies of one
+idea is refused as often as noise is. Noise passed 0.5 in 16 to 27 of forty at every
 size and block count, so a plan could carry the gate there and price almost nothing — the
 reason `max_pbo` stops at 0.25, where noise passed in at most 14 of forty with two trials and 6
 with fifty or five hundred, and one trial six errors above noise in 35 or more at every size. A
@@ -3893,6 +3894,66 @@ to 24; one trial at 3 among five hundred, about the largest of that many draws o
 11. With two trials the ranks are one above the other or a tie, and `half_blocks` 2 makes six
 splits, so the estimate moves in sixths. A daily lane that trades rarely holds no trade in many
 of a fine grid's blocks, each scoring zero under a per-trade objective, so fewer blocks suit it.
+
+**A forecast's plan may spare trials that are nearly alike.** A search over the settings of one good
+model makes trials that share one skill, and ranks alone refuse it as often as they refuse noise. A
+skill is measured against the strongest naive, so its zero means something; a trading objective's
+holds whatever drift every trial shares, so nothing here reaches a hypothesis that trades. For a
+forecast the planner sets `max_shortfall` with the other two: a split whose pick ranks at or below
+the median counts as overfit only where the pick's skill out of sample also falls short of the
+median trial's by more than that share of it. It is read only where the median trial's skill is above
+zero on the held-out half of every split; anywhere else, and at 0, the gate judges by ranks alone,
+as it does under a plan pinned before the parameter existed, which is neither refused nor needs a
+replan. Its evidence adds `max_shortfall`, `ranked_pbo` — the share by ranks alone, beside the `pbo`
+it judges — and `shortfall_read`, whether the shortfall was read.
+
+It does not ask whether the skill the trials share is real: an accident of the window that every
+trial shares is spared as a skill is. The search correction and `holdout_skill` judge that. Measured
+in the same units, two hundred matrices to a cell: `in common` is the share of each trial's noise
+that every trial has too, `one skill of` gives every trial one skill, and `a loud tenth at` gives a
+tenth of them half of it, their own noise three times a trial's whole noise and added to the part all
+share, so the best of a half is often one of those — there `in common` is the others' alone. Each
+cell is the share passing `max_pbo` 0.25 at a `max_shortfall` of 0, 0.05, 0.1 and 0.2:
+
+```
+trials  drawn                 in common  half_blocks 2        half_blocks 4
+    20  noise                 0          0.18 0.18 0.18 0.18  0.14 0.14 0.14 0.14
+    20  noise                 0.9        0.18 0.18 0.19 0.20  0.14 0.15 0.15 0.17
+    20  noise                 0.99       0.18 0.20 0.22 0.26  0.14 0.17 0.17 0.17
+    20  one skill of 3        0.9        0.18 0.38 0.51 0.79  0.14 0.28 0.50 0.80
+    20  one skill of 6        0          0.18 0.33 0.41 0.62  0.14 0.26 0.33 0.73
+    20  one skill of 6        0.9        0.18 0.52 0.84 1.00  0.14 0.55 0.95 1.00
+    20  one skill of 6        0.99       0.18 0.98 1.00 1.00  0.14 1.00 1.00 1.00
+    20  a loud tenth at 6     0          0.12 0.21 0.27 0.44  0.13 0.18 0.27 0.51
+    20  a loud tenth at 6     0.9        0.10 0.20 0.37 0.51  0.12 0.26 0.43 0.56
+    50  noise                 0          0.14 0.14 0.14 0.14  0.06 0.06 0.06 0.06
+    50  noise                 0.9        0.14 0.15 0.17 0.20  0.06 0.06 0.07 0.08
+    50  noise                 0.99       0.14 0.19 0.23 0.23  0.06 0.08 0.09 0.09
+    50  one skill of 3        0.9        0.14 0.30 0.49 0.81  0.06 0.21 0.45 0.76
+    50  one skill of 6        0          0.14 0.25 0.39 0.66  0.06 0.14 0.27 0.76
+    50  one skill of 6        0.9        0.14 0.54 0.90 1.00  0.06 0.50 0.95 1.00
+    50  one skill of 6        0.99       0.14 0.97 1.00 1.00  0.06 1.00 1.00 1.00
+    50  a loud tenth at 6     0          0.10 0.17 0.22 0.37  0.02 0.06 0.14 0.28
+    50  a loud tenth at 6     0.9        0.07 0.11 0.17 0.25  0.03 0.07 0.14 0.18
+   300  noise                 0          0.19 0.19 0.19 0.19  0.04 0.04 0.04 0.04
+   300  noise                 0.9        0.19 0.20 0.20 0.23  0.04 0.04 0.04 0.06
+   300  noise                 0.99       0.19 0.21 0.24 0.25  0.04 0.05 0.07 0.07
+   300  one skill of 3        0.9        0.19 0.36 0.58 0.83  0.04 0.15 0.45 0.79
+   300  one skill of 6        0          0.19 0.29 0.45 0.73  0.04 0.09 0.20 0.76
+   300  one skill of 6        0.9        0.19 0.62 0.91 1.00  0.04 0.49 0.97 1.00
+   300  one skill of 6        0.99       0.19 0.98 1.00 1.00  0.04 0.99 1.00 1.00
+   300  a loud tenth at 6     0          0.05 0.06 0.08 0.12  0.01 0.01 0.01 0.03
+   300  a loud tenth at 6     0.9        0.04 0.04 0.06 0.08  0.01 0.01 0.01 0.02
+```
+
+What holds noise is that the median trial has to win on every held-out half: it passed at most 16 more
+of its two hundred at a tenth than at none, and 17 more at a fifth. Trials sharing a skill of six under
+noise nine tenths in common or more went from at most 38 to 169 or more at a tenth. What stops
+`max_shortfall` there is the poor choice it starts to spare: the loud tenth went from at most 26, 20
+and 10 with twenty, fifty and three hundred trials to 86, 44 and 16 at a tenth, and 112, 74 and 25 at a
+fifth. So a wide shortfall on a small search spares a poor choice too, which `ranked_pbo` beside `pbo`
+shows. Trials that share a skill and little of their noise differ by that noise, so fewer of them are
+spared. It was measured at `half_blocks` 2 and 4 and those sizes alone.
 
 `entry_timing` asks whether the certification window's trades earned more than the same trades
 placed at other times. The null is the whole trade schedule **circularly shifted by whole

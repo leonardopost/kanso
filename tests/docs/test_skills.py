@@ -234,6 +234,8 @@ def test_the_certify_skill_says_a_stall_its_correction_refuses_is_spared() -> No
     for gate in ("walk_forward_consistency", "overfit_probability", "research_plateau", "`gates`"):
         assert gate in text, gate
     assert "It prices the selection, not the edge" in text
+    for key in ("max_shortfall", "ranked_pbo", "shortfall_read", "forecast_params"):
+        assert f"`{key}`" in text, key
     assert "never judged again" in text
     assert "`hypotheses[].last_stall.precheck`" in text
     assert "`kanso cert run` by hand is never spared" in text

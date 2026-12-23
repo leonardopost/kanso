@@ -125,6 +125,26 @@ def test_only_a_card_or_cert_gate_guards_an_objective_and_only_a_gate_names_para
         CriteriaItem.model_validate({**OBJECTIVE, "together": True})
 
 
+def test_parameters_for_forecasts_alone_are_a_gate_s_that_judges_both() -> None:
+    """`forecast_params` names declared parameters of a gate offered to forecasts beside trading
+    hypotheses: a gate for forecasts alone takes them all, one for trading none, and an objective
+    has none to set apart."""
+    both = {**GATE, "forecasts": "also", "stage": "cert"}
+    named = sorted(CriteriaItem.model_validate(both).params)[:1]
+    assert named, "the fixture declares a parameter to set apart"
+    assert CriteriaItem.model_validate({**both, "forecast_params": named}).forecast_params == named
+    assert CriteriaItem.model_validate(both).forecast_params is None
+    with pytest.raises(ValidationError, match="forecast_params: nothing is not a declared param"):
+        CriteriaItem.model_validate({**both, "forecast_params": ["nothing"]})
+    for claim in ({"forecasts": "only"}, {}):
+        with pytest.raises(ValidationError, match="only a gate offered to forecasts beside"):
+            CriteriaItem.model_validate(
+                {**GATE, "stage": "cert", **claim, "forecast_params": named}
+            )
+    with pytest.raises(ValidationError, match="only a gate has parameters for forecasts alone"):
+        CriteriaItem.model_validate({**OBJECTIVE, "forecast_params": ["min_delta"]})
+
+
 def test_only_a_cert_gate_reads_the_research_window_before_the_certification_window() -> None:
     """`reads: research` is a claim about what certification may judge before it reads the
     certification window, so only a cert gate makes it; a card gate reads the research window

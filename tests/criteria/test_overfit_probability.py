@@ -34,12 +34,14 @@ from kanso.criteria.gates.overfit_probability import (
     NO_OBJECTIVE,
     NO_READER,
     ONE_ROW,
+    falling_short,
     gate,
     means,
     overfitting,
 )
 from kanso.criteria.objectives import REGISTRY
 from tests.criteria.builders import build_run, context, make_hyp
+from tests.criteria.forecasts import make_forecast_hyp
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -359,7 +361,8 @@ def test_the_entry_is_an_optional_research_gate_that_deflates_nothing() -> None:
         "research",
     )
     assert item.deflates is None and item.required_for is None
-    assert item.params == {"half_blocks": "int", "max_pbo": "float"}
+    assert item.params == {"half_blocks": "int", "max_pbo": "float", "max_shortfall": "float"}
+    assert item.forecast_params == ["max_shortfall"]
     assert len(item.meaningful_when or "") <= 200
     hyp = make_hyp()
     assert check_params(item, {"half_blocks": 2, "max_pbo": 0.0}, hyp, 4) == []
@@ -368,6 +371,124 @@ def test_the_entry_is_an_optional_research_gate_that_deflates_nothing() -> None:
     assert half == "half_blocks: 1 is outside the range [2, 8]"
     (bare,) = check_params(item, {"half_blocks": 2}, hyp, 4)
     assert bare.startswith("max_pbo: is not set")
+
+
+def test_the_shortfall_is_a_forecast_s_to_set_and_a_trading_plan_s_never() -> None:
+    """A trading objective's value is no skill over a naive, so its plan names no shortfall; a
+    forecast's plan sets it with the rest; and a plan pinned before it existed is not refused."""
+    item = catalogue()["overfit_probability"]
+    chosen = {"half_blocks": 2, "max_pbo": 0.25}
+    forecast = make_forecast_hyp()
+
+    assert check_params(item, chosen, make_hyp(), 4) == []
+    assert check_params(item, {**chosen, "max_shortfall": 0.1}, make_hyp(), 4) == [
+        "max_shortfall: overfit_probability takes it for a forecast alone"
+    ]
+    for admitted in (0.0, 0.1):
+        assert check_params(item, {**chosen, "max_shortfall": admitted}, forecast, 4) == []
+    (wide,) = check_params(item, {**chosen, "max_shortfall": 0.11}, forecast, 4)
+    assert wide.startswith("max_shortfall: 0.11 is outside the range [0")
+    (bare,) = check_params(item, chosen, forecast, 4)
+    assert bare.startswith(
+        "max_shortfall: is not set, and a forecast's plan sets it with the rest of "
+        "overfit_probability's parameters"
+    )
+    assert check_params(item, chosen, forecast, 4, pinned=True) == []
+    (half,) = check_params(item, {"half_blocks": 2}, forecast, 4, pinned=True)
+    assert half.startswith(
+        "max_pbo: is not set, and overfit_probability judges nothing without every one of "
+        "half_blocks, max_pbo;"
+    ), "what every plan always set is still asked, and the shortfall is not named with it"
+    (outside,) = check_params(item, {**chosen, "max_shortfall": 0.11}, forecast, 4, pinned=True)
+    assert "is outside the range" in outside
+
+
+# --- a forecast's trials that are nearly alike -------------------------------------------
+
+SKILL: Final = {"id": "skill_qlike", "params": {"min_delta": 0.0, "k_se": 1.0}}
+
+ALIKE: Final = ((10.0, 10.0, 9.9, 9.9), (9.9, 9.9, 10.0, 10.0), (9.95, 9.95, 9.95, 9.95))
+"""Three trials on four blocks that all hold nearly one skill. The pick of either half that sets
+the first two apart is the worst on the other, 9.9 against a median of 9.95: a shortfall of half
+a per cent."""
+
+
+def forecast_judged(values: Sequence[Sequence[float]], **params: float) -> Any:
+    return gate.evaluate(
+        context(
+            build_run((1.0,) * 8),
+            hyp=make_forecast_hyp(objective=SKILL),
+            stage="cert",
+            params={"half_blocks": 2, "max_pbo": 0.25, **params},
+            trial_folds=folds_of(values),
+        )
+    )
+
+
+def test_a_pick_within_the_shortfall_of_the_median_trial_is_not_overfit() -> None:
+    ranked, loss, splits = overfitting(ALIKE, 2)
+    assert (loss, splits) == (0.0, 6) and ranked > 0.25
+
+    assert falling_short(ALIKE, 2, 0.004) == falling_short(ALIKE, 2, 0.0) == 2 / 6
+    assert falling_short(ALIKE, 2, 0.006) == 0.0, "9.9 is within 0.6 per cent of 9.95"
+
+    spared = forecast_judged(ALIKE, max_shortfall=0.05)
+    assert spared.passed and spared.evidence["pbo"] == 0.0
+    assert spared.evidence["ranked_pbo"] == ranked
+    assert (spared.evidence["max_shortfall"], spared.evidence["shortfall_read"]) == (0.05, True)
+
+
+def test_at_no_shortfall_or_none_named_a_forecast_is_judged_by_ranks_alone() -> None:
+    ranked = overfitting(ALIKE, 2)[0]
+    zero = forecast_judged(ALIKE, max_shortfall=0.0)
+    unnamed = forecast_judged(ALIKE)
+
+    assert not zero.passed and not unnamed.passed
+    assert zero.evidence["pbo"] == unnamed.evidence["pbo"] == ranked
+    assert zero.evidence["shortfall_read"] is False
+    assert not {"max_shortfall", "ranked_pbo", "shortfall_read"} & set(unnamed.evidence)
+
+
+def test_the_shortfall_is_not_read_where_the_median_trial_loses_on_a_half() -> None:
+    """A share of a value at or below zero is no allowance, so one half on which the median
+    trial does not beat the naive leaves the whole search to its ranks."""
+    one_half = [[row[0] - 25.0, *row[1:]] for row in ALIKE]
+    every_half = [[value - 12.0 for value in row] for row in ALIKE]
+    at_nought = [[value - 9.95 for value in row] for row in ALIKE]
+    for sunk in (one_half, every_half, at_nought):
+        assert falling_short(sunk, 2, 0.1) is None
+        result = forecast_judged(sunk, max_shortfall=0.1)
+        assert not result.passed and result.evidence["shortfall_read"] is False
+        assert result.evidence["pbo"] == result.evidence["ranked_pbo"]
+
+
+def test_a_trading_objective_is_judged_by_ranks_whatever_it_is_handed() -> None:
+    result = gate.evaluate(
+        context(
+            build_run((1.0,) * 8),
+            stage="cert",
+            params={"half_blocks": 2, "max_pbo": 0.25, "max_shortfall": 0.1},
+            trial_folds=folds_of(ALIKE),
+        )
+    )
+    assert not result.passed and "max_shortfall" not in result.evidence
+
+
+@settings(max_examples=60, deadline=None)
+@given(MATRICES, st.floats(0.0, 0.1), st.floats(0.0, 0.1))
+def test_a_shortfall_only_ever_spares_and_a_wider_one_spares_no_fewer(
+    values: list[list[float]], one: float, other: float
+) -> None:
+    half = len(values[0]) // 2
+    narrow, wide = sorted((one, other))
+    lifted = [[value + 101.0 for value in row] for row in values]
+    ranked = overfitting(lifted, half)[0]
+    spared = [falling_short(lifted, half, share) for share in (narrow, wide)]
+
+    assert spared[0] is not None and spared[1] is not None
+    assert 0.0 <= spared[1] <= spared[0] <= ranked
+    for chunk in (1, 7):
+        assert falling_short(lifted, half, wide, chunk) == spared[1]
 
 
 # --- the measurement -------------------------------------------------------------------
@@ -484,3 +605,149 @@ def test_the_ceiling_stops_where_noise_still_passes_most_of_the_time() -> None:
     assert all(cell[1] <= 6 for rows in (50, 500) for cell in noise[rows])
     assert all(cell[1] >= 35 for rows in (50, 500) for cell in TABLE[(rows, "one", 6.0)])
     assert catalogue()["overfit_probability"].ranges["max_pbo"] == (0.0, 0.25)
+
+
+# --- the measurement of a shortfall ----------------------------------------------------
+
+SHORTFALLS: Final = (0.0, 0.05, 0.1, 0.2)
+ALIKE_REPEATS: Final = 200
+ALIKE_CASES: Final = (
+    ("noise", 0.0, 0.0),
+    ("noise", 0.0, 0.9),
+    ("noise", 0.0, 0.99),
+    ("shared", 3.0, 0.9),
+    ("shared", 6.0, 0.0),
+    ("shared", 6.0, 0.9),
+    ("shared", 6.0, 0.99),
+    ("loud", 6.0, 0.0),
+    ("loud", 6.0, 0.9),
+)
+"""The trials drawn, by the skill they hold and the share of each one's noise every trial has in
+common: none with a skill; all with one skill; and all with one but a tenth of them, which hold
+half of it, their own noise three times a trial's whole noise and added to the part all share, so
+that the best of a half is often one of those; the share in common is the others' alone."""
+
+ALIKE_LABELS: Final = {
+    "noise": "noise",
+    "shared": "one skill of {:g}",
+    "loud": "a loud tenth at {:g}",
+}
+
+
+def alike_drawn(
+    case: str, edge: float, common: float, rows: int, half: int, repeat: int
+) -> NDArray[np.float64]:
+    """One matrix, in the units `drawn` uses; every case draws the same noise for the same rows,
+    halves and repeat."""
+    rng = np.random.default_rng([rows, half, repeat])
+    blocks = 2 * half
+    shared = rng.standard_normal((1, blocks)) * np.sqrt(blocks)
+    own = rng.standard_normal((rows, blocks)) * np.sqrt(blocks)
+    values = np.sqrt(common) * shared + np.sqrt(1.0 - common) * own + edge
+    if case == "loud":
+        loud = rows // 10
+        values[:loud] = np.sqrt(common) * shared + 3.0 * own[:loud] + edge / 2
+    return values
+
+
+def alike_measured() -> dict[tuple[int, str, float, float], tuple[tuple[int, ...], ...]]:
+    """For every size, case and half: how many of `ALIKE_REPEATS` matrices the gate passes at a
+    ceiling of 0.25 under each shortfall."""
+    table: dict[tuple[int, str, float, float], tuple[tuple[int, ...], ...]] = {}
+    for rows in (20, 50, 300):
+        for case, edge, common in ALIKE_CASES:
+            cells = []
+            for half in (2, 4):
+                passed = [0] * len(SHORTFALLS)
+                for repeat in range(ALIKE_REPEATS):
+                    values = alike_drawn(case, edge, common, rows, half, repeat)
+                    ranked = overfitting(values, half)[0]
+                    for at, share in enumerate(SHORTFALLS):
+                        spared = falling_short(values, half, share) if share else None
+                        passed[at] += (ranked if spared is None else spared) <= 0.25
+                cells.append(tuple(passed))
+            table[(rows, case, edge, common)] = tuple(cells)
+    return table
+
+
+def alike_rendered(table: dict[tuple[int, str, float, float], tuple[tuple[int, ...], ...]]) -> str:
+    """The table as the gate's docstring and `docs/concepts.md` print it."""
+    lines = [f"{'trials':>6}  {'drawn':<20}  {'in common':<9}  half_blocks 2        half_blocks 4"]
+    for (rows, case, edge, common), cells in table.items():
+        label = ALIKE_LABELS[case].format(edge)
+        shares = "  ".join(" ".join(f"{n / ALIKE_REPEATS:.2f}" for n in cell) for cell in cells)
+        lines.append(f"{rows:>6}  {label:<20}  {common:<9g}  {shares}")
+    return "\n".join(lines)
+
+
+ALIKE_TABLE: Final = {
+    (20, "noise", 0.0, 0.0): ((36, 36, 36, 36), (29, 29, 29, 29)),
+    (20, "noise", 0.0, 0.9): ((36, 37, 38, 41), (29, 31, 31, 33)),
+    (20, "noise", 0.0, 0.99): ((36, 41, 44, 52), (29, 33, 35, 35)),
+    (20, "shared", 3.0, 0.9): ((36, 75, 102, 157), (29, 55, 100, 159)),
+    (20, "shared", 6.0, 0.0): ((36, 66, 83, 125), (29, 51, 66, 147)),
+    (20, "shared", 6.0, 0.9): ((36, 103, 169, 200), (29, 110, 190, 200)),
+    (20, "shared", 6.0, 0.99): ((36, 196, 200, 200), (29, 200, 200, 200)),
+    (20, "loud", 6.0, 0.0): ((25, 42, 53, 88), (26, 37, 53, 102)),
+    (20, "loud", 6.0, 0.9): ((19, 39, 74, 102), (23, 51, 86, 112)),
+    (50, "noise", 0.0, 0.0): ((29, 29, 29, 29), (12, 12, 12, 12)),
+    (50, "noise", 0.0, 0.9): ((29, 31, 33, 40), (12, 12, 13, 16)),
+    (50, "noise", 0.0, 0.99): ((29, 38, 45, 46), (12, 16, 17, 17)),
+    (50, "shared", 3.0, 0.9): ((29, 61, 98, 163), (12, 42, 90, 151)),
+    (50, "shared", 6.0, 0.0): ((29, 50, 78, 132), (12, 27, 53, 151)),
+    (50, "shared", 6.0, 0.9): ((29, 107, 180, 200), (12, 100, 191, 200)),
+    (50, "shared", 6.0, 0.99): ((29, 194, 200, 200), (12, 200, 200, 200)),
+    (50, "loud", 6.0, 0.0): ((20, 33, 44, 74), (4, 12, 29, 57)),
+    (50, "loud", 6.0, 0.9): ((14, 22, 33, 50), (6, 13, 29, 36)),
+    (300, "noise", 0.0, 0.0): ((38, 38, 38, 38), (8, 8, 8, 8)),
+    (300, "noise", 0.0, 0.9): ((38, 40, 41, 45), (8, 8, 8, 11)),
+    (300, "noise", 0.0, 0.99): ((38, 43, 48, 50), (8, 10, 14, 15)),
+    (300, "shared", 3.0, 0.9): ((38, 73, 117, 167), (8, 30, 90, 158)),
+    (300, "shared", 6.0, 0.0): ((38, 58, 89, 146), (8, 18, 40, 152)),
+    (300, "shared", 6.0, 0.9): ((38, 124, 182, 200), (8, 99, 194, 200)),
+    (300, "shared", 6.0, 0.99): ((38, 196, 200, 200), (8, 199, 200, 200)),
+    (300, "loud", 6.0, 0.0): ((10, 12, 16, 25), (2, 3, 3, 5)),
+    (300, "loud", 6.0, 0.9): ((7, 8, 12, 16), (2, 3, 3, 4)),
+}
+"""How many of 200 seeded matrices the gate passed at a ceiling of 0.25 with a `max_shortfall` of
+0, 0.05, 0.1 and 0.2, at `half_blocks` 2 and 4, as `alike_measured` draws them."""
+
+
+def test_the_measured_shortfall_table_is_what_the_arithmetic_gives() -> None:
+    assert alike_measured() == ALIKE_TABLE
+
+
+def test_the_shortfall_table_is_the_one_the_gate_and_the_concepts_page_quote() -> None:
+    text = alike_rendered(ALIKE_TABLE)
+
+    assert indent(text, "    ") in (module.__doc__ or "")
+    assert text in (ROOT / "docs" / "concepts.md").read_text(encoding="utf-8")
+
+
+def test_the_shortfall_stops_where_a_poor_choice_starts_to_be_spared() -> None:
+    """Noise is held by the median trial having to win on every half, and gains little at any
+    share: at up to 0.99 of it in common, at most 16 passes in 200 at a tenth and 17 at a fifth.
+    Trials sharing a skill of six under noise nine tenths in common or more go from at most 38 to
+    169 or more at a tenth. What climbs past it is the search whose best is often a louder trial
+    of half the skill, and climbs fastest among few trials: so the range stops at a tenth, and
+    twenty trials are where it spares a poor choice most."""
+
+    def cells(case: str, rows: int, least: float = 0.0) -> list[tuple[int, ...]]:
+        return [
+            cell
+            for (size, drawn_as, edge, common), row in ALIKE_TABLE.items()
+            for cell in row
+            if (size, drawn_as) == (rows, case) and edge != 3.0 and common >= least
+        ]
+
+    sizes = (20, 50, 300)
+    noise = [cell for rows in sizes for cell in cells("noise", rows)]
+    assert max(cell[2] - cell[0] for cell in noise) == 16
+    assert max(cell[3] - cell[0] for cell in noise) == 17
+    shared = [cell for rows in sizes for cell in cells("shared", rows, 0.9)]
+    assert (max(cell[0] for cell in shared), min(cell[2] for cell in shared)) == (38, 169)
+    loud = {rows: tuple(map(max, zip(*cells("loud", rows), strict=True))) for rows in sizes}
+    assert [loud[rows][0] for rows in sizes] == [26, 20, 10]
+    assert [loud[rows][2] for rows in sizes] == [86, 44, 16]
+    assert [loud[rows][3] for rows in sizes] == [112, 74, 25]
+    assert catalogue()["overfit_probability"].ranges["max_shortfall"] == (0.0, 0.1)

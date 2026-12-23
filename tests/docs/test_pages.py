@@ -458,6 +458,9 @@ def test_the_pages_say_a_stall_certifies_only_a_best_whose_research_gates_pass()
     ) in cli, "`cert run` by hand judges the selection before the window too"
     for key in ("pbo", "max_pbo", "rows", "subject_row", "searched", "excluded", "oos_loss"):
         assert f"`{key}`" in cli, key
+    for key in ("max_shortfall", "ranked_pbo", "shortfall_read"):
+        for text in (cli, concepts, changelog):
+            assert f"`{key}`" in text, key
     assert "`gates`, every reading in the order it was taken" in cli
     assert "every reading under `gates`" in concepts
     assert "never judged again" in cli and "never judged again" in concepts

@@ -119,6 +119,7 @@ from kanso.criteria.library import (
     SEARCH_TRIALS,
     as_pinned,
     deflation_gate,
+    params_for,
     pinned_complaints,
     required_cert_gates,
 )
@@ -377,8 +378,12 @@ def _toolbox(hyp: Hypothesis, folds: int) -> list[dict[str, Any]]:
             "together": bool(item.together),
             "reads": item.reads,
             "meaningful_when": item.meaningful_when,
-            "params": dict(item.params),
-            "ranges": resolved_ranges(item, hyp, folds),
+            "params": params_for(item, hyp),
+            "ranges": {
+                name: bounds
+                for name, bounds in resolved_ranges(item, hyp, folds).items()
+                if name in params_for(item, hyp)
+            },
         }
         for item in plannable_for(hyp).values()
     ]
@@ -517,6 +522,7 @@ def _invariants(hyp: Hypothesis) -> dict[str, Any]:
             *guarded,
             *correction,
             RESEARCH_GATES,
+            *([SHORTFALL] if hyp.forecast is not None else []),
             *([BOOK] if hyp.members is not None else []),
             "every gate is a cert gate, and the plan includes at least one",
             "no gate is named twice, and no gate is both included and excluded",
@@ -575,6 +581,21 @@ the one fact of the plateaus' arithmetic that sets a bound on what `keep_fractio
 measured on the research suite's saw-tooth on 2026-11-23, a notional moved from 5,000 to
 4,500 took `wf_contribution_bps` from 11.3242 to 10.1917, a ratio of 0.9000, and left
 `net_edge_bps` and `wf_sharpe_net` where they were."""
+
+SHORTFALL: Final = (
+    "overfit_probability ranks the trial a search would pick on one half of the research window "
+    "among every trial on the other half, and counts the split as overfit where the pick ranks "
+    "at or below the median. Trials that all share one skill rank by noise, so ranks alone "
+    "refuse a search of near-copies as often as they refuse noise. max_shortfall is the share of "
+    "the median trial's skill the pick may fall short by before such a split counts: 0 judges by "
+    "ranks alone. It is read only where the median trial beats the strongest naive on every half, "
+    "and otherwise the gate judges by ranks alone. The wider it is, and the fewer the trials, the "
+    "more often it also spares a search whose best is a louder, weaker trial. It says nothing of "
+    "whether the skill the trials share is real, which the search correction and the hold-out "
+    "test judge"
+)
+"""The invariant a forecast's plan is shown, stating what `max_shortfall` spares and what it
+does not."""
 
 BOOK: Final = (
     "this hypothesis is a sleeve_book: a fixed-weight book of its members' research bests, "

@@ -3,11 +3,11 @@
 Every objective and every gate is a file under `kanso/criteria/library/`, and this lists them
 as written there: an objective with the hypotheses it applies to and its priority, a gate with
 the stage it runs at and the claims it makes — `required`, `deflates`, `required_for`,
-`together`, `reads`, `books`, `forecasts` — and each with when it is meaningful, the
-parameters it takes and the range each may be chosen from. A range bound written against a
-run's own scale — `1 * folds` — is listed as written, since no hypothesis is named to resolve
-it against, and an unbounded end as `null`. `criteria_version` is the digest a run records of
-the toolbox that judged it.
+`together`, `forecast_params`, `reads`, `books`, `forecasts` — and each with when it is
+meaningful, the parameters it takes and the range each may be chosen from. A range bound written
+against a run's own scale — `1 * folds` — is listed as written, since no hypothesis is named to
+resolve it against, and an unbounded end as `null`. `criteria_version` is the digest a run
+records of the toolbox that judged it.
 
 A workspace cannot provide an objective or a gate, so this opens none: the toolbox is the
 package's alone. Nothing it reads can hold certification-window evidence: it reads the
