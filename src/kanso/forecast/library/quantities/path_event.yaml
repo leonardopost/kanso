@@ -1,16 +1,19 @@
 id: path_event
-description: "Whether the price trades through a threshold by session t+h: down, 1{min L <= (1 - threshold) X_t}; up, 1{max H >= (1 + threshold) X_t}; over sessions t+1..t+h, X_t the origin's close, or with from: decision_price the decision price, when session t's slots after the decision are read too."
+description: "Whether the price trades through a threshold by session t+h: down, 1{min L <= (1 - threshold) X_t}; up, 1{max H >= (1 + threshold) X_t}; over sessions t+1..t+h, X_t the origin's close, or with from: decision_price the decision price, when session t's slots after the decision are read too. hours: all reads every bar after X_t to 20:00 New York of session t+h's date, the evenings, mornings and nights between regular sessions too, and needs the target in panel.extended."
 params:
   direction: str
   threshold: float
   from: str
+  hours: str
 choices:
   direction: [down, up]
   from: [origin_close, decision_price]
+  hours: [regular, all]
 ranges:
   threshold: [0.001, 0.999]
 defaults:
   from: origin_close
+  hours: regular
 support: [binary]
 partial: false
 additive: false

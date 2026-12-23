@@ -986,8 +986,12 @@ def forecasting(**changes: Any) -> dict[str, Any]:
         ),
         ({"horizons": [1, 2]}, ("'horizons': [1, 2, 3, 4, 5]", "'horizons': [1, 2]")),
         ({"decision": {"before_close": "5m"}}, ("'before_close': '10m'", "'before_close': '5m'")),
+        (
+            {"panel": {**FORECASTING["forecast"]["panel"], "extended": ["DEMO"]}},
+            ("'panel': {", "'extended': ['DEMO']"),
+        ),
     ],
-    ids=["target", "horizons", "decision"],
+    ids=["target", "horizons", "decision", "panel"],
 )
 def test_a_change_of_forecast_clears_the_best(
     ws: Workspace, store: StateStore, change: dict[str, Any], moved: tuple[str, str]
@@ -1014,6 +1018,25 @@ def test_an_unrelated_change_to_a_forecast_s_file_keeps_the_best(
     set_best(store)
 
     pin_document(store, {**FORECASTING, "title": "A better title"})
+
+    assert record(ws, store).best_sha == "c" * 64
+    assert cleared_reasons(store) == []
+
+
+def test_a_forecast_pinned_before_its_panel_could_name_extended_keeps_the_best(
+    ws: Workspace, store: StateStore
+) -> None:
+    """The pins hold the block without the key where nothing is named there, as every row did
+    before the key existed, so an upgrade and a new title clear nothing."""
+    pin_document(store, FORECASTING)
+    set_best(store)
+    held = store.connection.execute(
+        "SELECT pins FROM hypotheses WHERE hyp_id = ?", (HYP_ID,)
+    ).fetchone()
+    kept = json.loads(held["pins"])["forecast"]["panel"]
+    assert set(kept) == {"grid", "instruments", "daily", "signals"}
+
+    pin_document(store, forecasting(panel={**FORECASTING["forecast"]["panel"], "extended": []}))
 
     assert record(ws, store).best_sha == "c" * 64
     assert cleared_reasons(store) == []

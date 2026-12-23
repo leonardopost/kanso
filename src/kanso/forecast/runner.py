@@ -296,6 +296,8 @@ def _header(
     the reference holds — the library's offer for the target, which `History.naives` returns —
     the seed and the overrides."""
     bars = panel.bars[panel.target]
+    outside = {n: held.extended for n, held in panel.bars.items() if held.extended is not None}
+    evenings = [int(held.ends[0] - bars.opens[0]) for held in outside.values()]
     return wire.Header(
         first=span[0],
         last=span[1],
@@ -307,6 +309,8 @@ def _header(
         grid=panel.grid,
         target=panel.target,
         instruments=tuple(panel.bars),
+        extended=tuple(outside),
+        evening=max(evenings, default=0),
         daily=tuple(panel.daily),
         signals=tuple(panel.signals),
         naives=tuple(reference.naives),

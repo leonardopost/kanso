@@ -31,13 +31,13 @@ from kanso.data.closures import US_EQUITY
 from kanso.data.loaders.points import bar_type, instrument_id, make_bar
 from kanso.data.types import CorporateAction
 from kanso.errors import Exit, PreconditionError
-from kanso.forecast import live, runner, targets
+from kanso.forecast import baseline, live, runner, seal, targets
 from kanso.forecast import panel as panels
 from kanso.forecast import reference as references
 from kanso.forecast.panel import Daily, Panel
 from kanso.forecast.targets import NO_STAMP, Bars, Signal
 from kanso.hyp.registry import hypothesis_of
-from kanso.research import align, records
+from kanso.research import align, forecasting, records
 from kanso.state import StateStore
 from kanso.workspace import find
 from tests.cli.conftest import (
@@ -76,7 +76,7 @@ from tests.forecast.lane import (
     ns,
     registered,
 )
-from tests.forecast.panels import DAY, MINUTE
+from tests.forecast.panels import DAY, MINUTE, outside
 from tests.forecast.panels import panel as slots
 from tests.forecast.test_panel import ny
 from tests.forecast.test_reference import made
@@ -416,6 +416,55 @@ def test_what_an_origin_must_hold(before: Any, origin: Any, day: int | None, why
     )
     assert str(caught.value.remedy).startswith(
         "run `kanso data sync` once the source has published the session"
+    )
+
+
+def test_an_origin_whose_trade_date_lacks_a_stretch_is_not_held_whole() -> None:
+    """The panel says which sessions those are, for a target that reads whole trade dates; the
+    refusal says so, and not that a session stopped short."""
+    whole = hand_made([WHOLE] * 5)
+    scored = np.array([False, True, True, False, False])
+    cut = np.arange(5) == 3
+
+    with pytest.raises(PreconditionError) as caught:
+        live._held_whole(replace(whole, missing=cut, clipped=cut), scored, np.zeros(5, dtype=bool))
+
+    assert caught.value.message == (
+        f"{whole.target} is not held whole on {whole.days[3]}: no bar in a stretch of its trade "
+        "date the market trades outside regular hours, and a forecast from an older session would "
+        "pass for today's"
+    )
+
+
+def test_the_age_of_bars_outside_the_sessions() -> None:
+    """Fresh where the evening before or this morning printed one, and as old as the sessions
+    since the last one otherwise."""
+    bars = slots([[(100.0, 101.0, 99.0, 100.0)] * 6] * 6)
+    level = (100.0, 101.0, 99.0, 100.0)
+    printed = [
+        (int(bars.closes[0]) + 1, level),
+        (int(bars.opens[2]), level),
+        (int(bars.closes[5]) - 2 * DAY + 1, level),
+    ]
+    held = outside(bars, printed[:2])
+    panel = replace(made(held, 1), bars={"AAA.XNAS": held, "BBB.XNAS": outside(bars, printed)})
+
+    first, second = (
+        each
+        for each in live._inputs(panel, "5m", np.array([False, True, True, False, False, False]))
+        if each.name.endswith("outside regular hours")
+    )
+
+    assert (first.name, first.sessions, first.scored_on) == (
+        "AAA.XNAS 5m outside regular hours",
+        3,
+        0,
+    )
+    assert first.published_at == datetime.fromtimestamp(printed[1][0] // 10**9, UTC)
+    assert (second.name, second.sessions) == ("BBB.XNAS 5m outside regular hours", 1)
+    assert live._stale(first) == (
+        "AAA.XNAS 5m outside regular hours is 3 session(s) old, and no scored research origin "
+        "read one older than 0"
     )
 
 
@@ -1005,6 +1054,73 @@ def test_what_a_recorded_forecast_met(
     assert [each.state for each in still] == ["open", "open"]
 
 
+def test_a_forecast_of_whole_trade_dates_from_its_card_to_what_it_met(
+    held: Path, monkeypatch: pytest.MonkeyPatch, clock: Any
+) -> None:
+    """DEMO's range over whole trade dates, registered, carded, forecast and met through the
+    commands' own path. A session's outcome stays open the evening its session closed, and is
+    known once the next has: its high is one the evening printed. Without that evening's bars the
+    session is missing."""
+    name = instrument_id(SYMBOL, VENUE)
+    kind = bar_type(name, "30m")
+    evenings = [
+        make_bar(kind, (cents, cents + 60, cents - 60, cents), 100, 2, 0, stamp, stamp)
+        for n, day in enumerate(DAYS)
+        for clocked_at in ("08:30", "20:00")
+        for cents, stamp in [(10_000 + n, ny(day, clocked_at))]
+    ]
+
+    def reading(points: list[Any]) -> None:
+        for reader in (seal, baseline, forecasting):
+            monkeypatch.setattr(
+                reader, "open_catalog", lambda ws: Edited(catalog.open_catalog(ws), more=points)
+            )
+
+    ended(held)
+    target = {"instrument": INSTRUMENT, "quantity": "range", "params": {"hours": "all"}}
+    registered(
+        held,
+        forecast={
+            **BLOCK,
+            "target": target,
+            "panel": {**BLOCK["panel"], "extended": [INSTRUMENT]},
+        },
+    )
+    begins = at(CliRunner(), held, "research", "begin", FORECAST_ID)
+    assert begins.exit_code == Exit.PRECONDITION
+    assert f"holds no bar of it outside regular hours from {DAYS[0]}" in begins.output
+    reading(evenings)
+    begun(held)
+    clock(datetime(2023, 10, 17, 21, tzinfo=UTC))
+    early = given(held).record
+    assert early.origin == date(2023, 10, 17)
+    assert f"{INSTRUMENT} 30m outside regular hours" in {each.name for each in early.inputs}
+    clock(datetime(2023, 10, 18, 21, tzinfo=UTC))
+    given(held)
+    clock(NOW)
+    found, later = met(held)
+
+    assert [each.state for each in found] == ["known", "known"]
+    # Friday the 20th closed an hour ago, and its evening is still to print.
+    assert [each.state for each in later] == ["known", "open"]
+    traded = Edited(catalog.open_catalog(find(held)), more=evenings).query(
+        Bar,
+        identifiers=[str(kind)],
+        start=ny(date(2023, 10, 17), "20:00") + 1,
+        end=ny(date(2023, 10, 18), "20:00"),
+    )
+    assert len(traded) == 15, "thirteen of the session, one before it and one after"
+    high, low = (max(float(b.high) for b in traded), min(float(b.low) for b in traded))
+    assert found[0].outcome == pytest.approx(np.log(high / low) ** 2 / targets.PARKINSON, rel=1e-12)
+    assert max(float(b.high) for b in traded if ny(DAYS[-3], "09:30") < b.ts_init) == high
+    gone = ny(date(2023, 10, 18), "20:00")
+    reading([each for each in evenings if each.ts_init != gone])
+    assert [[each.state for each in one] for one in met(held)] == [
+        ["missing", "missing"],
+        ["missing", "open"],
+    ]
+
+
 def test_a_recorded_forecast_is_scored_as_a_card_is(held: Path) -> None:
     """The outcomes are a research reference's own, and the losses those a card's score is made
     of: a forecast recorded of a research origin, with what the card answered there, loses and
@@ -1048,8 +1164,8 @@ def test_a_loss_that_cannot_be_struck_is_none() -> None:
     """An outcome the loss cannot score, a naive undefined at its origin and one outside the
     loss's domain each leave a loss unsaid, and never a number in its place."""
     held = live._Realised(
-        days=(), lacking=np.zeros(0), sealed=np.zeros(0), horizons=(1,), y=np.zeros((0, 1)),
-        loss="qlike", tau=None,
+        days=(), ended=0, lacking=np.zeros(0), sealed=np.zeros(0), horizons=(1,),
+        y=np.zeros((0, 1)), loss="qlike", tau=None,
     )  # fmt: skip
 
     assert live._lost(held, 2.0, 1.0) == pytest.approx(2.0 - np.log(2.0) - 1.0)

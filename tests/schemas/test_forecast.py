@@ -192,6 +192,15 @@ def test_the_target_is_read_from_an_instrument_the_panel_reads_on_its_slots() ->
     assert caught.value.remedy == "add AAA.XNAS to forecast.panel.instruments"
 
 
+def test_a_panel_that_names_nothing_outside_the_sessions_is_written_as_before_the_key() -> None:
+    """Pins, a run's inputs and what a card was measured under digest the dump."""
+    panel = {"grid": "1m", "instruments": ["AAA.XNAS"], "daily": [], "signals": []}
+    for stated in (panel, {**panel, "extended": []}):
+        assert spec(panel=stated).model_dump(mode="json")["panel"] == panel
+    named = {**panel, "extended": ["AAA.XNAS"]}
+    assert spec(panel=named).model_dump(mode="json")["panel"] == named
+
+
 @pytest.mark.parametrize(
     ("panel", "message"),
     [
@@ -199,6 +208,14 @@ def test_the_target_is_read_from_an_instrument_the_panel_reads_on_its_slots() ->
         ({"grid": "1m", "instruments": []}, "instruments"),
         ({"grid": "1m", "instruments": ["AAA.XNAS", "AAA.XNAS"]}, "instruments: repeats AAA"),
         ({"grid": "1m", "instruments": ["AAA.XNAS"], "daily": ["X.Y", "X.Y"]}, "daily: repeats"),
+        (
+            {"grid": "1m", "instruments": ["AAA.XNAS"], "extended": ["AAA.XNAS"] * 2},
+            "extended: repeats AAA.XNAS",
+        ),
+        (
+            {"grid": "1m", "instruments": ["AAA.XNAS"], "extended": ["AAA.XNAS", "BBB.XNAS"]},
+            "extended: BBB.XNAS is not among panel.instruments",
+        ),
         ({"grid": "1m", "instruments": ["AAA.XNAS"], "signals": ["ab", "ab"]}, "signals: repeats"),
         ({"grid": "1m", "instruments": ["AAA.XNAS"], "signals": ["Breadth"]}, "signals"),
     ],
@@ -210,7 +227,7 @@ def test_a_panel_that_breaks_a_rule_is_refused_by_name(panel: dict[str, Any], me
 
 def test_a_panel_may_read_the_target_s_own_daily_bars_beside_its_slots() -> None:
     panel = spec(panel={"grid": "1m", "instruments": ["AAA.XNAS"], "daily": ["AAA.XNAS"]}).panel
-    assert panel.daily == ["AAA.XNAS"] and panel.signals == []
+    assert panel.daily == ["AAA.XNAS"] and panel.signals == [] and panel.extended == []
 
 
 def test_the_example_quantity_entry_is_admissible() -> None:

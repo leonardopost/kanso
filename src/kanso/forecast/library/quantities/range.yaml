@@ -1,5 +1,11 @@
 id: range
-description: "ln(H / L)^2 / (4 ln 2) of session t+h: the Parkinson variance of its highest high and lowest low."
+description: "ln(H / L)^2 / (4 ln 2) of session t+h: the Parkinson variance of its highest high and lowest low. hours: all reads the session's whole trade date, from 20:00 New York on the date of the session before it to 20:00 on its own, and needs the target in panel.extended."
+params:
+  hours: str
+choices:
+  hours: [regular, all]
+defaults:
+  hours: regular
 support: [positive]
 partial: true
 additive: false

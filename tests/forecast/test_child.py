@@ -397,11 +397,20 @@ def test_daily_bars_and_signals_are_held_to_the_row_s_instants(week_panel: Panel
     prints = third.daily["BBB.XNAS"]
     swapped = Prints(np.concatenate([prints.ohlcv] * 2), prints.stamps[[0, 0]] - [0, 1])
     stale = Prints(prints.ohlcv, sent[2].decision - np.zeros(1, dtype=np.int64))
+    outside = third.extended["AAA.XNAS"]
+    backward = Prints(outside.ohlcv, outside.stamps[::-1])
+    future = Prints(outside.ohlcv[:1], np.array([third.decision + 1]))
+    inside = Prints(outside.ohlcv[:1], np.array([third.open + 1]))
+    before = Prints(outside.ohlcv[:1], np.array([sent[2].close]))
     signal = third.signal_stamps.copy()
     signal[0] = third.decision + 1
     for rows, wanted in (
         (broken(sent, 3, daily={"BBB.XNAS": swapped}), "daily bars sent at .* are out of order"),
         (broken(sent, 3, daily={"BBB.XNAS": stale}), "BBB.XNAS's daily bars"),
+        (broken(sent, 3, extended={"AAA.XNAS": backward}), "sessions sent at .* are out of order"),
+        (broken(sent, 3, extended={"AAA.XNAS": future}), "AAA.XNAS's bars outside the sessions at"),
+        (broken(sent, 3, extended={"AAA.XNAS": inside}), "hold one of a session"),
+        (broken(sent, 3, extended={"AAA.XNAS": before}), "hold one of a session"),
         (broken(sent, 3, signal_stamps=signal), "a signal at"),
     ):
         with pytest.raises(FeedError, match=wanted):

@@ -213,10 +213,17 @@ def check(header: Header, row: Row, previous: Row | None, origin: int) -> None:
             previous.decision + 1,
             previous.close,
         )
-    for name, prints in row.daily.items():
-        if np.any(np.diff(prints.stamps) < 0):
-            raise FeedError(f"{name}'s daily bars sent at {day} are out of order")
-        _within(header, f"{name}'s daily bars at {day}", prints.stamps, after, decision)
+    for what, given in (("daily bars", row.daily), ("bars outside the sessions", row.extended)):
+        for name, prints in given.items():
+            if np.any(np.diff(prints.stamps) < 0):
+                raise FeedError(f"{name}'s {what} sent at {day} are out of order")
+            _within(header, f"{name}'s {what} at {day}", prints.stamps, after, decision)
+    closed = header.start - 1 if previous is None else previous.close
+    for name, prints in row.extended.items():
+        if np.any((prints.stamps <= closed) | (prints.stamps > row.open)):
+            raise FeedError(
+                f"{name}'s bars outside the sessions sent at {day} hold one of a session"
+            )
     _within(
         header,
         f"a signal at {day}",

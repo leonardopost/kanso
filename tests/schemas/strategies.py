@@ -1837,6 +1837,7 @@ def panel_specs(draw: st.DrawFn, instrument: str | None = None) -> PanelSpec:
     return PanelSpec(
         grid=draw(durations()),
         instruments=instruments,
+        extended=draw(st.lists(st.sampled_from(instruments), max_size=3, unique=True)),
         daily=draw(st.lists(INSTRUMENT_IDS, max_size=3, unique=True)),
         signals=draw(st.lists(CATALOGUE_IDS, max_size=3, unique=True)),
     )

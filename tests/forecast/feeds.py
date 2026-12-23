@@ -2,8 +2,9 @@
 and `History` read in a test, without the runner that writes it in a card.
 
 The panel is `tests.forecast.test_panel`'s Thanksgiving week: AAA and BBB on 30-minute slots
-decided half an hour before each close, BBB's daily bars, and a tape signal printed at 08:00 on
-every session. Its target is AAA's realised variance at horizons 1 and 2.
+decided half an hour before each close, AAA's bars outside the sessions, BBB's daily bars, and a
+tape signal printed at 08:00 on every session. Its target is AAA's realised variance at horizons 1
+and 2.
 """
 
 from __future__ import annotations
@@ -25,10 +26,15 @@ from kanso.forecast.panel import Panel
 from kanso.forecast.targets import Bars, Signal, Target
 from kanso.forecast.wire import Header, Row, frame, rows
 from tests.forecast.panels import DAY, panel
-from tests.forecast.test_panel import SESSIONS, daily_bar, made, ny, spec, store, week
+from tests.forecast.test_panel import SESSIONS, daily_bar, made, ny, outside_bars, spec, store, week
 from tests.screen.conftest import TAPE_ID, tape
 
-FORECAST = spec(instruments=["AAA.XNAS", "BBB.XNAS"], daily=["BBB.XNAS"], signals=[TAPE_ID])
+FORECAST = spec(
+    instruments=["AAA.XNAS", "BBB.XNAS"],
+    extended=["AAA.XNAS"],
+    daily=["BBB.XNAS"],
+    signals=[TAPE_ID],
+)
 TARGET = "AAA.XNAS"
 NAIVES = ("level", "ramp")
 
@@ -81,6 +87,8 @@ def hand(sessions: int = 4, **options: Any) -> tuple[Header, list[Row]]:
         grid="5m",
         target="X",
         instruments=("X",),
+        extended=(),
+        evening=0,
         daily=(),
         signals=(),
         naives=("flat",),
@@ -119,7 +127,8 @@ def decision_panel(root: Path, tape_cls: type) -> Panel:
     """The week's panel, read from a catalog written under `root`."""
     levels = [(ny(day, "08:00"), float(n), n) for n, day in enumerate(SESSIONS)]
     dailies = [daily_bar("BBB", day, 5_000 + 10 * n) for n, day in enumerate(SESSIONS)]
-    points = [*week(), *week("BBB"), *dailies, *tape(tape_cls, TARGET, levels)]
+    evenings = [each for day in SESSIONS for each in outside_bars("AAA", day)]
+    points = [*week(), *week("BBB"), *evenings, *dailies, *tape(tape_cls, TARGET, levels)]
     return made(store(root, points), FORECAST)
 
 
@@ -143,6 +152,8 @@ def header(panel: Panel, *, seed: int = 7, config: dict[str, Any] | None = None)
         grid="30m",
         target=TARGET,
         instruments=tuple(panel.bars),
+        extended=tuple(name for name, held in panel.bars.items() if held.extended is not None),
+        evening=0 if bars.extended is None else ny(SESSIONS[0], "20:00") - ny(SESSIONS[0], "09:30"),
         daily=tuple(panel.daily),
         signals=tuple(sorted(panel.signals)),
         naives=NAIVES,

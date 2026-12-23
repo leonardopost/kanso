@@ -145,6 +145,8 @@ that is wrong.
 | declare `period_target` without one of its keys, in a zone other than `America/New_York`, with an `opens` that is not a weekday and `HH:MM` or that a change of clocks skips or repeats on a date of the windows, with a `target_bp` at or below zero, or beside `book.reset: monthly`, a `benchmark` or `book` in `data_requirements` | 3 · at `hyp validate` and wherever the file is read, naming the key and its remedy: every key is yours, the weeks are New York's, and the rest would move the balance the target reads, flatten a hold for good, or change a book the target is never read at |
 | declare `period_target` under a `[research] return_period` of whole weeks with a window that opens on another weekday, or on an attached construct that does not state its host's | 3 · at `hyp validate`, naming the window or the host: the objective's weeks would be cut across the target's, or a construct's cards would run its host under another rule than its version |
 | declare a `forecast` whose target names a quantity the catalogue does not hold, a parameter its quantity does not declare, of another type, outside its choices or range, or missing with no default, a grid that is no whole number of `panel.grid`, or a signal the panel does not declare | 3 · at `hyp validate`, `hyp add` and `classify`, and wherever the block is checked again, naming the parameter and the remedy — the quantities to name, the type, the choices, the range in `kanso/forecast/library/quantities/<id>.yaml`, or a grid that is a whole multiple of `forecast.panel.grid` |
+| state `hours: all` on a target that `forecast.panel.extended` does not name | 3 · as above; the remedy is to add the target there, whose bars outside regular hours the outcome is computed from |
+| name an instrument in `forecast.panel.extended` that holds no bar outside regular hours over the panel | 2 · wherever the panel is built — `kanso forecast baseline`, `research begin`, `cert run`, `kanso forecast next` — naming the instrument and the sessions: load its bars of the whole day, or drop it from the key |
 | declare a functional no loss scores on its target's support — a mean or a quantile of a binary target | 3 · as above, naming the functional and the support; the remedy is to state `functional: probability`, a binary target's one functional |
 | declare a `forecast` naming, in `panel.instruments` or `panel.daily`, an instrument outside the universe, or one under a universe key the instrument store holds by another id | 3 · as above, naming the field and the instrument: add it to `universe` or drop it from the block, or name the id the store holds in both, since the panel reads the store by an instrument's own id |
 | declare a `forecast` whose `panel.grid` is no whole number of the hypothesis's `resolution` | 3 · as above; remedy: a grid that is a whole multiple of the resolution, or a resolution that divides the grid |
@@ -1317,6 +1319,7 @@ forecast:                          # scope: adding or changing it clears `best`
   panel:
     grid: 1m                       # the slot the forecaster reads its instruments on
     instruments: [SOXL.ARCX]
+    extended: []                   # those of them whose bars outside regular hours are read too
     daily: []                      # instruments read as daily bars, as of each decision instant
     signals: []                    # declared custom types, read as of each decision instant
   family: {id: soxl_week, size: 5} # optional
@@ -1342,6 +1345,51 @@ plan's `max_p` divided by that size (`docs/concepts.md`). A card made before the
 its `family` included, cannot be certified: `kanso cert run --sha` refuses it (exit 2), since the
 file its run pinned states another block than the registered one.
 
+**`panel.extended` hands a forecaster the bars outside regular hours.** It names instruments of
+`panel.instruments`, and is empty where it is not stated: the pre-market, the evening, and the
+night session where the market holds one, each at the hypothesis's `resolution`, read as
+`history.extended(inst)` once public by the decision instant, and never on the slot grid, which
+stays the regular session's. The decision instant stays the regular close less the lead. An
+instrument named there that holds no such bar over the whole panel is refused where the panel is
+built (exit 2): load its bars of the whole day, or drop it.
+
+**`hours: all` scores a target on the whole trade date.** `path_event` and `range` take it, beside
+`hours: regular`, their default, and it needs the target in `panel.extended`. A trade date runs from
+20:00 New York on the date of the session before it to 20:00 on its own, so the evening after a
+close is its own session's, and a night session, the pre-market and anything printed on a closed day
+in between are the next one's. An early close's evening stops printing sooner, at 17:00 on
+2026-11-27, and its trade date still ends at 20:00. So the chance that SOXL trades 10% above its
+close at some time in the next session, the hours outside regular trading counted, is
+
+```yaml
+  target:
+    instrument: SOXL.ARCX
+    quantity: path_event
+    params: {direction: up, threshold: 0.1, from: origin_close, hours: all}
+  functional: probability
+```
+
+A path event reads every bar after the price it starts from, so the evening after the origin's own
+close counts from either `from`. What it cannot say:
+
+- **A high outside regular hours is a print, not a fill.** Those hours trade few shares, and an
+  order resting at that price may not have filled.
+- **The hours lengthen.** From trade date 2026-12-07 a US equity's holds the night session before
+  it, 21:00 to 04:00, which no earlier one does, so a history across that date mixes two lengths
+  and a rate learned before it can read low after it. No target reads the night alone: the simple
+  forecasts need 505 sessions before a window, which the night reaches near the end of 2028.
+- **A trade date is scored whole or not at all.** A session is missing where the target holds no
+  bar in the night before it, in the morning from 04:00 to the open, or in the evening after its
+  close. kanso cannot tell a thin name that did not trade there from a store that lacks the bars.
+- **A window's last session has no outcome.** Reads end at a UTC midnight, 19:00 or 20:00 New York,
+  before its trade date does, so one origin fewer is scored than with `hours: regular`, and
+  `kanso forecast issued` leaves a session `open` until the one after it has closed.
+- **Today's partial value leaves the evening out.** The partial of a `range` is today's high and low
+  from the trade date's start to the decision, scaled by the regular session's length alone.
+
+Leaving both keys out, or stating `hours: regular`, is the question and the panel a file had before
+they existed: its cards, its reference and its certificate stand.
+
 Those rules are the file's own, and the schema asks them of every command that reads it.
 The rest is the workspace's to answer, and `kanso hyp validate` asks it of a file that states
 the block once its own rules pass, as `kanso hyp add` and `kanso classify` do, each refusal
@@ -1351,6 +1399,7 @@ exiting 3 with its remedy (the table above):
   its choices or range, a duration a whole number of `panel.grid`, a signal one the panel
   declares; and a loss scores the functional on the target's support, and a `skill_*`
   objective of the toolbox scores it;
+- the target is in `panel.extended` where `hours: all` is stated;
 - every `panel.instruments` and `panel.daily` name is in the universe and is the id the
   instrument store holds it under, since the panel reads the store by that id; `panel.grid` is
   a whole number of the `resolution` the panel's bars are read at; every signal is a custom
@@ -1392,8 +1441,9 @@ the Poisson deviance, strictly inside (0, 1) under the log score and inside [0, 
 any real number under the squared and pinball losses — at every origin; an answer that is not,
 at a scored origin, is a crash naming the origin, the horizon and the value. `history`
 (`kanso.forecast.history.History`) is the one name of kanso it may import: what had become
-public by the origin's decision instant — the panel's bars in today's share basis, its daily bars
-and signals as of that instant, the outcomes known, every naive member's forecasts and the
+public by the origin's decision instant — the panel's bars in today's share basis, those outside
+regular hours where `panel.extended` names the instrument, its daily bars and signals as of that
+instant, the outcomes known, every naive member's forecasts and the
 file's own earlier answers — and nothing later. Its allowed imports are `numpy`, `math`,
 `statistics`, `collections`, `dataclasses`, `itertools` and that one name, and
 `strategy_integrity` discards a card that reaches for anything else. `state` is the card's own

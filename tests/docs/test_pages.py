@@ -28,6 +28,8 @@ from kanso.data.adapters.massive.client import DELAYED
 from kanso.data.closures import US_EQUITY
 from kanso.env.envelope import MIN_DECLARED_MEM_PER_LANE_GB
 from kanso.errors import Exit, ValidationError
+from kanso.forecast import targets
+from kanso.forecast.naive import NAIVE_HISTORY
 from kanso.hyp.registry import SCOPE
 from kanso.hyp.validate import _check_sizing
 from kanso.models.wire import REQUEST_TIMEOUT_S
@@ -40,6 +42,7 @@ from kanso.nautilus.strategy import KansoConfig, KansoStrategy, refuse_own_bar_r
 from kanso.research import driver
 from kanso.research.explore import Seed
 from kanso.schemas import CostsOverride, Hypothesis
+from kanso.schemas.forecast import ForecastSpec
 from kanso.schemas.screen import hours_minutes
 from tests.cli.test_doctor import CHECKS
 
@@ -1934,6 +1937,43 @@ def test_the_workspace_page_names_every_field_a_forecast_refuses_and_its_warmup(
     assert f"warmup: {{sessions: {NAIVE_HISTORY + 5}}}" in paragraph
 
 
+def test_the_workspace_page_states_whole_trade_dates_as_the_code_reads_them() -> None:
+    """The example target is one the package resolves once its panel names it in `extended`; the
+    trade date's end, the night's hours and its first session are the calendar's; and each limit
+    is said beside the keys."""
+    raw = page("workspace.md")
+    start = raw.index("**`panel.extended` hands a forecaster the bars outside regular hours.**")
+    held = raw[start : raw.index("Those rules are the file's own", start)]
+    fence = held[held.index("```yaml\n") + 8 :]
+    stated = yaml.safe_load(fence[: fence.index("```")])
+    name = stated["target"]["instrument"]
+    block = {
+        **stated,
+        "horizons": [1],
+        "decision": {"before_close": "10m"},
+        "panel": {"grid": "1m", "instruments": [name], "extended": [name]},
+    }
+    assert targets.resolve(ForecastSpec.model_validate(block)).params["hours"] == "all"
+
+    text = prose(held)
+    assert US_EQUITY.extended is not None and US_EQUITY.nights is not None
+    first, opens = US_EQUITY.nights
+    dawn, last = US_EQUITY.extended
+    for said in (
+        f"runs from {last:%H:%M} New York on the date of the session before it to {last:%H:%M} "
+        "on its own",
+        f"From trade date {first} a US equity's holds the night session before it, "
+        f"{opens:%H:%M} to {dawn:%H:%M}",
+        f"in the morning from {dawn:%H:%M} to the open",
+        f"the simple forecasts need {NAIVE_HISTORY} sessions before a window",
+        "**A high outside regular hours is a print, not a fill.**",
+        "**A trade date is scored whole or not at all.**",
+        "**A window's last session has no outcome.**",
+        "its cards, its reference and its certificate stand",
+    ):
+        assert said in text, said
+
+
 def test_the_pages_state_what_kanso_does_not_model_of_a_night_session() -> None:
     """Three limits beside what they limit: no order type is refused by hour
     (`tests/nautilus/backtest/test_window.py` fills one), no daily span crosses midnight, and the
@@ -1980,6 +2020,7 @@ def test_the_concepts_page_states_how_a_forecast_card_is_made_after_screens() ->
         "bytes pass",
         "The panel holds bars and declared signals, and no quote, print or book",
         "Its slots are the regular session's",
+        "an outcome's only where the target states `hours: all`",
         "not the official closing print",
     ):
         assert said in text, said
