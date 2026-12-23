@@ -69,7 +69,7 @@ class FakeEnv:
 
     reserved_cores: int | None = None
     reserved_mem_gb: float | None = None
-    cores_per_lane: int | None = None
+    cores_per_lane: float | None = None
     mem_per_lane_gb: float | None = None
 
 

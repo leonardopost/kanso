@@ -9,7 +9,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from kanso.env import Detected, Plan, plan_for
-from kanso.env.envelope import MIN_DECLARED_MEM_PER_LANE_GB
+from kanso.env.envelope import MIN_DECLARED_CORES_PER_LANE, MIN_DECLARED_MEM_PER_LANE_GB
 
 
 def detected(cores_total: int, mem_gb: int) -> Detected:
@@ -169,6 +169,58 @@ def test_one_override_leaves_the_other_reservation_at_its_default() -> None:
     assert plan.reserved_mem_gb == 4
 
 
+@pytest.mark.parametrize(
+    "cores_per_lane, charged, lanes",
+    [
+        (0.66, 0.66, 12),
+        (0.5, 0.5, 16),
+        (0.8, 0.8, 10),
+        (1.0, 1, 8),
+        (1.5, 1.5, 5),
+        (0.01, 0.25, 32),
+    ],
+)
+def test_a_lane_may_be_charged_part_of_a_core(
+    cores_per_lane: float, charged: float, lanes: int
+) -> None:
+    """Measured: eight forecast lanes on eight cores used 1.2 between them, waiting on a model."""
+    plan = plan_for(
+        detected(8, 64), reserved_cores=0, cores_per_lane=cores_per_lane, mem_per_lane_gb=1
+    )
+    assert (plan.cores_per_lane, plan.lanes) == (charged, lanes)
+    assert isinstance(plan.cores_per_lane, int) == (charged == int(charged))
+
+
+def test_the_documented_part_core_plan_is_the_plan() -> None:
+    """The figures `docs/workspace.md` gives for eight cores and 16 GB."""
+    host = detected(8, 16)
+    fraction = {"reserved_cores": 0, "cores_per_lane": 0.66}
+    assert plan_for(host, **fraction, mem_per_lane_gb=1).lanes == 12
+    assert plan_for(host, **fraction).lanes == 3
+
+
+def test_a_part_core_lane_is_still_charged_a_core_for_every_card_beside_the_first() -> None:
+    plan = plan_for(
+        detected(8, 64), reserved_cores=0, cores_per_lane=0.5, mem_per_lane_gb=1, cards_per_turn=3
+    )
+    assert (plan.lane_cores, plan.lanes) == (2.5, 3)
+
+
+@given(
+    cores_total=st.integers(min_value=1, max_value=1024),
+    hundredths=st.integers(min_value=25, max_value=800),
+)
+def test_a_declared_fraction_divides_the_cores_exactly(cores_total: int, hundredths: int) -> None:
+    """As many lanes as fit and not one fewer to a rounding error, whatever the fraction."""
+    plan = plan_for(
+        detected(cores_total, 1 << 20),
+        reserved_cores=0,
+        cores_per_lane=hundredths / 100,
+        mem_per_lane_gb=0.5,
+    )
+    assert plan.lanes == max(1, cores_total * 100 // hundredths)
+
+
 @pytest.mark.parametrize("cores_per_lane", [0, -1])
 def test_a_lane_always_gets_at_least_one_core(cores_per_lane: int) -> None:
     plan = plan_for(detected(8, 64), cores_per_lane=cores_per_lane)
@@ -187,7 +239,11 @@ def test_a_negative_reservation_is_clamped_to_zero() -> None:
     mem_gb=st.integers(min_value=1, max_value=4096),
     reserved_cores=st.one_of(st.none(), st.integers(min_value=-4, max_value=64)),
     reserved_mem_gb=st.one_of(st.none(), st.integers(min_value=-4, max_value=256)),
-    cores_per_lane=st.one_of(st.none(), st.integers(min_value=-4, max_value=64)),
+    cores_per_lane=st.one_of(
+        st.none(),
+        st.integers(min_value=-4, max_value=64),
+        st.floats(min_value=-4, max_value=64, allow_nan=False),
+    ),
     baseline_peak_mem_gb=st.one_of(
         st.none(), st.floats(min_value=0.01, max_value=512, allow_nan=False)
     ),
@@ -198,7 +254,7 @@ def test_every_plan_is_usable(
     mem_gb: int,
     reserved_cores: int | None,
     reserved_mem_gb: int | None,
-    cores_per_lane: int | None,
+    cores_per_lane: float | None,
     baseline_peak_mem_gb: float | None,
     mem_per_lane_gb: float | None,
 ) -> None:
@@ -212,7 +268,7 @@ def test_every_plan_is_usable(
     )
     assert isinstance(plan, Plan)
     assert plan.lanes >= 1
-    assert plan.cores_per_lane >= 1
+    assert plan.cores_per_lane >= MIN_DECLARED_CORES_PER_LANE
     # Undeclared, a lane is never charged under the 4 GB floor; declared, never under the
     # floor a declaration is read at, which is the only way the figure falls below 4.
     floor = MIN_DECLARED_MEM_PER_LANE_GB if mem_per_lane_gb is not None else 4.0

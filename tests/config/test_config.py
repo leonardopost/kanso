@@ -164,6 +164,7 @@ def test_the_flat_field_names_are_accepted_directly() -> None:
         '[data]\nadjusted = "yes"\n',
         "[certify]\nn_fail = 0\n",
         "[env]\ncores_per_lane = 0\n",
+        "[env]\ncores_per_lane = inf\n",
         "[env]\nmem_per_lane_gb = 0\n",
         '[skills]\ntargets = "a"\n',
     ],
@@ -294,3 +295,9 @@ def test_a_name_outside_the_mechanisms_a_hypothesis_declares_is_refused(name: st
     """Refused as the list's item, a key the parser declares, never as an unknown key."""
     with pytest.raises(PydanticValidationError, match=r"explore_mechanisms\.0\n"):
         ResearchConfig(explore_mechanisms=[name])
+
+
+@pytest.mark.parametrize("declared", [1, 0.66])
+def test_a_lane_may_be_declared_a_whole_core_or_a_part(tmp_path: Path, declared: float) -> None:
+    config = load_config(write(tmp_path, f"{MINIMAL}[env]\ncores_per_lane = {declared}\n"))
+    assert config.env.cores_per_lane == declared

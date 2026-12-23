@@ -190,7 +190,8 @@ researches, one card at a time. The memory figure per lane starts at that 4 GB f
 baseline card actually recorded, so the plan tightens once the machine has seen real work.
 `[env]` in `kanso.toml` overrides the reservations, the cores per lane and that memory
 figure; an override is clamped to what the formula can use, so an implausible number yields
-a small plan rather than a crash. `mem_per_lane_gb` replaces the derived figure outright,
+a plan rather than a crash — a `cores_per_lane` or `mem_per_lane_gb` too small to be true is
+raised to its floor and buys more lanes than the host can feed. `mem_per_lane_gb` replaces the derived figure outright,
 because the calibration reads the heaviest run the workspace ever recorded and that may be a
 heavier hypothesis than the one now researching — an overlay on one-second bars leaves a
 peak a daily sleeve will never approach, and every lane is charged for it until you say

@@ -93,7 +93,7 @@ class EnvConfig(BaseModel):
 
     reserved_cores: int | None = Field(default=None, ge=0)
     reserved_mem_gb: float | None = Field(default=None, ge=0)
-    cores_per_lane: int | None = Field(default=None, gt=0)
+    cores_per_lane: int | float | None = Field(default=None, gt=0, allow_inf_nan=False)
     mem_per_lane_gb: float | None = Field(default=None, gt=0)
 
 
