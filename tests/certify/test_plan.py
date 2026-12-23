@@ -1505,6 +1505,47 @@ def test_a_plan_records_what_the_looks_before_it_bound(
     assert (written.inputs.looks, written.inputs.looks_bound) == (1, 0.01)
 
 
+def test_only_a_forecast_s_planner_is_shown_the_shortfall() -> None:
+    """`overfit_probability` takes `max_shortfall` for a forecast alone: its planner is shown the
+    parameter, its range and what it spares and does not, and a trading planner none of it."""
+    from tests.criteria.builders import make_hyp
+    from tests.criteria.test_library import forecasting
+
+    told = {gate["id"]: gate for gate in plan_module._toolbox(forecasting(), 4)}
+    shown = told["overfit_probability"]
+    assert shown["params"] == {"half_blocks": "int", "max_pbo": "float", "max_shortfall": "float"}
+    assert shown["ranges"]["max_shortfall"] == {"min": 0.0, "max": 0.1}
+    assert plan_module.SHORTFALL in plan_module._invariants(forecasting())["rules"]
+    for fact in ("0 judges by ranks alone", "It says nothing of whether the skill"):
+        assert fact in plan_module.SHORTFALL
+
+    trading = make_hyp()
+    (gate,) = [
+        gate for gate in plan_module._toolbox(trading, 4) if gate["id"] == "overfit_probability"
+    ]
+    assert set(gate["params"]) == set(gate["ranges"]) == {"half_blocks", "max_pbo"}
+    assert plan_module.SHORTFALL not in plan_module._invariants(trading)["rules"]
+
+
+def test_a_forecast_plan_pinned_before_the_shortfall_existed_is_still_run() -> None:
+    """A plan pinned with `half_blocks` and `max_pbo` alone is one this kanso can run, judged by
+    ranks as it was; a planner answering now sets all three, or is sent back."""
+    from tests.criteria.test_library import FORECAST_PLAN, forecasting
+
+    ranked = {
+        "id": "overfit_probability",
+        "stage": "cert",
+        "params": {"half_blocks": 4, "max_pbo": 0.2},
+        "rationale": "a search of settings",
+    }
+    before = CertificationPlan.model_validate(
+        {**FORECAST_PLAN, "gates": [*FORECAST_PLAN["gates"], ranked], "excluded": []}
+    )
+    plan_module._refuse_unusable(before, forecasting(), 4, 40)
+    (problem,) = plan_module.complaints_about(before.gates, before.excluded, forecasting(), 4, 40)
+    assert problem.startswith("gates.overfit_probability.max_shortfall: is not set")
+
+
 def test_a_forecast_plan_pinned_without_its_hold_out_is_refused_with_the_way_out() -> None:
     """The check `cert plan` and `cert run` hold a pinned plan to: one without `holdout_skill`,
     or naming it without `max_p`, is not a plan this kanso can run, and the way out is to plan

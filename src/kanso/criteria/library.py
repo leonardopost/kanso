@@ -9,7 +9,9 @@ adding a file and an implementation; nothing here enumerates them.
 
 Two structural facts are declared there too, and held here. A gate whose `together` is set
 is named with every parameter it declares or not at all, because half a rule judges
-nothing and a gate that judges nothing passes (`check_params`). A card gate whose
+nothing and a gate that judges nothing passes (`check_params`) — every one but its
+`forecast_params` for a hypothesis that trades, which may not name those (`params_for`). A card
+gate whose
 `required_for` names an objective is carried by every hypothesis scored on it, with all
 its parameters set (`required_card_gates`): an objective struck on the book rewards
 trading less once every trade loses, and the gate that refuses that is part of what the
@@ -469,8 +471,20 @@ def as_pinned(problem: str) -> str:
     return problem
 
 
+def params_for(item: CriteriaItem, hyp: Hypothesis) -> dict[str, str]:
+    """The parameters `item` takes for this hypothesis, by name and type: all it declares for a
+    forecast, and all but its `forecast_params` for a hypothesis that trades."""
+    apart = () if hyp.forecast is not None else item.forecast_params or ()
+    return {name: kind for name, kind in item.params.items() if name not in apart}
+
+
 def check_params(
-    item: CriteriaItem, params: Mapping[str, ParamValue], hyp: Hypothesis, folds: int
+    item: CriteriaItem,
+    params: Mapping[str, ParamValue],
+    hyp: Hypothesis,
+    folds: int,
+    *,
+    pinned: bool = False,
 ) -> list[str]:
     """Every way these chosen values depart from what the item declares.
 
@@ -482,17 +496,33 @@ def check_params(
     from whichever of them it came. An item whose parameters mean nothing apart
     (`together`) is held here to setting every one, for the same reason: `edge_per_trade`
     given a `min_bps` and no `k_se` skipped every card it was asked to judge.
+
+    A parameter for forecasts alone (`forecast_params`) is no parameter of a hypothesis that
+    trades. `pinned` values were chosen before now, some before such a parameter was declared:
+    one they leave out is no complaint, and the gate judges as it did without it.
     """
     problems: list[str] = []
+    taken = params_for(item, hyp)
+    apart = item.forecast_params or ()
     if item.together:
+        needed = [name for name in taken if name not in apart]
         problems.extend(
             f"{name}: is not set, and {item.id} judges nothing without every one of "
-            f"{', '.join(item.params)}{_YOURS}"
-            for name in item.params
+            f"{', '.join(needed)}{_YOURS}"
+            for name in needed
             if name not in params
         )
+        problems.extend(
+            f"{name}: is not set, and a forecast's plan sets it with the rest of "
+            f"{item.id}'s parameters{_YOURS}"
+            for name in taken
+            if name in apart and name not in params and not pinned
+        )
     for name, value in params.items():
-        kind = item.params.get(name)
+        kind = taken.get(name)
+        if kind is None and name in item.params:
+            problems.append(f"{name}: {item.id} takes it for a forecast alone")
+            continue
         if kind is None:
             problems.append(f"{name}: {item.id} declares no such parameter")
             continue
@@ -565,6 +595,8 @@ def plan_complaints(
     hyp: Hypothesis,
     folds: int,
     n_trials: int,
+    *,
+    pinned: bool = False,
 ) -> list[str]:
     """Every way a plan departs from the toolbox and the structural invariants.
 
@@ -628,7 +660,8 @@ def plan_complaints(
         # Parameters are checked even when the stage is wrong: a plan gets one retry, so
         # a gate with two faults must come back with both of them.
         complaints.extend(
-            f"gates.{gate.id}.{problem}" for problem in check_params(item, gate.params, hyp, folds)
+            f"gates.{gate.id}.{problem}"
+            for problem in check_params(item, gate.params, hyp, folds, pinned=pinned)
         )
     if not any(gate.stage in PLAN_STAGES for gate in included):
         complaints.append("gates: no cert gate, and a plan holds at least one")
@@ -750,11 +783,12 @@ def pinned_complaints(
     gates a plan pinned before plans held cert gates alone names or excludes among them — is
     read as neither included nor excluded, so a plan is never refused, nor its operator made
     to replan, for a gate it may no longer hold: the rest of it is held to the toolbox as any
-    plan is.
+    plan is. Nor is it refused for leaving out a parameter for forecasts alone, which it may
+    have been pinned before (`check_params`).
     """
     named = [gate for gate in plan.gates if gate.id not in RETIRED]
     left = [gate for gate in plan.excluded if gate.id not in RETIRED]
-    return plan_complaints(named, left, hyp, folds, n_trials)
+    return plan_complaints(named, left, hyp, folds, n_trials, pinned=True)
 
 
 def validate_plan(plan: CertificationPlan | Mapping[str, Any], hyp: Hypothesis, folds: int) -> None:

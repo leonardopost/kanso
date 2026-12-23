@@ -68,6 +68,65 @@ trials rank one above the other or tie, and `half_blocks` 2 makes six splits, so
 moves in sixths. The gate complements a deflation and never replaces one: it carries no
 `deflates`, and whether a plan includes it is the planner's choice.
 
+**A forecast's plan may spare trials that are nearly alike.** Ranks cannot tell trials that all
+share one skill from trials that hold none, as above, and a search over the settings of one good
+model makes the first kind. A skill can: it is measured against the strongest naive, so its zero
+means something, where a trading objective's holds whatever drift every trial shares. So a
+forecast's plan sets `max_shortfall` beside the other two (`forecast_params`), and a split whose
+pick ranks at or below the median counts as overfit only where the pick's skill out of sample
+also falls short of the median trial's by more than that share of it. The shortfall is read only
+where the median trial's skill is above zero on the held-out half of every split; anywhere else,
+and at a shortfall of 0, the gate judges by ranks alone, as it does a trading hypothesis and a
+plan pinned before the parameter existed. It does not ask whether the skill the trials share is
+real — a shared accident of the window is spared as a shared skill is — which is what the search
+correction and `holdout_skill` judge. The evidence states `ranked_pbo`, the share by ranks alone,
+beside the `pbo` judged, and `shortfall_read`, whether the shortfall was read.
+
+Measured on seeded synthetic matrices in the units above, two hundred to a cell: `in common` is
+the share of each trial's noise every trial has too, `one skill of` gives every trial one skill,
+and `a loud tenth at` gives a tenth of them half of it, their own noise three times a trial's
+whole noise and added to the part all share, so the best of a half is often one of those — there
+`in common` is the others' alone. Each cell is the share passing `max_pbo` 0.25 at a
+`max_shortfall` of 0, 0.05, 0.1 and 0.2:
+
+    trials  drawn                 in common  half_blocks 2        half_blocks 4
+        20  noise                 0          0.18 0.18 0.18 0.18  0.14 0.14 0.14 0.14
+        20  noise                 0.9        0.18 0.18 0.19 0.20  0.14 0.15 0.15 0.17
+        20  noise                 0.99       0.18 0.20 0.22 0.26  0.14 0.17 0.17 0.17
+        20  one skill of 3        0.9        0.18 0.38 0.51 0.79  0.14 0.28 0.50 0.80
+        20  one skill of 6        0          0.18 0.33 0.41 0.62  0.14 0.26 0.33 0.73
+        20  one skill of 6        0.9        0.18 0.52 0.84 1.00  0.14 0.55 0.95 1.00
+        20  one skill of 6        0.99       0.18 0.98 1.00 1.00  0.14 1.00 1.00 1.00
+        20  a loud tenth at 6     0          0.12 0.21 0.27 0.44  0.13 0.18 0.27 0.51
+        20  a loud tenth at 6     0.9        0.10 0.20 0.37 0.51  0.12 0.26 0.43 0.56
+        50  noise                 0          0.14 0.14 0.14 0.14  0.06 0.06 0.06 0.06
+        50  noise                 0.9        0.14 0.15 0.17 0.20  0.06 0.06 0.07 0.08
+        50  noise                 0.99       0.14 0.19 0.23 0.23  0.06 0.08 0.09 0.09
+        50  one skill of 3        0.9        0.14 0.30 0.49 0.81  0.06 0.21 0.45 0.76
+        50  one skill of 6        0          0.14 0.25 0.39 0.66  0.06 0.14 0.27 0.76
+        50  one skill of 6        0.9        0.14 0.54 0.90 1.00  0.06 0.50 0.95 1.00
+        50  one skill of 6        0.99       0.14 0.97 1.00 1.00  0.06 1.00 1.00 1.00
+        50  a loud tenth at 6     0          0.10 0.17 0.22 0.37  0.02 0.06 0.14 0.28
+        50  a loud tenth at 6     0.9        0.07 0.11 0.17 0.25  0.03 0.07 0.14 0.18
+       300  noise                 0          0.19 0.19 0.19 0.19  0.04 0.04 0.04 0.04
+       300  noise                 0.9        0.19 0.20 0.20 0.23  0.04 0.04 0.04 0.06
+       300  noise                 0.99       0.19 0.21 0.24 0.25  0.04 0.05 0.07 0.07
+       300  one skill of 3        0.9        0.19 0.36 0.58 0.83  0.04 0.15 0.45 0.79
+       300  one skill of 6        0          0.19 0.29 0.45 0.73  0.04 0.09 0.20 0.76
+       300  one skill of 6        0.9        0.19 0.62 0.91 1.00  0.04 0.49 0.97 1.00
+       300  one skill of 6        0.99       0.19 0.98 1.00 1.00  0.04 0.99 1.00 1.00
+       300  a loud tenth at 6     0          0.05 0.06 0.08 0.12  0.01 0.01 0.01 0.03
+       300  a loud tenth at 6     0.9        0.04 0.04 0.06 0.08  0.01 0.01 0.01 0.02
+
+What holds noise is that the median trial has to win on every held-out half: it passed at most 16
+more of its two hundred at a tenth than at none, and 17 more at a fifth. Trials sharing a skill of
+six under noise nine tenths in common or more went from at most 38 to 169 or more at a tenth. What
+stops `max_shortfall` there is the poor choice it starts to spare: the loud tenth went from at most
+26, 20 and 10 with twenty, fifty and three hundred trials to 86, 44 and 16 at a tenth, and 112, 74
+and 25 at a fifth. So a wide shortfall on a small search spares a poor choice too, which
+`ranked_pbo` beside `pbo` shows. Trials that share a skill and little of their noise differ by that
+noise, so fewer of them are spared. Measured at `half_blocks` 2 and 4 and those sizes alone.
+
 **It reads stored measurements and runs nothing.** The matrix comes from the reader the
 certification runner hands it, which reads every trial's newest card that shares the subject's
 grid and its reading — the capital, currency and venue model the subject's run was struck
@@ -83,13 +142,13 @@ arithmetic at `S` blocks of the scored origins — each block's mean of the atom
 reference every card of the run shares — which the same reader serves, so a skill objective
 is an objective here as a trading one is.
 
-It judges nothing — and passes, saying why — without both its parameters, an objective, a
+It judges nothing — and passes, saying why — without `half_blocks` and `max_pbo`, an objective, a
 reader, a grid, two rows, or a grid of at least `S` period ends.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from functools import cache
 from itertools import batched, combinations
 from typing import ClassVar, Final
@@ -128,23 +187,47 @@ def overfitting(
     split however the platform's matrix product orders its sums, since each distinct row is
     scored once and its scores copied to every row that repeats it — so identical results tie,
     as the midrank says they do."""
+    overfit = lost = splits = 0
+    for picked, low, _ in _split(values, half_blocks, chunk):
+        overfit += int(np.count_nonzero(low))
+        lost += int(np.count_nonzero(picked <= 0.0))
+        splits += len(picked)
+    return overfit / splits, lost / splits, splits
+
+
+def falling_short(
+    values: Sequence[Sequence[float]], half_blocks: int, shortfall: float, chunk: int = BLOCK
+) -> float | None:
+    """The share of splits that are overfit and whose picked row fell short of the median row,
+    out of sample, by more than `shortfall` of the median row's value; `None` where that value
+    is not above zero on every split, since a share of a loss is no allowance."""
+    overfit = splits = 0
+    for picked, low, held_out in _split(values, half_blocks, chunk):
+        median = np.median(held_out, axis=1)
+        if not np.all(median > 0.0):
+            return None
+        overfit += int(np.count_nonzero(low & (picked < (1.0 - shortfall) * median)))
+        splits += len(picked)
+    return overfit / splits
+
+
+def _split(
+    values: Sequence[Sequence[float]], half_blocks: int, chunk: int
+) -> Iterator[tuple[NDArray[np.float64], NDArray[np.bool_], NDArray[np.float64]]]:
+    """For each `chunk` of splits: the picked row's value out of sample, whether it ranks at or
+    below the median there, and every row's value there."""
     matrix = np.asarray(values, dtype=np.float64)
     rows, blocks = matrix.shape
     distinct, repeats = np.unique(matrix, axis=0, return_inverse=True)
     order = None if len(distinct) == rows else repeats.reshape(-1)
     scored = matrix if order is None else distinct
-    overfit = lost = splits = 0
     for inside in halves(blocks, half_blocks, chunk):
-        width = len(inside)
         chosen = means(inside, scored, order)
         held_out = means(1.0 - inside, scored, order)
-        picked = held_out[np.arange(width), np.argmax(chosen, axis=1)]
+        picked = held_out[np.arange(len(inside)), np.argmax(chosen, axis=1)]
         below = np.count_nonzero(held_out < picked[:, None], axis=1)
         equal = np.count_nonzero(held_out == picked[:, None], axis=1)
-        overfit += int(np.count_nonzero(2 * below + equal + 1 <= rows + 1))
-        lost += int(np.count_nonzero(picked <= 0.0))
-        splits += width
-    return overfit / splits, lost / splits, splits
+        yield picked, 2 * below + equal + 1 <= rows + 1, held_out
 
 
 @cache
@@ -175,7 +258,9 @@ def means(
 
 class _OverfitProbability:
     """The share of the research window's half-splits on which the search's in-sample best
-    ranks at or below the median out of sample, held to `max_pbo`."""
+    ranks at or below the median out of sample, held to `max_pbo`; for a forecast whose plan
+    sets `max_shortfall`, only those on which it also falls further than that short of the
+    median trial's skill."""
 
     id: ClassVar[str] = "overfit_probability"
 
@@ -202,7 +287,17 @@ class _OverfitProbability:
                 f"the subject's grid holds {found.periods} period ends, fewer than the "
                 f"{blocks} blocks, so a block would be empty by construction",
             )
-        pbo, loss, splits = overfitting(found.values, half)
+        ranked, loss, splits = overfitting(found.values, half)
+        pbo, stated = ranked, {}
+        shortfall = number(ctx, "max_shortfall")
+        if ctx.hyp.objective.id in SKILLS and shortfall is not None:
+            spared = falling_short(found.values, half, shortfall) if shortfall > 0.0 else None
+            pbo = ranked if spared is None else spared
+            stated = {
+                "max_shortfall": shortfall,
+                "ranked_pbo": ranked,
+                "shortfall_read": spared is not None,
+            }
         return verdict(
             self.id,
             pbo <= ceiling,
@@ -217,6 +312,7 @@ class _OverfitProbability:
                 "prior_trials": ctx.prior_trials,
                 "excluded": dict(found.excluded),
                 "oos_loss": loss,
+                **stated,
             },
         )
 
