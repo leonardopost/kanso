@@ -26,8 +26,10 @@ scored, which is a forecaster reading what it was never judged on. Every reason 
 one.** It is never read off what the catalog holds. Where that session or the one before it is
 not held whole the forecast is refused, because a forecast from an older session would pass for
 today's. Held whole is holding a bar by its decision and one after it, and stopping no further
-from the close than some origin research scored. Each horizon names the session its outcome is
-scored on, by the calendar as it stands, which a day the exchanges closed by order is not.
+from the close than some origin research scored; and, for a target of whole trade dates, holding a
+bar in each stretch of its date the panel asks one of (`kanso.forecast.panel`). Each horizon names
+the session its outcome is scored on, by the calendar as it stands, which a day the exchanges
+closed by order is not.
 
 **The forecaster must still be the one that was carded.** One stream answers the research window
 again and goes on to the origin, and its research answers must be the card's bit for bit
@@ -131,7 +133,8 @@ class Given:
 
 @dataclass(frozen=True)
 class Met:
-    """What one horizon of a recorded forecast met. `open` is a session that has not closed;
+    """What one horizon of a recorded forecast met. `open` is a session that has not closed, or,
+    for a target of whole trade dates, one the next session has not closed after;
     `sealed` one the bytes may not read, or reached through one; `missing` one that is not held
     whole, or reached through one, or whose outcome is not defined; and `known` an outcome, with
     the forecast's loss and the naive's, each `None` where the loss cannot score it."""
@@ -558,6 +561,8 @@ def _held_whole(panel: Panel, scored: Mask, short: Mask) -> None:
             why = f"no bar by its decision at {at}"
         elif not panel.missing[t] and not short[t]:
             continue
+        elif panel.clipped[t]:
+            why = "no bar in a stretch of its trade date the market trades outside regular hours"
         elif last[t] <= bars.decisions[t]:
             why = f"no bar after its decision at {at}"
         else:
@@ -580,10 +585,10 @@ def _inputs(panel: Panel, resolution: str, scored: Mask) -> list[IssuedInput]:
     its decision, and are otherwise as old as the sessions since the last session that holds any:
     at a decision its newest bar is the newest of today's slots to it and of every slot of the
     sessions before, which a forecaster is handed whole, and a session with none by its decision
-    hands it nothing of that session however late the last one before it printed. A daily bar or
-    a signal is as old as the sessions between the decision that first could read its newest
-    point and the one that reads it, the freshest of either being published before the session
-    it is read in."""
+    hands it nothing of that session however late the last one before it printed. A daily bar, a
+    bar outside regular hours or a signal is as old as the sessions between the decision that first
+    could read its newest point and the one that reads it, the freshest of each being published
+    before the session it is read in closes."""
     at = panel.bars[panel.target].decisions
     days = np.arange(len(at))
     read: dict[str, tuple[Ints, Ints]] = {}
@@ -596,6 +601,12 @@ def _inputs(panel: Panel, resolution: str, scored: Mask) -> list[IssuedInput]:
             last = np.where(today != NO_STAMP, days, np.concatenate([[-1], held[:-1]]))
             stamps = np.maximum(np.maximum.accumulate(whole), today)
             read[f"{name} {resolution}"] = (stamps, days - last)
+    for name, bars in panel.bars.items():
+        if bars.extended is not None:
+            printed = bars.extended.stamps
+            stamps = np.concatenate([[NO_STAMP], printed])[np.searchsorted(printed, at, "right")]
+            aged = days - np.searchsorted(at, stamps, side="left")
+            read[f"{name} {resolution} outside regular hours"] = (stamps, aged)
     for name, daily in panel.daily.items():
         stamps = np.concatenate([[NO_STAMP], daily.stamps])[daily.seen]
         read[f"{name} {DAILY}"] = (stamps, days - np.searchsorted(at, stamps, side="left"))
@@ -705,11 +716,13 @@ def _dated(panel: Panel, kept: Mask) -> list[date]:
 
 @dataclass(frozen=True, eq=False)
 class _Realised:
-    """What the sessions held by now say of one file's target: its panel's `days`, which of them
-    are not held whole and which are sealed, and the outcomes, sessions × `horizons`, with the
-    loss they are scored by."""
+    """What the sessions held by now say of one file's target: its panel's `days`, how many of
+    them have ended for it — every one, or, of a target that reads whole trade dates, all but the
+    last, whose evening is read with the session after it — which are not held whole and which are
+    sealed, and the outcomes, sessions × `horizons`, with the loss they are scored by."""
 
     days: tuple[date, ...]
+    ended: int
     lacking: Mask
     sealed: Mask
     horizons: tuple[int, ...]
@@ -722,6 +735,7 @@ def _realised(panel: Panel, hyp: Hypothesis, shut: Window | None) -> _Realised:
     target = targets.resolve(_spec(hyp))
     return _Realised(
         days=panel.days,
+        ended=len(panel.days) - int(targets.all_hours(target.params)),
         lacking=panel.missing | _short(panel, _scored(panel, hyp)),
         sealed=_inside(panel, shut),
         horizons=target.horizons,
@@ -740,7 +754,7 @@ def _met(record: IssuedForecast, held: _Realised) -> tuple[Met, ...]:
 
 def _met_at(given: IssuedHorizon, held: _Realised, t: int) -> Met:
     reached = slice(t, t + given.h + 1)
-    if t + given.h >= len(held.days):
+    if t + given.h >= held.ended:
         return Met(given.h, "open")
     if held.sealed[reached].any():
         return Met(given.h, "sealed")

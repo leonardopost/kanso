@@ -9,8 +9,9 @@ A forecast hypothesis states *what* is forecast, never how:
 * `horizons` — the sessions ahead it forecasts, `h` meaning session `t+h` from origin `t`;
 * `decision` — how long `before_close` the scheduled close each origin's decision instant is,
   a lead off the calendar and never an instant read off the data;
-* `panel` — what the forecaster may read: `instruments` on a slot of `grid`, `daily` instruments
-  read as daily bars, and `signals`, declared custom types;
+* `panel` — what the forecaster may read: `instruments` on a slot of `grid`, those of them in
+  `extended` with their bars outside the target's regular sessions too, `daily` instruments read
+  as daily bars, and `signals`, declared custom types;
 * `family` — optionally, the forecast family the hypothesis is one of, and its size.
 
 The rules enforced here are the ones the block alone can answer:
@@ -23,6 +24,8 @@ The rules enforced here are the ones the block alone can answer:
   of it;
 * the target's instrument is one the panel reads on its slot grid, since every target is
   computed from that instrument's slots;
+* an instrument in `extended` is one the panel reads on its slot grid, since its bars outside
+  the sessions come of the same read;
 * no list of the panel repeats an id;
 * a family has a size of at least one, written as an integer.
 
@@ -72,9 +75,15 @@ a forecast was given under.
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Annotated, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import (
+    Field,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    model_serializer,
+    model_validator,
+)
 
 from kanso.schemas.base import (
     CatalogueId,
@@ -156,10 +165,12 @@ class Decision(KansoModel):
 
 
 class PanelSpec(KansoModel):
-    """What the forecaster may read: instruments on a slot grid, daily bars and signals."""
+    """What the forecaster may read: instruments on a slot grid, the bars some of them print
+    outside the target's regular sessions, daily bars and signals."""
 
     grid: Duration
     instruments: list[NonEmpty] = Field(min_length=1)
+    extended: list[NonEmpty] = Field(default_factory=list)
     daily: list[NonEmpty] = Field(default_factory=list)
     signals: list[CatalogueId] = Field(default_factory=list)
 
@@ -167,12 +178,31 @@ class PanelSpec(KansoModel):
     def _slots_and_names(self) -> PanelSpec:
         if parse_duration(self.grid, "grid").total_seconds() <= 0:
             raise ValueError(f"grid: {self.grid} is no slot; a slot spans more than zero")
-        for name in ("instruments", "daily", "signals"):
+        for name in ("instruments", "extended", "daily", "signals"):
             values: list[str] = getattr(self, name)
             repeated = sorted({value for value in values if values.count(value) > 1})
             if repeated:
                 raise ValueError(f"{name}: repeats {', '.join(repeated)}")
+        unread = ", ".join(name for name in self.extended if name not in self.instruments)
+        if unread:
+            raise RemedyError(
+                f"extended: {unread} is not among panel.instruments, whose bars outside regular "
+                "hours it names",
+                remedy=f"add {unread} to forecast.panel.instruments",
+            )
         return self
+
+    @model_serializer(mode="wrap")
+    def _unstated_extended_unwritten(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """The model as it dumps, without `extended` where it names nothing: a pinned block, a
+        run's inputs and what a card was measured under all digest this dump, so none of them
+        moves for a file that does not state the key."""
+        dumped: dict[str, Any] = handler(self)
+        if not self.extended:
+            dumped.pop("extended", None)
+        return dumped
 
 
 class Family(KansoModel):

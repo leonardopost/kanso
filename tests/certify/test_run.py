@@ -2175,6 +2175,59 @@ def test_the_reader_reads_a_delayed_feed_at_the_instants_it_was_published(
     assert own.pnl == (pytest.approx(trade.pnl_net),)
 
 
+def test_the_reader_dates_a_night_s_bars_to_the_session_the_night_runs_into(
+    ws: Workspace, store: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A minute subject certified over the week the first US equity night session opened: the bars
+    of Sunday evening are Monday's session, read off the definition's own market, so the window
+    holds five sessions and a trade opened in one night and closed in the next prices at its own
+    instants, each leg at its own night's bar."""
+    from nautilus_trader.model.data import BarSpecification
+    from nautilus_trader.model.enums import AggregationSource, BarAggregation, PriceType
+
+    from kanso.criteria.timing import draw, instant_at, keys_of, place
+    from tests.criteria.test_entry_timing import MODEL, a_fill, a_run, a_trade
+
+    classify(ws, store, DOCUMENT, REVERTING)
+    a_card(ws, store, REVERTING)
+    subject = run._subject(ws, store, HYP_ID, None)
+    definition = backtest.window_chunks(
+        run._request(subject, subject.certification), subject.catalog
+    )[0]
+    monday, friday = date(2026, 12, 7), date(2026, 12, 11)
+    span = subject.hyp.windows.certification.model_copy(update={"start": monday, "end": friday})
+    windows = subject.hyp.windows.model_copy(update={"certification": span})
+    week = replace(
+        subject,
+        hyp=subject.hyp.model_copy(update={"resolution": "1m", "windows": windows}),
+    )
+    hour = 3_600 * 1_000_000_000
+    one_minute = BarType(
+        InstrumentId.from_str(INSTRUMENT),
+        BarSpecification(1, BarAggregation.MINUTE, PriceType.LAST),
+        AggregationSource.EXTERNAL,
+    )
+    days = [monday + timedelta(days=n) for n in range(5)]
+    stamps = [instant_at(day, wall * hour) for day in days for wall in (-2, 2, 10, 16)]
+    points = [
+        Bar(one_minute, *(Price(10.0 + n, 2),) * 4, Quantity.from_int(1), at, at)
+        for n, at in enumerate(stamps)
+    ]
+    monkeypatch.setattr(run.backtest, "window_chunks", lambda *_: (definition, iter([[points]])))
+    sunday = monday - timedelta(days=1)
+    trade = a_trade(
+        a_fill(sunday, "BUY", 100.0, 10.0, name=INSTRUMENT, wall=22 * hour),
+        a_fill(monday, "SELL", 100.0, 14.0, name=INSTRUMENT, wall=22 * hour),
+    )
+
+    prices = run._session_prices(week, keys_of(a_run([trade], days)))
+    placed = place(trade, prices)
+
+    assert prices.sessions == tuple(days)
+    assert (placed.first, placed.last) == (0, 1)
+    assert draw([placed], prices, MODEL, 0).pnl == (pytest.approx(trade.pnl_net),)
+
+
 def midnight_bars(rule: str) -> list[Bar]:
     """The saw-tooth of `bars`, one bar a day stamped at the New York midnight that ends it — a
     vendor's daily aggregate — and published as `rule` says, a delay after it."""

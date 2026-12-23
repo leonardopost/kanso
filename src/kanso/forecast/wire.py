@@ -9,21 +9,23 @@ how the parent says it has no more origins; a stream cut inside a frame is refus
 **The header** is JSON (`Header`): the span the child was asked for — the first and last
 session's dates and the `[start, end)` in nanoseconds every read of the panel was clamped to —
 the horizons, the slot and how many slots a row holds, the panel's grid as the hypothesis
-spells it, the target instrument, the panel's instruments in its order, its daily instruments,
-its signals as `(type, field)`, the naive library's admitted members, the seed and the
+spells it, the target instrument, the panel's instruments in its order, those of them whose bars
+outside the sessions are sent and how long after a session's open its trade date ends, its daily
+instruments, its signals as `(type, field)`, the naive library's admitted members, the seed and the
 `Config` overrides.
 
-**A row** (`Row`) is what had become public by origin `t`'s decision instant `τ_t` and was
-not sent at `t − 1`, and nothing else: the session's date, scheduled open and close and
-decision instant; the next `max(horizons)` sessions on the calendar as published in advance,
-never read from data; each instrument's slots of session `t − 1` after `τ_{t−1}` (`tail`) and
-of session `t` up to `τ_t` (`today`); each daily instrument's bars stamped in `(τ_{t−1}, τ_t]`;
-the factor that restates each instrument's panel price into the shares of `τ_t`; each signal
-as of `τ_t`; the outcomes whose stamps lie in `(τ_{t−1}, τ_t]`; each naive member's forecasts
-at `t`; the target's partial proxy at `t` and `σ̂_t`. `rows` cuts every row from a whole panel
-by that rule, so the parent writes nothing it has not cut there; the child re-checks every row
-against the span and the instants before it reads it (`kanso.forecast.child`). A row is a JSON
-head of scalars and array shapes, then the arrays as raw little-endian bytes in a fixed order.
+**A row** (`Row`) is what had become public by origin `t`'s decision instant `τ_t` and was not sent
+at `t − 1`, and nothing else: the session's date, scheduled open and close and decision instant; the
+next `max(horizons)` sessions on the calendar as published in advance, never read from data; each
+instrument's slots of session `t − 1` after `τ_{t−1}` (`tail`) and of session `t` up to `τ_t`
+(`today`); each daily instrument's bars stamped in `(τ_{t−1}, τ_t]`, and the bars outside the
+sessions of each instrument the panel keeps them for, stamped there too; the factor that restates
+each instrument's panel price into the shares of `τ_t`; each signal as of `τ_t`; the outcomes whose
+stamps lie in `(τ_{t−1}, τ_t]`; each naive member's forecasts at `t`; the target's partial proxy at
+`t` and `σ̂_t`. `rows` cuts every row from a whole panel by that rule, so the parent writes nothing
+it has not cut there; the child re-checks every row against the span and the instants before it
+reads it (`kanso.forecast.child`). A row is a JSON head of scalars and array shapes, then the arrays
+as raw little-endian bytes in a fixed order.
 
 **An answer** is exactly `len(horizons)` little-endian float32 values on the answer
 descriptor, the forecaster's values quantised at the child's boundary (`answer`): the parent
@@ -53,7 +55,7 @@ Array = NDArray[np.float64]
 Ints = NDArray[np.int64]
 Answer = NDArray[np.float32]
 
-VERSION: Final = 1
+VERSION: Final = 2
 """The stream's format: a header that names another is refused."""
 
 LENGTH: Final = struct.Struct("<Q")
@@ -96,6 +98,8 @@ class Header:
     grid: str
     target: str
     instruments: tuple[str, ...]
+    extended: tuple[str, ...]
+    evening: int
     daily: tuple[str, ...]
     signals: tuple[tuple[str, str], ...]
     naives: tuple[str, ...]
@@ -121,6 +125,8 @@ class Header:
             "grid": self.grid,
             "target": self.target,
             "instruments": list(self.instruments),
+            "extended": list(self.extended),
+            "evening": self.evening,
             "daily": list(self.daily),
             "signals": [list(key) for key in self.signals],
             "naives": list(self.naives),
@@ -147,6 +153,8 @@ class Header:
                 grid=str(body.pop("grid")),
                 target=str(body.pop("target")),
                 instruments=tuple(str(name) for name in body.pop("instruments")),
+                extended=tuple(str(name) for name in body.pop("extended")),
+                evening=int(body.pop("evening")),
                 daily=tuple(str(name) for name in body.pop("daily")),
                 signals=tuple((str(kind), str(field)) for kind, field in body.pop("signals")),
                 naives=tuple(str(name) for name in body.pop("naives")),
@@ -168,6 +176,13 @@ class Header:
             or not header.first <= header.last
         ):
             raise FeedError("the header states no span, slot or horizon, or its target is unread")
+        if not set(header.extended) <= set(header.instruments) or (
+            header.extended and header.evening <= header.slot * header.width
+        ):
+            raise FeedError(
+                "the header's bars outside the sessions are of no instrument it names, or its "
+                "trade dates end inside a session"
+            )
         if header.horizons[0] < 1 or any(
             later <= earlier
             for earlier, later in zip(header.horizons, header.horizons[1:], strict=False)
@@ -191,7 +206,8 @@ class Slots:
 
 @dataclass(frozen=True, eq=False)
 class Prints:
-    """Daily bars: `ohlcv` bars × fields and each bar's `ts_init`."""
+    """Daily bars, or bars outside the sessions: `ohlcv` bars × fields and each bar's
+    `ts_init`."""
 
     ohlcv: Array
     stamps: Ints
@@ -213,7 +229,8 @@ class Row:
 
     `schedule` is the next `Header.ahead` sessions on the calendar as published in advance, as
     rows of (proleptic ordinal of the date, scheduled open, scheduled close); `tail` and `today`
-    hold every panel instrument, `daily` every daily instrument and `basis` both;
+    hold every panel instrument, `extended` each of `Header.extended`, `daily` every daily
+    instrument and `basis` the panel's and the daily ones;
     `signal_values` and `signal_stamps` follow `Header.signals`; `naives` is members × horizons
     in `Header.naives` order; `partial` and `scale` are NaN where not defined.
     """
@@ -225,6 +242,7 @@ class Row:
     schedule: Ints
     tail: Mapping[str, Slots]
     today: Mapping[str, Slots]
+    extended: Mapping[str, Prints]
     daily: Mapping[str, Prints]
     basis: Mapping[str, float]
     signal_values: Array
@@ -240,6 +258,8 @@ class Row:
         for name in header.instruments:
             for slots in (self.tail[name], self.today[name]):
                 arrays += [slots.ohlcv, slots.stamps]
+        for name in header.extended:
+            arrays += [self.extended[name].ohlcv, self.extended[name].stamps]
         for name in header.daily:
             arrays += [self.daily[name].ohlcv, self.daily[name].stamps]
         known = self.known
@@ -283,6 +303,7 @@ class Row:
             ):
                 tail[name] = Slots(int(first_tail), next(pending), next(pending))
                 today[name] = Slots(int(first_today), next(pending), next(pending))
+            extended = {name: Prints(next(pending), next(pending)) for name in header.extended}
             daily = {name: Prints(next(pending), next(pending)) for name in header.daily}
             signal_values, signal_stamps = next(pending), next(pending)
             known = Known(next(pending), next(pending), next(pending), next(pending))
@@ -297,6 +318,7 @@ class Row:
                 schedule=schedule,
                 tail=tail,
                 today=today,
+                extended=extended,
                 daily=daily,
                 basis=dict(zip(_based(header), map(_real, head["basis"]), strict=True)),
                 signal_values=signal_values,
@@ -359,9 +381,10 @@ def _laid_out(row: Row, header: Header) -> None:
             shapes.append((f"{name}'s {what}", slots.ohlcv.shape, (count, FIELDS)))
             if not 0 <= slots.first <= slots.first + count <= header.width:
                 raise FeedError(f"{name}'s {what} lies outside the {header.width} slots of a row")
-    for name, prints in row.daily.items():
-        count = _length(f"{name}'s daily stamps", prints.stamps)
-        shapes.append((f"{name}'s daily bars", prints.ohlcv.shape, (count, FIELDS)))
+    for what, sent in (("daily", row.daily), ("extended", row.extended)):
+        for name, prints in sent.items():
+            count = _length(f"{name}'s {what} stamps", prints.stamps)
+            shapes.append((f"{name}'s {what} bars", prints.ohlcv.shape, (count, FIELDS)))
     count = _length("the known outcomes' origins", row.known.origins)
     for what, array in (
         ("columns", row.known.columns),
@@ -500,6 +523,12 @@ def rows(
             for name, bars in panel.bars.items()
         }
         today = {name: _cut(bars, t, 0, _sent(bars, t)) for name, bars in panel.bars.items()}
+        extended = {}
+        for name in header.extended:
+            outside = panel.bars[name].extended
+            assert outside is not None  # the header names the instruments the panel keeps them for
+            edges = np.searchsorted(outside.stamps, (previous, decision), side="right")
+            extended[name] = Prints(outside.ohlcv[slice(*edges)], outside.stamps[slice(*edges)])
         daily = {}
         for name, held in panel.daily.items():
             seen = slice(int(held.seen[t - 1]) if t else 0, int(held.seen[t]))
@@ -513,6 +542,7 @@ def rows(
             schedule=schedule[t],
             tail=tail,
             today=today,
+            extended=extended,
             daily=daily,
             basis={name: float(series[t]) for name, series in basis.items()},
             signal_values=np.array([signal.values[t] for signal in values], dtype=np.float64),

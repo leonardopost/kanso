@@ -48,6 +48,25 @@ calendar, is no bar of any slot. So a point whose `ts_event` lies before a decis
 that origin. Another instrument is read as of the target's slot instants: its bars fall in the
 same slots by their own `ts_init`, whatever its own calendar.
 
+**Bars outside the sessions.** The bars no session holds are left out, but for an instrument the
+block names in `panel.extended`: it keeps them as they printed (`Bars.extended`), each at the bar
+size the panel reads, in the panel's share basis, and a forecaster is handed each at the first
+decision at or after its `ts_init`, as it is handed a daily bar. Every one between a close and the
+next open is public by the next session's decision and after the last one's, so which origin first
+reads it is no question of the grid. With each session is kept the instant its trade date ends,
+20:00 New York on its date (`Calendar.extended`): what `hours: all` reads a session's high and low
+up to (`kanso.forecast.targets`). The bars kept are those of the panel's own trade dates: the reads
+begin at a UTC midnight, in winter an hour before the first one does, and what printed in that hour
+is the evening of a session the panel does not hold. An instrument named there that holds no such
+bar in the whole panel is refused, since a store of regular hours alone would pass for a market that
+traded in none. Where the target reads `hours: all`, a session whose trade date holds no bar in a
+stretch its market trades — the night session before it, from the calendar's first
+(`Calendar.night_before`) to 04:00; the morning, to the open; and, where the panel reads to the end
+of it, the evening after the close — is a missing session too, and keeps the bars it has: a high
+over part of a trade date is not that date's. A thin name that did not trade in one is told from a
+store that lacks it by nothing, so those sessions are left unscored. A panel that names nothing
+there holds the bytes, and the sha, it held before the key existed.
+
 **The share basis of the panel's first session.** kanso adjusts no price series: the catalog
 keeps every price as printed, in the share count in force when it printed. The panel states
 every price of an instrument in the shares of the panel's first session: a bar's open, high,
@@ -77,8 +96,9 @@ kanso of none, and nothing is refused.
 
 **Daily bars and signals, as of each decision.** A `panel.daily` instrument's 1-DAY bars are
 kept with their `ts_init` and, for each session, how many of them were public by its decision
-instant (`Daily.seen`): a US equity's daily bar is stamped at the next New York midnight, so
-at `τ_t` the last seen is session `t−1`'s. A declared signal is a custom type, and each of its
+instant (`Daily.seen`): a US equity's daily bar is stamped at the next New York midnight, and
+from 2026-12-07 at 21:00 on its own date, both after its close, so at `τ_t` the last seen is
+session `t−1`'s. A declared signal is a custom type, and each of its
 numeric fields is read as of every decision instant — the field of the point with the largest
 `ts_init` at or before it, of several at one instant the last the catalog hands over, and none
 before the first such point — through `kanso.nautilus.backtest._custom_points`, the reader a
@@ -119,20 +139,22 @@ from 2003-09-10 to 2010-10-14, INTC from 2010-11-01 to 2023-12-29, SPY from 2011
 the target's prices, and the log of a price at or below zero is no number a forecast can be
 scored against: a session whose target bar states one is refused, naming the day.
 
-**Reads.** Every bar is read through `kanso.screen.sessions.span_series`, the reader screens
-and, through `market_points`, cards share, and every custom point — a signal's, a corporate
-action's — through `kanso.nautilus.backtest._custom_points`, the reader a card's custom series
-comes through; a calendar month at a time unless the caller cuts the span otherwise, each read
-turned into arrays before the next, and every read clamped to `[the first session's date
-00:00Z, the window's end + 1 00:00Z)`: nothing before the warmup's first midnight and nothing
-past the window is ever read. A US session lies inside its own UTC date, so the clamp
-holds every slot of every session, and the daily bar a session closes, stamped after its date's
-last midnight, is never needed by it. The panel is the same however the span is cut.
+**Reads.** Every bar is read through `kanso.screen.sessions.span_series`, the reader screens and,
+through `market_points`, cards share, and every custom point — a signal's, a corporate action's —
+through `kanso.nautilus.backtest._custom_points`, the reader a card's custom series comes through; a
+calendar month at a time unless the caller cuts the span otherwise, each read turned into arrays
+before the next, and every read clamped to `[the first session's date 00:00Z, the window's end + 1
+00:00Z)`: nothing before the warmup's first midnight and nothing past the window is ever read. A US
+session lies inside its own UTC date, so the clamp holds every slot of every session, and the daily
+bar a session closes, stamped after its date's last midnight, is never needed by it. It ends at
+19:00 or 20:00 New York on the window's last date, so that session's trade date is never read to its
+end. The panel is the same however the span is cut.
 
 **`panel_sha`.** The sha256 of the panel's whole content — the builder's version `BUILDER`, the
 target, the instruments, the grid, the bar size, the lead, the window, the warmup, the sessions
-and every array, the bases and the sessions ahead among them, little-endian — so two panels with
-one sha hold the same bytes. `BUILDER` moves whenever this module would place one point
+and every array, the bases and the sessions ahead among them, little-endian, and the bars outside
+the sessions where the block names an instrument in `extended` — so two panels with one sha hold
+the same bytes. `BUILDER` moves whenever this module would place one point
 differently.
 
 NautilusTrader facts relied on (nautilus_trader 1.231.0): a `Bar` read back from the catalog
@@ -164,7 +186,7 @@ from kanso.data.loaders.csv_parquet import _custom_fields
 from kanso.data.types import BUILTIN_TYPES, CorporateAction, resolve_type
 from kanso.data.types.corporate_action import TYPE_ID
 from kanso.errors import PreconditionError, ValidationError
-from kanso.forecast.targets import NO_STAMP, Bars, Signal
+from kanso.forecast.targets import NO_STAMP, Bars, Extended, Signal, all_hours
 from kanso.nautilus import backtest, splits
 from kanso.schemas.duration import parse_duration
 from kanso.screen.sessions import FIELDS, Series, span_series
@@ -213,17 +235,18 @@ class Daily:
 class Panel:
     """A decision panel: the sessions, every instrument's slots, daily bars and signals.
 
-    `days` are the sessions' dates, the first `warmup` of them before the window; `bars` holds
-    each `panel.instruments` member on the target's slot grid, in the order the block names
-    them; `daily` each `panel.daily` instrument; `signals` each declared signal's numeric
-    fields, keyed by type and field, as of each decision instant; `missing` the sessions the
-    target holds no regular bar in, and the full days its stream ends in as an early close's
-    does; `span` the `[start, end)` every read was clamped to; `grid` the slot as the block
-    spells it; `basis` each `panel.instruments` and `panel.daily` member's divisor of a panel
-    price into the shares held at each session's decision instant; `schedule` sessions ×
-    `max(horizons)` × (proleptic ordinal of the date, scheduled open, scheduled close), the
-    next sessions after each on the calendar as published in advance; `sha` the panel's
-    content address.
+    `days` are the sessions' dates, the first `warmup` of them before the window; `bars` holds each
+    `panel.instruments` member on the target's slot grid, in the order the block names them, with
+    its bars outside the sessions where `panel.extended` names it; `daily` each `panel.daily`
+    instrument; `signals` each declared signal's numeric fields, keyed by type and field, as of each
+    decision instant; `missing` the sessions the target holds no regular bar in, the full days its
+    stream ends in as an early close's does and, for a target of whole trade dates, those `clipped`:
+    holding no bar in a stretch their market trades outside regular hours; `span` the `[start, end)`
+    every read was clamped to; `grid` the slot as the block spells it; `basis` each
+    `panel.instruments` and `panel.daily` member's divisor of a panel price into the shares held at
+    each session's decision instant; `schedule` sessions × `max(horizons)` × (proleptic ordinal of
+    the date, scheduled open, scheduled close), the next sessions after each on the calendar as
+    published in advance; `sha` the panel's content address.
     """
 
     target: str
@@ -235,6 +258,7 @@ class Panel:
     daily: Mapping[str, Daily]
     signals: Mapping[tuple[str, str], Signal]
     missing: NDArray[np.bool_]
+    clipped: NDArray[np.bool_]
     grid: str
     basis: Mapping[str, Array]
     schedule: Ints
@@ -297,8 +321,18 @@ def build(
     span = (midnight_ns(days[0]), midnight_ns(window[1] + timedelta(days=1)))
     first = int(opens[0])
     width = int(((closes - opens) // slot).max())
+    ends = _ends(calendar, days, target) if spec.panel.extended else None
+    since = _since(calendar, days[0]) if spec.panel.extended else 0
     slots = {
-        name: _Slots(opens, closes, slot, width, _basis(held[name], first))
+        name: _Slots(
+            opens,
+            closes,
+            slot,
+            width,
+            _basis(held[name], first),
+            ends if name in spec.panel.extended else None,
+            since,
+        )
         for name in spec.panel.instruments
     }
     daily = {name: _Dailies(_basis(held[name], first)) for name in spec.panel.daily}
@@ -323,8 +357,12 @@ def build(
         name: placed.bars(opens, closes, decisions, span[1] - 1) for name, placed in slots.items()
     }
     _priced(target, days, bars[target])
+    _printed(bars, days)
     empty = ~np.any(bars[target].stamps != NO_STAMP, axis=1)
-    missing = empty | audit.check(target, days, empty)
+    clipped = np.zeros(len(days), dtype=bool)
+    if all_hours(spec.target.params) and bars[target].extended is not None:
+        clipped = _clipped(calendar, days, bars[target]) & ~empty
+    missing = empty | audit.check(target, days, empty) | clipped
     found = {name: kept.daily(decisions) for name, kept in daily.items()}
     read = signals.read(decisions)
     basis = {name: _basis(held[name], first)(decisions) for name in names}
@@ -338,6 +376,7 @@ def build(
         daily=found,
         signals=read,
         missing=missing,
+        clipped=clipped,
         grid=spec.panel.grid,
         basis=basis,
         schedule=schedule,
@@ -461,9 +500,77 @@ def _instants(
     return opens, closes, closes - lead
 
 
+def _ends(calendar: Calendar, days: Sequence[date], target: str) -> Ints:
+    """The instant each session's trade date ends, which a calendar without such hours has not."""
+    if calendar.extended is None:
+        raise ValidationError(
+            f"forecast.panel.extended: kanso holds no hours outside the regular session for "
+            f"{target}'s market, so no trade date of it has an end",
+            remedy="drop forecast.panel.extended, or forecast an instrument of a market kanso "
+            "holds them for: a US equity",
+        )
+    zone, last = ZoneInfo(calendar.zone), calendar.extended[1]
+    return np.array([_instant(day, last, zone) for day in days], dtype=np.int64)
+
+
+def _since(calendar: Calendar, first: date) -> int:
+    """The instant the trade date of the panel's first session, `first`, begins, or the zero
+    before every read where the session before it is not the day before. In winter the reads begin
+    at 19:00 New York on that evening, an hour of which is the session before's."""
+    eve = first - timedelta(days=1)
+    if calendar.closed(eve):
+        return 0
+    assert calendar.extended is not None  # `_ends` refused a calendar without such hours
+    return _instant(eve, calendar.extended[1], ZoneInfo(calendar.zone))
+
+
+def _printed(bars: Mapping[str, Bars], days: Sequence[date]) -> None:
+    """Refuse an instrument of `panel.extended` that holds no bar outside the sessions."""
+    for name, placed in bars.items():
+        if placed.extended is not None and not len(placed.extended.stamps):
+            raise PreconditionError(
+                f"{name}: forecast.panel.extended names it, and the store holds no bar of it "
+                f"outside regular hours from {days[0]} to {days[-1]}",
+                remedy=f"load {name}'s bars of the whole day with `kanso data load --loader ID "
+                "--spec FILE`, then `kanso data snapshot`, or drop it from forecast.panel.extended",
+            )
+
+
+def _clipped(calendar: Calendar, days: Sequence[date], bars: Bars) -> NDArray[np.bool_]:
+    """The sessions whose trade date holds no bar in a stretch its market trades outside regular
+    hours: the night before it where the calendar opens one, the morning to its open, and the
+    evening after its close where the reads go to the end of it."""
+    held = bars.extended
+    assert held is not None and calendar.extended is not None
+    zone, first = ZoneInfo(calendar.zone), calendar.extended[0]
+    dawn = np.array([_instant(day, first, zone) for day in days], dtype=np.int64)
+    nights = [calendar.night_before(day) for day in days]
+    opened = np.array(
+        [
+            dawn[n] if night is None else int(night.timestamp()) * NS_PER_SECOND
+            for n, night in enumerate(nights)
+        ],
+        dtype=np.int64,
+    )
+
+    def none(after: Ints, to: Ints) -> NDArray[np.bool_]:
+        """Where no bar's stamp lies in `(after, to]`."""
+        reach = (np.searchsorted(held.stamps, edge, side="right") for edge in (after, to))
+        return np.equal(*reach)
+
+    night = none(opened, dawn) & (opened < dawn)
+    evening = none(bars.closes, held.ends) & (held.ends <= bars.through)
+    return night | none(dawn, bars.opens) | evening
+
+
 def _priced(target: str, days: Sequence[date], bars: Bars) -> None:
-    """Refuse a session whose target bar states a price at or below zero."""
+    """Refuse a session whose target bar states a price at or below zero, and a trade date one
+    outside regular hours does."""
     unpriced = np.flatnonzero(np.any(bars.ohlcv[..., :4] <= 0, axis=(1, 2)))
+    if bars.extended is not None:
+        low = np.any(bars.extended.ohlcv[:, :4] <= 0, axis=1)
+        of = np.searchsorted(bars.extended.ends, bars.extended.stamps[low], side="left")
+        unpriced = np.union1d(unpriced, np.minimum(of, len(days) - 1))
     if unpriced.size:
         day = days[int(unpriced[0])]
         raise PreconditionError(
@@ -590,7 +697,8 @@ def _ordered(series: Series) -> tuple[Ints, Ints, Array, Array, Array, Array, Ar
 
 
 class _Slots:
-    """One instrument's slots, filled read by read in `ts_init` order."""
+    """One instrument's slots, filled read by read in `ts_init` order, and, where `ends` gives the
+    instant each session's trade date ends, its bars outside the sessions stamped after `since`."""
 
     def __init__(
         self,
@@ -599,7 +707,11 @@ class _Slots:
         slot: int,
         width: int,
         basis: Callable[[Ints], Array],
+        ends: Ints | None = None,
+        since: int = 0,
     ) -> None:
+        self.ends, self.since = ends, since
+        self.outside: list[tuple[Ints, Array]] = []
         self.opens, self.closes, self.slot, self.width, self.basis = (
             opens,
             closes,
@@ -620,6 +732,12 @@ class _Slots:
         ts, printed, opened, high, low, close, volume = _ordered(series)
         session = np.searchsorted(self.opens, ts, side="left") - 1
         inside = (session >= 0) & (ts <= self.closes[np.maximum(session, 0)])
+        if self.ends is not None:
+            factor = self.basis(printed)
+            prices = np.column_stack([opened, high, low, close]) * factor[:, None]
+            rows = np.column_stack([prices, volume / factor])
+            kept = ~inside & (ts > self.since)
+            self.outside.append((ts[kept], rows[kept]))
         if not inside.any():
             return
         ts, session = ts[inside], session[inside]
@@ -646,6 +764,13 @@ class _Slots:
         columns = [self.open, self.high, self.low, self.close, self.volume]
         ohlcv = np.stack([np.where(present, column, np.nan) for column in columns], axis=1)
         shape = (len(opens), self.width)
+        extended = None
+        if self.ends is not None:
+            extended = Extended(
+                ohlcv=np.concatenate([rows for _, rows in self.outside]),
+                stamps=np.concatenate([ts for ts, _ in self.outside]),
+                ends=self.ends,
+            )
         return Bars(
             opens=opens,
             closes=closes,
@@ -654,6 +779,7 @@ class _Slots:
             ohlcv=ohlcv.reshape(*shape, 5),
             stamps=self.stamps.reshape(shape),
             through=through,
+            extended=extended,
         )
 
 
@@ -862,6 +988,9 @@ def _sha(
         "span": list(span),
         "based": list(basis),
     }
+    outside = {name: held.extended for name, held in bars.items() if held.extended is not None}
+    if outside:
+        header["extended"] = list(outside)
     digest = sha256(json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8"))
     first = next(iter(bars.values()))
     arrays: list[NDArray[Any]] = [first.opens, first.closes, first.decisions, missing, schedule]
@@ -872,6 +1001,8 @@ def _sha(
         arrays += [kept.ohlcv, kept.stamps, kept.seen]
     for read in signals.values():
         arrays += [read.values, read.stamps]
+    for extended in outside.values():
+        arrays += [extended.ends, extended.ohlcv, extended.stamps]
     for array in arrays:
         digest.update(np.ascontiguousarray(array, dtype=array.dtype.newbyteorder("<")).tobytes())
     return digest.hexdigest()

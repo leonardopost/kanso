@@ -46,9 +46,11 @@ from kanso.criteria.timing import (
     offsets,
     place,
     runner_bps_per_trade,
+    session_at,
     struck_in,
     wall_of,
 )
+from kanso.data.closures import US_EQUITY
 from kanso.data.loaders.synthetic import SyntheticLoader
 from kanso.nautilus.costs import at_touch, dated_half_spread, fill_cost, fixed_half_spread
 from kanso.nautilus.splits import Split
@@ -506,6 +508,194 @@ def test_a_series_on_utc_s_clock_drops_a_trade_moved_across_a_change_of_clocks()
     assert len(prices.sessions) == len(stamps), "every New York date holds a bar"
     assert draw(placed, prices, MODEL, 2).kept == 1, "still in winter"
     assert draw(placed, prices, MODEL, 8).dropped == 1, "moved into summer"
+
+
+# --- a night session --------------------------------------------------------------
+
+NIGHTLY = date(2026, 12, 7)
+"""The first day a US equity night session opened before: a Monday, its night the Sunday's."""
+
+
+def evenings(first: date, last: date) -> dict[date, int]:
+    """The calendar's own nights from `first` to `last`, as `backtest.nights_of` hands them."""
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    return {
+        day - timedelta(days=1): int(at.timestamp()) * NS_PER_SECOND
+        for day in days
+        if (at := US_EQUITY.night_before(day)) is not None
+    }
+
+
+def around_the_clock(
+    first: date, last: date, keys: tuple[tuple[str, int], ...], *, dated: bool = True
+) -> SessionPrices:
+    """Hourly bars over the hours a US equity prints in, from the UTC midnight `first` opens at:
+    04:00 to 20:00 on every day the market trades and, from the first night, 21:00 to 04:00
+    before it. Each close is the bar's own instant in hours, so a reading names its bar."""
+    nights = evenings(first, last)
+    fold = Fold(keys, (first, last), None, {NAME: nights} if dated and nights else None)
+    for index in range(-1, (last - first).days + 1):
+        day = first + timedelta(days=index)
+        hours = [] if US_EQUITY.closed(day) else list(range(5, 21))
+        if day in nights:
+            hours += [22, 23, 24]
+        if day - timedelta(days=1) in nights:
+            hours += [1, 2, 3, 4]
+        for hour in hours:
+            at = instant_at(day, hour * HOUR)
+            fold.take(BAR, NAME, at, at / HOUR, at / HOUR)
+    return fold.prices()
+
+
+def test_a_night_is_the_session_s_it_runs_into_on_a_name_that_keeps_one() -> None:
+    """From 21:00 on Sunday 2026-12-06 an instant is Monday's, hours before its midnight; the
+    hour before it, a Friday evening and a holiday's eve open no night; and a name with none
+    reads New York's date throughout."""
+    nights = evenings(date(2026, 11, 30), date(2027, 1, 22))
+    sunday, friday = NIGHTLY - timedelta(days=1), NIGHTLY + timedelta(days=4)
+    eve = date(2026, 12, 31)
+    opening = instant_at(sunday, 21 * HOUR)
+
+    assert session_at(opening, nights) == (NIGHTLY, -3 * HOUR)
+    assert session_at(opening - 1, nights) == (sunday, 21 * HOUR - 1)
+    assert session_at(instant_at(NIGHTLY, 2 * HOUR), nights) == (NIGHTLY, 2 * HOUR)
+    assert session_at(instant_at(friday, 22 * HOUR), nights) == (friday, 22 * HOUR)
+    assert session_at(instant_at(eve, 22 * HOUR), nights) == (eve, 22 * HOUR)
+    holiday = date(2027, 1, 18)
+    assert session_at(instant_at(holiday, 22 * HOUR), nights) == (
+        holiday + timedelta(days=1),
+        -2 * HOUR,
+    )
+    for at in (opening, instant_at(friday, 22 * HOUR)):
+        assert session_at(at) == session_at(at, {}) == wall_of(at)
+        day, wall = session_at(at, nights)
+        assert instant_at(day, wall) == at, "a time less than zero reads back to its instant"
+
+
+def test_a_week_of_a_23_hour_feed_holds_five_sessions_and_loses_no_daytime_trade() -> None:
+    """Three weeks fed 23 hours a day are the fifteen days the market traded. Dated by New York's
+    calendar alone each Sunday evening was a sixth session of its week, and a daytime fill moved
+    onto it found no price."""
+    first, last = NIGHTLY, date(2026, 12, 23)
+    keys = ((NAME, 11 * HOUR),)
+    days = [day for day in weekdays(13, first)]
+    trade = a_trade(
+        a_fill(days[0], "BUY", 1.0, instant_at(days[0], 11 * HOUR) / HOUR, wall=11 * HOUR),
+        a_fill(days[1], "SELL", 1.0, instant_at(days[1], 11 * HOUR) / HOUR, wall=11 * HOUR),
+    )
+    prices = around_the_clock(first, last, keys)
+    calendar_dated = around_the_clock(first, last, keys, dated=False)
+
+    def dropped(held: SessionPrices) -> int:
+        placed = [place(trade, held)]
+        # A shift past the last session is dropped for the window's end, not for a price.
+        return sum(draw(placed, held, MODEL, k).dropped for k in range(len(held.sessions) - 1))
+
+    assert prices.sessions == tuple(days)
+    assert dropped(prices) == 0
+    assert [day for day in calendar_dated.sessions if day.weekday() == 6] == [
+        date(2026, 12, 6),
+        date(2026, 12, 13),
+        date(2026, 12, 20),
+    ]
+    assert dropped(calendar_dated) > 0
+
+
+def test_a_night_fill_is_struck_in_the_night_of_the_session_it_is_moved_to() -> None:
+    """A fill at 22:30 on a Sunday, moved across a window that begins before the first night, is
+    struck at the 22:00 bar of each later session's own night and at nothing on a session that
+    had none: never the 20:00 close before a Friday's pause, never a bar of the morning after."""
+    first, last = date(2026, 12, 1), date(2026, 12, 23)
+    wall = 22 * HOUR + 30 * MINUTE
+    prices = around_the_clock(first, last, ((NAME, wall),))
+    held = dict(zip(prices.sessions, prices.marks[(NAME, wall - DAY_NS)], strict=True))
+    sunday = NIGHTLY - timedelta(days=1)
+    trade = a_trade(
+        a_fill(sunday, "BUY", 1.0, 1.0, wall=wall),
+        a_fill(NIGHTLY, "SELL", 1.0, 1.0, wall=wall),
+    )
+
+    placed = place(trade, prices)
+
+    assert {day for day, mark in held.items() if mark is None} == {
+        day for day in prices.sessions if day < NIGHTLY
+    }
+    for day, mark in held.items():
+        if mark is not None:
+            assert mark.ts_ns == instant_at(day - timedelta(days=1), 22 * HOUR), day
+    assert (placed.first, placed.last) == (
+        prices.sessions.index(NIGHTLY),
+        prices.sessions.index(NIGHTLY) + 1,
+    )
+    assert [leg.wall for leg in placed.legs] == [wall - DAY_NS] * 2
+    assert draw([placed], prices, MODEL, 0).kept == 1
+    before = len(prices.sessions) - placed.first
+    assert draw([placed], prices, MODEL, before).dropped == 1, "moved before the first night"
+
+
+def test_an_hour_past_midnight_of_a_night_follows_its_evening_on_one_session() -> None:
+    """A trade opened at 23:00 and closed at 02:00 is held inside one session, and each leg is
+    read at what its own night had published by then."""
+    first, last = NIGHTLY, date(2026, 12, 18)
+    keys = ((NAME, 23 * HOUR), (NAME, 2 * HOUR))
+    prices = around_the_clock(first, last, keys)
+    evening = NIGHTLY + timedelta(days=1)
+    trade = a_trade(
+        a_fill(evening, "BUY", 1.0, 1.0, wall=23 * HOUR),
+        a_fill(evening + timedelta(days=1), "SELL", 1.0, 1.0, wall=2 * HOUR),
+    )
+
+    placed = place(trade, prices)
+
+    assert placed.hold == 0
+    session = prices.sessions[placed.first]
+    assert session == evening + timedelta(days=1)
+    (bought, sold) = (prices.marks[(NAME, leg.wall)][placed.first] for leg in placed.legs)
+    assert bought is not None and sold is not None
+    assert (bought.ts_ns, sold.ts_ns) == (
+        instant_at(evening, 23 * HOUR),
+        instant_at(session, 2 * HOUR),
+    )
+
+
+def test_a_window_before_the_first_night_reads_alike_whether_its_market_keeps_nights() -> None:
+    """The evidence of every window that closed before the first night is what it was."""
+    first, last = date(2026, 11, 2), date(2026, 12, 4)
+    keys = ((NAME, 5 * HOUR), (NAME, 20 * HOUR))
+
+    assert around_the_clock(first, last, keys) == around_the_clock(first, last, keys, dated=False)
+    assert evenings(first, last) == {}
+
+
+def test_a_daily_bar_stamped_in_the_evening_stays_on_its_own_date() -> None:
+    """From 2026-12-07 a US equity's daily bar is stamped at 21:00 New York on its own date,
+    where it was stamped at the midnight after it, as the source measured on 2026-12-22 has it. A
+    run on daily bars keeps no nights, so each bar is one session of its own whichever way it is
+    stamped, a Thursday's and a Friday's apart, and none is lost. A fill struck at a midnight's
+    bar and moved to a session stamped at 21:00 finds nothing published there by then, and is
+    dropped; one struck at 21:00 reads the earlier sessions' bars."""
+    days = weekdays(10, date(2026, 11, 30))
+    stamps = [
+        instant_at(day, 21 * HOUR) if day >= NIGHTLY else instant_at(day + timedelta(days=1), 0)
+        for day in days
+    ]
+    fold = Fold(((NAME, 0), (NAME, 21 * HOUR)), (days[0], days[-1] + timedelta(days=1)))
+    for at in stamps:
+        fold.take(BAR, NAME, at, 10.0, 10.0)
+    prices = fold.prices()
+    midnight = a_trade(
+        a_fill(days[1], "BUY", 1.0, 10.0, wall=0), a_fill(days[2], "SELL", 1.0, 10.0, wall=0)
+    )
+    evening = a_trade(
+        a_fill(days[5], "BUY", 1.0, 10.0, wall=21 * HOUR),
+        a_fill(days[6], "SELL", 1.0, 10.0, wall=21 * HOUR),
+    )
+
+    assert len(prices.sessions) == len(days)
+    assert [day.weekday() for day in prices.sessions[-5:]] == [0, 1, 2, 3, 4]
+    assert draw([place(midnight, prices)], prices, MODEL, 1).kept == 1
+    assert draw([place(midnight, prices)], prices, MODEL, 6).dropped == 1
+    assert draw([place(evening, prices)], prices, MODEL, 5).kept == 1
 
 
 def test_a_price_of_zero_cannot_size_a_moved_trade() -> None:

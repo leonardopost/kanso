@@ -31,7 +31,12 @@ count. That one instant is right for every grain a session is cut into, because 
 that neither crosses its own midnight nor has a bar stamped past it has all of its points
 on one side: a US listing's minute bars run 04:00 to 20:00 New York and its daily bar is
 stamped at the next New York midnight, so a New York midnight falls after the last minute
-of the old count and at or before the daily bar that closes it. Without `info.timezone`
+of the old count and at or before the daily bar that closes it. From 2026-12-07 that daily bar is
+stamped at 21:00 on its own date, before the midnight and in the old count still, and a night
+session opens then for the ex-date. That one does cross its own midnight, and holds nothing of a
+splitting name: the listing exchange halts it from the end of the post-market on the eve until
+08:00 on the ex-date or later (NYSE Arca RM-26-08, 2026-11-10, for its own and its sister
+exchanges' listings; no split has been measured under it). Without `info.timezone`
 the zone is UTC, the convention before the key existed, and it is wrong for any listing
 whose session crosses UTC midnight: 19:00 New York in winter is inside the post-market,
 so a position bought that session at the new price would be adjusted a second time.

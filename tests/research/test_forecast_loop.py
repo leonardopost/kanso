@@ -42,6 +42,7 @@ from tests.cli.test_forecast import (
     sessions,
 )
 from tests.criteria.builders import build_run, context
+from tests.criteria.forecasts import make_forecast_hyp
 from tests.params import pairs
 
 from .mocked import Recorder
@@ -889,3 +890,22 @@ def test_a_forecast_run_refuses_cards_it_cannot_score_and_a_baseline_that_does_n
     with pytest.raises(PreconditionError, match="recorded no reference") as unrecorded:
         card(find(ws.root), store, RESPELT, "the constant, respelt")
     assert unrecorded.value.remedy is not None and "research end" in unrecorded.value.remedy
+
+
+# --- what a run's inputs digest -------------------------------------------------------------
+
+
+def test_a_run_s_inputs_digest_as_they_did_before_a_panel_could_name_extended() -> None:
+    """The first digest is the one kanso at 69ff270b made of the same file: a lane reads its
+    panel by it, and a card is measured under the same dump."""
+    plain = make_forecast_hyp()
+    assert plain.forecast is not None
+    panel = plain.forecast.panel.model_copy(update={"extended": ["DEMO"]})
+    named = plain.model_copy(
+        update={"forecast": plain.forecast.model_copy(update={"panel": panel})}
+    )
+
+    assert forecasting.inputs(plain, 3) == (
+        "7c59a50c3184f41769be0ed14a1aa0428c92107be682ea6a6bae6af85cb4d9b5"
+    )
+    assert forecasting.inputs(named, 3) != forecasting.inputs(plain, 3)

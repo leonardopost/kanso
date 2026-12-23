@@ -11,6 +11,9 @@ hole, and a day called open that was closed only costs a refusal.
 sessions 1m bars measured closing early, how far apart they fell from a full day, the series
 and requests that measured each span, and the exchanges' published list. The early closes are
 held to it day by day, and to the exchanges' published rule, in both directions.
+
+`fixtures/us_equity_night_sessions.txt` is the record of the night session: the trade dates 1m
+bars measured it on, either side of the first, and the exchange's holiday examples.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ from tests.data.catalog.conftest import equity
 
 RECORD = Path(__file__).parent / "fixtures" / "us_equity_sessions.txt"
 EARLY = Path(__file__).parent / "fixtures" / "us_equity_early_closes.txt"
+NIGHTS = Path(__file__).parent / "fixtures" / "us_equity_night_sessions.txt"
 DAY = timedelta(days=1)
 NEW_YORK = ZoneInfo("America/New_York")
 LATE_SHARE_CUT = 0.10
@@ -269,10 +273,10 @@ def test_a_market_with_no_calendar_on_file_is_never_closed() -> None:
 # -- the session's close ----------------------------------------------------------------
 
 
-def early_record() -> dict[str, list[dict[str, str]]]:
-    """The early-close record's blocks by name, each its CSV rows; a block opens on a line
-    that is its name in brackets, which no comment line is."""
-    text = EARLY.read_text(encoding="utf-8")
+def blocks_of(record: Path) -> dict[str, list[dict[str, str]]]:
+    """A record's blocks by name, each its CSV rows; a block opens on a line that is its name
+    in brackets, which no comment line is."""
+    text = record.read_text(encoding="utf-8")
     blocks: dict[str, list[dict[str, str]]] = {}
     for chunk in text.split("\n[")[1:]:
         name, body = chunk.split("]\n", 1)
@@ -304,7 +308,7 @@ def test_the_early_close_record_is_the_one_its_header_describes() -> None:
     """Five spans read every session the calendar opens but the eleven no 1m series was held
     for, each early close by its span's rule, with a gap between the two kinds of session:
     an early close's side summarises its rows, and a full day's names a full day it fell on."""
-    blocks = early_record()
+    blocks = blocks_of(EARLY)
     unmeasured = [date.fromisoformat(row["date"]) for row in blocks["unmeasured"]]
     first, last = measured_span(blocks)
     read: list[date] = []
@@ -345,7 +349,7 @@ def test_the_early_close_record_is_the_one_its_header_describes() -> None:
 def test_every_early_close_on_file_was_measured_or_published() -> None:
     """To the end of the measurement the early closes are the sessions measured, after it the
     exchanges' published list to the end of the span, each at the close it was found at."""
-    blocks = early_record()
+    blocks = blocks_of(EARLY)
     _, last = measured_span(blocks)
     measured = {date.fromisoformat(row["date"]): time(13) for row in blocks["measured"]}
     published = {
@@ -369,7 +373,7 @@ def test_every_early_close_on_file_was_measured_or_published() -> None:
 def test_every_early_close_is_one_the_exchanges_rule_names() -> None:
     """Each early close is a rule day or the one exception, every rule day is one, and no
     session the measurement could not see is a rule day it would have to have seen."""
-    blocks = early_record()
+    blocks = blocks_of(EARLY)
     unmeasured = {date.fromisoformat(row["date"]) for row in blocks["unmeasured"]}
     span = (closures.US_EQUITY.first, closures.US_EQUITY.last)
 
@@ -438,7 +442,98 @@ def test_a_calendar_without_hours_times_no_close() -> None:
     assert saturdays.hours is None
     assert dict(saturdays.early_closes) == {}
     assert saturdays.close_at(date(2024, 3, 4)) is None
+    assert saturdays.nights is None and saturdays.night_before(date(2024, 3, 4)) is None
+    assert saturdays.extended is None
     assert saturdays.ordered == frozenset() and saturdays.close_in_advance(date(2024, 3, 4)) is None
+
+
+# -- the night session -------------------------------------------------------------------
+
+
+def test_every_measured_trade_date_opened_where_the_calendar_opens_it() -> None:
+    """A date whose bars began the evening before has a night opening at that bar, to the
+    minute, and one whose bars began at 04:00 has none; a night holds 420 one-minute bars."""
+    rows = blocks_of(NIGHTS)["measured"]
+
+    wrong = [
+        row
+        for row in rows
+        if closures.US_EQUITY.night_before(date.fromisoformat(row["trade_date"]))
+        != (
+            datetime.fromisoformat(row["first_bar"]).replace(tzinfo=NEW_YORK)
+            if int(row["night"])
+            else None
+        )
+    ]
+
+    assert wrong == []
+    nights = [row for row in rows if int(row["night"])]
+    assert (len(rows), len(nights)) == (25, 11)
+    assert {int(row["night"]) for row in nights} == {420}
+    assert closures.US_EQUITY.nights == (date.fromisoformat(nights[0]["trade_date"]), time(21))
+
+
+def test_the_hours_around_the_regular_ones_are_those_a_whole_trade_date_was_measured_at() -> None:
+    """A date with no night before it began at the first of `extended` and held at most a bar a
+    minute to the second; a night adds its own bars to as many."""
+    rows = blocks_of(NIGHTS)["measured"]
+    calendar = closures.US_EQUITY
+
+    assert calendar.extended is not None and calendar.hours is not None
+    starts, ends = calendar.extended
+    begun = {datetime.fromisoformat(row["first_bar"]).time() for row in rows if row["night"] == "0"}
+    held = max(int(row["bars"]) - int(row["night"]) for row in rows)
+    assert begun == {starts}
+    assert held == (ends.hour - starts.hour) * 60 and ends.minute == starts.minute == 0
+    assert starts < calendar.hours[0] < calendar.hours[1] < ends
+    (early,) = (
+        row for row in rows if date.fromisoformat(row["trade_date"]) in calendar.early_closes
+    )
+    assert int(early["bars"]) == (17 - starts.hour) * 60
+
+
+def test_an_evening_the_source_printed_nothing_on_opens_no_night() -> None:
+    """The Friday evening and the Tuesday before the first night held no bar, and the Sunday and
+    the Thursday held a whole night."""
+    rows = blocks_of(NIGHTS)["probed"]
+    opened = {
+        date.fromisoformat(row["evening"]): closures.US_EQUITY.night_before(
+            date.fromisoformat(row["evening"]) + DAY
+        )
+        for row in rows
+    }
+
+    assert {day.weekday() for day in opened} == {1, 3, 4, 6}
+    assert {day: at is not None for day, at in opened.items()} == {
+        date.fromisoformat(row["evening"]): row["night"] == "420" for row in rows
+    }
+
+
+def test_after_a_holiday_the_night_opens_on_the_evening_the_exchange_published() -> None:
+    """From the holiday's eve to the day that trades next no other night opens, so the first
+    after a Friday or a Monday holiday is the published one."""
+    for row in blocks_of(NIGHTS)["published"]:
+        holiday, trades = date.fromisoformat(row["holiday"]), date.fromisoformat(row["trades"])
+        resumes = datetime.fromisoformat(row["resumes"]).replace(tzinfo=NEW_YORK)
+
+        assert closures.US_EQUITY.closed(holiday)
+        assert closures.US_EQUITY.night_before(trades) == resumes
+        assert [
+            day for day in days(holiday, trades - DAY) if closures.US_EQUITY.night_before(day)
+        ] == []
+
+
+def test_a_night_opens_before_every_day_the_market_trades_from_the_first_and_no_other() -> None:
+    calendar = closures.US_EQUITY
+    first = date(2026, 12, 7)
+    wrong = [
+        day
+        for day in days(first - DAY * 30, calendar.last + DAY * 5)
+        if (calendar.night_before(day) is not None)
+        != (first <= day <= calendar.last and not calendar.closed(day))
+    ]
+
+    assert wrong == []
 
 
 def test_a_calendar_survives_a_pickle_and_a_deep_copy() -> None:
@@ -452,4 +547,7 @@ def test_a_calendar_survives_a_pickle_and_a_deep_copy() -> None:
     assert revived.close_at(date(2024, 11, 29)) == closures.US_EQUITY.close_at(date(2024, 11, 29))
     assert copy.deepcopy(closures.US_EQUITY) == closures.US_EQUITY
     assert revived.ordered == closures.US_EQUITY.ordered and revived.ordered
+    assert revived.night_before(date(2026, 12, 7)) == closures.US_EQUITY.night_before(
+        date(2026, 12, 7)
+    )
     assert pickle.loads(pickle.dumps(closed))(date(2024, 11, 28))

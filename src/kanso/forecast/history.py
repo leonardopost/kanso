@@ -24,6 +24,9 @@ than `τ_t`.
   share basis; today's slots after `τ_t` are NaN, because they have not been sent.
 * `today(inst)`, `session(inst, k)` — today's slots to the decision; the `k`-th complete session
   before today, `k ≥ 1`.
+* `extended(inst)` — `(stamps, ohlcv)` of the bars an instrument of the panel's `extended`
+  printed outside the regular sessions, stamped by `τ_t`: the evenings, the nights, and the
+  mornings to today's open.
 * `daily(inst)` — `(stamps, ohlcv)` of a daily instrument's bars stamped by `τ_t`.
 * `basis(inst)` — the factor that restates a panel price of the instrument into its shares at
   `τ_t`.
@@ -62,7 +65,7 @@ import numpy as np
 from numpy.typing import DTypeLike, NDArray
 
 from kanso.forecast import targets
-from kanso.forecast.targets import NO_STAMP, Bars, Signal
+from kanso.forecast.targets import NO_STAMP, Bars, Extended, Signal
 from kanso.forecast.wire import ANSWER, FIELDS, Header, Row
 
 Array = NDArray[np.float64]
@@ -132,10 +135,13 @@ class History:
         }
         self._stamps = {name: _Buffer((width,), np.int64, NO_STAMP) for name in header.instruments}
         self._sent = 0
-        self._daily = {
-            name: (_Buffer((), np.int64, NO_STAMP), _Buffer((FIELDS,), np.float64, np.nan))
-            for name in header.daily
-        }
+        self._extended, self._daily = (
+            {
+                name: (_Buffer((), np.int64, NO_STAMP), _Buffer((FIELDS,), np.float64, np.nan))
+                for name in names
+            }
+            for names in (header.extended, header.daily)
+        )
         self._basis: dict[str, float] = {}
         signals = len(header.signals)
         self._signal_values = _Buffer((signals,), np.float64, np.nan)
@@ -212,6 +218,15 @@ class History:
         session: Array = self.bars(inst)[self.origin - k]
         return session
 
+    def extended(self, inst: str) -> tuple[Ints, Array]:
+        """`(stamps, ohlcv)` of the bars `inst` printed outside the sessions, stamped by `τ_t`."""
+        if inst not in self._extended:
+            raise KeyError(
+                f"{inst} is no instrument of the panel's extended: {list(self._extended)}"
+            )
+        stamps, ohlcv = self._extended[inst]
+        return stamps.view(), ohlcv.view()
+
     def daily(self, inst: str) -> tuple[Ints, Array]:
         """`(stamps, ohlcv)` of a daily instrument's bars stamped by `τ_t`."""
         if inst not in self._daily:
@@ -244,6 +259,10 @@ class History:
         horizon `h`: the outcomes known by `τ_t` over the bars sent, and today's partial."""
         times = self._times.view()
         target = self._header.target
+        extended = None
+        if target in self._extended:
+            printed, ohlcv = self.extended(target)
+            extended = Extended(ohlcv, printed, times[:, 0] + self._header.evening)
         bars = Bars(
             opens=times[:, 0],
             closes=times[:, 1],
@@ -252,6 +271,7 @@ class History:
             ohlcv=self._ohlcv[target].view(),
             stamps=self._stamps[target].view(),
             through=self.decision_ns,
+            extended=extended,
         )
         values, stamps = self._signal_values.view(), self._signal_stamps.view()
         signals = {
@@ -314,10 +334,11 @@ class History:
                     ohlcv.data[session, slots.first : end] = slots.ohlcv
                     stamps.data[session, slots.first : end] = slots.stamps
         self._sent = len(row.today[self._header.target].stamps)
-        for name, prints in row.daily.items():
-            stamps_held, ohlcv_held = self._daily[name]
-            stamps_held.extend(prints.stamps)
-            ohlcv_held.extend(prints.ohlcv)
+        for sent, kept in ((row.extended, self._extended), (row.daily, self._daily)):
+            for name, prints in sent.items():
+                stamps_held, ohlcv_held = kept[name]
+                stamps_held.extend(prints.stamps)
+                ohlcv_held.extend(prints.ohlcv)
         self._basis = dict(row.basis)
         self._signal_values.append(row.signal_values)
         self._signal_stamps.append(row.signal_stamps)

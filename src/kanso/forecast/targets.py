@@ -10,7 +10,8 @@ consistent for. `digest` is the sha256 of the canonical target: instrument, quan
 parameter as resolved, functional and horizons, and the decision lead where an outcome reads the
 decision instant — a decision price, or a signal as of it — so two spellings of one question
 share it and two questions never do. A lead that only moves what a forecaster may read leaves
-the question, and so the digest, as it was.
+the question, and so the digest, as it was; and so does `hours: regular`, which is left out of
+it, so that a target digested before the parameter existed keeps its digest.
 
 **What the arithmetic reads.** `Bars`: one instrument's regular sessions, slot by slot. Row `s`
 is session `s` of the calendar; slot `k` holds the bars whose `ts_init` lies in
@@ -22,18 +23,31 @@ a clock, so it cannot see a point the panel did not place. A bar belongs to the 
 full day, 13:01 on an early close — is outside the session on every day. Every decision instant
 lies on its session's slot grid, so each slot holds points from one side of it only. `through`
 is the instant up to which points have been sent: the whole window for the parent, the decision
-instant for a forecaster at its origin.
+instant for a forecaster at its origin. Where the panel names the instrument in `extended`,
+`Bars.extended` holds its bars outside the sessions, as they printed.
 
 **The session.** `O`, `H`, `L` and `C` are the first open, highest high, lowest low and last
 close of a session's bars. `O` is defined once a bar has printed; `H`, `L` and `C` only once the
 session has closed by `through`, since until then a later bar could still move them. A calendar
 session that holds no bar has none of them, and nothing that reads it is defined.
 
+**The trade date.** A path event or a range with `hours: all` reads every bar of a session's trade
+date and not of its regular hours alone: from 20:00 New York on the date of the session before it
+to 20:00 on its own (`Extended.ends`), so the evening after a close is its own session's, and a
+night session, the pre-market and whatever printed on a closed day between the two are the next
+one's. The high and the low of a trade date are defined once it has ended, over a session that
+holds a regular bar. A window's reads end at a UTC midnight, 19:00 or 20:00 New York, so the
+trade date of its last session never ends inside them and no outcome that reads it is defined.
+Whether a trade date holds a bar in each stretch its market trades is the panel's to say
+(`kanso.forecast.panel`). A high outside regular hours is a print, often of few shares, and says
+nothing of whether an order resting there would have filled.
+
 **Outcomes and their stamps.** `y_{t,h}` is a quantity of session `t+h` (`span: day`) or of
 sessions `t+1..t+h` (`span: through`), and is defined exactly where every point it reads has been
 sent. It is stamped at the instant it became known, which is when the arithmetic over a panel
 cut there first defines it: the scheduled close of the last session it reads, since until then a
-later bar could still move that session's high, low or close; for a gap, the first bar of the
+later bar could still move that session's high, low or close; with `hours: all`, the end of its
+trade date; for a gap, the first bar of the
 session it opens; for a signal, the decision instant it is read as of. A stamp is therefore never
 before the largest `ts_init` among the points an outcome reads, and an outcome stamped at or
 before an instant is defined over the panel cut there. `C_t`, the origin's close, prints after
@@ -51,11 +65,14 @@ Each quantity, its outcome, its support and its partial proxy — the same infor
   decision_price` puts `P_t`, the last close at or before `τ_t`, in place of `C_t`. Real. None.
 * `gap` — `ln(O_{t+h}/C_{t+h−1})` to `power`. Real, or nonnegative at power 2. Partial: today's
   `g_t^power`, known at the session's first bar.
-* `range` — `ln(H/L)² / (4 ln 2)` of session `t+h`. Positive. Partial: today's high and low to
-  `τ_t`, scaled like realised variance by the span the slots cover.
+* `range` — `ln(H/L)² / (4 ln 2)` of session `t+h`, or of its trade date with `hours: all`.
+  Positive. Partial: today's high and low to `τ_t`, those of the trade date before the open among
+  them with `hours: all`, scaled like realised variance by the span of the session the slots
+  cover, so what the evening after the close would add is left out of it.
 * `path_event` — down `1{min L ≤ (1 − threshold)·X_t}`, up `1{max H ≥ (1 + threshold)·X_t}`,
   over sessions `t+1..t+h`; `X_t` is `C_t`, or `P_t` with `from: decision_price`, which also
-  reads session `t`'s slots after `τ_t`. Binary. None.
+  reads session `t`'s slots after `τ_t`. With `hours: all`, over every bar after `X_t` to the end
+  of session `t+h`'s trade date: the evening after session `t`'s close too. Binary. None.
 * `signal` — the declared field as of `τ_{t+h}`. As stated. Partial: today's, as of `τ_t`.
 
 A grid that does not divide a session leaves the stretch after its last stamp out of that
@@ -132,10 +149,31 @@ SCALE_SESSIONS: Final = 4
 DAY_SERIES: Final = ("realised_variance", "log_return", "gap", "range")
 """The quantities whose outcomes read one daily series, the series `day_values` computes."""
 
+ALL_HOURS: Final = ("hours", "all")
+"""The parameter, and its value, of a target that reads whole trade dates."""
+
+REGULAR_HOURS: Final = ("hours", "regular")
+"""The same parameter as an unstated one takes, which a digest leaves out."""
+
 PARKINSON: Final = 4.0 * math.log(2.0)
 """The divisor that makes `ln(H/L)²` a variance under a driftless random walk."""
 
 _UNIT_NS: Final = {"s": 10**9, "m": 60 * 10**9, "h": 3600 * 10**9, "d": 86400 * 10**9}
+
+
+@dataclass(frozen=True, eq=False)
+class Extended:
+    """One instrument's bars outside the target's regular sessions, as they printed.
+
+    `ohlcv` is bars × (open, high, low, close, volume), `stamps` each bar's `ts_init`, never
+    decreasing, and `ends` the instant each session's trade date ends, after its close and before
+    the next session's open. A bar is of the first session whose trade date ends at or after its
+    stamp, and of none where that session is not held.
+    """
+
+    ohlcv: Array
+    stamps: Ints
+    ends: Ints
 
 
 @dataclass(frozen=True, eq=False)
@@ -146,8 +184,9 @@ class Bars:
     closes among them) and decision instant, in nanoseconds, the decision on the session's slot
     grid; `ohlcv` is sessions × slots × (open, high, low, close, volume), NaN where a slot holds
     no bar, and `stamps` the largest `ts_init` in each slot, `NO_STAMP` where it holds none.
-    `through` is the instant up to which points have been sent. The constructor refuses arrays
-    that break any of these statements.
+    `through` is the instant up to which points have been sent. `extended` holds the instrument's
+    bars outside the sessions, where the panel names it there. The constructor refuses arrays that
+    break any of these statements.
     """
 
     opens: Ints
@@ -157,6 +196,7 @@ class Bars:
     ohlcv: Array
     stamps: Ints
     through: int
+    extended: Extended | None = None
 
     def __post_init__(self) -> None:
         sessions = len(self.opens)
@@ -190,6 +230,29 @@ class Bars:
             raise ValueError("stamps: a bar after its session's close is no bar of it")
         if np.any(present & (self.stamps > self.through)):
             raise ValueError(f"stamps: a bar is stamped after through, {self.through}")
+        if self.extended is not None:
+            self._outside(self.extended)
+
+    def _outside(self, held: Extended) -> None:
+        """Refuse bars outside the sessions that break a statement of `Extended`, or that are a
+        bar of a session or stamped after `through`."""
+        if (
+            np.shape(held.ends) != (self.sessions,)
+            or np.any(held.ends <= self.closes)
+            or np.any(held.ends[:-1] >= self.opens[1:])
+        ):
+            raise ValueError(
+                "extended: a trade date ends after its session's close and before the next open"
+            )
+        if held.stamps.ndim != 1 or held.ohlcv.shape != (len(held.stamps), 5):
+            raise ValueError("extended: one stamp and one (open, high, low, close, volume) a bar")
+        if np.any(np.diff(held.stamps) < 0) or not np.all(np.isfinite(held.ohlcv)):
+            raise ValueError("extended: each bar holds its five numbers, in ts_init order")
+        session = np.searchsorted(self.opens, held.stamps, side="left") - 1
+        if np.any((session >= 0) & (held.stamps <= self.closes[np.maximum(session, 0)])):
+            raise ValueError("extended: a bar of a regular session is no bar outside them")
+        if np.any(held.stamps > self.through):
+            raise ValueError(f"extended: a bar is stamped after through, {self.through}")
 
     @property
     def sessions(self) -> int:
@@ -256,6 +319,20 @@ class _Days:
     close: Array
     first: Ints
     settled: Ints
+
+
+@dataclass(frozen=True)
+class _Reach:
+    """What a target reads of each session's highs and lows: `high` and `low` of the regular
+    session, or of its trade date, NaN until `settled`, when no later bar can move them; and the
+    `(high, low)` of the trade date before the session's open and after its close, minus and plus
+    infinity where it holds no such bar or the target reads regular hours alone."""
+
+    high: Array
+    low: Array
+    settled: Ints
+    morning: tuple[Array, Array]
+    evening: tuple[Array, Array]
 
 
 def compute(target: Target, bars: Bars, signals: Signals | None = None) -> Outcomes:
@@ -342,11 +419,12 @@ def session_range(
     bars: Bars, params: Mapping[str, ParamValue], horizons: Sequence[int], signals: Signals
 ) -> Outcomes:
     """The Parkinson variance of each target session's high and low."""
-    days = _days(bars)
-    y, stamps = _ahead(_parkinson(days), days.settled, horizons)
+    read = _reach(bars, _days(bars), params)
+    y, stamps = _ahead(_parkinson(read), read.settled, horizons)
     before = _before_decision(bars)
-    high = np.max(np.where(before, bars.ohlcv[:, :, HIGH], -np.inf), axis=1)
-    low = np.min(np.where(before, bars.ohlcv[:, :, LOW], np.inf), axis=1)
+    high, low = read.morning
+    high = np.max(np.where(before, bars.ohlcv[:, :, HIGH], high[:, None]), axis=1)
+    low = np.min(np.where(before, bars.ohlcv[:, :, LOW], low[:, None]), axis=1)
     covered = bars.decisions - bars.opens
     with np.errstate(divide="ignore", invalid="ignore"):
         scaled = np.log(high / low) ** 2 / PARKINSON * (bars.closes - bars.opens) / covered
@@ -391,6 +469,11 @@ def daily(target: Target) -> bool:
     return target.params.get("span") != "through" or catalogue()[target.quantity].additive
 
 
+def all_hours(params: Mapping[str, ParamValue]) -> bool:
+    """Whether a target of these parameters reads whole trade dates and not regular hours."""
+    return ALL_HOURS in params.items()
+
+
 def decided(bars: Bars) -> NDArray[np.bool_]:
     """Which sessions hold a bar at or before their decision instant: where whatever reads a
     session up to its decision — a partial, `σ̂`, a decision price — has a point to read."""
@@ -412,7 +495,7 @@ def day_values(target: Target, bars: Bars) -> Array:
     if target.quantity == "gap":
         return _gaps(days) ** int(params["power"])
     if target.quantity == "range":
-        return _parkinson(days)
+        return _parkinson(_reach(bars, days, params))
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.log(days.close / _shift(days.close, -1))
 
@@ -501,10 +584,48 @@ def _gaps(days: _Days) -> Array:
         return np.log(days.open / _shift(days.close, -1))
 
 
-def _parkinson(days: _Days) -> Array:
+def _parkinson(read: _Reach) -> Array:
     """`ln(H_s / L_s)² / (4 ln 2)` of each session."""
     with np.errstate(divide="ignore", invalid="ignore"):
-        return np.log(days.high / days.low) ** 2 / PARKINSON
+        return np.log(read.high / read.low) ** 2 / PARKINSON
+
+
+def _reach(bars: Bars, days: _Days, params: Mapping[str, ParamValue]) -> _Reach:
+    """The highs and lows a target of `params` reads of each session, and when they settle."""
+    none = np.full(bars.sessions, -np.inf), np.full(bars.sessions, np.inf)
+    if not all_hours(params):
+        return _Reach(days.high, days.low, days.settled, none, none)
+    held = bars.extended
+    if held is None:
+        raise ValidationError(
+            "hours: all reads bars outside regular hours, and the panel hands none of the target",
+            remedy="name the target's instrument in forecast.panel.extended",
+        )
+    session = np.searchsorted(held.ends, held.stamps, side="left")
+    known = session < bars.sessions
+    session, stamps, ohlcv = session[known], held.stamps[known], held.ohlcv[known]
+    early = stamps <= bars.opens[session]
+    morning, evening = (
+        _extremes(session[part], ohlcv[part], bars.sessions) for part in (early, ~early)
+    )
+    ended = np.isfinite(days.close) & (held.ends <= bars.through)
+    high = np.maximum.reduce([days.high, morning[0], evening[0]])
+    low = np.minimum.reduce([days.low, morning[1], evening[1]])
+    return _Reach(
+        high=np.where(ended, high, np.nan),
+        low=np.where(ended, low, np.nan),
+        settled=np.where(ended, held.ends, NO_STAMP),
+        morning=morning,
+        evening=evening,
+    )
+
+
+def _extremes(session: Ints, ohlcv: Array, count: int) -> tuple[Array, Array]:
+    """The highest high and lowest low of the bars of each of `count` sessions."""
+    high, low = np.full(count, -np.inf), np.full(count, np.inf)
+    np.maximum.at(high, session, ohlcv[:, HIGH])
+    np.minimum.at(low, session, ohlcv[:, LOW])
+    return high, low
 
 
 def _path(
@@ -512,12 +633,14 @@ def _path(
 ) -> tuple[Array, Array, Ints]:
     """A path event's extreme at each horizon — the lowest low for a fall, the highest high for
     a rise, over sessions `t+1..t+h` and, from the decision price, session `t`'s slots after
-    `τ_t` — its base `X_t`, and the instant each extreme became known with its base."""
+    `τ_t`, with session `t`'s evening where whole trade dates are read — its base `X_t`, and the
+    instant each extreme became known with its base."""
     days = _days(bars)
+    read = _reach(bars, days, params)
     down = params["direction"] == "down"
     base, base_stamp = _origin(bars, days, str(params["from"]))
-    extremes, pick, field = (days.low, np.minimum, LOW) if down else (days.high, np.maximum, HIGH)
-    running = np.full(bars.sessions, np.inf if down else -np.inf)
+    extremes, pick, field = (read.low, np.minimum, LOW) if down else (read.high, np.maximum, HIGH)
+    running = read.evening[1 if down else 0]
     if params["from"] == "decision_price":
         after = ~_before_decision(bars) & (bars.stamps != NO_STAMP)
         running = pick.reduce(np.where(after, bars.ohlcv[:, :, field], running[:, None]), axis=1)
@@ -527,7 +650,7 @@ def _path(
     for column, h in enumerate(horizons):
         for ahead in range(previous + 1, h + 1):
             running = pick(running, _shift(extremes, ahead))
-            latest = np.maximum(latest, _shift_stamps(days.settled, ahead))
+            latest = np.maximum(latest, _shift_stamps(read.settled, ahead))
         previous = h
         extreme[:, column], stamps[:, column] = running, latest
     return extreme, base, stamps
@@ -658,6 +781,12 @@ def resolve(spec: ForecastSpec) -> Target:
             f"forecast.functional: no loss scores a {spec.kind} of a {support} target",
             remedy=_unscored(support),
         )
+    if all_hours(params) and spec.target.instrument not in spec.panel.extended:
+        raise ValidationError(
+            f"forecast.target.params.hours: all reads {spec.target.instrument}'s bars outside "
+            "regular hours, and forecast.panel.extended does not name it",
+            remedy=f"add {spec.target.instrument} to forecast.panel.extended",
+        )
     return Target(
         instrument=spec.target.instrument,
         quantity=item.id,
@@ -676,11 +805,11 @@ def resolve(spec: ForecastSpec) -> Target:
 def digest(target: Target) -> str:
     """The sha256 of the canonical target: instrument, quantity, parameters, functional and
     horizons, and the decision lead where an outcome reads the decision instant, keys sorted
-    and nothing else in it."""
+    and nothing else in it. `hours: regular` is left out, as it was before it could be stated."""
     canonical: dict[str, object] = {
         "instrument": target.instrument,
         "quantity": target.quantity,
-        "params": dict(sorted(target.params.items())),
+        "params": dict(sorted(target.params.items() - {REGULAR_HOURS})),
         "functional": target.functional if target.tau is None else {"quantile": target.tau},
         "horizons": list(target.horizons),
     }

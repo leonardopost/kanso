@@ -813,6 +813,64 @@ def test_a_daily_bar_closes_a_day_after_its_window_opened() -> None:
     )
 
 
+DAILY_STAMPS = json.loads(
+    (Path(__file__).parent / "fixtures" / "daily_stamps.json").read_text(encoding="utf-8")
+)
+"""When each daily bar of SOXL opened over 25 trade dates either side of the first night session,
+and whether its minutes went past its low and its high."""
+
+
+def test_a_stock_s_daily_bar_is_stamped_at_midnight_and_then_at_the_night_s_opening() -> None:
+    """The source moved a stock's day to 21:00 New York the evening before from trade date
+    2026-12-07. The loader stamps each bar a day after it opened: at the New York midnight after
+    its date to 2026-12-04, at 21:00 on its date since, one bar a UTC day across the change."""
+    from zoneinfo import ZoneInfo
+
+    opened = [row["t"] for row in DAILY_STAMPS["rows"]]
+
+    def answer(url: str, params: Mapping[str, str]) -> Response:
+        if "/v3/reference/" in url:
+            return served_rows([definition("AAPL")])
+        return served_rows([{**bar(date(2026, 12, 1)), "t": t} for t in opened])
+
+    client, _ = client_of(answer)
+    loader = MassiveBarsLoader(client=client, as_of=date(2026, 12, 22))
+    span = {"start": date(2026, 11, 17), "end": date(2026, 12, 22)}
+    ref = loader.discover(spec(resolution="1d", **span))[0]
+    points = load_one(loader, ref)
+
+    trade_dates = [date.fromisoformat(row["trade_date"]) for row in DAILY_STAMPS["rows"]]
+    local = [
+        datetime.fromtimestamp(point.ts_event // NS, ZoneInfo("America/New_York"))
+        for point in points
+    ]
+    assert len(points) == len(trade_dates) == 25
+    for day, at in zip(trade_dates, local, strict=True):
+        if day < date(2026, 12, 7):
+            assert (at.date(), at.hour) == (day + timedelta(days=1), 0)
+        else:
+            assert (at.date(), at.hour) == (day, 21)
+    assert [utc_day(point.ts_event) for point in points] == [
+        day + timedelta(days=1) for day in trade_dates
+    ]
+
+
+def test_the_page_states_how_often_the_minutes_went_past_the_daily_bar() -> None:
+    """A stock's daily high and low are the regular session's: the limit the page states beside
+    the stamp, with the counts measured."""
+    rows = DAILY_STAMPS["rows"]
+    below, above = (sum(row[key] for row in rows) for key in ("below", "above"))
+    page = " ".join(
+        (Path(__file__).parents[4] / "docs" / "adapters.md").read_text(encoding="utf-8").split()
+    )
+
+    assert (
+        f"Over SOXL's {len(rows)} trade dates from {rows[0]['trade_date']} to "
+        f"{rows[-1]['trade_date']} the one-minute bars of a date went below its daily low on "
+        f"{below} and above its daily high on {above}, by more than half a cent"
+    ) in page
+
+
 def test_the_surplus_of_the_widened_window_is_dropped() -> None:
     """The vendor is asked wide so no bar is lost at a seam; the extra days are not written."""
     loader, replay = bars_loader(source())

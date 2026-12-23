@@ -19,7 +19,7 @@ from kanso.schemas import (
     resolve_venue_model,
     single_currency,
 )
-from kanso.schemas.venue import first_new_york_day
+from kanso.schemas.venue import DatedSpread, first_new_york_day
 from tests.schemas.strategies import CURRENCIES
 
 
@@ -543,6 +543,7 @@ def _dated(*rows: tuple[str, str]) -> list[dict[str, object]]:
                 min_size=4,
                 max_size=4,
             ),
+            st.none() | st.floats(min_value=0.0, max_value=5_000.0, allow_nan=False),
         ),
         min_size=1,
         max_size=8,
@@ -550,10 +551,11 @@ def _dated(*rows: tuple[str, str]) -> list[dict[str, object]]:
     )
 )
 def test_a_dated_table_round_trips_in_order_and_refuses_one_out_of_it(
-    drawn: list[tuple[str, date, list[float]]],
+    drawn: list[tuple[str, date, list[float], float | None]],
 ) -> None:
     """Rows in force one after another per instrument round trip through a resolved model as
-    text; the same rows out of order are refused wherever they are stated, with a remedy."""
+    text, one that states no `overnight` width without the key; the same rows out of order are
+    refused wherever they are stated, with a remedy."""
     rows = [
         {
             "instrument": name,
@@ -564,8 +566,9 @@ def test_a_dated_table_round_trips_in_order_and_refuses_one_out_of_it(
             "post": post,
             "n_sessions": 5,
             "n_open": 25,
+            **({} if night is None else {"overnight": night, "n_overnight": 7}),
         }
-        for name, day, (pre, open_, rth, post) in sorted(drawn, key=lambda row: row[1])
+        for name, day, (pre, open_, rth, post), night in sorted(drawn, key=lambda row: row[1])
     ]
     model = resolve_venue_model(
         "XNAS", hypothesis_costs=CostsOverride.model_validate({"spread": "dated", "dated": rows})
@@ -576,6 +579,7 @@ def test_a_dated_table_round_trips_in_order_and_refuses_one_out_of_it(
         row["from"].isoformat()
         for row in rows  # type: ignore[attr-defined]
     ]
+    assert [set(row) for row in dumped["costs"]["dated"]] == [set(row) for row in rows]
     assert VenueModel.model_validate(dumped) == model
     assert VenueModel.model_validate(json.loads(json.dumps(dumped))) == model
     names = [row["instrument"] for row in rows]
@@ -630,6 +634,37 @@ def test_a_width_that_is_negative_or_not_a_number_is_refused_with_a_remedy(
     assert refused.value.remedy == (
         f"state {key} of A.XNAS's row from 2020-01-01 as the full width measured, in bp of the mid"
     )
+
+
+def test_a_row_that_states_no_overnight_width_dumps_byte_for_byte_as_it_did() -> None:
+    """The keys came after rows were recorded, digested into cards and certificates: a row that
+    states neither writes the text it wrote before them."""
+    (row,) = _dated(("A.XNAS", "2020-01-01"))
+    assert json.dumps(DatedSpread.model_validate(row).model_dump()) == (
+        '{"instrument": "A.XNAS", "from": "2020-01-01", "pre": 10.0, "open": 4.0, "rth": 1.0, '
+        '"post": 20.0, "n_sessions": 5, "n_open": 25}'
+    )
+
+
+@pytest.mark.parametrize(
+    ("stated", "said", "remedy"),
+    [
+        ({"overnight": 9.0}, "overnight: stated without n_overnight", "state n_overnight beside"),
+        ({"n_overnight": 9}, "n_overnight: stated without overnight", "state overnight beside"),
+        ({"overnight": -1.0, "n_overnight": 9}, "overnight: -1.0 in", "state overnight of"),
+        ({"overnight": float("nan"), "n_overnight": 9}, "overnight: nan in", "state overnight of"),
+        ({"overnight": 9.0, "n_overnight": 0}, "n_overnight: 0 in", "state n_overnight of"),
+    ],
+)
+def test_an_overnight_width_is_stated_with_its_nights_and_held_to_the_same_rules(
+    stated: dict[str, object], said: str, remedy: str
+) -> None:
+    row = {**_dated(("A.XNAS", "2020-01-01"))[0], **stated}
+    with pytest.raises(ValidationError) as refused:
+        CostsOverride.model_validate({"spread": "dated", "dated": [row]})
+    assert f"dated.0: {said}" in refused.value.message
+    assert "A.XNAS's row from 2020-01-01" in refused.value.message
+    assert remedy in (refused.value.remedy or "")
 
 
 @pytest.mark.parametrize("key", ["n_sessions", "n_open"])

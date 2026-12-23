@@ -18,7 +18,8 @@ library's; so `build` refuses it, naming the warmup that would hold it.
 **The scored set.** Origin `t` is scored where all of these hold:
 
 * session `t`'s date lies in the window being read;
-* every `y_{t,h}` is defined;
+* every `y_{t,h}` is defined, which no outcome read to the end of the window's last trade date
+  is (`hours: all`, `kanso.forecast.targets`);
 * the last target session, `t + h_m`, is a session of the panel dated no later than the window's
   end;
 * no session from `t − 1` to `t + h_m` is missing (`kanso.forecast.panel.Panel.missing`);
@@ -260,9 +261,10 @@ def scored_set(
 def scorable(calendar: Calendar, spec: ForecastSpec, window: tuple[date, date], folds: int) -> None:
     """Refuse a window one of whose folds can score no origin however whole the data is, read off
     the target's calendar alone: the origins `scored_set` finds where every session holds its bars
-    and every outcome is defined, weighed as `fold_weights` weighs them; and one whose last
-    origins are for sessions past the calendar's span, which no panel of it can schedule. So a
-    window of certification is refused before a point of it is read."""
+    and every outcome is defined that the window's reads can define, weighed as `fold_weights`
+    weighs them; and one whose last origins are for sessions past the calendar's span, which no
+    panel of it can schedule. So a window of certification is refused before a point of it is
+    read."""
     days = _sessions(calendar, window, 0)
     _schedule(calendar, days, max(spec.horizons))
     lead = parse_duration(spec.decision.before_close, "forecast.decision.before_close")
@@ -270,7 +272,8 @@ def scorable(calendar: Calendar, spec: ForecastSpec, window: tuple[date, date], 
         [int((_closing(calendar, day) - lead).timestamp()) * NS_PER_SECOND for day in days],
         dtype=np.int64,
     )
-    scored = np.arange(len(days)) + max(spec.horizons) < len(days)
+    ended = len(days) - int(targets.all_hours(spec.target.params))
+    scored = np.arange(len(days)) + max(spec.horizons) < ended
     fold_weights(decisions, scored, window, folds)
 
 

@@ -698,7 +698,10 @@ as a card of a strategy does. Prices are stated in the share basis of the panel'
 and a split rescales only the points stamped at or after it; the factor that restates a stored
 price into a session's shares is handed over at that session's decision instant, and reads only
 the splits taking effect by then. So what a forecaster was handed at an origin never changes
-with the window's end, or with a split the window's last day has not reached.
+with the window's end, or with a split the window's last day has not reached. An instrument the
+block names in `panel.extended` keeps its bars outside the sessions too, as they printed and off
+the slot grid, and each is handed over at the first decision at or after its `ts_init`, as a daily
+bar is.
 
 **Lock-step.** A card's forecaster runs in a child with no catalog and no workspace, in an
 empty directory outside it, importing no engine. The parent writes the child the forecaster's
@@ -713,7 +716,10 @@ runner refuses any other window, or a panel that reads past it.
 **Targets and functionals.** The target is one quantity of the catalogue (`kanso.forecast.
 targets`) on one universe instrument — a session's realised variance, a log return over a
 span, a path event — and its outcome at horizon `h` is computed by kanso's own arithmetic from
-the target's bars, stamped at the instant the last point it reads became public. The functional
+the target's bars, stamped at the instant the last point it reads became public: the session's
+close, or, for a high or low over the whole trade date (`hours: all`), 20:00 New York on its date,
+so an origin's forecaster knows the outcomes of the trade dates ended by its decision and no part
+of today's. The functional
 is what of the outcome's law the answer reports, and the loss is the objective's: a skill
 objective's `applies` names the functionals its loss is consistent for and the target supports
 it is defined on, so naming the objective names a loss that rewards reporting the functional
@@ -780,7 +786,9 @@ reads its certification window before its bytes pass (*A forecast's certificatio
 no reference struck on that window is stored.
 
 **What it does not do.** The panel holds bars and declared signals, and no quote, print or
-book. Its slots are the regular session's: no pre- or post-market point is a forecaster's. And
+book. Its slots are the regular session's. A bar outside regular hours is a forecaster's only
+where `panel.extended` names its instrument, and an outcome's only where the target states
+`hours: all`; what those hours cannot say, `docs/workspace.md` lists beside the keys. And
 a target is computed off the last regular-session bar's close, not the official closing print;
 a forecaster may read the daily bars, stamped by the decision instant, as an input, and the
 outcome it is scored on stays the bars' own.
@@ -790,15 +798,16 @@ not happened, and `kanso forecast issued` sets each number given beside what it 
 research: no card, gate or prompt reads either, and kanso counts no look for them.
 
 Its origin is the last session to close by the market's calendar, never the last one the catalog
-holds. That session and the one before it have to be held whole: bars of the target in the
-session, one of them after the decision instant, the last no further from the close than on any
-session research scored, and at the origin a bar by its decision. Where either is not, it refuses
-rather than give a forecast from an older session, which would pass for today's. A session in
-progress is never an origin, so run `kanso data sync` once the source has published the session,
-which a source can do some hours after the close. A day loaded before the source published it
-whole is not fetched again by `data sync`, which resumes after the last day a dataset covers; it
-is loaded again with `kanso data load --supersedes`, for every series the forecaster reads. It
-loads nothing itself.
+holds. That session and the one before it have to be held whole: bars of the target in the session,
+one of them after the decision instant, the last no further from the close than on any session
+research scored, and at the origin a bar by its decision; and, for a target of whole trade dates, a
+bar in each stretch its market trades outside regular hours, the origin's own evening aside, which
+is still to print. Where either is not, it refuses rather than give a forecast from an older
+session, which would pass for today's. A session in progress is never an origin, so run `kanso data
+sync` once the source has published the session, which a source can do some hours after the close. A
+day loaded before the source published it whole is not fetched again by `data sync`, which resumes
+after the last day a dataset covers; it is loaded again with `kanso data load --supersedes`, for
+every series the forecaster reads. It loads nothing itself.
 
 It runs the newest certified bytes, else the best, or the card `--sha` names. Certified bytes
 come first because research keeps moving the best after a certificate. One stream runs the
@@ -840,8 +849,9 @@ older at the origin than it ever was at an origin research scored, or one resear
 published nothing by the origin. An input's age is counted in sessions: an instrument's bars are
 none old when the session being decided holds one by its decision, and otherwise as old as the
 sessions since the last session that holds any, so an instrument that printed nothing at the
-origin is a session old however late it printed the session before; a daily bar or a signal is
-as old as the sessions from the decision that could first read its newest point. A forecaster is
+origin is a session old however late it printed the session before; a daily bar, a signal or, as an
+input of its own, an instrument's bars outside regular hours are as old as the sessions from the
+decision that could first read their newest point. A forecaster is
 handed values without their stamps, so kanso says it. The
 numbers sit under one key, `certified` or `unproven`, and the other is `null`, so a reader that
 asks for a certified number of an unproven forecast gets none.
@@ -1197,9 +1207,11 @@ outside the quote in force, and one NVDA print of a single share took a card's b
 to −54 bp of its book. On bars it reads each bar's close. The target's weeks are New York's, not
 the return periods. Under a `return_period` of whole weeks `hyp validate` holds each window to
 the target's weekday, and the objective's weeks are then the target's where no point falls
-between a window's first UTC midnight and the target's opening: on US equities fed from 04:00 to
-20:00 New York, with no overnight point, an opening on a Sunday, or on a Monday no later than
-04:00, whose UTC midnight is a weekend evening. A later Monday opening leaves that morning's
+between a window's first UTC midnight and the target's opening: on US equities an opening on a
+Sunday no later than 21:00, when the night session opens the week, whose UTC midnight is the
+Saturday evening; or, on a feed with no overnight point, one on a Monday no later than 04:00,
+where a feed that carries the night leaves the Sunday evening's between the cuts. A later Monday
+opening leaves that morning's
 points between the two cuts, and an opening on Tuesday to Saturday the evening before's
 post-market, so each such week is scored across two of the objective's. `cost_stress` and
 `cost_scenario` re-price the recorded fills and keep the path, so a scenario's number keeps the
@@ -3029,7 +3041,8 @@ nothing and no multiple moves it.
 **A dated spread is read at the instant a fill's price was struck at.** Under `spread: dated`
 (`docs/workspace.md`) a fill not struck at the touch pays half the width of the row its
 instrument had in force on the New York date of its price, for the part of the session that
-price covers: `pre`, `open` (the bars stamped 09:31 to 09:35), `rth` and `post`, read off the
+price covers: `pre`, `open` (the bars stamped 09:31 to 09:35), `rth`, `post`, and overnight the
+row's own `overnight` where it states one, else the larger of `pre` and `post`, read off the
 New York clock a nanosecond before the price's stamp (`kanso.nautilus.clock.session_of`), so
 the open is a cost window inside regular hours and a strategy's `self.session` keeps its four
 segments. Which price a fill took is the venue's to say, and it is read off the venue: kanso's
@@ -3144,7 +3157,9 @@ size. Of one-minute bars, the bar stamped 09:30 is the pre-market's last, minute
 stamped 09:31 is the first regular bar, minute 570; the one stamped 16:00 is the last regular
 bar, minute 959. A quote or a print stamped at 09:30:00 exactly reads as the instant before
 the open, and a daily bar stamped at the next New York midnight as minute 1439 of its
-session's date. `data_time` is the reference time of the point being handled, so a point
+session's date — or, from 2026-12-07, a US equity's stamped at 21:00 on that date, as minute 1259
+of it. A night session's evening is `overnight` on the evening's own date, a Sunday's on the
+Sunday, though it trades for the next day's session. `data_time` is the reference time of the point being handled, so a point
 published after it reads the minute it describes and not the one its handler runs in: a close
 stamped 16:00 and published at 16:15 reads `rth`, minute 959, and an order sent on it goes in
 during the post-market. Daylight saving moves the segments with the market, and no calendar
@@ -3947,9 +3962,17 @@ its `ts_init`, never the one it refers to, and every fill at the instant it fill
 are the New York dates on which a price point of any of the subject's instruments was published
 in the window, `S` of them — a daily bar published at the New York midnight that ends its day is
 the date that midnight opens, and the date before the window's first is among them where the
-window holds a point published on its evening, which a window opening at UTC midnight delivers;
-every offset `k` from `h` to `S − h` is one draw, `h` the longest closed trade's hold in sessions
-plus one, so no draw overlaps its own original, and there are `D = S − 2h + 1` draws and no
+window holds a point published on its evening, which a window opening at UTC midnight delivers.
+**A night session belongs to the session it runs into**: where an instrument's market opens one
+on the evening before a day it trades — US equities from 21:00 New York, first on Sunday
+2026-12-06 for Monday 2026-12-07 — every point and every fill from that opening on is the next
+day's session's, so a week fed 23 hours a day holds five sessions, not six, and a night fill is
+moved to the same time of another session's own night, or dropped where that session had none. None
+opens on the eve of a day the market is closed, and one does on a holiday's own evening where the
+next day trades: NYSE Arca's published rule, under which no holiday had fallen by 2026-12-22. A
+run that reads bars of a day or longer keeps every point on its New York date instead, since a
+daily bar stamped at 21:00 is its own date's. Every offset `k` from `h` to `S − h` is one draw, `h`
+the longest closed trade's hold in sessions plus one, so no draw overlaps its own original, and there are `D = S − 2h + 1` draws and no
 random number. Each fill moves to session `(i + k) mod S` at the New York time of day it filled
 at, and is struck at its instrument's last reading published at or before that time on that
 session — a bar's close where the window holds the instrument's bars, else a print, else the
@@ -4010,7 +4033,9 @@ trades a draw dropped for crossing the window's end or landing where no price wa
 an equity's leg on a weekend a round-the-clock name of the universe printed on, or a leg of a
 series published on another clock than New York's moved across a change of
 clocks: a coin's daily bar at 00:00 UTC is 19:00 New York in winter and 20:00 in summer, so a
-winter fill at 19:00 finds no reading at or before it on a summer session),
+winter fill at 19:00 finds no reading at or before it on a summer session; or a fill struck at a
+US equity's daily bar of a date to 2026-12-04, stamped at New York midnight, moved to a session
+from 2026-12-07, whose bar is stamped at 21:00 and is not yet published at that time of day),
 `min_attainable_p`, `p`, `max_p`, `sessions` and `min_offset` and `max_offset`. A failure on a
 missing price records its `reason`, with `unpriced`, the instruments the window holds no price
 of, or `observed_dropped`, how many of the subject's trades could not be priced at their own
