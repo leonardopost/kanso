@@ -16,6 +16,6 @@ metadata:
 5. Re-run `kanso env detect` after the first baseline card of any hypothesis: `mem_per_lane_gb` is calibrated from measured peaks — unless `[env] mem_per_lane_gb` declares it, in which case the declaration is used whole — and `lanes` may change.
 
 ## Rules
-- Never hand-edit `plan.lanes` upward. Override reserved resources in `kanso.toml [env]` (`reserved_cores`, `reserved_mem_gb`, `cores_per_lane`, `mem_per_lane_gb`) and re-detect.
+- Never hand-edit `plan.lanes` upward. Override reserved resources in `kanso.toml [env]` (`reserved_cores`, `reserved_mem_gb`, `cores_per_lane`, `mem_per_lane_gb`) and re-detect. `cores_per_lane` may be a part of a core, 0.25 at the least, where cards take seconds and the lane mostly waits on its model.
 - `mem_per_lane_gb` **replaces** the derived memory per lane rather than raising its floor, so a declaration may be well under the recorded peak: it is the answer when the calibration's peak belongs to a heavier hypothesis than the one now researching (an overlay on one-second bars against a daily sleeve). It is also the resident memory a card of that lane may hold before it is killed — never below three times its own run's baseline peak — so declare what a lane costs now, not the smallest number that buys lanes.
 - `live_colocated` is always false: kanso runs no stage beside research, so 1 core + 4 GB is reserved by default.

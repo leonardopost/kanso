@@ -63,6 +63,14 @@ def test_detect_reads_the_env_overrides(tmp_path: Path) -> None:
     assert env.plan == plan_for(env.detected, reserved_cores=0, reserved_mem_gb=0, cores_per_lane=1)
 
 
+def test_detect_reads_a_part_core_lane_and_the_written_plan_reads_back(tmp_path: Path) -> None:
+    ws = FakeWorkspace(root=tmp_path, config=FakeConfig(env=FakeEnv(cores_per_lane=0.66)))
+    env = detect(ws)
+    assert env.plan.cores_per_lane == 0.66
+    write(ws, env)
+    assert read(ws).plan == env.plan
+
+
 def test_detect_reads_a_declared_memory_per_lane_over_the_recorded_baselines(
     tmp_path: Path,
 ) -> None:

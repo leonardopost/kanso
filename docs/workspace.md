@@ -3383,6 +3383,16 @@ seven lanes at one card a turn and three at four (`(16 − 1) // (2 + 4 − 1)`)
 `cards_per_turn` before this only to divide a lane's memory, so it planned as many lanes at
 eight cards a turn as at one. Re-run `kanso env detect` after changing either key.
 
+`cores_per_lane` may be a part of a core, read to two decimals: a lane is idle while its model
+answers, so where cards take seconds a whole core each leaves the host waiting. Measured on
+eight cores with 16 GB, eight forecast lanes used 1.2 cores between them, a typical card taking
+3 to 16 seconds and the longest 37 against calls of about a minute, and whole cores allow no
+ninth lane; `cores_per_lane = 0.66` with `reserved_cores = 0` and `mem_per_lane_gb = 1` plans
+twelve there, and at the derived 4 GB a lane the same host plans three. A positive figure under
+0.25 is read as 0.25. The cores are not enforced as the memory is, so a fraction declared for cards
+that compute for minutes plans more lanes than the host can feed, and their cards run into
+their time budget.
+
 `kanso env detect` plans the whole host for the one workspace it runs in and reads no other
 workspace's lanes, so two workspaces on one host each plan the whole host less only its own
 reserve — one core and 4 GB — and their daemons

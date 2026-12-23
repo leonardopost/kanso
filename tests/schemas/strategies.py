@@ -1274,7 +1274,7 @@ def envelopes(draw: st.DrawFn) -> Envelope:
             "live_colocated": draw(st.booleans()),
             "reserved_cores": draw(st.integers(0, 8)),
             "reserved_mem_gb": draw(NON_NEGATIVE),
-            "cores_per_lane": draw(st.integers(1, 8)),
+            "cores_per_lane": draw(st.one_of(st.integers(1, 8), POSITIVE)),
             "mem_per_lane_gb": draw(POSITIVE),
             "lanes": draw(st.integers(1, 32)),
         },

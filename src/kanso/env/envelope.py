@@ -27,6 +27,12 @@ first. Its memory is not charged again: the share is divided across the children
 eight-core host declared at one core a lane planned seven lanes whatever the width, and at
 eight cards a turn that was fifty-six children on seven cores.
 
+`[env] cores_per_lane` may be a part of a core, because a lane is idle while its model
+answers: eight forecast lanes measured on an eight-core host used 1.2 cores between them, a
+typical card taking 3 to 16 seconds and the longest 37 against calls of about a minute, and
+counting whole cores held that host at eight lanes. It is read to two decimals, never below
+`MIN_DECLARED_CORES_PER_LANE`.
+
 Before the first baseline card there is nothing to calibrate against and, undeclared,
 `mem_per_lane_gb` is its 4 GB floor; re-detecting after a baseline may change `lanes`.
 The baseline peaks are read out of `state.db` with a read-only connection: detection
@@ -78,6 +84,13 @@ declares the field `gt=0`, so the workspace is refused before any plan is derive
 `plan_for` is a pure function anyone may call, and this floor is what keeps it from
 dividing the machine's memory by nothing.
 """
+MIN_DECLARED_CORES_PER_LANE = 0.25
+"""The smallest `[env] cores_per_lane` a positive declaration is read as: four lanes to a core.
+
+The lightest lanes measured, eight forecasters whose cards take seconds, used 0.15 of a core
+each averaged over their waits, and a card uses a whole one while it runs, so a declaration
+below a quarter leaves no room for two cards to land together.
+"""
 BASELINE_HEADROOM = 1.5
 RESERVED = (1, 4.0)
 """The cores and memory held back for whatever else runs on the machine."""
@@ -88,7 +101,7 @@ def plan_for(
     *,
     reserved_cores: int | None = None,
     reserved_mem_gb: float | None = None,
-    cores_per_lane: int | None = None,
+    cores_per_lane: float | None = None,
     mem_per_lane_gb: float | None = None,
     baseline_peak_mem_gb: float | None = None,
     cards_per_turn: int = 1,
@@ -97,11 +110,12 @@ def plan_for(
 
     A `None` override takes the default for its field. Overrides are clamped to what
     the formula can use — a reservation is never negative, a lane always gets at least
-    one core and at least `MIN_DECLARED_MEM_PER_LANE_GB` of memory — so an implausible
-    number yields a plan rather than a crash. What each clamp then costs differs:
-    a reservation or a core count clamped upward yields a smaller plan, while a memory
-    declaration clamped up to the floor yields the largest plan the cores allow, which
-    is more lanes than the host can feed rather than fewer. A declaration at or below
+    `MIN_DECLARED_CORES_PER_LANE` of a core, one where the declaration is nought or below, and
+    at least `MIN_DECLARED_MEM_PER_LANE_GB` of memory — so an implausible number yields a plan
+    rather than a crash. What each clamp then costs differs:
+    a reservation clamped upward yields a smaller plan, while a core or a memory declaration
+    clamped up to its floor yields the largest plan the other allows, which is more lanes
+    than the host can feed rather than fewer. A declaration at or below
     zero never reaches here from a workspace (`EnvConfig` declares the field `gt=0`).
 
     `mem_per_lane_gb` replaces the derived memory figure rather than joining its
@@ -110,12 +124,13 @@ def plan_for(
     is declaring what a lane costs now, which may be well under that peak.
 
     `cores_per_lane` is what a lane running one card at a time costs, and a lane is charged
-    one core more for every card its turn runs beside the first (`Plan.lane_cores`).
+    one core more for every card its turn runs beside the first (`Plan.lane_cores`). The lanes
+    are counted in hundredths of a core, so a declared fraction divides exactly.
     """
     default_cores, default_mem = RESERVED
     cores = max(0, default_cores if reserved_cores is None else reserved_cores)
     memory = max(0.0, default_mem if reserved_mem_gb is None else reserved_mem_gb)
-    per_lane_cores = max(1, CORES_PER_LANE if cores_per_lane is None else cores_per_lane)
+    per_lane_cores = _lane_cores(cores_per_lane)
     per_lane_mem = MIN_MEM_PER_LANE_GB
     if baseline_peak_mem_gb is not None:
         per_lane_mem = max(per_lane_mem, BASELINE_HEADROOM * baseline_peak_mem_gb)
@@ -124,7 +139,7 @@ def plan_for(
     per_lane_mem = round(per_lane_mem, 2)
     per_turn = max(1, cards_per_turn)
     per_card = round(per_lane_mem / per_turn, 2)
-    by_cores = (detected.cores_total - cores) // (per_lane_cores + per_turn - 1)
+    by_cores = (detected.cores_total - cores) * 100 // round((per_lane_cores + per_turn - 1) * 100)
     by_memory = math.floor((detected.mem_gb - memory) / per_lane_mem)
     return Plan(
         live_colocated=False,
@@ -136,6 +151,17 @@ def plan_for(
         mem_per_card_gb=per_card,
         lanes=max(1, min(by_cores, by_memory)),
     )
+
+
+def _lane_cores(declared: float | None) -> float:
+    """What a lane of one card is charged: a whole number where the declaration is one, so a plan
+    in whole cores is written as it always was, and else two decimals."""
+    if declared is None:
+        return CORES_PER_LANE
+    if declared <= 0:
+        return 1
+    held = round(max(MIN_DECLARED_CORES_PER_LANE, declared), 2)
+    return int(held) if held == int(held) else held
 
 
 def _cards_per_turn(ws: Workspace | None) -> int:
@@ -241,7 +267,9 @@ def max_baseline_peak_mem_gb(db: Path | None) -> float | None:
     return peak if peak is not None and peak > 0 else None
 
 
-def overrides(ws: Workspace | None) -> tuple[int | None, float | None, int | None, float | None]:
+def overrides(
+    ws: Workspace | None,
+) -> tuple[int | None, float | None, float | None, float | None]:
     """The `[env]` overrides, if the workspace configuration carries any.
 
     Read by name rather than by field access, so a configuration without an `[env]`
@@ -251,7 +279,7 @@ def overrides(ws: Workspace | None) -> tuple[int | None, float | None, int | Non
     return (
         _as_int(getattr(section, "reserved_cores", None)),
         _as_number(getattr(section, "reserved_mem_gb", None)),
-        _as_int(getattr(section, "cores_per_lane", None)),
+        _as_number(getattr(section, "cores_per_lane", None)),
         _as_number(getattr(section, "mem_per_lane_gb", None)),
     )
 
