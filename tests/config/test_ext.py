@@ -29,7 +29,8 @@ def _leave_the_interpreter_as_found() -> Iterator[None]:
     path = list(sys.path)
     yield
     for name in set(sys.modules) - modules:
-        del sys.modules[name]
+        if not name.startswith("kanso."):  # an adapter's types are registered once a process
+            del sys.modules[name]
     sys.path[:] = path
 
 
@@ -294,7 +295,9 @@ def test_an_extension_claiming_a_packaged_type_is_the_one_that_fails(
     tmp_path: Path, type_id: str, name: str, said: str
 ) -> None:
     """In a fresh process, where nothing has imported the adapters yet: the packaged type is
-    registered first, so the clash is that extension's report and no command's refusal."""
+    registered first, so the clash is that extension's report and no command's refusal. Asked
+    twice, as a command does: the engine holds the class by then, and the reason is still the
+    first."""
     ws = init(tmp_path / "ws")
     module(
         ws.root / "kanso_ext",
@@ -308,7 +311,8 @@ def test_an_extension_claiming_a_packaged_type_is_the_one_that_fails(
     asked = (
         "import sys; from pathlib import Path; from kanso.ext import installed, shipped; "
         "from kanso.workspace import find; ws = find(Path(sys.argv[1])); "
-        "print(*(one.error for one in installed(ws))); print(*shipped(ws)['data_types'])"
+        "installed(ws); print(*(one.error for one in installed(ws))); "
+        "print(*shipped(ws)['data_types'])"
     )
 
     error, types = subprocess.run(

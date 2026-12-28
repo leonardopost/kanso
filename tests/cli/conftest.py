@@ -666,7 +666,8 @@ def _leave_the_interpreter_as_found() -> Iterator[None]:
     path = list(sys.path)
     yield
     for name in set(sys.modules) - modules:
-        del sys.modules[name]
+        if not name.startswith("kanso."):  # an adapter's types are registered once a process
+            del sys.modules[name]
     sys.path[:] = path
 
 

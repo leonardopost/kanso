@@ -18,8 +18,8 @@ the symbol where the source keeps one value a day (VVIX, SKEW). The open, high a
 read: on nine sessions from 2017 to 2020 the VXN file repeats the close in all four, so a range
 struck from them would be zero on days that had one. The close is served as the file states it,
 and in places it is not the day's. On 2010-04-27 the VXN file repeats the day before's close, on
-a day the VIX rose by about a third, and the VVIX file repeats the last one on ten sessions from
-2013-05-14 to 2014-05-13. A session may also have no row: 2013-05-13 in the VVIX file, and
+a day the VIX rose by about a third, and the VVIX file repeats the last one on thirteen sessions
+from 2013-05-14 to 2014-05-13. A session may also have no row: 2013-05-13 in the VVIX file, and
 2018-05-01, 2018-12-03, 2019-02-20, 2019-07-05 and 2020-10-16 in the RVX file. Nothing here
 reports those, and a reader of the last value reads the session before's.
 

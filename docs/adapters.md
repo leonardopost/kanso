@@ -703,7 +703,7 @@ it only once the file is posted and `data sync` has fetched it.
 
 A row dated on a day the US equity market was closed is not read, and one past the calendar
 kanso holds is refused. What a file gets wrong is served as it states it: VXN on 2010-04-27
-repeats the day before's value, and VVIX the last one on ten sessions from 2013-05-14 to
+repeats the day before's value, and VVIX the last one on thirteen sessions from 2013-05-14 to
 2014-05-13. Six sessions have no row: 2013-05-13 for VVIX, and 2018-05-01, 2018-12-03,
 2019-02-20, 2019-07-05 and 2020-10-16 for RVX. No command reports those, and a hypothesis that
 reads the index then reads the session before's value.

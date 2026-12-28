@@ -125,7 +125,7 @@ def test_doctor_checks_the_listing_only_when_asked(
     root = with_table(workspace, 'region = "us"\n')
     plain = payload(at(runner, root, "doctor", "--json"))
     adapters = next(one for one in plain["checks"] if one["name"] == "adapters")
-    assert "2 registered · 1 configured; no request was made" in str(adapters["detail"])
+    assert "3 registered · 1 configured; no request was made" in str(adapters["detail"])
     assert replay.asked == []
 
     checked = payload(at(runner, root, "doctor", "--check-adapters", "--json"))
@@ -151,7 +151,7 @@ def test_a_table_that_names_no_host_is_passed_by_and_every_other_adapter_still_p
     assert {one["id"] for one in payload(listed)["adapters"]} >= {"okx", "massive"}
     adapters = next(one for one in payload(doctor)["checks"] if one["name"] == "adapters")
     assert adapters["status"] == "ok"
-    assert "2 registered · 0 configured" in str(adapters["detail"])
+    assert "3 registered · 0 configured" in str(adapters["detail"])
     assert replay.asked == []
 
 

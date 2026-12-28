@@ -219,11 +219,23 @@ def _module_name(child: Path) -> str | None:
     return name if name.isidentifier() and not name.startswith("_") else None
 
 
+_FAILED: dict[Path, str] = {}
+"""Why each extension that has not loaded in this process first failed to."""
+
+
 def _load(name: str, path: Path, directory: Path) -> Extension:
+    """One extension imported, or the reason it was not: the first one this process met.
+
+    A command discovers the extensions more than once, and a module that failed after its class
+    was registered with the engine is told the next time that the class is taken, which is
+    nothing its author can act on.
+    """
     try:
         module = _import(name, directory)
     except Exception as exc:  # operator code: any failure is a report, never a stop
-        return Extension(name=name, path=path, error=f"{type(exc).__name__}: {exc}")
+        reason = _FAILED.setdefault(path, f"{type(exc).__name__}: {exc}")
+        return Extension(name=name, path=path, error=reason)
+    _FAILED.pop(path, None)
     origin = getattr(module, "__file__", None)
     if origin is None or not Path(origin).resolve().is_relative_to(directory.resolve()):
         return Extension(
