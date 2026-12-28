@@ -24,7 +24,8 @@ rather than to a refusal.
 **An adapter is enabled by its credentials, never by installation.** There are no extras to
 install and no switch to flip. A registered adapter with nothing set is the ordinary state
 of a fresh workspace: `kanso data adapters` lists it, says which variables it would need
-and where each resolves from, and reaches nothing to say so.
+and where each resolves from, and reaches nothing to say so. A source that needs no credential
+is enabled by its `[adapters.<id>]` table instead, and asked for nothing without one.
 
 ## What a command tells you
 
@@ -627,6 +628,90 @@ probe's single request, because a probe that cannot reach the vendor should say 
 
 The object store's host and bucket are not configurable: they are measured constants of the
 layout, and a wrong one is a mis-signed request rather than a redirect.
+
+## The Cboe adapter
+
+The exchange's volatility indices, one closing value a session: what option prices say about
+how far an index will move, which no price series holds. The files are public, so the adapter
+has no credential, resolves no instrument and is **enabled by its table**. A workspace that
+does not name it makes no request of the exchange, and `load` refuses (exit 2) until it does:
+
+```toml
+[adapters.cboe]           # takes no key
+```
+
+**Read the exchange's terms before you add it.** The files are offered as free downloads, but
+its website terms (`https://www.cboe.com/terms`) allow one copy for personal, non-commercial
+use, its disclaimers forbid storing index values in a database without written permission, and
+its index policies document forbids copying them by automated means and giving them to a
+machine-learning model. None of the three says whether it covers these files. kanso cannot
+settle that for you, so nothing is asked of the exchange until you name it, and kanso ships
+none of its values: the ones in the test suite are invented.
+
+### Loader
+
+| loader | what it writes |
+|---|---|
+| `cboe_index` | one dataset per index, its type `<symbol>_index`, filed under the instrument the spec names |
+
+```yaml
+loader: cboe_index
+indices: [VXN, VIX]       # each becomes a type of its own: vxn_index, vix_index
+instrument: SOXL          # what the values are filed under, so a hypothesis on it can read them
+venue: ARCX
+end: 2026-12-24           # start is optional: each index begins at its own first public session
+```
+
+A point carries one number, `close`. The files' open, high and low are not read: in places
+they repeat the close, so a range struck from them would be zero on days that had one.
+
+| index | what it measures | served from |
+|---|---|---|
+| `VIX` | the S&P 500's expected move over 30 days | 2003-09-22 |
+| `VIX9D`, `VIX3M`, `VIX6M` | the same over 9 days, 3 months and 6 months | 2013-10-01, 2013-11-01, 2013-11-27 |
+| `VVIX` | the VIX's own expected move | 2014-02-03 |
+| `VXN` | the Nasdaq-100's | 2009-09-14 |
+| `RVX` | the Russell 2000's | 2014-01-02 |
+| `VXSMH` | a semiconductor fund's (SMH) | 2025-11-03 |
+
+**A value nobody could have read on its day is never served.** Several files begin years
+before their index existed, with values the exchange calculated backwards when it launched the
+index. `served from` is the first session whose value was public as it was struck, by the later
+of the exchange's own dates where two of its documents disagree, and a `start` before it is
+refused. `SKEW` is left out because the exchange has proposed to recalculate its history.
+
+**Each point is stamped fifteen minutes after the exchange stops calculating.** That is 16:30
+New York, or 13:30 on an early close, under the `official_close` publication rule, because the
+value goes to the exchange's data vendors as it is struck. The free file is posted hours later: on
+2026-12-24, a 13:00 close, the VXN file was last modified at 17:31 New York and the VIX file at
+21:11. So a backtest reads the evening's value from 16:30, and a forecast you run by hand has
+it only once the file is posted and `data sync` has fetched it.
+
+A row dated on a day the US equity market was closed is not read, and one past the calendar
+kanso holds is refused. One value known to be wrong is served as the file states it: VXN on
+2010-04-27, which repeats the day before's.
+
+A file is a whole history, so a `backfill` or a `sync` asks once per index however long the
+range, and the days after a file's last row are asked for again at the next `sync`. The exchange
+corrects an error it finds within two business days and reissues the file; a `sync` asks only
+for days after the last one held, so a correction to a row already loaded is not seen.
+
+### What a hypothesis reads
+
+An index is read like any custom type (`docs/extensions.md`). A screen names it as a signal,
+and a forecast in its panel:
+
+```yaml
+signals:                  # a screen's
+  fear: {type: vxn_index, field: close, instrument: SOXL.ARCX}
+```
+
+```yaml
+panel:                    # a forecast's
+  signals: [vxn_index, vix_index]
+```
+
+Two indices are two types because a forecast reads each signal as one series.
 
 ## The Alpaca adapter
 

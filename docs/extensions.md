@@ -404,7 +404,7 @@ grain      1m · bar, house_signal
 and without it, refused by name — which is the message that sends you here:
 
 ```
-error: data_requirements: house_signal is not a data type this workspace knows; it knows bar, book, corporate_action, financial_statement, funding, quote, trade
+error: data_requirements: house_signal is not a data type this workspace knows; it knows bar, book, corporate_action, financial_statement, funding, print_terms, quote, rvx_index, trade, vix3m_index, vix6m_index, vix9d_index, vix_index, vvix_index, vxn_index, vxsmh_index
 remedy: require one of those, or install the extension that registers the type
 ```
 
@@ -427,6 +427,9 @@ and imports them before it unpickles one: a point names its class by the module 
 pickled under, and the card imports the extension under that same name. It is handed no
 catalog path and no credential, so an extension whose import needs either fails there; one
 that registers types, loaders and constructs imports in a card as it does anywhere else.
+
+A type a data adapter in this package registers — `financial_statement`, `vxn_index` — is known
+in all the same places, a card included, with no extension.
 
 `research begin` pins the type like any series: each instrument of the universe needs a
 dataset of it whose served span covers both windows and the warmup. A daily series does. A

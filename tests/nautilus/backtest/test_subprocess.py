@@ -115,7 +115,7 @@ def test_the_stream_is_a_header_the_request_one_pickle_per_chunk_and_its_end(
     ]
 
     header, body, *chunks, end = records
-    assert header == {"extensions": [["/elsewhere", "an_extension"]]}
+    assert header == {"extensions": [["/elsewhere", "an_extension"]], "types": []}
     assert isinstance(body, dict) and set(body) == {"request", "instruments"}
     assert body["request"] == request.plain()
     assert end == runner.END

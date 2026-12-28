@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -279,6 +280,26 @@ def test_a_workspace_imports_its_extensions_and_says_where_they_live(tmp_path: P
 
     assert imported(ws) == ((str(ws.root / "kanso_ext"), "ext_housed"),)
     assert "ext_housed" in sys.modules
+
+
+def test_a_process_that_imports_them_knows_the_types_the_data_adapters_register(
+    tmp_path: Path,
+) -> None:
+    """A screen, a lane, a certification and a forecast call `imported` and nothing that lists
+    a loader, so a type an adapter registers has to be known from that call alone. Asked of a
+    fresh process, because this one has imported the adapters already."""
+    ws = init(tmp_path / "ws")
+    asked = (
+        "import sys; from pathlib import Path; from kanso.ext import imported; "
+        "from kanso.data.types import custom_types; from kanso.workspace import find; "
+        "imported(find(Path(sys.argv[1]))); print(*custom_types())"
+    )
+
+    known = subprocess.run(
+        [sys.executable, "-c", asked, str(ws.root)], capture_output=True, text=True, check=True
+    ).stdout.split()
+
+    assert {"vxn_index", "financial_statement"} <= set(known)
 
 
 def test_another_process_imports_them_under_the_names_they_were_imported_by(

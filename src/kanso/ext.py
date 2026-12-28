@@ -30,7 +30,9 @@ So research, certification and composition call `imported` before they
 load anything, and a card — a child process with no workspace and no path to one — is
 handed what `imported` answered and calls `reimport` before it unpickles its points: each
 extension's directory and module name, so it is imported under the very name the parent
-pickled its classes by.
+pickled its classes by. A type a data adapter in this package registers is known the same
+way, from `imported` on in the parent; its child is handed the module each required type
+lives in and imports it.
 """
 
 from __future__ import annotations
@@ -119,11 +121,16 @@ def imported(ws: Workspace) -> tuple[Source, ...]:
     """Import this workspace's extensions, and say where each one that loaded came from.
 
     What a process calls before it loads, unpickles or delivers a hypothesis's data, so an
-    extension's `register_custom_type(...)` has run in it. An extension that did not load
-    is left out: another process importing it would fail the same way, and the refusal
-    that matters is the one naming the type it did not register.
+    extension's `register_custom_type(...)` has run in it, and a data adapter's: listing the
+    adapters' loaders imports the modules that register theirs, and builds none. An extension
+    that did not load is left out: another process importing it would fail the same way, and
+    the refusal that matters is the one naming the type it did not register.
     """
-    return sources(discover(ws.root, ws.config.extensions_paths))
+    from kanso.data.registry import adapter_loaders
+
+    found = discover(ws.root, ws.config.extensions_paths)
+    adapter_loaders(ws, found)
+    return sources(found)
 
 
 def sources(extensions: Iterable[Extension]) -> tuple[Source, ...]:

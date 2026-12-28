@@ -1,0 +1,45 @@
+{
+  "recorded_at": "2026-12-28T10:06:50Z",
+  "credential": null,
+  "note": "Each csv has the served file's header, line endings, number format and the dates of the rows the tests read. Every value is invented: the source's terms do not allow its data to be distributed. `served` describes the file the shape was measured on.",
+  "files": {
+    "VXN_History.csv": {
+      "url": "https://cdn-api.cboe.com/api/global/us_indices/daily_prices/VXN_History.csv",
+      "status": 200,
+      "last_modified": "Thu, 24 Dec 2026 22:31:07 GMT",
+      "served": {
+        "bytes": 221868,
+        "rows": 4350,
+        "sha256": "718263e8f249c67b4ae11cd02ddf1bc3933a53037c4672f11d4ddf8a46567b39"
+      },
+      "rows_kept": 13
+    },
+    "VIX_History.csv": {
+      "url": "https://cdn-api.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv",
+      "status": 200,
+      "last_modified": "Fri, 25 Dec 2026 02:11:04 GMT",
+      "served": {
+        "bytes": 476338,
+        "rows": 9345,
+        "sha256": "2613ceff9a2d3158d7a2ef0eb60f8202ae67e410cad627e13de19005b4d42354"
+      },
+      "rows_kept": 11
+    },
+    "VVIX_History.csv": {
+      "url": "https://cdn-api.cboe.com/api/global/us_indices/daily_prices/VVIX_History.csv",
+      "status": 200,
+      "last_modified": "Thu, 24 Dec 2026 22:31:07 GMT",
+      "served": {
+        "bytes": 110144,
+        "rows": 5175,
+        "sha256": "d5da5e6a9750b08c0b1fabed5599cd06d2880bc64284205efadece7986682e3b"
+      },
+      "rows_kept": 6
+    },
+    "unknown.xml": {
+      "url": "https://cdn-api.cboe.com/api/global/us_indices/daily_prices/NOPE_History.csv",
+      "status": 403,
+      "last_modified": null
+    }
+  }
+}
