@@ -26,8 +26,8 @@ nothing about the package. A clash is not resolved, it is reported: `kanso ext s
 the id `shadowed`, `kanso doctor` grades the workspace `warn` for it, and the packaged
 definition is what the workspace uses. Both read one table of what ships —
 `kanso.ext.shipped`, asked of the registries themselves — in every kind a declaration may
-carry: the data adapters a broker's package exposes,
-and the loaders a packaged *adapter* provides (`massive_bars` and its siblings) included. `ext show` is the one of the two that says why
+carry: the data adapters a broker's package exposes, and the loaders and the data types a
+packaged *adapter* provides (`massive_bars`, `vix_index` and their siblings) included. `ext show` is the one of the two that says why
 an id is `absent`.
 
 **An extension that fails to import degrades the workspace; it does not stop it.** Extension
@@ -367,7 +367,9 @@ Three market-data types are built in — `bar`, `quote` and `trade` — and ever
 registered under an id. Registration is a **process-wide** fact, not a workspace one,
 because the engine keys its serialisable types by class name: a second class claiming a
 taken id is refused rather than shadowing the first, and that refusal surfaces as the
-extension failing to import.
+extension failing to import. The types kanso's own adapters register are always first, so an
+extension that registers `vix_index`, or names its class `VixIndex`, is the one that fails:
+rename both.
 
 ```python
 # kanso_ext/house_signal.py

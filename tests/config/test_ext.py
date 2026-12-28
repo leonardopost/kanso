@@ -282,6 +282,44 @@ def test_a_workspace_imports_its_extensions_and_says_where_they_live(tmp_path: P
     assert "ext_housed" in sys.modules
 
 
+@pytest.mark.parametrize(
+    ("type_id", "name", "said"),
+    [
+        ("vix_index", "HouseFear", "'vix_index' is already registered to VixIndex"),
+        ("house_fear", "VixIndex", "VixIndex"),
+    ],
+    ids=["the id", "the class name"],
+)
+def test_an_extension_claiming_a_packaged_type_is_the_one_that_fails(
+    tmp_path: Path, type_id: str, name: str, said: str
+) -> None:
+    """In a fresh process, where nothing has imported the adapters yet: the packaged type is
+    registered first, so the clash is that extension's report and no command's refusal."""
+    ws = init(tmp_path / "ws")
+    module(
+        ws.root / "kanso_ext",
+        "ext_clashing",
+        "from nautilus_trader.core.data import Data\n"
+        "from nautilus_trader.model.custom import customdataclass\n"
+        "from kanso.data.types import register_custom_type\n"
+        f"@customdataclass\nclass {name}(Data):\n    value: float = 0.0\n"
+        f"register_custom_type({type_id!r}, {name})\n",
+    )
+    asked = (
+        "import sys; from pathlib import Path; from kanso.ext import installed, shipped; "
+        "from kanso.workspace import find; ws = find(Path(sys.argv[1])); "
+        "print(*(one.error for one in installed(ws))); print(*shipped(ws)['data_types'])"
+    )
+
+    error, types = subprocess.run(
+        [sys.executable, "-c", asked, str(ws.root)], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+
+    assert said in error
+    assert {"bar", "vix_index", "financial_statement"} <= set(types.split())
+    assert "house_fear" not in types.split()
+
+
 def test_a_process_that_imports_them_knows_the_types_the_data_adapters_register(
     tmp_path: Path,
 ) -> None:

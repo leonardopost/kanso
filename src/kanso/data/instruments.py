@@ -1246,7 +1246,7 @@ def _venue_owners(ws: Workspace) -> dict[str, str]:
     from kanso.data import registry
 
     declared: dict[str, set[str]] = {}
-    known = registry.adapters(ext.discover(ws.root, ws.config.extensions_paths))
+    known = registry.adapters(ext.installed(ws))
     for adapter_id, adapter in known.items():
         for venue in getattr(adapter, "venues", ()):
             declared.setdefault(str(venue), set()).add(adapter_id)
@@ -1267,7 +1267,7 @@ def _reference_provider(ws: Workspace, adapter_id: str) -> InstrumentProvider | 
     factory = PROVIDERS.get(adapter_id)
     if factory is not None:
         return factory(ws)
-    extensions = ext.discover(ws.root, ws.config.extensions_paths)
+    extensions = ext.installed(ws)
     return registry.provider_for(ws, adapter_id, extensions)
 
 

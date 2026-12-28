@@ -598,7 +598,7 @@ def catalogue(ws: Workspace | None = None) -> Catalogue:
     entries = dict(builtin())
     if ws is None:
         return Catalogue(entries)
-    extensions = ext.discover(ws.root, ws.config.extensions_paths)
+    extensions = ext.installed(ws)
     shadowed = [
         Shadow(name, item)
         for name, kind, item in ext.shadows(extensions, {KIND: tuple(entries)})

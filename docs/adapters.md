@@ -631,7 +631,7 @@ layout, and a wrong one is a mis-signed request rather than a redirect.
 
 ## The Cboe adapter
 
-The exchange's volatility indices, one closing value a session: what option prices say about
+The exchange's volatility indices, one closing value for each session a file holds: what option prices say about
 how far an index will move, which no price series holds. The files are public, so the adapter
 has no credential, resolves no instrument and is **enabled by its table**. A workspace that
 does not name it makes no request of the exchange, and `load` refuses (exit 2) until it does:
@@ -648,6 +648,12 @@ machine-learning model. None of the three says whether it covers these files. ka
 settle that for you, so nothing is asked of the exchange until you name it, and kanso ships
 none of its values: the ones in the test suite are invented.
 
+`kanso data adapters --check` asks for the VIX file and no other, so it says whether the
+exchange answers and nothing about another index. No page of the exchange was found to link the
+VIX3M, VIX6M, RVX or VXSMH files, which answer at the same address as the rest, so one may go
+without notice; a file that is not served stops the command (exit 1), and one whose columns
+changed is refused (exit 3).
+
 ### Loader
 
 | loader | what it writes |
@@ -659,7 +665,7 @@ loader: cboe_index
 indices: [VXN, VIX]       # each becomes a type of its own: vxn_index, vix_index
 instrument: SOXL          # what the values are filed under, so a hypothesis on it can read them
 venue: ARCX
-end: 2026-12-24           # start is optional: each index begins at its own first public session
+end: 2026-12-24           # start is optional: each index begins where it is served from
 ```
 
 A point carries one number, `close`. The files' open, high and low are not read: in places
@@ -668,28 +674,39 @@ they repeat the close, so a range struck from them would be zero on days that ha
 | index | what it measures | served from |
 |---|---|---|
 | `VIX` | the S&P 500's expected move over 30 days | 2003-09-22 |
-| `VIX9D`, `VIX3M`, `VIX6M` | the same over 9 days, 3 months and 6 months | 2013-10-01, 2013-11-01, 2013-11-27 |
-| `VVIX` | the VIX's own expected move | 2014-02-03 |
+| `VIX9D`, `VIX3M`, `VIX6M` | the same over 9 days, 3 months and 6 months | 2013-10-01, 2009-09-18, 2013-11-27 |
+| `VVIX` | the VIX's own expected move | 2012-03-14 |
 | `VXN` | the Nasdaq-100's | 2009-09-14 |
-| `RVX` | the Russell 2000's | 2014-01-02 |
+| `RVX` | the Russell 2000's | 2009-09-16 |
 | `VXSMH` | a semiconductor fund's (SMH) | 2025-11-03 |
 
 **A value nobody could have read on its day is never served.** Several files begin years
 before their index existed, with values the exchange calculated backwards when it launched the
-index. `served from` is the first session whose value was public as it was struck, by the later
-of the exchange's own dates where two of its documents disagree, and a `start` before it is
-refused. `SKEW` is left out because the exchange has proposed to recalculate its history.
+index. `served from` is the first session the file holds whose value was public that day: the
+file's first row, or the day the exchange began publishing the index where that is later. A
+`start` before it is refused. `SKEW` is left out because the exchange has proposed to recalculate
+its history.
 
-**Each point is stamped fifteen minutes after the exchange stops calculating.** That is 16:30
-New York, or 13:30 on an early close, under the `official_close` publication rule, because the
-value goes to the exchange's data vendors as it is struck. The free file is posted hours later: on
+The exchange's current documents date VIX3M, RVX and VVIX later, to 2013 and 2014, than its own
+releases and pages of the time, which are what is followed here. Whether any row of those earlier
+years was recalculated since is stated nowhere. Three figures quoted in 2010 and 2011 agree with
+the VIX3M file; none was found to test the other two. Set `start: 2014-02-03` to leave those
+years out.
+
+**Each point is stamped at 16:30 New York, or 13:30 on an early close**, fifteen minutes after
+the exchange stops calculating (thirty for `VXSMH`, which stops at 16:00), under the
+`official_close` publication rule, because the value goes to the exchange's data vendors as it is
+struck. The free file is posted hours later: on
 2026-12-24, a 13:00 close, the VXN file was last modified at 17:31 New York and the VIX file at
 21:11. So a backtest reads the evening's value from 16:30, and a forecast you run by hand has
 it only once the file is posted and `data sync` has fetched it.
 
 A row dated on a day the US equity market was closed is not read, and one past the calendar
-kanso holds is refused. One value known to be wrong is served as the file states it: VXN on
-2010-04-27, which repeats the day before's.
+kanso holds is refused. What a file gets wrong is served as it states it: VXN on 2010-04-27
+repeats the day before's value, and VVIX the last one on ten sessions from 2013-05-14 to
+2014-05-13. Six sessions have no row: 2013-05-13 for VVIX, and 2018-05-01, 2018-12-03,
+2019-02-20, 2019-07-05 and 2020-10-16 for RVX. No command reports those, and a hypothesis that
+reads the index then reads the session before's value.
 
 A file is a whole history, so a `backfill` or a `sync` asks once per index however long the
 range, and the days after a file's last row are asked for again at the next `sync`. The exchange

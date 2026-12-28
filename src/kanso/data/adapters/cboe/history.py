@@ -2,8 +2,9 @@
 
 Read from the exchange's public history files, one per index, with no credential:
 `GET https://cdn-api.cboe.com/api/global/us_indices/daily_prices/<SYMBOL>_History.csv`.
-Its history page links the VIX, VIX9D and VVIX files; the others answer at the same address
-and are advertised nowhere, so nothing promises they stay. Measured on 2026-12-28; the suite
+Its history page links the VIX, VIX9D and VVIX files, and the VXN's own page its file; no page
+was found to link the other four, which answer at the same address, so nothing promises they
+stay. Measured on 2026-12-28; the suite
 replays files of the shape recorded then, with invented values
 (`tests/data/adapters/cboe/fixtures/`).
 
@@ -16,8 +17,11 @@ month of history. A symbol the source does not serve answers HTTP 403 with an XM
 the symbol where the source keeps one value a day (VVIX, SKEW). The open, high and low are not
 read: on nine sessions from 2017 to 2020 the VXN file repeats the close in all four, so a range
 struck from them would be zero on days that had one. The close is served as the file states it,
-and once it is wrong: on 2010-04-27 the VXN file repeats the day before's close, on a day the
-VIX rose by about a third.
+and in places it is not the day's. On 2010-04-27 the VXN file repeats the day before's close, on
+a day the VIX rose by about a third, and the VVIX file repeats the last one on ten sessions from
+2013-05-14 to 2014-05-13. A session may also have no row: 2013-05-13 in the VVIX file, and
+2018-05-01, 2018-12-03, 2019-02-20, 2019-07-05 and 2020-10-16 in the RVX file. Nothing here
+reports those, and a reader of the last value reads the session before's.
 
 **Stamped when the value was public, which is not when the file was.** The exchange calculates
 these indices until 16:15 New York and sends each value to its data vendors as it is struck, so
@@ -36,7 +40,7 @@ apart, and a `sync` asks only for the days after the last one held, so a correct
 already loaded is not seen.
 
 **A row on a day the US equity market was closed is not read.** The VIX file holds 35 since
-2003, 33 of them from 2022-05-30 on, when the index was calculated in overnight hours alone and
+2003, 34 of them from 2022-05-30 on, when the index was calculated in overnight hours alone and
 the file does not say when it stopped; the VXN file holds two, 2021-04-02 and 2021-12-24, each
 repeating the session before. Nothing states the instant such a value is of, so none is given.
 A row past the calendar kanso holds is refused rather than dropped, because then nobody knows
@@ -175,7 +179,7 @@ class IndexSpec(KansoModel):
 
     `instrument` on `venue` is the one a hypothesis trades and reads the indices beside: a
     signal is read under an instrument of its universe. `start` left out is each index's first
-    public session, and one before that is refused rather than moved.
+    served session, and one before that is refused rather than moved.
     """
 
     loader: str = "cboe_index"
@@ -198,12 +202,12 @@ class IndexSpec(KansoModel):
     @model_validator(mode="after")
     def _public(self) -> IndexSpec:
         for name in self.indices:
-            first = INDICES[name].published
+            first = INDICES[name].first
             if self.start is not None and self.start < first:
                 raise ValueError(
-                    f"start: {name} was first published for {first}, and the file's values "
-                    f"before it were calculated afterwards; set {first} or later, or leave "
-                    "start out to begin each index at its own"
+                    f"start: {name} is served from {first}, the first session its file holds a "
+                    f"value that was public that day; set {first} or later, or leave start out "
+                    "to begin each index at its own"
                 )
             if self.end < (self.start or first):
                 raise ValueError(f"end: {self.end} is before {name}'s start")
@@ -233,7 +237,7 @@ class IndexLoader:
                 instrument=filed,
                 type=index.type_id,
                 resolution=None,
-                span=(parsed.start or index.published, parsed.end),
+                span=(parsed.start or index.first, parsed.end),
                 adjusted=False,
                 publication="delayed",
                 publication_rule=PUBLICATION_RULE,
@@ -256,31 +260,39 @@ class IndexLoader:
         return manifest_for(ref, self.id, self.load(ref, ref.span))
 
     def _points(self, ref: DatasetRef, window: tuple[date, date]) -> Iterator[object]:
+        """The rows of `window` whose value was public by now, the rest left out.
+
+        Whether the source has got as far as the window is asked of the rows that can be served
+        and not of the file: one dated on a holiday, or whose value is not public yet, says
+        nothing of the sessions after it, and an empty answer would be recorded as theirs.
+        """
         index = BY_TYPE[ref.type]
         filed = InstrumentId.from_str(ref.instrument)
         rule, now = resolve(PUBLICATION_RULE), self.clock()
         served = closes(index, self.transport)
-        newest = max(served, default=index.published)
-        if window[0] > newest:
-            raise NotYetServedError(
-                f"cboe: the {index.symbol} history file ends at {newest}, before {window[0]}",
-                remedy="load again once the exchange has posted the session's value",
-            )
+        stamped: dict[date, tuple[int, int]] = {}
         for day in sorted(served):
-            if not max(window[0], index.published) <= day <= window[1]:
-                continue
-            if day > US_EQUITY.last:
+            if US_EQUITY.last < day <= window[1]:
                 raise ValidationError(
                     f"cboe: {index.symbol} on {day} is past {US_EQUITY.last}, the last day of "
                     "kanso's US equity calendar, so when its session ended is not known",
                     remedy=f"set `end: {US_EQUITY.last}`, or upgrade kanso",
                 )
             closing = US_EQUITY.close_at(day)
-            if closing is None:
+            if day < index.first or closing is None:
                 continue
             ts_event = to_ns(closing + AFTER_CLOSE)
             ts_init = rule.available_at(ts_event)
             if ts_init <= now:
+                stamped[day] = (ts_event, ts_init)
+        if window[0] > max(stamped, default=date.min):
+            raise NotYetServedError(
+                f"cboe: the {index.symbol} history file holds no value of {window[0]} or later "
+                "that is public yet",
+                remedy="load again once the exchange has posted the session's value",
+            )
+        for day, (ts_event, ts_init) in stamped.items():
+            if window[0] <= day <= window[1]:
                 yield index.data_cls(
                     ts_event=ts_event, ts_init=ts_init, instrument_id=filed, close=served[day]
                 )

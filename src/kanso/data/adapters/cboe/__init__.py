@@ -1,7 +1,7 @@
 """The Cboe data adapter: the exchange's free daily history of its volatility indices.
 
 This package is the whole of what kanso knows about Cboe. It reads one kind of file, the daily
-history its own site links for each index (`history.py`), into one data type per index
+history the exchange serves of each index (`history.py`), into one data type per index
 (`indices.py`), so a screen or a forecast can read an index beside the instrument it trades.
 
 **Public, so enabled by its table.** The files need no key, so there is no credential to be
@@ -41,7 +41,7 @@ ASSET_CLASS: Final = "indices"
 DATASET: Final = "volatility_indices"
 
 PROBED: Final = "VIX"
-"""The file `survey` asks for: the index the source has published longest."""
+"""The one file `survey` asks for, which its own history page links; it speaks for no other."""
 
 
 class CboeConfig(KansoModel):
@@ -59,7 +59,7 @@ class Capabilities:
         return {
             "classes": [{"asset_class": ASSET_CLASS, "datasets": [DATASET], "grain": "ticker"}],
             "datasets": [DATASET],
-            "indices": {name: str(index.published) for name, index in INDICES.items()},
+            "indices": {name: str(index.first) for name, index in INDICES.items()},
             "credential": "none: the files are public",
         }
 
@@ -117,7 +117,7 @@ class CboeAdapter:
             outcome="ok",
             detail=f"the file runs to {max(served)}",
             ticker=PROBED,
-            floor=INDICES[PROBED].published,
+            floor=INDICES[PROBED].first,
         )
         return Survey(
             adapter=self.id,

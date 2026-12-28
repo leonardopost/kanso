@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from nautilus_trader.core import nautilus_pyo3
 
 from kanso import __version__
 from kanso.data import commands, registry
@@ -28,7 +29,7 @@ from kanso.errors import Exit, KansoError, PreconditionError, ValidationError
 from kanso.state import StateStore
 from kanso.workspace import Workspace, find, init
 
-from .recorded import Replay
+from .recorded import FIXTURES, Replay
 
 INSTRUMENT = "SOXL.ARCX"
 LATE = int(datetime(2026, 12, 28, 10, 6, 50, tzinfo=UTC).timestamp()) * 1_000_000_000
@@ -116,8 +117,22 @@ def test_a_value_not_public_yet_is_left_for_a_later_run() -> None:
 
 
 def test_a_window_past_the_file_s_last_row_has_not_been_served_yet() -> None:
-    with pytest.raises(NotYetServedError, match="ends at 2026-12-24, before 2026-12-25"):
+    with pytest.raises(NotYetServedError, match="no value of 2026-12-25 or later"):
         read("VXN", date(2026, 12, 25), date(2026, 12, 28))
+
+
+def test_a_window_whose_rows_are_not_public_yet_has_not_been_served_yet() -> None:
+    """The file holds the day's row and the clock is a minute short of it: an empty answer here
+    would be recorded as the day's, and the day never asked for again."""
+    early = instant("2026-12-24T13:29-05:00")
+
+    with pytest.raises(NotYetServedError, match="no value of 2026-12-24 or later"):
+        read("VXN", date(2026, 12, 24), date(2026, 12, 31), now=early)
+
+
+def test_a_window_the_file_skips_is_empty_once_a_later_row_is_served() -> None:
+    """A holiday the source has got past is an answer, and is not asked for for ever."""
+    assert read("VXN", date(2021, 12, 24), date(2021, 12, 24)) == []
 
 
 def test_a_row_past_the_calendar_kanso_holds_is_refused() -> None:
@@ -179,7 +194,11 @@ def test_a_file_in_another_shape_is_refused_rather_than_guessed_at(body: bytes, 
     assert said in refused.value.message
 
 
-def test_a_request_carries_a_user_agent_and_a_quota_and_no_more() -> None:
+def test_a_request_carries_a_user_agent_and_a_quota_and_no_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    paced = SimpleNamespace(rate_per_second=lambda count: ("a second", count))
+    monkeypatch.setattr(nautilus_pyo3, "Quota", paced)
     built: dict[str, Any] = {}
     sent: list[tuple[str, list[str]]] = []
 
@@ -195,6 +214,7 @@ def test_a_request_carries_a_user_agent_and_a_quota_and_no_more() -> None:
 
     assert (answer.status, answer.body) == (200, b"DATE,VIX\n")
     assert built["default_headers"] == {"User-Agent": f"kanso/{__version__}"}
+    assert built["default_quota"] == ("a second", 1)
     assert sent == [("https://example.test/file.csv", ["cboe"])]
 
 
@@ -207,8 +227,8 @@ def test_each_index_is_its_own_type_and_begins_at_its_own_first_day() -> None:
     refs = loader(replay).discover(spec("VXN", "VIX"))
 
     assert [(ref.type, ref.instrument, ref.span[0]) for ref in refs] == [
-        ("vxn_index", INSTRUMENT, INDICES["VXN"].published),
-        ("vix_index", INSTRUMENT, INDICES["VIX"].published),
+        ("vxn_index", INSTRUMENT, date(2009, 9, 14)),
+        ("vix_index", INSTRUMENT, date(2003, 9, 22)),
     ]
     assert {(ref.publication, ref.publication_rule) for ref in refs} == {
         ("delayed", "official_close")
@@ -223,7 +243,7 @@ def test_each_index_is_its_own_type_and_begins_at_its_own_first_day() -> None:
         ({"indices": ["VIX", "VIX"]}, "repeats an index"),
         (
             {"indices": ["VIX"], "start": date(2003, 9, 19)},
-            "VIX was first published for 2003-09-22",
+            "VIX is served from 2003-09-22",
         ),
         ({"start": date(2026, 12, 25)}, "end: 2026-12-24 is before VXN's start"),
         ({"end": date(2009, 9, 11)}, "end: 2009-09-11 is before VXN's start"),
@@ -240,11 +260,36 @@ def test_every_index_begins_inside_the_calendar_and_its_type_is_found_by_name() 
     """A row before the calendar's first day would be dropped as if the market were closed, and
     a class pickled under a name its module does not hold cannot reach a card's child."""
     for index in INDICES.values():
-        assert US_EQUITY.first <= index.published
-        assert not US_EQUITY.closed(index.published)
+        assert US_EQUITY.first <= index.first
+        assert not US_EQUITY.closed(index.first)
         assert custom_types()[index.type_id] is index.data_cls
         assert pickle.loads(pickle.dumps(index.data_cls)) is index.data_cls
     assert len(BY_TYPE) == len(INDICES)
+
+
+def test_no_index_is_served_from_an_earlier_day_than_the_page_states() -> None:
+    """Each day is an outside fact, the first whose value was public, and one moved back to its
+    file's first row would serve values nobody had. So it is held to what the page tells an
+    operator, and the page to these."""
+    stated = {
+        "VIX": "2003-09-22",
+        "VIX9D": "2013-10-01",
+        "VIX3M": "2009-09-18",
+        "VIX6M": "2013-11-27",
+        "VVIX": "2012-03-14",
+        "VXN": "2009-09-14",
+        "RVX": "2009-09-16",
+        "VXSMH": "2025-11-03",
+    }
+    page = (Path(__file__).parents[4] / "docs" / "adapters.md").read_text("utf-8")
+    table = page.split("| index | what it measures | served from |\n|---|---|---|\n")[1]
+    told: dict[str, str] = {}
+    for row in table.split("\n\n")[0].splitlines():
+        names, _, days = (cell.strip() for cell in row.strip("|").split("|"))
+        told |= dict(zip(names.replace("`", "").split(", "), days.split(", "), strict=True))
+
+    assert {name: str(index.first) for name, index in INDICES.items()} == stated
+    assert told == stated
 
 
 # --- in a workspace ----------------------------------------------------------------
@@ -282,7 +327,7 @@ def test_the_adapter_offers_one_loader_and_no_credential(ws: Workspace) -> None:
     assert ADAPTER.provider(ws) is None
     assert ADAPTER.capabilities.names() == ("volatility_indices",)
     assert ADAPTER.capabilities.payload()["indices"] == {
-        name: str(index.published) for name, index in INDICES.items()
+        name: str(index.first) for name, index in INDICES.items()
     }
     built = registry.adapter_loaders(ws)["cboe_index"]()
     assert isinstance(built, Loader)
@@ -295,7 +340,7 @@ def test_a_survey_makes_one_request_and_says_how_far_the_file_runs(ws: Workspace
 
     assert (found.reachable, found.requests, len(replay.asked)) == (True, 1, 1)
     assert found.reach[0].detail == "the file runs to 2026-12-24"
-    assert found.reach[0].floor == INDICES["VIX"].published
+    assert found.reach[0].floor == INDICES["VIX"].first
 
 
 def test_a_backfill_asks_once_and_a_sync_waits_for_the_next_row(
@@ -323,6 +368,33 @@ def test_a_backfill_asks_once_and_a_sync_waits_for_the_next_row(
     assert len(replay.asked) == 3
 
 
+def test_sessions_after_a_holiday_row_are_asked_for_again(
+    ws: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The VIX file goes on over a holiday, so on the morning after one its last row is the
+    holiday's. A first backfill from that day has nothing to write and has not been answered:
+    asked again once the next session is posted, it writes it."""
+    whole = (FIXTURES / "VIX_History.csv").read_bytes()
+    replay = Replay({"VIX_History.csv": whole[: whole.index(b"11/27/2026")]})
+    monkeypatch.setattr("kanso.data.adapters.cboe.pyo3_transport", lambda: replay)
+    path = ws.root / "indices.yaml"
+    path.write_text(
+        "loader: cboe_index\nindices: [VIX]\ninstrument: SOXL\nvenue: ARCX\n"
+        "start: 2026-11-26\nend: 2026-12-24\n",
+        encoding="utf-8",
+    )
+
+    with StateStore(ws.path("state.db")) as store:
+        store.migrate()
+        early = commands.backfill(ws, store, "cboe_index", path)
+        recorded = store.events(kind="data_chunk_empty")
+        replay.stated = {}
+        later = commands.backfill(ws, store, "cboe_index", path)
+
+    assert (early.rows, recorded) == (0, [])
+    assert later.rows == 2
+
+
 def test_a_dataset_s_manifest_and_its_arrow_tables_hold_the_same_rows() -> None:
     held = loader()
     (ref,) = held.discover(spec("VVIX"))
@@ -330,6 +402,6 @@ def test_a_dataset_s_manifest_and_its_arrow_tables_hold_the_same_rows() -> None:
     manifest = held.manifest(ref)
     tables = held.load_arrow(ref, ref.span)
 
-    assert manifest.span == (date(2014, 2, 3), date(2026, 12, 24))
+    assert manifest.span == (date(2012, 3, 14), date(2026, 12, 24))
     assert manifest.row_count == 4
     assert tables is not None and sum(table.num_rows for table in tables) == 4  # type: ignore[attr-defined]

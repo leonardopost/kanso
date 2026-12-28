@@ -118,7 +118,7 @@ def show_command(ctx: typer.Context, as_json: JsonOption = False) -> None:
 
 
 def _show(ws: Workspace) -> Report:
-    found = ext.discover(ws.root, ws.config.extensions_paths)
+    found = ext.installed(ws)
     constructs, failure = _constructs(ws)
     held, shipped = _held(ws, found, constructs), ext.shipped(ws)
     why = WHY if failure is None else {**WHY, "constructs": UNBUILT}

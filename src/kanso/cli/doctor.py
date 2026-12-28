@@ -480,7 +480,7 @@ def _adapters(ws: Workspace, check_adapters: bool) -> Check:
     subscription, not a fault in this workspace. A credential that does not authenticate
     is a failure, because every later command through that adapter will stop on it.
     """
-    known = registry.adapters(ext.discover(ws.root, ws.config.extensions_paths))
+    known = registry.adapters(ext.installed(ws))
     configured = {name: adapter for name, adapter in known.items() if adapter.configured(ws)}
     items = [_adapter_item(ws, adapter) for _, adapter in sorted(known.items())]
     items += list(_unprovided(ws, known))
@@ -550,7 +550,7 @@ def _survey_items(survey: registry.Survey) -> list[str]:
 
 def _extensions(ws: Workspace) -> Check:
     """The workspace packages that loaded, those that did not, and what they shadow."""
-    found = ext.discover(ws.root, ws.config.extensions_paths)
+    found = ext.installed(ws)
     if not found:
         return Check("extensions", "ok", "none")
     items = [

@@ -20,6 +20,7 @@ from typer.testing import CliRunner
 
 from kanso.errors import Exit
 from kanso.forecast import live
+from kanso.research import records
 from kanso.schemas import IssuedForecast, IssuedInput
 from kanso.schemas.forecast import Quantile
 from kanso.state import StateStore
@@ -405,3 +406,24 @@ def test_an_unregistered_id_has_none_listed(held: Path) -> None:
 
     assert result.exit_code == Exit.PRECONDITION
     assert "'fc_nobody' is not a registered hypothesis" in payload(result)["error"]
+
+
+def test_an_open_run_is_carded_by_a_process_that_did_not_begin_it(held: Path) -> None:
+    """The panel is built again there, before anything else has imported the extension that
+    registers its signal's type: a lane started again does the same."""
+    with StateStore(held / "state.db") as store:
+        lane = records.require_active(store, FORECAST_ID).dir
+    source = AVERAGE.replace("[-40:]", "[-30:]")
+    (held / lane / "strategy.py").write_text(source, encoding="utf-8")
+
+    command = ["--workspace", str(held), "research", "card", FORECAST_ID, "--desc", "shorter"]
+    made = subprocess.run(
+        [sys.executable, "-c", CLOCKED, NOW.isoformat(), *command, "--json"],
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+
+    assert made.returncode == Exit.OK, made.stdout + made.stderr
+    assert json.loads(made.stdout)["status"] in {"keep", "discard"}

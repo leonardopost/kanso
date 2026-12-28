@@ -255,7 +255,7 @@ def loader_for(ws: Workspace, loader_id: str) -> Loader:
     quota and its cache come from. This is the one place a vendor loader is built, so a
     command that never names one never resolves a credential.
     """
-    extensions = ext.discover(ws.root, ws.config.extensions_paths)
+    extensions = ext.installed(ws)
     vendor = registry.adapter_loaders(ws, extensions)
     factory = vendor.get(loader_id)
     if factory is not None:
@@ -1059,7 +1059,7 @@ def adapters(ws: Workspace) -> tuple[list[Registered], list[str]]:
     credentials, never by installation — so this reports what it would need beside what it
     declares, and resolves nothing to say so.
     """
-    extensions = ext.discover(ws.root, ws.config.extensions_paths)
+    extensions = ext.installed(ws)
     known = registry.adapters(extensions)
     shipped = set(registry.packaged()) | set(registry.brokered())
     found = [
@@ -1134,7 +1134,7 @@ def check_adapters(ws: Workspace) -> tuple[list[registry.Survey], list[str]]:
     reports its own reach, at the grain its source gates on, and this makes no request of
     its own.
     """
-    known = registry.adapters(ext.discover(ws.root, ws.config.extensions_paths))
+    known = registry.adapters(ext.installed(ws))
     surveys: list[registry.Survey] = []
     notes: list[str] = []
     for adapter_id, adapter in sorted(known.items()):

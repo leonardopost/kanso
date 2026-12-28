@@ -685,8 +685,13 @@ def setup_of(ws: Workspace, store: StateStore, run: RunRecord) -> Setup:
     up: a host that is gone, venues that resolve to two models, a definition missing — and,
     for a forecast, a panel the catalog no longer builds as the run's reference was struck
     on (`kanso.research.forecasting.of_run`).
+
+    The extensions and the adapters are imported first, because a forecast's panel is built
+    here and a run resumed in another process — a card asked for by hand, a lane started
+    again — has imported neither when its panel names a signal's type.
     """
     hyp = _pinned(ws, store, run)
+    ext.imported(ws)
     found = (
         None if hyp.forecast is None else fc.of_run(ws, store, run, hyp, ws.config.research.folds)
     )
