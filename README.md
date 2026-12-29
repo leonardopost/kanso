@@ -58,8 +58,9 @@ prompt.
 - **Compose a version.** A passing certificate becomes a versioned strategy: the certified
   code, verbatim, and what it is expected to earn. kanso deploys nothing.
 - **Keep a point-in-time catalog.** Load, backfill and sync from Massive (US stocks, options,
-  futures, forex, indices), OKX's public swap history (bars, trades, funding) or file exports.
-  Every point is stamped with when it became public, and a snapshot pins what each run measured.
+  futures, forex, indices), OKX's public swap history (bars, trades, funding), Cboe's daily
+  volatility indices or file exports. Every point is stamped with when it became public, and a
+  snapshot pins what each run measured.
 - **Extend it from your workspace.** Loaders, data types, constructs and adapters written in `kanso_ext/` use the same interfaces as the built-ins.
 
 The reference is `docs/`: start with `docs/concepts.md`; `docs/cli.md` lists every command.

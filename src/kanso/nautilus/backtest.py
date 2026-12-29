@@ -114,6 +114,7 @@ import contextlib
 import copy
 import gc
 import hashlib
+import importlib
 import os
 import pickle
 import random
@@ -3600,7 +3601,7 @@ def _fan(
     a quote and 78 a print, so the lane fanning a twenty-name, sixty-session tick window
     held about 44 GB of it and was killed before its first turn ended.
     """
-    ext = _pickled({"extensions": [list(source) for source in extensions]})
+    ext = _pickled(_imports(requests[0], extensions))
     slots: list[_Slot] = []
     for request, room in zip(requests, rooms, strict=True):
         errors = (room / OUTPUT_FILE).open("wb")
@@ -3954,6 +3955,23 @@ def _payload(
     return _stream(request, instruments, _marked_chunks(request, chunks, firsts), extensions)
 
 
+def _imports(
+    request: RunRequest, extensions: Sequence[tuple[str, str]]
+) -> dict[str, list[list[str]] | list[str]]:
+    """What a card's child imports before anything else reaches it: the workspace extensions,
+    by directory and name, and the modules of this package the request's custom types live in.
+    A sleeve subscribes to a type before a point of it is unpickled, so a type a data adapter
+    registers has to be known there first, as an extension's has."""
+    from kanso.data.types import BUILTIN_TYPES, resolve_type
+
+    custom = [name for name in request.hyp.data_requirements if name not in BUILTIN_TYPES]
+    modules = {resolve_type(name).__module__ for name in custom}
+    return {
+        "extensions": [list(source) for source in extensions],
+        "types": sorted(name for name in modules if name.startswith("kanso.")),
+    }
+
+
 def _stream(
     request: RunRequest,
     instruments: tuple[Any, ...],
@@ -3962,9 +3980,9 @@ def _stream(
 ) -> Iterator[bytes]:
     """The window as a sequence of pickles, read from the catalog only as they are asked for.
 
-    The first names the extensions, the second is the request and its instruments, every
-    one after it is one chunk of the window's points grouped one type per group
-    (`window_chunks`), and the last is `END`. The parent holds the read until every chunk
+    The first names what the child imports (`_imports`), the second is the request and its
+    instruments, every one after it is one chunk of the window's points grouped one type per
+    group (`window_chunks`), and the last is `END`. The parent holds the read until every chunk
     cut from it is written, and the child the chunk it runs, so neither holds more than a
     read and a chunk of it. Estimated on 2026-10-02 before this, from bytes per object
     times rows rather than from a card run: a day of one perpetual swap's three-level book
@@ -3977,7 +3995,7 @@ def _stream(
     here — those, a `wanted` check before a catalog query — reaches the watch on the child,
     which kills the child before it is raised (`_watch`).
     """
-    yield _pickled({"extensions": [list(source) for source in extensions]})
+    yield _pickled(_imports(request, extensions))
     yield _pickled({"request": request.plain(), "instruments": instruments})
     for chunk in chunks:
         yield _pickled({"groups": chunk})
@@ -4421,12 +4439,13 @@ def main(argv: Sequence[str]) -> int:
     the collector runs less often (`COLLECTOR`), which moves no number.
 
     The stream is a sequence of pickles on standard input (`_stream`). The first names the
-    workspace extensions the parent imported, and they are imported here before anything
-    else is unpickled, because a point of an extension's custom type is an instance of a
-    class that exists only once its module has been imported, under the name it was
-    pickled by. The second is the request and its instruments; every one after it is one
-    chunk of the window, read only once the chunk before it has run (`_chunks`), so the
-    child holds a chunk beside the marks and never the window; and the last is `END`.
+    workspace extensions the parent imported and the modules the required custom types live
+    in, and they are imported here before anything else is unpickled, because a point of a
+    custom type is an instance of a class that exists only once its module has been imported,
+    under the name it was pickled by. The second is the request and its instruments; every
+    one after it is one chunk of the window, read only once the chunk before it has run
+    (`_chunks`), so the child holds a chunk beside the marks and never the window; and the
+    last is `END`.
     """
     from kanso.ext import reimport
 
@@ -4437,6 +4456,8 @@ def main(argv: Sequence[str]) -> int:
     handle = sys.stdin.buffer
     handed = pickle.load(handle)
     reimport((str(directory), str(name)) for directory, name in handed["extensions"])
+    for module in handed["types"]:
+        importlib.import_module(module)
     payload = pickle.load(handle)
     gc.freeze()
     gc.set_threshold(*COLLECTOR)

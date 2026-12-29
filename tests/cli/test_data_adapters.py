@@ -53,7 +53,7 @@ def test_the_loaders_the_manual_provider_and_the_adapter_are_what_is_registered(
     assert result.exit_code == Exit.OK
     document = payload(result)
     by_id = {item["id"]: item for item in document["adapters"]}
-    assert set(by_id) == {"synthetic", "csv_parquet", "manual", "massive", "okx"}
+    assert set(by_id) == {"synthetic", "csv_parquet", "manual", "massive", "okx", "cboe"}
     assert by_id["synthetic"]["kind"] == "data"
     assert by_id["manual"]["kind"] == "reference"
     assert by_id["massive"]["kind"] == "data"

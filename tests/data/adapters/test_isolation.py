@@ -29,6 +29,7 @@ from pathlib import Path
 
 import kanso
 from kanso.data import registry
+from kanso.workspace import init
 
 PACKAGE = Path(kanso.__file__).resolve().parent
 ADAPTERS = PACKAGE / "data" / "adapters"
@@ -95,4 +96,13 @@ def test_every_adapter_package_registers_itself_under_its_own_directory_name() -
     for adapter_id, adapter in registry.packaged().items():
         assert adapter.id == adapter_id
         assert adapter.kind in {"data", "reference"}
-        assert adapter.credentials
+
+
+def test_an_adapter_with_no_credential_is_enabled_by_its_table_alone(tmp_path: Path) -> None:
+    """A public source has no key to be enabled by, so a workspace that does not name it must
+    leave it unconfigured: `--check` probes every configured adapter, over the network."""
+    ws = init(tmp_path / "ws")
+    keyless = [one for one in registry.packaged().values() if not one.credentials]
+
+    assert keyless
+    assert not [one.id for one in keyless if one.configured(ws)]

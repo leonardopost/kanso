@@ -139,7 +139,7 @@ def plan(
     ws: Workspace, store: StateStore, screen: Screen, window: tuple[date, date]
 ) -> tuple[LegPlan, ...]:
     """Every series the screen reads, held, fetchable, unresolved or unserved over `window`."""
-    known = registry.adapters(ext.discover(ws.root, ws.config.extensions_paths))
+    known = registry.adapters(ext.installed(ws))
     held = {
         (item.instrument, item.type, item.resolution): item for item in commands.series(ws, store)
     }

@@ -129,7 +129,6 @@ from kanso.criteria import catalogue as criteria_catalogue
 from kanso.criteria.integrity import clashes
 from kanso.criteria.library import forecast_objectives, forecast_refusal
 from kanso.criteria.objectives import measures_a_hold_over, measures_benchmark
-from kanso.data import registry
 from kanso.data.closures import CALENDARS, Calendar, calendar_of
 from kanso.data.conventions import ANY
 from kanso.data.instruments import resolve_universe
@@ -1123,14 +1122,13 @@ def registered_forecasts(
 def _known_types(ws: Workspace) -> dict[str, type]:
     """Every type a `data_requirements` entry may name here.
 
-    Discovery imports the workspace's extensions, and asking each registered adapter for
-    its loaders imports those, which is when either registers a custom type of its own. So
-    a type a vendor adapter or an extension introduces is known to validation and not only
-    once something has loaded with it. Neither costs a credential: an adapter hands out
-    loader factories and none is built here.
+    `kanso.ext.imported` imports the workspace's extensions and every registered adapter's
+    loaders, which is when either registers a custom type of its own. So a type a vendor
+    adapter or an extension introduces is known to validation and not only once something has
+    loaded with it. Neither costs a credential: an adapter hands out loader factories and none
+    is built here.
     """
-    extensions = ext.discover(ws.root, ws.config.extensions_paths)
-    registry.adapter_loaders(ws, extensions)
+    ext.imported(ws)
     return data_types()
 
 

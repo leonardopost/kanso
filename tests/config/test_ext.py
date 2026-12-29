@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -28,7 +29,8 @@ def _leave_the_interpreter_as_found() -> Iterator[None]:
     path = list(sys.path)
     yield
     for name in set(sys.modules) - modules:
-        del sys.modules[name]
+        if not name.startswith("kanso."):  # an adapter's types are registered once a process
+            del sys.modules[name]
     sys.path[:] = path
 
 
@@ -279,6 +281,67 @@ def test_a_workspace_imports_its_extensions_and_says_where_they_live(tmp_path: P
 
     assert imported(ws) == ((str(ws.root / "kanso_ext"), "ext_housed"),)
     assert "ext_housed" in sys.modules
+
+
+@pytest.mark.parametrize(
+    ("type_id", "name", "said"),
+    [
+        ("vix_index", "HouseFear", "'vix_index' is already registered to VixIndex"),
+        ("house_fear", "VixIndex", "VixIndex"),
+    ],
+    ids=["the id", "the class name"],
+)
+def test_an_extension_claiming_a_packaged_type_is_the_one_that_fails(
+    tmp_path: Path, type_id: str, name: str, said: str
+) -> None:
+    """In a fresh process, where nothing has imported the adapters yet: the packaged type is
+    registered first, so the clash is that extension's report and no command's refusal. Asked
+    twice, as a command does: the engine holds the class by then, and the reason is still the
+    first."""
+    ws = init(tmp_path / "ws")
+    module(
+        ws.root / "kanso_ext",
+        "ext_clashing",
+        "from nautilus_trader.core.data import Data\n"
+        "from nautilus_trader.model.custom import customdataclass\n"
+        "from kanso.data.types import register_custom_type\n"
+        f"@customdataclass\nclass {name}(Data):\n    value: float = 0.0\n"
+        f"register_custom_type({type_id!r}, {name})\n",
+    )
+    asked = (
+        "import sys; from pathlib import Path; from kanso.ext import installed, shipped; "
+        "from kanso.workspace import find; ws = find(Path(sys.argv[1])); "
+        "installed(ws); print(*(one.error for one in installed(ws))); "
+        "print(*shipped(ws)['data_types'])"
+    )
+
+    error, types = subprocess.run(
+        [sys.executable, "-c", asked, str(ws.root)], capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+
+    assert said in error
+    assert {"bar", "vix_index", "financial_statement"} <= set(types.split())
+    assert "house_fear" not in types.split()
+
+
+def test_a_process_that_imports_them_knows_the_types_the_data_adapters_register(
+    tmp_path: Path,
+) -> None:
+    """A screen, a lane, a certification and a forecast call `imported` and nothing that lists
+    a loader, so a type an adapter registers has to be known from that call alone. Asked of a
+    fresh process, because this one has imported the adapters already."""
+    ws = init(tmp_path / "ws")
+    asked = (
+        "import sys; from pathlib import Path; from kanso.ext import imported; "
+        "from kanso.data.types import custom_types; from kanso.workspace import find; "
+        "imported(find(Path(sys.argv[1]))); print(*custom_types())"
+    )
+
+    known = subprocess.run(
+        [sys.executable, "-c", asked, str(ws.root)], capture_output=True, text=True, check=True
+    ).stdout.split()
+
+    assert {"vxn_index", "financial_statement"} <= set(known)
 
 
 def test_another_process_imports_them_under_the_names_they_were_imported_by(

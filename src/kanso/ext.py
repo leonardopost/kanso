@@ -26,11 +26,13 @@ reaches any of them.
 **Every process that touches a hypothesis's data imports the extensions first.** A custom
 data type exists in a process only once the extension that registers it has been imported
 there: until then the catalog read cannot name its class and an unpickler cannot find it.
-So research, certification and composition call `imported` before they
-load anything, and a card — a child process with no workspace and no path to one — is
+So research, certification and composition call `imported` before they load anything, a
+forecast's panel included, and a card — a child process with no workspace and no path to one — is
 handed what `imported` answered and calls `reimport` before it unpickles its points: each
 extension's directory and module name, so it is imported under the very name the parent
-pickled its classes by.
+pickled its classes by. A type a data adapter in this package registers is known the same
+way, from `imported` on in the parent; its child is handed the module each required type
+lives in and imports it.
 """
 
 from __future__ import annotations
@@ -115,15 +117,36 @@ Source = tuple[str, str]
 """Where an extension was imported from: its extensions directory and its module name."""
 
 
+def installed(ws: Workspace) -> list[Extension]:
+    """This workspace's extensions, each imported after the package's own adapters.
+
+    A type id and a class name are each taken once for the life of a process, by whichever
+    module registers first. Listing the packaged adapters' loaders imports the modules that
+    register their types, so the packaged one is always that, and an extension claiming its id
+    or its class name fails to load and says so here, as a clash in every other registry is
+    reported rather than raised. The other way round the package's own import would be what
+    failed, in every command that lists a loader. Building nothing, it needs no credential.
+    """
+    from kanso.data.registry import adapter_loaders
+
+    adapter_loaders(ws)
+    return discover(ws.root, ws.config.extensions_paths)
+
+
 def imported(ws: Workspace) -> tuple[Source, ...]:
     """Import this workspace's extensions, and say where each one that loaded came from.
 
     What a process calls before it loads, unpickles or delivers a hypothesis's data, so an
-    extension's `register_custom_type(...)` has run in it. An extension that did not load
-    is left out: another process importing it would fail the same way, and the refusal
-    that matters is the one naming the type it did not register.
+    extension's `register_custom_type(...)` has run in it, and a data adapter's: the package's
+    own first (`installed`), then those of an adapter an extension provides. An extension that
+    did not load is left out: another process importing it would fail the same way, and the
+    refusal that matters is the one naming the type it did not register.
     """
-    return sources(discover(ws.root, ws.config.extensions_paths))
+    from kanso.data.registry import adapter_loaders
+
+    found = installed(ws)
+    adapter_loaders(ws, found)
+    return sources(found)
 
 
 def sources(extensions: Iterable[Extension]) -> tuple[Source, ...]:
@@ -148,7 +171,8 @@ def shipped(ws: Workspace) -> dict[str, frozenset[str]]:
     extension declaring one is registered nowhere, and a check that read some of them
     would grade that silence `ok`. `adapters` carries the data adapters a broker's package
     exposes beside the packaged ones, and `loaders` the ones every such adapter provides for
-    `ws` beside the built-in two.
+    `ws` beside the built-in two; `data_types`, the market types and the ones those adapters
+    register, told from an extension's by the package their class is defined in.
 
     Read rather than listed, so a registry that grows an id does not have to remember to
     grow this too, and read at the call and not at import: these registries import the
@@ -158,13 +182,15 @@ def shipped(ws: Workspace) -> dict[str, frozenset[str]]:
     from kanso.classify.construct import builtin as builtin_constructs
     from kanso.data.loaders import BUILTIN_LOADERS
     from kanso.data.registry import adapter_loaders, adapters
-    from kanso.data.types import BUILTIN_TYPES
+    from kanso.data.types import BUILTIN_TYPES, custom_types
 
+    listed = adapter_loaders(ws)
+    own = {name for name, held in custom_types().items() if held.__module__.startswith("kanso.")}
     return {
-        "loaders": frozenset({*BUILTIN_LOADERS, *adapter_loaders(ws)}),
+        "loaders": frozenset({*BUILTIN_LOADERS, *listed}),
         "adapters": frozenset(adapters()),
         "constructs": frozenset(builtin_constructs()),
-        "data_types": frozenset(BUILTIN_TYPES),
+        "data_types": frozenset({*BUILTIN_TYPES, *own}),
     }
 
 
@@ -193,11 +219,23 @@ def _module_name(child: Path) -> str | None:
     return name if name.isidentifier() and not name.startswith("_") else None
 
 
+_FAILED: dict[Path, str] = {}
+"""Why each extension that has not loaded in this process first failed to."""
+
+
 def _load(name: str, path: Path, directory: Path) -> Extension:
+    """One extension imported, or the reason it was not: the first one this process met.
+
+    A command discovers the extensions more than once, and a module that failed after its class
+    was registered with the engine is told the next time that the class is taken, which is
+    nothing its author can act on.
+    """
     try:
         module = _import(name, directory)
     except Exception as exc:  # operator code: any failure is a report, never a stop
-        return Extension(name=name, path=path, error=f"{type(exc).__name__}: {exc}")
+        reason = _FAILED.setdefault(path, f"{type(exc).__name__}: {exc}")
+        return Extension(name=name, path=path, error=reason)
+    _FAILED.pop(path, None)
     origin = getattr(module, "__file__", None)
     if origin is None or not Path(origin).resolve().is_relative_to(directory.resolve()):
         return Extension(

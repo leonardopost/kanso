@@ -17,6 +17,7 @@ from nautilus_trader.model.identifiers import InstrumentId
 
 from kanso import ext
 from kanso.criteria.run import midnight_ns
+from kanso.data.adapters.cboe.indices import INDICES
 from kanso.data.loaders.csv_parquet import CsvParquetLoader
 from kanso.data.types import CorporateAction
 from kanso.nautilus.backtest import run, run_subprocess
@@ -220,6 +221,48 @@ def test_a_card_not_handed_the_extension_cannot_read_its_type(
     assert carded.crashed and carded.reason == "exception"
     assert "kanso_card_tape" in (carded.traceback_tail or "")
     assert "not a known data type" in (carded.traceback_tail or "")
+
+
+# --- a type a data adapter registers -------------------------------------------
+
+LEVEL_TAKER = b'''
+from kanso.nautilus.strategy import KansoConfig, KansoStrategy
+
+
+class Strategy(KansoStrategy):
+    """Buys a share for every point of the index, the moment its close is public."""
+
+    config_cls = KansoConfig
+
+    def on_bar(self, bar) -> None:
+        return
+
+    def on_data(self, data) -> None:
+        self.submit_entry(data.instrument_id, "BUY", qty=round(data.close))
+'''
+
+
+def test_a_card_knows_a_type_a_data_adapter_registers(tmp_path: Path, request_for) -> None:
+    """No extension names it, so the child is told the module it lives in. The sleeve
+    subscribes when it starts, before any point is unpickled, and the one point here is in the
+    window's second week."""
+    at = midnight_ns(RESEARCH[0]) + 10 * DAY_NS + CLOSE_NS
+    point = INDICES["VXN"].data_cls(
+        ts_event=at,
+        ts_init=at + SECOND_NS,
+        instrument_id=InstrumentId.from_str(INSTRUMENT),
+        close=21.0,
+    )
+    held = catalog(tmp_path / "catalog", [*bars(RESEARCH), point], [instrument()])
+    request = request_for(
+        source=LEVEL_TAKER,
+        hypothesis_=hypothesis(data_requirements=("bar", "vxn_index")),
+    )
+
+    carded = run_subprocess(request, held, tmp_path)
+
+    assert not carded.crashed, carded.traceback_tail
+    assert [(fill.side, fill.qty) for fill in carded.run.fills] == [("BUY", 21.0)]
 
 
 # --- a perpetual's funding ---------------------------------------------------
